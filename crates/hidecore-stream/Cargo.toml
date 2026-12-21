@@ -1,0 +1,17 @@
+[package]
+name = "hidecore-stream"
+description = "How a connection crosses between the host and hideCore's guest: with its own flow control."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+
+[lints]
+workspace = true

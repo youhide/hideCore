@@ -142,6 +142,10 @@ Results and numbers: `docs/spikes/`.
   (`macos::rosetta()`).
 - `driver_async_probe=virtio-pci` names the guest's disks in any order (the
   data disk became `vda`): the disks are probed one after the other.
+- One vsock connection nobody reads on the Mac freezes all the others of the
+  VM: Virtualization.framework stops emptying the shared queue. Streams go
+  through `hidecore-stream` (ADR 0019); anything new on vsock must always be
+  read at once.
 - FSEvents flags add up over a file's recent history: a `chmod` is reported
   as a modification too. Compare what the file is like, not the flags
   (`files.rs`).

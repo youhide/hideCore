@@ -5,8 +5,9 @@
 //! answers with its own. Then each request gets one reply.
 //!
 //! Streams (the Docker socket, published ports) use [`STREAM_PORT`]: each
-//! connection starts with one frame, a [`StreamTarget`], and then carries raw
-//! bytes both ways.
+//! connection starts with one frame, a [`StreamTarget`]. The Docker socket and
+//! TCP ports then speak `hidecore-stream`'s frames, for its flow control; UDP
+//! ports carry datagrams.
 //!
 //! What the guest needs before the daemon is there (its shares, its data
 //! disk) comes on the kernel's command line, as a [`BootConfig`].
@@ -24,7 +25,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 5;
+pub const GUEST_PROTOCOL_VERSION: u32 = 6;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.

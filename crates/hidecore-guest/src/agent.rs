@@ -184,18 +184,26 @@ async fn forward(mut stream: VsockStream) -> std::io::Result<()> {
     let early = decoder.into_remaining();
     match target {
         StreamTarget::Docker => {
-            let mut docker = connect_docker().await?;
-            AsyncWriteExt::write_all(&mut docker, &early).await?;
-            tokio::io::copy_bidirectional(&mut stream, &mut docker).await?;
+            let docker = connect_docker().await?;
+            hidecore_stream::relay(docker, early_first(early, stream)).await?;
         }
         StreamTarget::Port { port } => {
-            let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
-            AsyncWriteExt::write_all(&mut tcp, &early).await?;
-            tokio::io::copy_bidirectional(&mut stream, &mut tcp).await?;
+            let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+            tcp.set_nodelay(true)?;
+            hidecore_stream::relay(tcp, early_first(early, stream)).await?;
         }
         StreamTarget::UdpPort { port } => relay_udp(stream, early, port).await?,
     }
     Ok(())
+}
+
+/// The stream, with what came right behind its first frame put back.
+fn early_first(
+    early: Vec<u8>,
+    stream: VsockStream,
+) -> impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {
+    let (reader, writer) = tokio::io::split(stream);
+    tokio::io::join(std::io::Cursor::new(early).chain(reader), writer)
 }
 
 /// One Mac client's datagrams to and from a UDP port, until the host

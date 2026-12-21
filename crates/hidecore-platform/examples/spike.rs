@@ -459,14 +459,32 @@ mod spike {
             let answer = (|| -> Result<String, String> {
                 let mut stream = vm.connect(STREAM_PORT)?;
                 let mut request = encode(&StreamTarget::Docker).map_err(|e| e.to_string())?;
-                request.extend_from_slice(
-                    b"GET /version HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n\r\n",
-                );
+                let get = b"GET /version HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n\r\n";
+                request.extend_from_slice(&hidecore_stream::header(
+                    hidecore_stream::DATA,
+                    get.len() as u32,
+                ));
+                request.extend_from_slice(get);
                 stream.write_all(&request).map_err(|e| e.to_string())?;
-                let mut response = String::new();
-                stream
-                    .read_to_string(&mut response)
-                    .map_err(|e| e.to_string())?;
+                // Far less than a window comes back, so no credit is due.
+                let mut response = Vec::new();
+                loop {
+                    let mut header = [0; 5];
+                    stream.read_exact(&mut header).map_err(|e| e.to_string())?;
+                    let [kind, number @ ..] = header;
+                    match kind {
+                        hidecore_stream::DATA => {
+                            let begin = response.len();
+                            response.resize(begin + u32::from_be_bytes(number) as usize, 0);
+                            stream
+                                .read_exact(&mut response[begin..])
+                                .map_err(|e| e.to_string())?;
+                        }
+                        hidecore_stream::END => break,
+                        _ => {}
+                    }
+                }
+                let response = String::from_utf8_lossy(&response);
                 let body = response
                     .split_once("\r\n\r\n")
                     .map(|(_, body)| body)

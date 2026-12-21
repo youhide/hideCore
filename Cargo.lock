@@ -463,6 +463,7 @@ dependencies = [
  "clap",
  "hidecore-core",
  "hidecore-platform",
+ "hidecore-stream",
  "notify",
  "rustix",
  "socket2",
@@ -476,6 +477,7 @@ dependencies = [
  "bollard",
  "futures-util",
  "hidecore-core",
+ "hidecore-stream",
  "rustix",
  "serde_json",
  "sha2",
@@ -491,6 +493,7 @@ dependencies = [
  "block2",
  "dispatch2",
  "hidecore-core",
+ "hidecore-stream",
  "objc2",
  "objc2-foundation",
  "objc2-service-management",
@@ -498,6 +501,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo",
+]
+
+[[package]]
+name = "hidecore-stream"
+version = "0.0.1"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]

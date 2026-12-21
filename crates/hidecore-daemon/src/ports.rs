@@ -166,7 +166,7 @@ async fn accept<B: Backend>(listener: TcpListener, port: u16, engine: Arc<Engine
 }
 
 async fn carry<B: Backend>(
-    mut client: TcpStream,
+    client: TcpStream,
     port: u16,
     engine: &Arc<Engine<B>>,
 ) -> io::Result<()> {
@@ -176,8 +176,8 @@ async fn carry<B: Backend>(
     guest
         .write_all(&encode(&StreamTarget::Port { port }).map_err(io::Error::other)?)
         .await?;
-    match tokio::io::copy_bidirectional(&mut client, &mut guest).await {
-        Ok(_) => Ok(()),
+    match hidecore_stream::relay(client, guest).await {
+        Ok(()) => Ok(()),
         Err(error)
             if matches!(
                 error.kind(),

@@ -12,6 +12,7 @@ serde.workspace = true
 sysinfo.workspace = true
 
 [dev-dependencies]
+hidecore-stream.workspace = true
 hidecore-core.workspace = true
 serde_json.workspace = true
 

@@ -34,14 +34,14 @@ pub async fn serve<B: Backend>(listener: UnixListener, engine: Arc<Engine<B>>) {
     }
 }
 
-async fn forward<B: Backend>(mut client: UnixStream, engine: &Arc<Engine<B>>) -> io::Result<()> {
+async fn forward<B: Backend>(client: UnixStream, engine: &Arc<Engine<B>>) -> io::Result<()> {
     let _activity = engine.activity();
     let mut guest = engine.connect(STREAM_PORT).await?;
     guest
         .write_all(&encode(&StreamTarget::Docker).map_err(io::Error::other)?)
         .await?;
-    match tokio::io::copy_bidirectional(&mut client, &mut guest).await {
-        Ok(_) => Ok(()),
+    match hidecore_stream::relay(client, guest).await {
+        Ok(()) => Ok(()),
         // A client that goes away mid-answer is not the daemon's problem.
         Err(error)
             if matches!(
