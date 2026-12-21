@@ -12,17 +12,18 @@ use std::time::Duration;
 
 use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, KernelRecord, MemInfo,
-    STREAM_PORT, StreamTarget,
+    PublishedPort, STREAM_PORT, StreamTarget,
 };
 use hidecore_core::protocol::{FrameDecoder, encode};
 use rustix::process::getpid;
 use rustix::system::uname;
 use rustix::time::{ClockId, Timespec, clock_settime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::watch;
 use tokio_vsock::{VMADDR_CID_ANY, VsockAddr, VsockListener, VsockStream};
 
 use crate::reaper::{Service, reaper, supervise};
-use crate::{environment, init, network};
+use crate::{environment, init, network, ports};
 
 /// What the agent keeps between requests.
 #[derive(Default)]
@@ -127,6 +128,7 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
     let requests = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, AGENT_PORT))?;
     let streams = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, STREAM_PORT))?;
     log!("listening on vsock ports {AGENT_PORT} and {STREAM_PORT}");
+    let ports = ports::watch();
     tokio::spawn(async move {
         loop {
             match streams.accept().await {
@@ -144,8 +146,9 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
     loop {
         let (stream, peer) = requests.accept().await?;
         let agent = agent.clone();
+        let ports = ports.clone();
         tokio::spawn(async move {
-            if let Err(error) = connection(stream, agent).await {
+            if let Err(error) = connection(stream, agent, ports).await {
                 log!("connection from {peer:?}: {error}");
             }
         });
@@ -203,7 +206,11 @@ async fn connect_docker() -> std::io::Result<tokio::net::UnixStream> {
     }
 }
 
-async fn connection(mut stream: VsockStream, agent: Arc<Agent>) -> std::io::Result<()> {
+async fn connection(
+    mut stream: VsockStream,
+    agent: Arc<Agent>,
+    ports: watch::Receiver<Vec<PublishedPort>>,
+) -> std::io::Result<()> {
     let mut decoder = FrameDecoder::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
@@ -218,6 +225,9 @@ async fn connection(mut stream: VsockStream, agent: Arc<Agent>) -> std::io::Resu
                 Ok(None) => break,
                 Err(error) => return Err(std::io::Error::other(error)),
             };
+            if message == HostMessage::Subscribe {
+                return feed(stream, ports).await;
+            }
             let power_off = message == HostMessage::PowerOff;
             let reply = if power_off {
                 // Stopping the environments takes time: off the runtime.
@@ -243,6 +253,23 @@ async fn connection(mut stream: VsockStream, agent: Arc<Agent>) -> std::io::Resu
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 init::power_off();
             }
+        }
+    }
+}
+
+/// A subscription: the published ports now and after every change, until
+/// the host hangs up.
+async fn feed(
+    mut stream: VsockStream,
+    mut ports: watch::Receiver<Vec<PublishedPort>>,
+) -> std::io::Result<()> {
+    loop {
+        let current = ports.borrow_and_update().clone();
+        let frame =
+            encode(&AgentMessage::Ports { ports: current }).map_err(std::io::Error::other)?;
+        AsyncWriteExt::write_all(&mut stream, &frame).await?;
+        if ports.changed().await.is_err() {
+            return Ok(());
         }
     }
 }
@@ -332,8 +359,9 @@ fn handle(message: HostMessage, agent: &Agent) -> std::io::Result<AgentMessage> 
                 stderr,
             }
         }
-        // Answered by `connection`, which must also stop the machine.
-        HostMessage::PowerOff => AgentMessage::Done,
+        // Answered by `connection`: one stops the machine, the other turns
+        // the connection into a feed.
+        HostMessage::PowerOff | HostMessage::Subscribe => AgentMessage::Done,
     })
 }
 

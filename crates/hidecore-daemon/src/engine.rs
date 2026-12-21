@@ -137,6 +137,21 @@ impl<B: Backend> Engine<B> {
         }
     }
 
+    /// Follows the engine's state.
+    pub fn state(&self) -> watch::Receiver<EngineState> {
+        self.state.subscribe()
+    }
+
+    /// A connection to `port` in the guest if the machine runs, without
+    /// starting it: for what only matters while it runs.
+    pub async fn connect_running(&self, port: u32) -> io::Result<Option<UnixStream>> {
+        let machine = self.machine.lock().await.clone();
+        match machine {
+            Some(machine) => connect(&machine, port).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// A connection to `port` in the guest, starting the machine if needed.
     pub async fn connect(&self, port: u32) -> io::Result<UnixStream> {
         let machine = self.machine().await?;

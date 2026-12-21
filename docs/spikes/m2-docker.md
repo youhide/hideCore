@@ -19,6 +19,10 @@ order between them is trusted.
   pulling from Docker Hub, `docker run` with the bridge network and outbound
   traffic, from a VM that was powered off: the first connection to the socket
   boots it.
+- Published ports: `docker run -p 18080:80 nginx` answers on the Mac's
+  `localhost:18080` (IPv4 and IPv6, 2 ms for a page) a second after the
+  container starts; `-p 0.0.0.0:…` listens on every interface; the listeners
+  close when the container goes. UDP is not forwarded yet.
 - Stopping the daemon powers the guest off cleanly: the docker environment
   stops `dockerd`, the data disk is remounted read-only, the VM stops.
 - A new data disk is an empty 256 GiB sparse file, formatted by the guest on

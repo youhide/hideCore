@@ -38,19 +38,32 @@ impl Agent {
     /// Sends one request and waits for its reply. An error reply becomes an
     /// error.
     pub async fn ask(&mut self, message: &HostMessage) -> io::Result<AgentMessage> {
+        self.send(message).await?;
+        match self.next().await? {
+            AgentMessage::Error { message: error } => {
+                Err(io::Error::other(format!("{message:?}: {error}")))
+            }
+            reply => Ok(reply),
+        }
+    }
+
+    /// Sends a message without waiting: for [`HostMessage::Subscribe`], whose
+    /// answers then come through [`Agent::next`].
+    pub async fn send(&mut self, message: &HostMessage) -> io::Result<()> {
         let frame = encode(message).map_err(io::Error::other)?;
-        self.stream.write_all(&frame).await?;
+        self.stream.write_all(&frame).await
+    }
+
+    /// The next message from the agent.
+    pub async fn next(&mut self) -> io::Result<AgentMessage> {
         let mut buffer = [0; 4096];
         loop {
-            if let Some(reply) = self
+            if let Some(message) = self
                 .decoder
                 .next_message::<AgentMessage>()
                 .map_err(io::Error::other)?
             {
-                if let AgentMessage::Error { message: error } = reply {
-                    return Err(io::Error::other(format!("{message:?}: {error}")));
-                }
-                return Ok(reply);
+                return Ok(message);
             }
             let read = self.stream.read(&mut buffer).await?;
             if read == 0 {

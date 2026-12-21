@@ -28,6 +28,9 @@ mod docker;
 mod engine;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod ports;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -83,7 +86,7 @@ mod run {
 
     use crate::engine::Engine;
     use crate::macos::VzBackend;
-    use crate::{Args, control, docker};
+    use crate::{Args, control, docker, ports};
 
     pub async fn run(args: Args) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -107,6 +110,7 @@ mod run {
         );
         tokio::spawn(docker::serve(docker_socket, engine.clone()));
         tokio::spawn(control::serve(control_socket, engine.clone()));
+        tokio::spawn(ports::forward(engine.clone()));
 
         let mut term = signal(SignalKind::terminate())?;
         let mut interrupt = signal(SignalKind::interrupt())?;

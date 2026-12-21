@@ -70,6 +70,10 @@ pub enum HostMessage {
     },
     /// The kernel's log since boot, as far as its buffer reaches.
     KernelLog,
+    /// Turns the connection into a feed: the agent sends
+    /// [`AgentMessage::Ports`] at once and again whenever the published
+    /// ports change, until the connection closes.
+    Subscribe,
     /// Runs a program in the guest system and returns its output: for
     /// diagnostics and tests, never for the daemon's own work.
     Run {
@@ -98,6 +102,10 @@ pub enum AgentMessage {
         code: Option<i32>,
         stdout: String,
         stderr: String,
+    },
+    /// Every port the containers publish, sorted.
+    Ports {
+        ports: Vec<PublishedPort>,
     },
     /// The request was carried out.
     Done,
@@ -180,6 +188,32 @@ impl std::fmt::Display for KernelRecord {
             self.message
         )
     }
+}
+
+/// A port a container publishes, which the Mac forwards on the same number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PublishedPort {
+    pub port: u16,
+    pub protocol: Protocol,
+    pub exposure: Exposure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    Tcp,
+    Udp,
+}
+
+/// Where the Mac listens for a published port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Exposure {
+    /// `127.0.0.1` and `::1`: the default, as `-p 8080:80` asks.
+    Loopback,
+    /// Every interface: only when the container asks for it by address
+    /// (`-p 0.0.0.0:8080:80`).
+    Everywhere,
 }
 
 /// The guest's configuration at boot, passed on the kernel's command line as
@@ -305,6 +339,7 @@ mod tests {
                 nanos: 123_456_789,
             },
             HostMessage::KernelLog,
+            HostMessage::Subscribe,
             HostMessage::Run {
                 argv: vec!["ip".into(), "addr".into()],
             },
@@ -387,6 +422,26 @@ mod tests {
         assert_eq!(
             decoder.next_message::<StreamTarget>().expect("decodes"),
             Some(StreamTarget::Port { port: 8080 })
+        );
+    }
+
+    #[test]
+    fn ports_on_the_wire() {
+        let ports = AgentMessage::Ports {
+            ports: vec![PublishedPort {
+                port: 8080,
+                protocol: Protocol::Tcp,
+                exposure: Exposure::Loopback,
+            }],
+        };
+        let json = serde_json::to_string(&ports).expect("serializes");
+        assert_eq!(
+            json,
+            r#"{"type":"ports","ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}]}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<AgentMessage>(&json).expect("parses"),
+            ports
         );
     }
 }

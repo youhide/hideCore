@@ -68,7 +68,9 @@ Prove the hard parts before building on them.
       ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)). On the Intel
       Mac it takes 2.8–3.7 s today ([results](spikes/m2-docker.md)).
 - [ ] `docker run`, `docker compose`, `docker buildx` (BuildKit) work unchanged.
-- [ ] Published ports reach `localhost` on the Mac.
+- [x] Published TCP ports reach `localhost` on the Mac (every interface only
+      when the container asks for an address).
+- [ ] Published UDP ports.
 - [ ] Bind mounts of anything under the shared home, at the same paths.
 - [ ] amd64 images on Apple silicon through `binfmt_misc`, with the emulator
       chosen at runtime: Rosetta while Apple ships it for Linux VMs, FEX-Emu
