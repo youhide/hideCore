@@ -27,7 +27,7 @@ use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
 use crate::logs::{Lines, LogLine};
 use crate::model::{
-    Container, ContainerState, Details, Image, Network, Project, Usage, Volume, array,
+    Condition, Container, ContainerState, Details, Image, Network, Project, Usage, Volume, array,
 };
 use crate::time::Time;
 
@@ -734,8 +734,16 @@ fn project(engine: &Engine, name: &str) -> io::Result<Project> {
         .ok_or_else(|| io::Error::other("it has no containers any more"))
 }
 
-/// Starts a project's services, first those that the others need. It does
-/// not wait for a service to be healthy, which only Compose knows to ask.
+/// How long a service may take to be healthy, or to finish, before those that
+/// need it are given up. Compose has no limit; a window that waits for ever
+/// tells nobody what is wrong.
+const PATIENCE: Duration = Duration::from_secs(5 * 60);
+/// How often to look, as Compose does.
+const LOOK: Duration = Duration::from_millis(500);
+
+/// Starts a project's services, each once those it needs are as its file asks:
+/// started, healthy or finished. Compose does not write down which of them the
+/// file calls optional, so none is.
 fn start_project(engine: &Engine, project: &Project) -> io::Result<()> {
     for step in &project.steps() {
         let services: Vec<_> = step
@@ -744,6 +752,14 @@ fn start_project(engine: &Engine, project: &Project) -> io::Result<()> {
             .filter(|one| !one.is_one_off())
             .collect();
         together(&services, |one| {
+            for (service, condition) in one.depends_on() {
+                let needed = project.containers.iter().filter(|other| {
+                    other.service() == Some(service) && !other.is_one_off() && other.id != one.id
+                });
+                for other in needed {
+                    wait_for(engine, other, condition, PATIENCE)?;
+                }
+            }
             engine
                 .post(
                     &format!("/containers/{}/start", one.id),
@@ -754,6 +770,67 @@ fn start_project(engine: &Engine, project: &Project) -> io::Result<()> {
         })?;
     }
     Ok(())
+}
+
+/// Waits until `needed` has reached `condition`. The error is that it will
+/// not, or did not within `patience`.
+fn wait_for(
+    engine: &Engine,
+    needed: &Container,
+    condition: Condition,
+    patience: Duration,
+) -> io::Result<()> {
+    let deadline = Instant::now() + patience;
+    loop {
+        let path = format!("/containers/{}/json", needed.id);
+        let problem = match reached(&engine.get(&path, &[])?["State"], condition) {
+            Reached::Yes => return Ok(()),
+            Reached::Never(problem) => problem,
+            Reached::NotYet if Instant::now() < deadline => {
+                thread::sleep(LOOK);
+                continue;
+            }
+            Reached::NotYet => {
+                let what = match condition {
+                    Condition::Completed => "has not finished",
+                    Condition::Started | Condition::Healthy => "is not healthy",
+                };
+                format!("{what} after {} minutes", patience.as_secs() / 60)
+            }
+        };
+        let name = &needed.name;
+        return Err(io::Error::other(format!(
+            "not started, because {name} {problem}"
+        )));
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Reached {
+    Yes,
+    NotYet,
+    /// It will not by itself, and why.
+    Never(String),
+}
+
+/// How far a container is, from the `State` Docker gives.
+fn reached(state: &Value, condition: Condition) -> Reached {
+    let never = |problem: &str| Reached::Never(problem.to_owned());
+    let ended = matches!(state["Status"].as_str(), Some("exited" | "dead"));
+    let code = state["ExitCode"].as_i64().unwrap_or(0);
+    match condition {
+        Condition::Started => Reached::Yes,
+        Condition::Completed if !ended => Reached::NotYet,
+        Condition::Completed if code == 0 => Reached::Yes,
+        Condition::Completed => Reached::Never(format!("failed with exit code {code}")),
+        Condition::Healthy if ended => Reached::Never(format!("ended with exit code {code}")),
+        Condition::Healthy => match state["Health"]["Status"].as_str() {
+            None | Some("" | "none") => never("has no health check"),
+            Some("healthy") => Reached::Yes,
+            Some("unhealthy") => never("is unhealthy"),
+            Some(_) => Reached::NotYet,
+        },
+    }
 }
 
 /// Stops a project's containers, first those that need the others.
@@ -893,6 +970,32 @@ impl Drop for Logs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_service_waits_for_what_its_file_says() {
+        use Condition::{Completed, Healthy, Started};
+        let state = |status: &str, code: i64, health: &str| json!({ "Status": status, "ExitCode": code, "Health": { "Status": health } });
+        let never = |problem: &str| Reached::Never(problem.to_owned());
+        let running = json!({ "Status": "running", "ExitCode": 0 });
+        assert_eq!(reached(&running, Started), Reached::Yes);
+        assert_eq!(reached(&running, Completed), Reached::NotYet);
+        assert_eq!(reached(&running, Healthy), never("has no health check"));
+
+        let health = |health: &str| reached(&state("running", 0, health), Healthy);
+        assert_eq!(health("starting"), Reached::NotYet);
+        assert_eq!(health("healthy"), Reached::Yes);
+        assert_eq!(health("unhealthy"), never("is unhealthy"));
+        // What it was before it ended says nothing.
+        assert_eq!(
+            reached(&state("exited", 137, "healthy"), Healthy),
+            never("ended with exit code 137")
+        );
+        assert_eq!(reached(&state("exited", 0, ""), Completed), Reached::Yes);
+        assert_eq!(
+            reached(&state("exited", 1, ""), Completed),
+            never("failed with exit code 1")
+        );
+    }
 
     #[test]
     fn events_touch_lists() {

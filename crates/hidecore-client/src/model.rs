@@ -127,14 +127,23 @@ impl Container {
         self.labels.get(SERVICE).map(String::as_str)
     }
 
-    /// The services that must be up before it: `db:service_healthy:false,…`.
-    fn depends_on(&self) -> impl Iterator<Item = &str> {
+    /// The services it needs before it starts, and what of each:
+    /// `db:service_healthy:false,…`.
+    pub fn depends_on(&self) -> impl Iterator<Item = (&str, Condition)> {
         self.labels
             .get(DEPENDS_ON)
             .into_iter()
             .flat_map(|services| services.split(','))
-            .filter_map(|service| service.split(':').next())
-            .filter(|service| !service.is_empty())
+            .filter_map(|service| {
+                let mut parts = service.split(':');
+                let name = parts.next().filter(|name| !name.is_empty())?;
+                let condition = match parts.next() {
+                    Some("service_healthy") => Condition::Healthy,
+                    Some("service_completed_successfully") => Condition::Completed,
+                    _ => Condition::Started,
+                };
+                Some((name, condition))
+            })
     }
 
     /// Whether `docker compose run` made it, for one command: it is not one
@@ -144,6 +153,15 @@ impl Container {
             .get(ONE_OFF)
             .is_some_and(|value| value.eq_ignore_ascii_case("true"))
     }
+}
+
+/// What a service must have reached before another that needs it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Condition {
+    Started,
+    Healthy,
+    /// It ended, and well.
+    Completed,
 }
 
 /// A Compose project: the containers with its name on them.
@@ -186,12 +204,15 @@ impl Project {
 
     /// Its containers in steps: each needs only services of earlier ones.
     /// What waits for itself, which Compose does not allow, comes last.
+    ///
+    /// What each one waits for besides is in its
+    /// [`depends_on`](Container::depends_on).
     pub fn steps(&self) -> Vec<Vec<&Container>> {
         let mut left: Vec<_> = self.containers.iter().collect();
         let mut steps = Vec::new();
         while !left.is_empty() {
             let waits = |container: &Container| {
-                container.depends_on().any(|service| {
+                container.depends_on().any(|(service, _)| {
                     left.iter()
                         .any(|other| other.service() == Some(service) && other.id != container.id)
                 })
@@ -537,6 +558,12 @@ mod tests {
         assert_eq!(
             steps(&projects[1]),
             [vec!["db", "cache"], vec!["api"], vec!["web"]]
+        );
+        let api = &projects[1].containers;
+        let api = api.iter().find(|one| one.id == "api").unwrap();
+        assert_eq!(
+            api.depends_on().collect::<Vec<_>>(),
+            [("db", Condition::Healthy), ("cache", Condition::Started)]
         );
         // Not from Compose, but it must end.
         let circle = Project::all(&[container("a", "x", "b::"), container("b", "x", "a::")]);

@@ -331,3 +331,89 @@ fn a_whole_project() {
         .unwrap();
     window.until("no image", |now| now.images.is_empty());
 }
+
+/// A project whose services wait for each other, started as Compose would.
+#[test]
+#[ignore = "starts a Docker engine"]
+fn a_project_that_waits() {
+    let docker = Daemon::start(&[]);
+    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    let daemon = FakeDaemon::start(&docker, EngineState::Running);
+    let window = Window::open(&daemon);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("compose.yaml");
+    // `db` is ready two seconds after each start, unless told to be broken.
+    let service = |name: &str, script: &str, more: &str| {
+        format!(
+            "  {name}:\n    image: {BUSYBOX}\n    network_mode: none\n    init: true\n    \
+             command: [sh, -c, '{script}']\n    volumes: ['data:/data']\n    {more}\n"
+        )
+    };
+    let compose = format!(
+        "name: shop\nservices:\n{}{}{}volumes: {{ data: {{}} }}\n",
+        service(
+            "db",
+            "rm -f /ready; sleep 2; touch /ready; sleep 1000",
+            "healthcheck: { test: 'test ! -f /data/broken && test -f /ready', interval: 1s, retries: 4 }",
+        ),
+        service(
+            "migrate",
+            "test ! -f /data/wrong",
+            "depends_on: { db: { condition: service_healthy } }",
+        ),
+        service(
+            "web",
+            "sleep 1000",
+            "depends_on: { migrate: { condition: service_completed_successfully } }",
+        ),
+    );
+    std::fs::write(&file, compose).unwrap();
+    let file = file.to_str().unwrap();
+    docker.docker(&["compose", "--file", file, "up", "--detach"]);
+    let time = |name: &str, what: &str| -> String {
+        let format = format!("{{{{.State.{what}}}}}");
+        docker.docker(&["inspect", "--format", &format, name])
+    };
+    let start = || window.act(Action::StartProject("shop".into()));
+    let stop = || window.act(Action::StopProject("shop".into())).unwrap();
+
+    stop();
+    let before = Instant::now();
+    start().unwrap();
+    assert!(
+        before.elapsed() > Duration::from_secs(2),
+        "db takes that long"
+    );
+    // Docker's times have one format, whose order is that of time.
+    assert!(time("shop-db-1", "StartedAt") < time("shop-migrate-1", "StartedAt"));
+    assert!(time("shop-migrate-1", "FinishedAt") < time("shop-web-1", "StartedAt"));
+    assert_eq!(time("shop-web-1", "Status"), "running");
+
+    // Touches a file in the volume, which decides how the next start goes.
+    let touch = |file: &str| {
+        let path = format!("/data/{file}");
+        docker.docker(&[
+            "run",
+            "--rm",
+            "--volume",
+            "shop_data:/data",
+            BUSYBOX,
+            "touch",
+            &path,
+        ]);
+    };
+    stop();
+    touch("wrong");
+    assert_eq!(
+        start().unwrap_err().to_string(),
+        "shop-web-1: not started, because shop-migrate-1 failed with exit code 1"
+    );
+    assert_eq!(time("shop-web-1", "Status"), "exited");
+
+    stop();
+    touch("broken");
+    assert_eq!(
+        start().unwrap_err().to_string(),
+        "shop-migrate-1: not started, because shop-db-1 is unhealthy"
+    );
+}
