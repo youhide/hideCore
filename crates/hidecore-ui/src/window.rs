@@ -16,13 +16,14 @@ use crate::images::Images;
 use crate::list::{List, ListEvent};
 use crate::networks::Networks;
 use crate::projects::Projects;
+use crate::settings::Settings;
 use crate::sidebar::Sidebar;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
 use crate::volumes::Volumes;
 use crate::widgets::{caption, icon_button, pressable};
-use crate::{CloseWindow, FocusNext, FocusPrevious, Search, ToggleSidebar, chrome};
+use crate::{CloseWindow, FocusNext, FocusPrevious, OpenSettings, Search, ToggleSidebar, chrome};
 
 const SIDEBAR_WIDTH: f32 = 210.;
 const TITLE: &str = "hideCore";
@@ -36,6 +37,7 @@ pub enum Section {
     Volumes,
     Networks,
     Commands,
+    Settings,
 }
 
 impl Section {
@@ -51,7 +53,7 @@ impl Section {
                 Self::Networks,
             ],
         ),
-        ("General", &[Self::Commands]),
+        ("General", &[Self::Commands, Self::Settings]),
     ];
 
     fn title(self) -> &'static str {
@@ -62,6 +64,7 @@ impl Section {
             Self::Volumes => "Volumes",
             Self::Networks => "Networks",
             Self::Commands => "Commands",
+            Self::Settings => "Settings",
         }
     }
 
@@ -73,6 +76,7 @@ impl Section {
             Self::Volumes => Icon::Volume,
             Self::Networks => Icon::Network,
             Self::Commands => Icon::Terminal,
+            Self::Settings => Icon::Settings,
         }
     }
 
@@ -84,6 +88,7 @@ impl Section {
             Self::Volumes => "Search volumes",
             Self::Networks => "Search networks",
             Self::Commands => "Search commands",
+            Self::Settings => "Search settings",
         }
     }
 }
@@ -102,6 +107,7 @@ pub struct MainWindow {
     volumes: Entity<List<Volumes>>,
     networks: Entity<List<Networks>>,
     commands: Entity<Commands>,
+    settings: Entity<Settings>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -141,13 +147,15 @@ impl MainWindow {
         sidebar.fit(window.viewport_size().width.as_f32());
         crate::set_menus(sidebar.shows(), cx);
         let store = cx.new(Store::new);
-        let search = cx.new(|cx| TextField::new("", section.search_hint(), window, cx));
+        let search =
+            cx.new(|cx| TextField::new("", section.search_hint(), window, cx).into_search());
         let projects = cx.new(|cx| List::new(store.clone(), cx));
         let containers = cx.new(|cx| List::new(store.clone(), cx));
         let images = cx.new(|cx| List::new(store.clone(), cx));
         let volumes = cx.new(|cx| List::new(store.clone(), cx));
         let networks = cx.new(|cx| List::new(store.clone(), cx));
         let commands = cx.new(|_| Commands::new());
+        let settings = cx.new(|cx| Settings::new(&store, window, cx));
         // The app is this one window: closing it quits. It is never removed
         // on its own, which AppKit does not survive on a Mac with a Touch
         // Bar (hideTerm's `close_window`).
@@ -185,6 +193,7 @@ impl MainWindow {
             volumes,
             networks,
             commands,
+            settings,
         }
     }
 
@@ -226,6 +235,7 @@ impl MainWindow {
                     Section::Volumes => filter!(volumes),
                     Section::Networks => filter!(networks),
                     Section::Commands => filter!(commands),
+                    Section::Settings => filter!(settings),
                 }
             }
             TextFieldEvent::Cancelled => {
@@ -247,8 +257,10 @@ impl MainWindow {
             self.sidebar.dismiss();
             self.sidebar_changed(cx);
         }
-        if section == Section::Volumes {
-            self.volumes.update(cx, |volumes, cx| volumes.opened(cx));
+        match section {
+            Section::Volumes => self.volumes.update(cx, |volumes, cx| volumes.opened(cx)),
+            Section::Settings => self.settings.update(cx, |settings, cx| settings.read(cx)),
+            _ => {}
         }
         cx.notify();
     }
@@ -422,6 +434,7 @@ impl MainWindow {
             Section::Volumes => list!(volumes),
             Section::Networks => list!(networks),
             Section::Commands => (self.commands.clone().into(), None),
+            Section::Settings => (self.settings.clone().into(), None),
         }
     }
 }
@@ -507,6 +520,9 @@ impl Render for MainWindow {
                     .focus_handle()
                     .clone()
                     .focus(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                this.select(Section::Settings, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(|_: &CloseWindow, _, cx| cx.quit())

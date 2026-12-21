@@ -1,0 +1,472 @@
+//! Changes `config.toml` key by key, and leaves the rest of the file as the
+//! user wrote it: comments, order and spacing. The daemon reads the file when
+//! it starts.
+
+use std::io;
+use std::ops::Range;
+use std::path::Path;
+use std::time::Duration;
+
+use hidecore_core::config::{ByteSize, Config, FreezePolicy};
+use toml_edit::{Array, Document, DocumentMut, Item, Table, TableLike, Value};
+
+/// How a file that was not there begins.
+const TEMPLATE: &str = "# hideCore's configuration. Every setting has a default, so this file\n\
+                        # holds only what you change: see docs/ARCHITECTURE.md for the settings.\n";
+
+/// A setting and its new value: `None` for the default, which the file then
+/// does not mention.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Cpus(Option<u32>),
+    Memory(Option<ByteSize>),
+    Disk(Option<ByteSize>),
+    Rosetta(Option<bool>),
+    Freeze(Option<FreezePolicy>),
+    After(Option<Duration>),
+    Shares(Option<Vec<String>>),
+    /// A project's folders on the VM's disk; `None` takes the project out.
+    Hybrid(String, Option<Vec<String>>),
+}
+
+/// What a key is to hold.
+enum New {
+    Value(Value),
+    /// A list, whose entries that stay keep their comments.
+    List(Vec<String>),
+    Default,
+}
+
+impl Change {
+    /// The path to the key, and what goes there.
+    fn place(&self) -> (Vec<&str>, New) {
+        let value = |value: Option<Value>| value.map_or(New::Default, New::Value);
+        let list = |list: &Option<Vec<String>>| list.clone().map_or(New::Default, New::List);
+        match self {
+            Self::Cpus(cpus) => (
+                vec!["vm", "cpus"],
+                value(cpus.map(|cpus| i64::from(cpus).into())),
+            ),
+            Self::Memory(size) => (
+                vec!["vm", "memory"],
+                value(size.map(|size| size.to_string().into())),
+            ),
+            Self::Disk(size) => (
+                vec!["vm", "disk"],
+                value(size.map(|size| size.to_string().into())),
+            ),
+            Self::Rosetta(on) => (vec!["vm", "rosetta"], value(on.map(Value::from))),
+            Self::Freeze(policy) => (
+                vec!["idle", "freeze"],
+                value(policy.map(|policy| {
+                    match policy {
+                        FreezePolicy::NoContainers => "no-containers",
+                        FreezePolicy::NoTraffic => "no-traffic",
+                        FreezePolicy::Never => "never",
+                    }
+                    .into()
+                })),
+            ),
+            Self::After(after) => (
+                vec!["idle", "after"],
+                value(after.map(|after| duration(after).into())),
+            ),
+            Self::Shares(paths) => (vec!["shares", "paths"], list(paths)),
+            Self::Hybrid(project, folders) => (vec!["hybrid", "projects", project], list(folders)),
+        }
+    }
+
+    /// What the list to change holds in `config`, written in the file or not.
+    fn list_now(&self, config: &Config) -> Vec<String> {
+        match self {
+            Self::Shares(_) => config.shares.paths.clone(),
+            Self::Hybrid(project, _) => {
+                let projects = &config.hybrid.projects;
+                projects.get(project).cloned().unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// `5m`, in the largest unit that keeps it whole.
+pub fn duration(duration: Duration) -> String {
+    match duration.as_secs() {
+        seconds if seconds > 0 && seconds.is_multiple_of(3600) => format!("{}h", seconds / 3600),
+        seconds if seconds > 0 && seconds.is_multiple_of(60) => format!("{}m", seconds / 60),
+        seconds => format!("{seconds}s"),
+    }
+}
+
+/// Reads the file; the defaults where there is none. The error says where the
+/// file is wrong.
+pub fn read(file: &Path) -> Result<Config, String> {
+    Config::load(file).map_err(|error| error.to_string())
+}
+
+/// Makes a change in the file, and gives what it holds then. Nothing is
+/// written if the file is wrong already, or would be.
+pub fn change(file: &Path, change: &Change) -> Result<Config, String> {
+    let problem = |what: &str, error: io::Error| format!("{what} {}: {error}", file.display());
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => TEMPLATE.to_owned(),
+        Err(error) => return Err(problem("reading", error)),
+    };
+    let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
+    let before = Config::parse(&text).map_err(|error| wrong(&error))?;
+    let text = edit(&text, change, &before).map_err(|error| wrong(&error))?;
+    // The file is right, so what is wrong is the new value.
+    let config = Config::parse(&text).map_err(|error| error.message().to_owned())?;
+    save(file, &text).map_err(|error| problem("writing", error))?;
+    Ok(config)
+}
+
+/// Makes sure there is a file to open in an editor.
+pub fn make(file: &Path) -> io::Result<()> {
+    match file.try_exists()? {
+        true => Ok(()),
+        false => save(file, TEMPLATE),
+    }
+}
+
+/// Replaces the file in one step, so nobody reads half of it. A link, as in
+/// many dotfiles, stays one: what it points to is written.
+fn save(file: &Path, text: &str) -> io::Result<()> {
+    let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let temporary = file.with_extension("toml.saving");
+    std::fs::write(&temporary, text)?;
+    if let Ok(old) = file.metadata() {
+        std::fs::set_permissions(&temporary, old.permissions())?;
+    }
+    std::fs::rename(&temporary, &file)
+}
+
+fn edit(text: &str, change: &Change, before: &Config) -> Result<String, toml_edit::TomlError> {
+    let (path, new) = change.place();
+    let (key, tables) = path.split_last().expect("every key has a name");
+    if matches!(new, New::Default)
+        && let Some(lines) = own_lines(text, &path)?
+    {
+        return Ok([&text[..lines.start], &text[lines.end..]].concat());
+    }
+    let mut document: DocumentMut = text.parse()?;
+    // A new section goes to the end, below whatever comments are there.
+    if !matches!(new, New::Default) && !document.contains_key(tables[0]) && !text.trim().is_empty()
+    {
+        let section = edit("", change, before)?;
+        return Ok(format!("{}\n\n{section}", text.trim_end()));
+    }
+    match new {
+        New::Default => {
+            if let Some(table) = existing(document.as_table_mut(), tables) {
+                table.remove(key);
+            }
+        }
+        New::Value(mut value) => {
+            let table = made(document.as_table_mut(), tables, false);
+            match table.get_mut(key) {
+                // The comment after the old value stays.
+                Some(Item::Value(old)) => {
+                    *value.decor_mut() = old.decor().clone();
+                    *old = value;
+                }
+                _ => {
+                    table.insert(key, Item::Value(value));
+                }
+            }
+        }
+        New::List(wanted) => {
+            let table = made(document.as_table_mut(), tables, false);
+            if !table.get(key).is_some_and(Item::is_array) {
+                let now: Array = change.list_now(before).into_iter().collect();
+                table.insert(key, Item::Value(Value::Array(now)));
+            }
+            let list = table.get_mut(key).and_then(Item::as_array_mut);
+            fit(list.expect("just made it one"), &wanted);
+        }
+    }
+    Ok(document.to_string())
+}
+
+/// Takes out of `list` what is not `wanted`, and puts what is missing at its
+/// end, on a line of its own if the others are.
+fn fit(list: &mut Array, wanted: &[String]) {
+    let is = |value: &Value, text: &String| value.as_str() == Some(text);
+    list.retain(|value| wanted.iter().any(|text| is(value, text)));
+    for text in wanted {
+        if list.iter().any(|value| is(value, text)) {
+            continue;
+        }
+        let before = list
+            .iter()
+            .last()
+            .and_then(|last| last.decor().prefix()?.as_str())
+            .and_then(|prefix| Some(prefix[prefix.rfind('\n')?..].to_owned()));
+        match before {
+            Some(before) => list.push_formatted(Value::from(text).decorated(before, "")),
+            None => list.push(text),
+        }
+    }
+}
+
+/// The lines a key and its value have for themselves, so that taking the key
+/// out leaves the comments above it. `None` when they share a line with
+/// something else, or the key is not there.
+fn own_lines(text: &str, path: &[&str]) -> Result<Option<Range<usize>>, toml_edit::TomlError> {
+    let document = Document::parse(text)?;
+    let (key, tables) = path.split_last().expect("every key has a name");
+    let mut table: &Table = document.as_table();
+    for name in tables {
+        let Some(Item::Table(inside)) = table.get(name) else {
+            return Ok(None);
+        };
+        table = inside;
+    }
+    let Some((key, item)) = table.get_key_value(key) else {
+        return Ok(None);
+    };
+    let (Some(key), Some(value)) = (key.span(), item.span()) else {
+        return Ok(None);
+    };
+    let start = text[..key.start].rfind('\n').map_or(0, |at| at + 1);
+    let end = text[value.end..]
+        .find('\n')
+        .map_or(text.len(), |at| value.end + at + 1);
+    let after = text[value.end..end].trim();
+    let alone = text[start..key.start].trim().is_empty()
+        && (after.is_empty() || after.starts_with('#'))
+        && !table.is_dotted();
+    Ok(alone.then_some(start..end))
+}
+
+/// The table at `path`, if it is there.
+fn existing<'a>(table: &'a mut dyn TableLike, path: &[&str]) -> Option<&'a mut dyn TableLike> {
+    match path.split_first() {
+        None => Some(table),
+        Some((first, rest)) => existing(table.get_mut(first)?.as_table_like_mut()?, rest),
+    }
+}
+
+/// The table at `path`, made where it is missing: `inline`, as `{ … }`, inside
+/// one that is.
+fn made<'a>(table: &'a mut dyn TableLike, path: &[&str], inline: bool) -> &'a mut dyn TableLike {
+    let Some((first, rest)) = path.split_first() else {
+        return table;
+    };
+    if table.get(first).is_none() {
+        let new = if inline {
+            Item::Value(Value::InlineTable(Default::default()))
+        } else {
+            let mut new = Table::new();
+            // `[hybrid]` alone says nothing: only `[hybrid.projects]` is written.
+            new.set_implicit(true);
+            Item::Table(new)
+        };
+        table.insert(first, new);
+    }
+    let inside = table.get_mut(first).expect("just made");
+    let inline = inline || inside.is_inline_table();
+    let inside = inside
+        .as_table_like_mut()
+        .expect("the configuration was read, so this is a table");
+    made(inside, rest, inline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edited(text: &str, change: Change) -> String {
+        let new = edit(text, &change, &Config::parse(text).unwrap()).unwrap();
+        Config::parse(&new).unwrap_or_else(|error| panic!("{error}\n{new}"));
+        new
+    }
+
+    const MINE: &str = "\
+# Mine
+[vm]
+# This Mac has eight.
+cpus = 4 # half
+memory = \"8 GiB\"
+
+[shares]
+paths = [
+    \"~\", # everything of mine
+    # The other disk.
+    \"/Volumes/Work\",
+]
+";
+
+    #[test]
+    fn a_change_leaves_the_rest_as_it_was() {
+        assert_eq!(
+            edited(MINE, Change::Cpus(Some(6))),
+            MINE.replace("cpus = 4", "cpus = 6")
+        );
+        assert_eq!(
+            edited(MINE, Change::Memory(Some(ByteSize::gib(12)))),
+            MINE.replace("8 GiB", "12 GiB")
+        );
+        let more = edited(MINE, Change::Disk(Some(ByteSize::gib(64))));
+        assert_eq!(
+            more,
+            MINE.replace("8 GiB\"\n", "8 GiB\"\ndisk = \"64 GiB\"\n")
+        );
+    }
+
+    #[test]
+    fn the_default_is_not_written() {
+        assert_eq!(
+            edited(MINE, Change::Cpus(None)),
+            MINE.replace("cpus = 4 # half\n", ""),
+            "the comment above may be about more than this key"
+        );
+        assert_eq!(edited(MINE, Change::Rosetta(None)), MINE);
+        assert_eq!(
+            edited(MINE, Change::Shares(None)),
+            MINE[..MINE.find("paths").unwrap()]
+        );
+        // On one line with others.
+        assert_eq!(
+            Config::parse(&edited(
+                "vm = { cpus = 4, rosetta = false }\n",
+                Change::Cpus(None)
+            )),
+            Config::parse("vm = { rosetta = false }\n")
+        );
+        assert_eq!(edited("vm.cpus = 4\n", Change::Cpus(None)).trim(), "");
+    }
+
+    #[test]
+    fn lists_keep_the_comments_of_what_stays() {
+        let paths = |paths: &[&str]| {
+            Change::Shares(Some(paths.iter().map(|path| (*path).to_owned()).collect()))
+        };
+        assert_eq!(
+            edited(MINE, paths(&["~", "/Volumes/Work", "/opt"])),
+            MINE.replace("Work\",\n", "Work\",\n    \"/opt\",\n")
+        );
+        let less = edited(MINE, paths(&["~"]));
+        assert!(less.contains("\"~\""), "{less}");
+        assert!(!less.contains("Work"), "{less}");
+        assert_eq!(
+            edited("", paths(&["~", "/opt"])),
+            "[shares]\npaths = [\"~\", \"/opt\"]\n"
+        );
+    }
+
+    #[test]
+    fn a_new_section_goes_below_everything() {
+        let text = format!("{MINE}# The end.\n");
+        assert_eq!(
+            edited(&text, Change::Rosetta(Some(false))),
+            text.replace("8 GiB\"\n", "8 GiB\"\nrosetta = false\n")
+        );
+        assert_eq!(
+            edited(&text, Change::After(Some(Duration::from_secs(60)))),
+            format!("{text}\n[idle]\nafter = \"1m\"\n")
+        );
+    }
+
+    #[test]
+    fn projects_come_and_go() {
+        let node = || Some(vec!["node_modules".to_owned()]);
+        let one = edited("", Change::Hybrid("~/Git/shop".into(), node()));
+        assert_eq!(
+            one,
+            "[hybrid.projects]\n\"~/Git/shop\" = [\"node_modules\"]\n"
+        );
+        let two = edited(&one, Change::Hybrid("~/api".into(), Some(Vec::new())));
+        assert_eq!(two, format!("{one}\"~/api\" = []\n"));
+        assert_eq!(edited(&two, Change::Hybrid("~/api".into(), None)), one);
+        let wrong = Change::Hybrid("~/api".into(), Some(vec!["../x".into()]));
+        let text = edit(&two, &wrong, &Config::parse(&two).unwrap()).unwrap();
+        assert!(Config::parse(&text).is_err(), "and so it is not saved");
+    }
+
+    #[test]
+    fn every_change_reads_back() {
+        let changes = [
+            Change::Cpus(Some(2)),
+            Change::Memory(Some(ByteSize::mib(1536))),
+            Change::Disk(Some(ByteSize::gib(1024))),
+            Change::Rosetta(Some(false)),
+            Change::Freeze(Some(FreezePolicy::NoTraffic)),
+            Change::After(Some(Duration::from_secs(90))),
+        ];
+        let text = changes
+            .into_iter()
+            .fold(String::new(), |text, change| edited(&text, change));
+        let config = Config::parse(&text).unwrap();
+        assert_eq!(config.vm.cpus, Some(2));
+        assert_eq!(config.vm.memory, Some(ByteSize::mib(1536)));
+        assert_eq!(config.vm.disk, ByteSize::gib(1024));
+        assert!(!config.vm.rosetta);
+        assert_eq!(config.idle.freeze, FreezePolicy::NoTraffic);
+        assert_eq!(config.idle.after, Duration::from_secs(90));
+        assert_eq!(duration(Duration::from_secs(300)), "5m");
+        assert_eq!(duration(Duration::from_secs(7200)), "2h");
+    }
+
+    #[test]
+    fn a_wrong_file_is_left_alone() {
+        let folder = tempdir("wrong");
+        let file = folder.join("config.toml");
+        std::fs::write(&file, "[vm]\ncpu = 4\n").unwrap();
+        let error = change(&file, &Change::Cpus(Some(2))).unwrap_err();
+        assert!(
+            error.contains("config.toml") && error.contains("cpu"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[vm]\ncpu = 4\n");
+        std::fs::write(&file, MINE).unwrap();
+        let outside = Change::Hybrid("~/api".into(), Some(vec!["../x".into()]));
+        assert_eq!(
+            change(&file, &outside).unwrap_err(),
+            "\"../x\" is not a folder inside the project, such as \"node_modules\""
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), MINE);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_stays_a_link() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let folder = tempdir("link");
+        let dotfiles = folder.join("dotfiles.toml");
+        std::fs::write(&dotfiles, MINE).unwrap();
+        std::fs::set_permissions(&dotfiles, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let file = folder.join("config.toml");
+        symlink(&dotfiles, &file).unwrap();
+        let config = change(&file, &Change::Cpus(Some(2))).unwrap();
+        assert_eq!(config.vm.cpus, Some(2));
+        assert!(file.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(read(&dotfiles).unwrap(), config);
+        let mode = dotfiles.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_was_not_there() {
+        let folder = tempdir("new");
+        let file = folder.join("hidecore").join("config.toml");
+        change(&file, &Change::Rosetta(Some(false))).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with("# hideCore's configuration."), "{text}");
+        assert!(text.ends_with("[vm]\nrosetta = false\n"), "{text}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn tempdir(name: &str) -> std::path::PathBuf {
+        let folder =
+            std::env::temp_dir().join(format!("hidecore-config-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+}

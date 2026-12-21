@@ -18,6 +18,7 @@ required-features = ["testing"]
 [dependencies]
 hidecore-core.workspace = true
 serde_json.workspace = true
+toml_edit.workspace = true
 
 [dev-dependencies]
 hidecore-client = { path = ".", features = ["testing"] }

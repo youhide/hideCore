@@ -23,7 +23,9 @@ pub enum TextFieldEvent {
 
 pub struct TextField {
     text: String,
+    /// What a screen reader calls it, and what it shows while empty.
     placeholder: SharedString,
+    is_search: bool,
     focus_handle: FocusHandle,
     edited: bool,
     /// Text an input method is composing.
@@ -50,10 +52,19 @@ impl TextField {
         Self {
             text: text.to_owned(),
             placeholder: placeholder.into(),
+            is_search: false,
             focus_handle,
             edited: false,
             marked: None,
             _blur: blur,
+        }
+    }
+
+    /// Makes it a search: round, with a glass.
+    pub fn into_search(self) -> Self {
+        Self {
+            is_search: true,
+            ..self
         }
     }
 
@@ -212,7 +223,11 @@ impl Render for TextField {
         }
         div()
             .id("text-field")
-            .role(Role::SearchInput)
+            .role(if self.is_search {
+                Role::SearchInput
+            } else {
+                Role::TextInput
+            })
             .aria_label(self.placeholder.clone())
             .aria_value(self.text.clone())
             .track_focus(&self.focus_handle)
@@ -227,7 +242,8 @@ impl Render for TextField {
             .gap_2()
             .h(px(30.))
             .px_3()
-            .rounded_full()
+            .when(self.is_search, |field| field.rounded_full())
+            .when(!self.is_search, |field| field.rounded_md())
             .border_1()
             .border_color(if focused {
                 colors.accent
@@ -238,7 +254,9 @@ impl Render for TextField {
             .text_sm()
             .cursor_text()
             .overflow_hidden()
-            .child(icon(Icon::Search, px(13.), colors.muted))
+            .when(self.is_search, |field| {
+                field.child(icon(Icon::Search, px(13.), colors.muted))
+            })
             .when(!empty, |field| {
                 field.child(
                     div()

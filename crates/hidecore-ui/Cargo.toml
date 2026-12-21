@@ -18,6 +18,7 @@ gpui.workspace = true
 gpui_platform.workspace = true
 hidecore-client.workspace = true
 hidecore-core.workspace = true
+hidecore-platform.workspace = true
 image.workspace = true
 log.workspace = true
 serde.workspace = true

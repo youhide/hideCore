@@ -16,6 +16,7 @@ mod networks;
 mod pane;
 mod projects;
 mod prompt;
+mod settings;
 mod sidebar;
 mod store;
 mod table;
@@ -51,6 +52,7 @@ actions!(
         Hide,
         HideOthers,
         Quit,
+        OpenSettings,
         Search,
         ShowAll,
         ToggleSidebar,
@@ -77,6 +79,7 @@ fn main() {
                 KeyBinding::new("tab", FocusNext, None),
                 KeyBinding::new("shift-tab", FocusPrevious, None),
                 KeyBinding::new(command!("f"), Search, None),
+                KeyBinding::new(command!(","), OpenSettings, None),
                 KeyBinding::new(command!("w"), CloseWindow, None),
                 KeyBinding::new(command!("q"), Quit, None),
             ]);
@@ -107,6 +110,8 @@ fn set_menus(sidebar_shows: bool, cx: &mut App) {
     };
     cx.set_menus([
         Menu::new("hideCore").items([
+            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::separator(),
             #[cfg(target_os = "macos")]
             MenuItem::action("Hide hideCore", Hide),
             #[cfg(target_os = "macos")]

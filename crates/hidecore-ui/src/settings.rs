@@ -1,0 +1,842 @@
+//! The Settings section: `config.toml`, changed key by key, as the user wrote
+//! the rest of it. What the file says is what shows, also after an editor
+//! changed it.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, FontWeight, IntoElement,
+    PathPromptOptions, Render, Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
+};
+use hidecore_client::config::{self, Change};
+use hidecore_client::show;
+use hidecore_core::config::{ByteSize, Config, FreezePolicy};
+use hidecore_core::paths::Paths;
+use hidecore_platform::Host;
+
+use crate::engine;
+use crate::icons::Icon;
+use crate::store::Store;
+use crate::text_field::{TextField, TextFieldEvent};
+use crate::theme::Colors;
+use crate::widgets::{button, caption, icon_button, problem_bar, segmented, stepper, toggle};
+
+const RESTART: &str = "hidecore stop && hidecore start";
+
+const GIB: u64 = 1 << 30;
+/// In GiB.
+const MEMORY: [u64; 14] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128];
+const DISK: [u64; 10] = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192];
+/// In minutes.
+const AFTER: [u64; 8] = [1, 2, 5, 10, 15, 30, 60, 120];
+
+const FREEZE: [(FreezePolicy, &str); 3] = [
+    (FreezePolicy::NoContainers, "Stop when empty"),
+    (FreezePolicy::NoTraffic, "Pause too"),
+    (FreezePolicy::Never, "Keep running"),
+];
+
+/// The step after `now`, up or down.
+fn step(steps: impl DoubleEndedIterator<Item = u64>, now: u64, up: bool) -> Option<u64> {
+    let mut steps = steps;
+    if up {
+        steps.find(|step| *step > now)
+    } else {
+        steps.rfind(|step| *step < now)
+    }
+}
+
+/// `path` as the file holds it: from `~`, where it is in the home folder.
+fn written(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(inside) if inside.as_os_str().is_empty() => "~".to_owned(),
+        Some(inside) => Path::new("~").join(inside).display().to_string(),
+        None => path.display().to_string(),
+    }
+}
+
+/// `node_modules, packages/web/node_modules` as a list.
+fn folders(text: &str) -> Vec<String> {
+    let mut folders = Vec::new();
+    for folder in text.split(',') {
+        let folder = folder.trim().trim_end_matches('/').to_owned();
+        if !folder.is_empty() && !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders
+}
+
+pub struct Settings {
+    file: Option<PathBuf>,
+    /// What the file holds, or what is wrong with it. `None` until it is read.
+    config: Option<Result<Config, String>>,
+    /// What the daemon started with, as far as the app has seen.
+    applied: Option<Config>,
+    daemon_runs: bool,
+    host: Host,
+    filter: String,
+    problem: Option<SharedString>,
+    /// The folders of each project, to be typed.
+    projects: BTreeMap<String, (Entity<TextField>, Subscription)>,
+    /// Reads and writes, one after the other.
+    work: Option<Task<()>>,
+    _subscriptions: [Subscription; 2],
+}
+
+impl Settings {
+    pub fn new(store: &Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
+            file: Paths::current().map(|paths| paths.config_file),
+            config: None,
+            applied: None,
+            daemon_runs: false,
+            host: hidecore_platform::detect(),
+            filter: String::new(),
+            problem: None,
+            projects: BTreeMap::new(),
+            work: None,
+            _subscriptions: [
+                cx.observe(store, |this: &mut Self, store, cx| {
+                    this.daemon_runs = store.read(cx).snapshot().engine.is_some();
+                    if !this.daemon_runs {
+                        this.applied = this.config.clone().and_then(Result::ok);
+                    }
+                }),
+                // Back from an editor, maybe.
+                cx.observe_window_activation(window, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.read(cx);
+                    }
+                }),
+            ],
+        };
+        this.read(cx);
+        this
+    }
+
+    pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
+        self.filter = filter.to_owned();
+        cx.notify();
+    }
+
+    /// Reads the file again.
+    pub fn read(&mut self, cx: &mut Context<Self>) {
+        self.work(cx, config::read, |this, result, cx| this.show(result, cx));
+    }
+
+    fn change(&mut self, change: Change, cx: &mut Context<Self>) {
+        self.problem = None;
+        let change = move |file: &Path| config::change(file, &change);
+        self.work(cx, change, |this, result, cx| match result {
+            Ok(config) => this.show(Ok(config), cx),
+            // The file is as it was: so is what shows, besides the problem.
+            Err(problem) => {
+                this.problem = Some(problem.into());
+                this.projects.clear();
+                cx.notify();
+            }
+        });
+    }
+
+    /// Does `what` with the file away from the window, after what was asked
+    /// before.
+    fn work<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        what: impl FnOnce(&Path) -> T + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        let before = self.work.take();
+        self.work = Some(cx.spawn(async move |this, cx| {
+            if let Some(before) = before {
+                before.await;
+            }
+            let result = cx.background_spawn(async move { what(&file) }).await;
+            let _ = this.update(cx, |this, cx| then(this, result, cx));
+        }));
+    }
+
+    fn show(&mut self, config: Result<Config, String>, cx: &mut Context<Self>) {
+        if self.config.as_ref() == Some(&config) {
+            return;
+        }
+        if let Ok(config) = &config {
+            if self.applied.is_none() || !self.daemon_runs {
+                self.applied = Some(config.clone());
+            }
+            // The next frame makes them again, with what they hold now.
+            let before = match &self.config {
+                Some(Ok(before)) => Some(&before.hybrid),
+                _ => None,
+            };
+            if before != Some(&config.hybrid) {
+                self.projects.clear();
+            }
+        }
+        self.config = Some(config);
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// The field with a project's folders.
+    fn project_field(
+        &mut self,
+        project: &str,
+        now: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextField> {
+        if let Some((field, _)) = self.projects.get(project) {
+            return field.clone();
+        }
+        let text = now.join(", ");
+        let label = format!("Folders of {project}, with commas between them");
+        let field = cx.new(|cx| TextField::new(&text, label, window, cx));
+        let name = project.to_owned();
+        let events = cx.subscribe(&field, move |this, field, event, cx| match event {
+            TextFieldEvent::Edited => {}
+            TextFieldEvent::Confirmed => {
+                let folders = folders(field.read(cx).text());
+                this.change(Change::Hybrid(name.clone(), Some(folders)), cx);
+            }
+            TextFieldEvent::Cancelled => {
+                this.projects.remove(&name);
+                cx.notify();
+            }
+        });
+        self.projects
+            .insert(project.to_owned(), (field.clone(), events));
+        field
+    }
+
+    /// Asks for a folder, and makes the change `then` says with it.
+    fn pick(
+        &mut self,
+        prompt: &'static str,
+        then: impl FnOnce(&Config, String) -> Change + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(picked) = picked.await else { return };
+            let _ = this.update(cx, |this, cx| match picked {
+                Ok(paths) => {
+                    if let (Some(path), Some(Ok(config))) =
+                        (paths.and_then(|mut paths| paths.pop()), &this.config)
+                    {
+                        let path = written(&path, std::env::home_dir().as_deref());
+                        let change = then(config, path);
+                        this.change(change, cx);
+                    }
+                }
+                Err(error) => {
+                    this.problem = Some(format!("Could not ask for a folder: {error}").into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_file(&mut self, reveal: bool, cx: &mut Context<Self>) {
+        self.work(
+            cx,
+            |file| (config::make(file), file.to_owned()),
+            move |this, (made, file), cx| match made {
+                Ok(()) if reveal => cx.reveal_path(&file),
+                Ok(()) => cx.open_with_system(&file),
+                Err(error) => {
+                    this.problem = Some(format!("{}: {error}", file.display()).into());
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// Whether the search finds what these words are about.
+    fn finds(&self, words: &[&str]) -> bool {
+        let words: Vec<_> = words.iter().map(|word| (*word).to_owned()).collect();
+        show::finds(&self.filter, &words)
+    }
+
+    /// A setting: its name and what it does, and its control. `reset` is what
+    /// brings the default back, when it is not the default.
+    fn row(
+        &self,
+        title: &'static str,
+        text: &'static str,
+        reset: Option<Change>,
+        control: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if !self.finds(&[title, text]) {
+            return None;
+        }
+        let colors = Colors::get(cx);
+        let reset = reset.map(|change| {
+            let label = format!("Reset {title} to its default");
+            icon_button(
+                SharedString::from(format!("reset-{title}")),
+                Icon::Reset,
+                label,
+                colors,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.change(change.clone(), cx);
+            }))
+        });
+        let words = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap_0p5()
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+            .child(div().text_xs().text_color(colors.muted).child(text));
+        Some(
+            line().child(words).child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .children(reset)
+                    .child(control),
+            ),
+        )
+    }
+
+    /// A row whose value goes by `steps`, each worth `unit`.
+    fn stepped<S: DoubleEndedIterator<Item = u64> + Clone>(
+        &self,
+        (title, text): (&'static str, &'static str),
+        (value, is_default): (String, bool),
+        (steps, now): (S, u64),
+        change: fn(Option<u64>) -> Change,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let press = |up: bool| {
+            step(steps.clone(), now, up).map(|next| {
+                cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                    this.change(change(Some(next)), cx);
+                })
+            })
+        };
+        let (less, more) = (press(false), press(true));
+        let control = stepper(title, value, less, more, Colors::get(cx));
+        self.row(
+            title,
+            text,
+            (!is_default).then(|| change(None)),
+            control,
+            cx,
+        )
+    }
+
+    fn machine(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        let (vm, default) = (&config.vm, Config::default().vm);
+        let cpus = vm.cpus.map_or(self.host.cpus as u64, u64::from);
+        // As the daemon decides it: half of the machine's.
+        let memory = vm.memory.map_or(self.host.memory / 2, |size| size.0);
+        let top = self.host.memory;
+        let mut rows =
+            vec![
+            self.stepped(
+                (
+                    "Processors",
+                    "How many the Linux VM may use. All of this machine's, unless you say less.",
+                ),
+                (cpus.to_string(), vm.cpus.is_none()),
+                (1..=self.host.cpus as u64, cpus),
+                |cpus| Change::Cpus(cpus.map(|cpus| cpus as u32)),
+                cx,
+            ),
+            self.stepped(
+                (
+                    "Memory",
+                    "The most the VM may hold: a ceiling, not a reservation. Half of this \
+                     machine's, unless you say otherwise.",
+                ),
+                (gib(memory), vm.memory.is_none()),
+                (
+                    MEMORY.into_iter().map(|size| size * GIB).filter(move |size| *size <= top),
+                    memory,
+                ),
+                |size| Change::Memory(size.map(ByteSize)),
+                cx,
+            ),
+            self.stepped(
+                (
+                    "Disk",
+                    "How large the data disk may grow. It takes only the space it uses, and one \
+                     that is larger already stays as it is.",
+                ),
+                (gib(vm.disk.0), vm.disk == default.disk),
+                (DISK.into_iter().map(|size| size * GIB), vm.disk.0),
+                |size| Change::Disk(size.map(ByteSize)),
+                cx,
+            ),
+        ];
+        // Only Macs with Apple silicon have it.
+        if self.host.mac.is_some() && self.host.arch == hidecore_platform::Arch::Arm64 {
+            let on = vm.rosetta;
+            let control = toggle("rosetta", "Rosetta", on, Colors::get(cx)).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.change(Change::Rosetta(on.then_some(false)), cx);
+                },
+            ));
+            rows.push(self.row(
+                "Rosetta",
+                "Runs images made for Intel through Rosetta. Without it, hideCore emulates them, \
+                 slower.",
+                None,
+                control,
+                cx,
+            ));
+        }
+        rows.into_iter().flatten().collect()
+    }
+
+    fn idle(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        let colors = Colors::get(cx);
+        let (idle, default) = (&config.idle, Config::default().idle);
+        let this = cx.weak_entity();
+        let choose = move |policy: FreezePolicy, cx: &mut App| {
+            let policy = (policy != FreezePolicy::NoContainers).then_some(policy);
+            let _ = this.update(cx, |this, cx| this.change(Change::Freeze(policy), cx));
+        };
+        let what = match idle.freeze {
+            FreezePolicy::NoContainers => {
+                "Stops the VM when no container runs, and gives its memory back. The next use of \
+                 Docker starts it."
+            }
+            FreezePolicy::NoTraffic => {
+                "Stops the VM when no container runs. With containers that nothing talks to, it \
+                 pauses: no CPU, their memory kept."
+            }
+            FreezePolicy::Never => "Keeps the VM running, with its memory.",
+        };
+        let after = idle.after.as_secs();
+        [
+            self.row(
+                "When nothing uses it",
+                what,
+                None,
+                segmented("When nothing uses it", &FREEZE, idle.freeze, choose, colors),
+                cx,
+            ),
+            self.stepped(
+                (
+                    "Wait",
+                    "How long Docker goes unused before that. Looking at this window does not \
+                     count as use.",
+                ),
+                (minutes(idle.after), idle.after == default.after),
+                (AFTER.into_iter().map(|minutes| minutes * 60), after),
+                |after| Change::After(after.map(Duration::from_secs)),
+                cx,
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    fn shares(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        const TEXT: &str = "The folders containers can mount, at the same paths.";
+        let paths = &config.shares.paths;
+        let words: Vec<_> = ["Shared folders", TEXT]
+            .into_iter()
+            .chain(paths.iter().map(String::as_str))
+            .collect();
+        if !self.finds(&words) {
+            return Vec::new();
+        }
+        let colors = Colors::get(cx);
+        let is_default = *paths == Config::default().shares.paths;
+        let mut rows = vec![
+            line().child(about(TEXT, colors)).child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .when(!is_default, |buttons| {
+                        let label = "Reset the shared folders to the default";
+                        buttons.child(
+                            icon_button("reset-shares", Icon::Reset, label, colors).on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.change(Change::Shares(None), cx);
+                                }),
+                            ),
+                        )
+                    })
+                    .child(
+                        button("add-share", "Add Folder…", colors).on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                let add = |config: &Config, path: String| {
+                                    let mut paths = config.shares.paths.clone();
+                                    paths.push(path);
+                                    Change::Shares(Some(paths))
+                                };
+                                this.pick("Share", add, cx);
+                            },
+                        )),
+                    ),
+            ),
+        ];
+        rows.extend(paths.iter().map(|path| {
+            let others: Vec<_> = paths.iter().filter(|one| *one != path).cloned().collect();
+            let label = format!("Stop sharing {path}");
+            line().py_1p5().child(path_text(path.clone())).child(
+                icon_button(
+                    SharedString::from(format!("unshare-{path}")),
+                    Icon::Trash,
+                    label,
+                    colors,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.change(Change::Shares(Some(others.clone())), cx);
+                })),
+            )
+        }));
+        rows
+    }
+
+    fn hybrid(&mut self, config: &Config, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
+        const TEXT: &str = "Generated folders of a project, such as node_modules or target, that \
+                            containers keep on the VM's disk, at its speed. On this machine \
+                            they look empty.";
+        let projects = &config.hybrid.projects;
+        let words: Vec<_> = ["Fast folders", "hybrid", TEXT]
+            .into_iter()
+            .chain(projects.keys().map(String::as_str))
+            .collect();
+        if !self.finds(&words) {
+            return Vec::new();
+        }
+        let colors = Colors::get(cx);
+        let mut rows = vec![line().child(about(TEXT, colors)).child(
+            button("add-project", "Add Project…", colors).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    let add = |config: &Config, project: String| {
+                        let folders = config.hybrid.projects.get(&project).cloned();
+                        let folders = folders.unwrap_or_else(|| vec!["node_modules".to_owned()]);
+                        Change::Hybrid(project, Some(folders))
+                    };
+                    this.pick("Add", add, cx);
+                },
+            )),
+        )];
+        for (project, folders) in projects {
+            let field = self.project_field(project, folders, window, cx);
+            let gone = Change::Hybrid(project.clone(), None);
+            rows.push(
+                line()
+                    .py_1p5()
+                    .child(path_text(project.clone()))
+                    .child(div().flex_1().min_w_0().child(field))
+                    .child(
+                        icon_button(
+                            SharedString::from(format!("forget-{project}")),
+                            Icon::Trash,
+                            format!("Take {project} out"),
+                            colors,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| this.change(gone.clone(), cx),
+                        )),
+                    ),
+            );
+        }
+        rows
+    }
+
+    fn file_row(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(file) = &self.file else {
+            return Vec::new();
+        };
+        if !self.finds(&["Configuration file", "config.toml", "editor"]) {
+            return Vec::new();
+        }
+        let colors = Colors::get(cx);
+        let path = written(file, std::env::home_dir().as_deref());
+        let reveal = if cfg!(target_os = "macos") {
+            "Show in Finder"
+        } else {
+            "Show in Folder"
+        };
+        vec![
+            line().child(path_text(path)).child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .child(button("reveal-file", reveal, colors).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.open_file(true, cx)),
+                    ))
+                    .child(button("open-file", "Open", colors).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.open_file(false, cx)),
+                    )),
+            ),
+        ]
+    }
+
+    /// That the changes wait for the daemon's next start, while they do. At the
+    /// foot, where it moves nothing from under the pointer.
+    fn render_notice(&self, config: &Config, cx: &App) -> Option<impl IntoElement + use<>> {
+        if !self.daemon_runs || self.applied.as_ref() == Some(config) {
+            return None;
+        }
+        let colors = Colors::get(cx);
+        let text = "The changes apply when hideCore starts again, which stops what runs in it.";
+        Some(
+            div()
+                .id("notice")
+                .role(Role::Status)
+                .aria_label(text)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .flex_none()
+                .px_6()
+                .py_2()
+                .border_t_1()
+                .border_color(colors.accent.opacity(0.5))
+                .bg(colors.accent.opacity(0.14))
+                .text_sm()
+                .child(div().min_w_0().child(text))
+                .child(
+                    button("copy-restart", "Copy Command", colors).on_click(|_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(RESTART.to_owned()));
+                    }),
+                ),
+        )
+    }
+
+    fn render_problem(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let colors = Colors::get(cx);
+        self.problem.clone().map(|problem| {
+            problem_bar(problem, colors).m_0().child(
+                icon_button("dismiss", Icon::Close, "Dismiss", colors).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.problem = None;
+                        cx.notify();
+                    },
+                )),
+            )
+        })
+    }
+}
+
+/// `5 min`, or `90 s` where the file has something finer.
+fn minutes(duration: Duration) -> String {
+    match duration.as_secs() {
+        seconds if seconds.is_multiple_of(3600) => format!("{} h", seconds / 3600),
+        seconds if seconds.is_multiple_of(60) => format!("{} min", seconds / 60),
+        seconds => format!("{seconds} s"),
+    }
+}
+
+fn gib(bytes: u64) -> String {
+    // Half of a machine's memory is seldom a round number.
+    if bytes >= GIB && !bytes.is_multiple_of(GIB) {
+        return format!("{:.1} GiB", bytes as f64 / GIB as f64);
+    }
+    ByteSize(bytes).to_string()
+}
+
+fn line() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .px_4()
+        .py_3()
+}
+
+fn about(text: &'static str, colors: Colors) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .text_xs()
+        .text_color(colors.muted)
+        .child(text)
+}
+
+fn path_text(path: String) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_ellipsis_start()
+        .font_family(crate::MONOSPACE)
+        .text_xs()
+        .child(path)
+}
+
+/// A title over its rows, in one card.
+fn group(title: &'static str, rows: Vec<Div>, colors: Colors) -> Option<AnyElement> {
+    let last = rows.len().checked_sub(1)?;
+    let rows = rows.into_iter().enumerate().map(|(index, row)| {
+        row.when(index != last, |row| {
+            row.border_b_1().border_color(colors.border.opacity(0.6))
+        })
+    });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(caption(title, colors))
+            .child(
+                div()
+                    .id(title)
+                    .role(Role::Group)
+                    .aria_label(title)
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.card)
+                    .children(rows),
+            )
+            .into_any_element(),
+    )
+}
+
+impl Render for Settings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = Colors::get(cx);
+        let (notice, groups) = match self.config.clone() {
+            None => (None, Vec::new()),
+            Some(Ok(config)) => {
+                let groups = [
+                    ("Linux VM", self.machine(&config, cx)),
+                    ("When idle", self.idle(&config, cx)),
+                    ("Shared folders", self.shares(&config, cx)),
+                    ("Fast folders", self.hybrid(&config, window, cx)),
+                    ("Configuration file", self.file_row(cx)),
+                ];
+                (
+                    self.render_notice(&config, cx),
+                    groups.into_iter().collect(),
+                )
+            }
+            Some(Err(error)) => {
+                let text = "hideCore cannot read its configuration file, and does not start until \
+                            it can. It comes back here as soon as the file is right.";
+                let wrong = vec![
+                    line().child(about(text, colors)),
+                    line().child(
+                        div()
+                            .min_w_0()
+                            .font_family(crate::MONOSPACE)
+                            .text_xs()
+                            .text_color(colors.bad)
+                            .child(error),
+                    ),
+                ];
+                (
+                    None,
+                    vec![
+                        ("A mistake in the file", wrong),
+                        ("Configuration file", self.file_row(cx)),
+                    ],
+                )
+            }
+        };
+        let read = self.config.is_some();
+        let groups: Vec<_> = groups
+            .into_iter()
+            .filter_map(|(title, rows)| group(title, rows, colors))
+            .collect();
+        let empty = read && groups.is_empty();
+        let list = div()
+            .id("settings")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .p_6()
+                    .max_w(px(900.))
+                    .children(self.render_problem(cx))
+                    .children(groups)
+                    .when(empty, |list| {
+                        list.child(engine::message(
+                            "Nothing found",
+                            "No setting matches the search.",
+                            colors,
+                        ))
+                    }),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(list)
+            .children(notice)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_go_to_the_next_one_from_anywhere() {
+        let steps = || MEMORY.into_iter();
+        assert_eq!(step(steps(), 8, true), Some(12));
+        assert_eq!(step(steps(), 8, false), Some(6));
+        // Half of 15 GiB, say.
+        assert_eq!(step(steps(), 7, true), Some(8));
+        assert_eq!(step(steps(), 7, false), Some(6));
+        assert_eq!(step(steps(), 1, false), None);
+        assert_eq!(step(steps(), 500, true), None);
+    }
+
+    #[test]
+    fn folders_as_the_file_holds_them() {
+        let home = Path::new("/Users/ana");
+        let path = |path: &str| written(Path::new(path), Some(home));
+        assert_eq!(path("/Users/ana"), "~");
+        assert_eq!(path("/Users/anabel/x"), "/Users/anabel/x");
+        assert_eq!(path("/Volumes/Work"), "/Volumes/Work");
+        assert_eq!(
+            Path::new(&path("/Users/ana/Git/shop")),
+            Path::new("~").join("Git").join("shop")
+        );
+        assert_eq!(
+            folders(" node_modules, a/b/ ,,a/b"),
+            ["node_modules", "a/b"]
+        );
+        assert!(folders(" ").is_empty());
+    }
+
+    #[test]
+    fn sizes_that_are_not_round() {
+        assert_eq!(gib(8 * GIB), "8 GiB");
+        assert_eq!(gib(1024 * GIB), "1 TiB");
+        assert_eq!(gib(7 * GIB + GIB / 2), "7.5 GiB");
+        assert_eq!(gib(512 << 20), "512 MiB");
+        assert_eq!(minutes(Duration::from_secs(300)), "5 min");
+        assert_eq!(minutes(Duration::from_secs(3600)), "1 h");
+        assert_eq!(minutes(Duration::from_secs(90)), "90 s");
+    }
+}

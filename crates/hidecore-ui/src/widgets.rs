@@ -1,6 +1,11 @@
 //! The small pieces every view is made of.
 
-use gpui::{Div, ElementId, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
+use std::rc::Rc;
+
+use gpui::{
+    App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, accesskit,
+    div, prelude::*, px,
+};
 
 use hidecore_client::show::Mood;
 
@@ -103,4 +108,127 @@ pub fn problem_bar(problem: SharedString, colors: Colors) -> Stateful<Div> {
         .border_color(colors.bad.opacity(0.5))
         .text_sm()
         .child(div().min_w_0().child(problem))
+}
+
+/// An on/off switch. `label` is what it switches.
+pub fn toggle(id: &'static str, label: &'static str, on: bool, colors: Colors) -> Stateful<Div> {
+    let toggled = if on {
+        accesskit::Toggled::True
+    } else {
+        accesskit::Toggled::False
+    };
+    pressable(id, label, colors)
+        .role(Role::Switch)
+        .aria_toggled(toggled)
+        .w(px(40.))
+        .h(px(22.))
+        .p(px(1.))
+        .flex()
+        .rounded_full()
+        .when(on, |track| track.bg(colors.accent).justify_end())
+        .when(!on, |track| track.bg(colors.muted.opacity(0.5)))
+        .child(
+            div()
+                .size(px(18.))
+                .rounded_full()
+                .bg(gpui::white())
+                .shadow_sm(),
+        )
+}
+
+/// `−  value  +`, for `what`. Each button is there only while it has somewhere
+/// to go: `None` for one that does not.
+pub fn stepper<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
+    what: &'static str,
+    value: String,
+    less: Option<F>,
+    more: Option<F>,
+    colors: Colors,
+) -> Stateful<Div> {
+    let step = |id: &'static str, glyph: Icon, press: Option<F>| {
+        let label = format!("{id} {}", what.to_lowercase());
+        let color = if press.is_some() {
+            colors.text
+        } else {
+            colors.muted.opacity(0.4)
+        };
+        let button = pressable(id, label, colors)
+            .size(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .child(icon(glyph, px(12.), color));
+        match press {
+            Some(press) => button
+                .hover(move |button| button.bg(colors.hover))
+                .on_click(press),
+            None => button.cursor_default(),
+        }
+    };
+    div()
+        .id(what)
+        .role(Role::Group)
+        .aria_label(format!("{what}: {value}"))
+        .flex()
+        .items_center()
+        .rounded_md()
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.window)
+        .child(step("Less", Icon::Minus, less))
+        .child(
+            div()
+                .w(px(76.))
+                .flex()
+                .justify_center()
+                .text_sm()
+                .child(value),
+        )
+        .child(step("More", Icon::Plus, more))
+}
+
+/// A row of buttons of which one is chosen.
+pub fn segmented<T: Copy + PartialEq + 'static>(
+    what: &'static str,
+    choices: &[(T, &'static str)],
+    chosen: T,
+    choose: impl Fn(T, &mut App) + 'static,
+    colors: Colors,
+) -> Stateful<Div> {
+    let choose = Rc::new(choose);
+    div()
+        .id(what)
+        .role(Role::RadioGroup)
+        .aria_label(what)
+        .flex()
+        .p(px(2.))
+        .gap(px(2.))
+        .rounded_lg()
+        .bg(colors.window)
+        .border_1()
+        .border_color(colors.border)
+        .children(choices.iter().map(|&(choice, title)| {
+            let selected = choice == chosen;
+            let choose = choose.clone();
+            pressable(title, title, colors)
+                .role(Role::RadioButton)
+                .aria_selected(selected)
+                .px_2p5()
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .rounded_md()
+                .text_xs()
+                .when(selected, |segment| {
+                    segment.bg(colors.accent).text_color(colors.on_accent)
+                })
+                .when(!selected, |segment| {
+                    segment
+                        .text_color(colors.muted)
+                        .hover(|segment| segment.bg(colors.hover))
+                })
+                .on_click(move |_, _, cx| choose(choice, cx))
+                .child(title)
+        }))
 }

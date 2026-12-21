@@ -153,7 +153,8 @@ The sidebar, grouped:
 - [ ] Volumes and images browsable as files, opening in Finder.
 - [ ] Shells open in hideTerm when it is installed, with the container's name
       and color; in the default terminal otherwise.
-- [ ] Settings window writing `config.toml` without losing its comments.
+- [x] Settings writing `config.toml` without losing its comments. *Changes
+      apply when the daemon starts again, and the window says so.*
 - [ ] Onboarding: the first start explains the Docker context and macOS's
       question about reading other disks, and offers to
       move existing Docker Desktop or OrbStack data.
