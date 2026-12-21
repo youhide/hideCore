@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hidecore_core::config::Config;
-use hidecore_core::guest::{BootConfig, BootShare};
+use hidecore_core::guest::{BootConfig, BootShare, ROSETTA_TAG};
 use hidecore_core::paths::Paths;
-use hidecore_platform::macos::{Disk, DiskSync, Share, Vm, VmSpec, VmState};
+use hidecore_platform::macos::{Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState};
 
 use crate::engine::{Backend, Machine};
 
@@ -62,6 +62,21 @@ impl VzBackend {
             });
         }
 
+        // x86_64 programs through Rosetta where the Mac has it; through QEMU,
+        // in the guest, otherwise (ADR 0014).
+        boot.rosetta = config.vm.rosetta
+            && match hidecore_platform::macos::rosetta() {
+                Rosetta::Installed => true,
+                Rosetta::NotInstalled => {
+                    log!(
+                        "Rosetta is not installed, so amd64 images run through QEMU, slower: \
+                         softwareupdate --install-rosetta"
+                    );
+                    false
+                }
+                Rosetta::NotSupported => false,
+            };
+
         let cpus = config
             .vm
             .cpus
@@ -99,6 +114,7 @@ impl VzBackend {
                     },
                 ],
                 network: true,
+                rosetta: boot.rosetta.then(|| ROSETTA_TAG.to_owned()),
             },
         })
     }
@@ -134,10 +150,17 @@ impl Backend for VzBackend {
     type Machine = VzMachine;
 
     fn boot(&self) -> io::Result<VzMachine> {
+        let begin = std::time::Instant::now();
         let vm = Vm::new(&self.spec).map_err(io::Error::other)?;
+        let configured = begin.elapsed();
         vm.start().map_err(io::Error::other)?;
         vm.wait_for(VmState::Running, Duration::from_secs(10))
             .map_err(io::Error::other)?;
+        log!(
+            "the VM is configured in {} ms and running {} ms later",
+            configured.as_millis(),
+            (begin.elapsed() - configured).as_millis()
+        );
         Ok(VzMachine { vm })
     }
 }

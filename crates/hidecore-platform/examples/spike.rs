@@ -120,6 +120,7 @@ mod spike {
                         path: share.to_string_lossy().into_owned(),
                     }],
                     data_device: None,
+                    rosetta: false,
                 }
                 .to_kernel_args(),
                 std::env::var("SPIKE_KERNEL_ARGS").unwrap_or_default()
@@ -146,6 +147,7 @@ mod spike {
                 },
             ],
             network: true,
+            rosetta: None,
         };
         let mut vm = Vm::new(&spec)?;
         let mut report = serde_json::Map::new();

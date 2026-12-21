@@ -95,6 +95,8 @@ pub struct System {
     /// Whether the data disk is mounted at [`DATA`]: the environments keep
     /// their state there, and do not start without it.
     pub data: bool,
+    /// Whether the host shares Rosetta.
+    pub rosetta: bool,
 }
 
 /// Mounts what the system needs, from the root left by [`overlay_root`].
@@ -193,7 +195,10 @@ pub fn system() -> io::Result<System> {
             Err(error) => log!("share {}: {error}", share.tag),
         }
     }
-    Ok(System { data })
+    Ok(System {
+        data,
+        rosetta: config.rosetta,
+    })
 }
 
 /// Mounts the data disk at [`DATA`], formatting it first if it is new: the

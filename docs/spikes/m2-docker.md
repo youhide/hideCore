@@ -45,7 +45,7 @@ order between them is trusted.
 |---|---|
 | `start()` to the agent's hello | 1.0–2.2 s |
 | Kernel start to the Docker engine answering `/_ping` (guest uptime) | 2.1 s |
-| `docker version` from a powered-off VM, through `hidecored` | 2.8–3.7 s |
+| `docker version` from a powered-off VM, through `hidecored` | 2.8–3.7 s, then 2.1–2.5 s (below) |
 | `docker version` with the VM up | 40 ms |
 | `docker run --rm --network none alpine true` | 0.22–0.45 s |
 | The same with the default bridge network | +0.26 s |
@@ -69,6 +69,39 @@ Docker's nftables firewall (`--firewall-backend=nftables`, with Alpine's
 2.23–2.62 s after boot with iptables and 2.26–2.44 s with nftables, on a Mac
 under heavy load. Docker stays on iptables. (In nftables mode Docker leaves
 IPv4 forwarding to the system: the agent now turns it on in both.)
+
+### The cold start, measured again
+
+With the daemon as it ships (8 GB, every CPU, five shares), on the Intel Mac
+idle (load about 2), from the VM's start to `docker version` answering:
+
+| Step | Time |
+|---|---|
+| Configuring the VM, then `start()` until it runs | 6 ms, 150 ms |
+| From running to the kernel's clock starting (decompression, early setup) | about 0.6 s |
+| Kernel: CPUs up, 12 virtio devices probed one after the other, 11 ms each | 0.43 s |
+| `init` to "system ready" (root overlay, mounts, `e2fsck`, the data disk) | 0.19 s |
+| `dockerd` to the engine answering `/_ping` | 0.84–1.0 s |
+| Cold `docker version`, all of it | 2.1–2.5 s |
+
+Memory size shows before the kernel's clock: with 2 GB instead of 8 the agent
+answered 0.22 s sooner. `DEFERRED_STRUCT_PAGE_INIT` sets up most struct pages
+on threads after boot ("deferred pages initialised in 36ms", in parallel)
+and took about 0.1 s off that step. Inside `dockerd`, with state: containerd
+up 0.19 s after the start, 183 `iptables` calls over 0.28 s, the engine
+answering at 0.84 s.
+
+Tried and left out:
+
+- `driver_async_probe=virtio-pci` probes the devices in parallel, but the
+  disks then get their names in any order: the data disk became `vda` and
+  the root did not mount.
+- A base image without compression (221 MB instead of 113 MB) answered at
+  most 0.1 s sooner, within the noise of a loaded Mac.
+
+On the Intel Mac a cold start stays about two seconds: the one-second goal is
+measured on the M5, the reference machine, with the first build that runs
+there.
 
 ## The data disk's flushes
 

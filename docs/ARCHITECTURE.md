@@ -139,9 +139,10 @@ The macOS backend uses Virtualization.framework directly, through
   Virtualization.framework passes discards through is checked in the first
   spike.
 - **Architectures:** the guest matches the host (arm64 on Apple silicon,
-  x86_64 on Intel). On Apple silicon, amd64 images run through Rosetta
-  (`VZLinuxRosettaDirectoryShare`, registered with `binfmt_misc`); QEMU user
-  emulation is the fallback where Rosetta is missing.
+  x86_64 on Intel). Images for the other architecture run through
+  `binfmt_misc` ([ADR 0014](adr/0014-other-architectures-through-binfmt-misc.md)):
+  amd64 through Rosetta (`VZLinuxRosettaDirectoryShare`) where the Mac has it,
+  otherwise through the static QEMU user emulator the base image carries.
 - **Threading:** Virtualization.framework objects must be used on the dispatch
   queue that created them. The backend owns one serial queue and talks to the
   async world only through channels; no `VZ*` object crosses it.

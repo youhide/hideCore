@@ -34,15 +34,16 @@ dependencies are missing, all at once.
 
 ## The base image
 
-EROFS, LZ4-compressed, about 110 MB, git and ssh included for BuildKit's
-git sources. Every Alpine package comes from Alpine's
+EROFS, LZ4-compressed, about 113 MB, git and ssh included for BuildKit's
+git sources, and the other architecture's static QEMU user emulator
+([ADR 0014](../docs/adr/0014-other-architectures-through-binfmt-misc.md)). Every Alpine package comes from Alpine's
 repositories with its signature checked, and Docker's static build with its
 checksum from `versions`; `base.packages` lists what went in, with versions.
 Alpine's install scripts do not run (they would run the target's binaries,
 which an x86_64 host cannot do for arm64): what the guest needs of them,
 busybox's links, is done by the script.
 
-The image carries GPL software (Linux, busybox, iptables, e2fsprogs, git). Their
+The image carries GPL software (Linux, busybox, iptables, e2fsprogs, git, QEMU). Their
 sources are those of the versions in `kernel/version` (kernel.org) and in
 `base.packages` (Alpine's `aports` for the release in `versions`).
 

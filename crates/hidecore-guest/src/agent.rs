@@ -23,7 +23,7 @@ use tokio::sync::watch;
 use tokio_vsock::{VMADDR_CID_ANY, VsockAddr, VsockListener, VsockStream};
 
 use crate::reaper::{Service, reaper, supervise};
-use crate::{environment, init, network, ports};
+use crate::{binfmt, environment, init, network, ports};
 
 /// What the agent keeps between requests.
 #[derive(Default)]
@@ -59,7 +59,16 @@ pub fn main() -> ExitCode {
 /// fatal: the agent still answers, so the host can find out what went wrong.
 fn start_system(agent: &Agent) {
     let data = match init::system() {
-        Ok(system) => system.data,
+        Ok(system) => {
+            match binfmt::register(system.rosetta) {
+                Ok(names) if !names.is_empty() => {
+                    log!("other architectures through {}", names.join(", "));
+                }
+                Ok(_) => {}
+                Err(error) => log!("other architectures: {error}"),
+            }
+            system.data
+        }
         Err(error) => {
             log!("system: {error}");
             false

@@ -239,7 +239,13 @@ pub struct BootConfig {
     pub shares: Vec<BootShare>,
     /// The block device of the data disk; `/dev/vdb` when unset.
     pub data_device: Option<String>,
+    /// Rosetta is shared under [`ROSETTA_TAG`]: x86_64 programs run through
+    /// it instead of QEMU (ADR 0014).
+    pub rosetta: bool,
 }
+
+/// The virtio-fs tag of Rosetta's share.
+pub const ROSETTA_TAG: &str = "rosetta";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BootShare {
@@ -263,6 +269,9 @@ impl BootConfig {
         if let Some(device) = &self.data_device {
             args.push(format!("hidecore.data={}", percent_encode(device)));
         }
+        if self.rosetta {
+            args.push("hidecore.rosetta=1".into());
+        }
         args.join(" ")
     }
 
@@ -280,6 +289,8 @@ impl BootConfig {
                 }
             } else if let Some(value) = arg.strip_prefix("hidecore.data=") {
                 config.data_device = Some(percent_decode(value));
+            } else if arg == "hidecore.rosetta=1" {
+                config.rosetta = true;
             }
         }
         config
@@ -407,11 +418,12 @@ mod tests {
                 },
             ],
             data_device: Some("/dev/vdc".into()),
+            rosetta: true,
         };
         let args = config.to_kernel_args();
         assert_eq!(
             args,
-            "hidecore.share=home:/Users/someone hidecore.share=volume:/Volumes/ROG%20STRIX%20Arion/Git hidecore.data=/dev/vdc"
+            "hidecore.share=home:/Users/someone hidecore.share=volume:/Volumes/ROG%20STRIX%20Arion/Git hidecore.data=/dev/vdc hidecore.rosetta=1"
         );
         let cmdline = format!("console=hvc0 root=/dev/vda ro {args} quiet");
         assert_eq!(BootConfig::from_kernel_args(&cmdline), config);

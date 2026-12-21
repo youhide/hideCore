@@ -16,4 +16,4 @@
 pub mod agent;
 mod vm;
 
-pub use vm::{Disk, DiskSync, Share, Vm, VmSpec, VmState};
+pub use vm::{Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState, rosetta};

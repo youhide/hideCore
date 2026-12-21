@@ -31,12 +31,17 @@ mirror=https://dl-cdn.alpinelinux.org/alpine/v$ALPINE
 # No install scripts: they would run the target's binaries, which an x86_64
 # host cannot for arm64. What they do that the guest needs is done below.
 # git and ssh are for BuildKit's git sources (`docker build https://…git`,
-# `git@…`), which it fetches with the system's git.
+# `git@…`), which it fetches with the system's git. QEMU runs the other
+# architecture's images (ADR 0014): static, with its binfmt rule.
+case $alpine_arch in
+  x86_64) foreign=qemu-aarch64 ;;
+  aarch64) foreign=qemu-x86_64 ;;
+esac
 apk.static --quiet --root "$root" --arch "$alpine_arch" --initdb --no-cache --no-scripts \
   --keys-dir "/usr/share/apk/keys/$alpine_arch" \
   --repository "$mirror/main" --repository "$mirror/community" \
   add alpine-baselayout busybox busybox-binsh ca-certificates-bundle e2fsprogs git iptables musl \
-  openssh-client-default
+  openssh-client-default "$foreign"
 cp -r "/usr/share/apk/keys/$alpine_arch/." "$root/etc/apk/keys/"
 # busybox's applets, from the list its package ships.
 while read -r applet; do

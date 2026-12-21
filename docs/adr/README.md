@@ -25,6 +25,7 @@ moving the boundary between crates, or defining a protocol.
 | [0011](0011-the-guest-system-image.md) | The guest system: a read-only EROFS image, with Docker in a system container | Accepted |
 | [0012](0012-the-data-disk-is-flushed-with-fsync.md) | The data disk is flushed with fsync, not F_FULLFSYNC | Accepted |
 | [0013](0013-the-daemon-is-the-app-s-launch-agent.md) | The daemon is the app's launch agent, through SMAppService | Accepted |
+| [0014](0014-other-architectures-through-binfmt-misc.md) | Other architectures through binfmt_misc: Rosetta, then QEMU | Accepted |
 
 ## Template
 

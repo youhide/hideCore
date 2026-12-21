@@ -13,7 +13,8 @@ use objc2::{AllocAnyThread, sel};
 use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use objc2_virtualization::{
     VZDiskImageCachingMode, VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode,
-    VZFileSerialPortAttachment, VZLinuxBootLoader, VZNATNetworkDeviceAttachment, VZSharedDirectory,
+    VZFileSerialPortAttachment, VZLinuxBootLoader, VZLinuxRosettaAvailability,
+    VZLinuxRosettaDirectoryShare, VZNATNetworkDeviceAttachment, VZSharedDirectory,
     VZSingleDirectoryShare, VZVirtioBlockDeviceConfiguration,
     VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioEntropyDeviceConfiguration,
     VZVirtioFileSystemDeviceConfiguration, VZVirtioNetworkDeviceConfiguration,
@@ -38,6 +39,31 @@ pub struct VmSpec {
     pub disks: Vec<Disk>,
     /// Outbound network through Virtualization.framework's NAT.
     pub network: bool,
+    /// Shares Rosetta under this virtio-fs tag; see [`rosetta`].
+    pub rosetta: Option<String>,
+}
+
+/// Whether this Mac can run x86_64 Linux programs through Rosetta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rosetta {
+    /// Intel Macs, and Macs where Apple no longer offers it.
+    NotSupported,
+    /// Apple silicon without Rosetta yet: `softwareupdate --install-rosetta`.
+    NotInstalled,
+    Installed,
+}
+
+/// What [`VmSpec::rosetta`] can count on, on this Mac.
+pub fn rosetta() -> Rosetta {
+    // Intel Macs do not have the class at all: asking it would abort.
+    if objc2::runtime::AnyClass::get(c"VZLinuxRosettaDirectoryShare").is_none() {
+        return Rosetta::NotSupported;
+    }
+    match unsafe { VZLinuxRosettaDirectoryShare::availability() } {
+        VZLinuxRosettaAvailability::Installed => Rosetta::Installed,
+        VZLinuxRosettaAvailability::NotInstalled => Rosetta::NotInstalled,
+        _ => Rosetta::NotSupported,
+    }
 }
 
 /// A host folder the guest mounts with virtio-fs under `tag`.
@@ -351,6 +377,17 @@ fn configuration(spec: &VmSpec) -> Result<Retained<VZVirtualMachineConfiguration
                 &NSString::from_str(&share.tag),
             );
             device.setShare(Some(&single.into_super()));
+            shares.push(device.into_super());
+        }
+        if let Some(tag) = &spec.rosetta {
+            let rosetta =
+                VZLinuxRosettaDirectoryShare::initWithError(VZLinuxRosettaDirectoryShare::alloc())
+                    .map_err(|error| format!("Rosetta: {}", error.localizedDescription()))?;
+            let device = VZVirtioFileSystemDeviceConfiguration::initWithTag(
+                VZVirtioFileSystemDeviceConfiguration::alloc(),
+                &NSString::from_str(tag),
+            );
+            device.setShare(Some(&rosetta.into_super()));
             shares.push(device.into_super());
         }
         config.setDirectorySharingDevices(&NSArray::from_retained_slice(&shares));

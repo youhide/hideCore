@@ -67,9 +67,11 @@ Prove the hard parts before building on them.
 - [x] The Docker socket proxy, with wake-on-connect.
 - [x] The `hidecore` Docker context
       ([ADR 0007](adr/0007-coexist-with-other-engines.md)).
-- [ ] From a powered-off VM, `docker version` answers within a second
-      ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)). On the Intel
-      Mac it takes 2.8–3.7 s today ([results](spikes/m2-docker.md)).
+- [x] The cold start measured and cut: from a powered-off VM, `docker
+      version` answers in 2.1–2.5 s on the Intel Mac, where it took 2.8–3.7 s
+      ([results](spikes/m2-docker.md)). The one-second goal of
+      [ADR 0010](adr/0010-memory-comes-back-by-stopping.md) is checked on the
+      M5 with M3's first build.
 - [x] `docker run`, `docker compose`, `docker buildx` (BuildKit, its
       container driver, git sources) work unchanged.
 - [x] Published TCP ports reach `localhost` on the Mac (every interface only
@@ -77,10 +79,11 @@ Prove the hard parts before building on them.
 - [x] Published UDP ports.
 - [x] Bind mounts at the same paths, from every home, other disks and the
       temporary folders.
-- [ ] amd64 images on Apple silicon through `binfmt_misc`, with the emulator
-      chosen at runtime: Rosetta while Apple ships it for Linux VMs, FEX-Emu
-      (MIT) otherwise, so hideCore never depends on Rosetta. Decided in an
-      ADR.
+- [x] Images for the other architecture through `binfmt_misc`: amd64
+      through Rosetta where the Mac has it, the static QEMU user emulator
+      otherwise, so hideCore never depends on Rosetta
+      ([ADR 0014](adr/0014-other-architectures-through-binfmt-misc.md)).
+      arm64 images verified on the Intel Mac; Rosetta on the M5.
 - [x] `hidecore` CLI: `start`, `stop`, `status`, `logs`, `config`, `delete`.
 - [x] Bundled `docker` CLI, Compose and buildx plugins, for Macs without them.
 
@@ -102,6 +105,8 @@ Prove the hard parts before building on them.
 - [ ] Updates as in hideTerm: the app checks GitHub's latest release and
       replaces itself; the guest image updates with it.
 - [ ] Acceptance suite passes on the M5; benchmarks published, losses included.
+- [ ] On the M5: a cold `docker version` within a second, and amd64 images
+      through Rosetta.
 - [ ] Website, in hideTerm's style.
 
 ## M4: v0.2, networking and visibility

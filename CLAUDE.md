@@ -137,6 +137,11 @@ Results and numbers: `docs/spikes/`.
   name, and such an agent has none. Through `SMAppService` the app is
   responsible (ADR 0013): macOS asks once, on screen, and remembers. A
   container that hangs on a bind mount may be waiting on that question.
+- `VZLinuxRosettaDirectoryShare` does not exist on Intel: calling it panics
+  with "class could not be found". Look the class up first
+  (`macos::rosetta()`).
+- `driver_async_probe=virtio-pci` names the guest's disks in any order (the
+  data disk became `vda`): the disks are probed one after the other.
 - launchd runs a registered agent only with the signature it registered:
   after a new build or an update it fails with `EX_CONFIG` (`needs LWCR
   update` in `launchctl print`). `hidecore start` registers it again when
@@ -153,7 +158,7 @@ Results and numbers: `docs/spikes/`.
 ## Next
 
 See `docs/ROADMAP.md`. M0 lacks only the baseline numbers, which the owner
-takes on both Macs (`bench/README.md`). M1 is done. M2 is under way: Docker
-answers through `hidecored`; next, the cold start (2.8–3.7 s on Intel, the
-goal is one second: `dockerd`'s own start is most of it), the launch agent,
-the Docker context, ports and the CLI.
+takes on both Macs (`bench/README.md`). M1 and M2 are done: Docker, the
+launch agent, the context, ports, bind mounts, the CLI and other
+architectures. M3 is next; its first build checks on the M5 a cold start
+within a second (2.1–2.5 s on Intel) and Rosetta.
