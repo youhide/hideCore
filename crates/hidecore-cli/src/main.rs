@@ -7,6 +7,8 @@
 //! hidecore logs [-f] [--vm]
 //! hidecore config     edit config.toml
 //! hidecore delete     every container, image and volume, and the VM
+//! hidecore migrate --from orbstack | docker-desktop
+//!                     images and volumes from another engine
 //! ```
 
 #[cfg(unix)]
@@ -15,6 +17,12 @@ mod client;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod context;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod docker;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod migrate;
 #[cfg(target_os = "macos")]
 mod tools;
 
@@ -55,6 +63,19 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Copies images and volumes from another Docker engine. That engine
+    /// keeps everything, and nothing already in hideCore is overwritten.
+    Migrate {
+        /// orbstack, docker-desktop, or the name of a Docker context.
+        #[arg(long, value_name = "ENGINE")]
+        from: String,
+        /// Say what would be copied, and copy nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Copy the volumes Docker named itself, too.
+        #[arg(long)]
+        anonymous_volumes: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -92,6 +113,7 @@ mod macos {
     use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
     use crate::client::Client;
+    use crate::migrate::{self, Side};
     use crate::{Command, context, tools};
 
     pub fn run(command: Command) -> io::Result<()> {
@@ -108,6 +130,17 @@ mod macos {
             Command::Logs { follow, vm } => logs(&paths, follow, vm),
             Command::Config => config(&paths),
             Command::Delete { yes } => delete(&paths, &home, yes),
+            Command::Migrate {
+                from,
+                dry_run,
+                anonymous_volumes,
+            } => {
+                let options = migrate::Options {
+                    dry_run,
+                    anonymous_volumes,
+                };
+                migrate_from(&paths, &home, &from, options)
+            }
         }
     }
 
@@ -390,5 +423,24 @@ mod macos {
         }
         println!("hideCore's data is gone. `hidecore start` begins anew.");
         Ok(())
+    }
+
+    fn migrate_from(
+        paths: &Paths,
+        home: &Path,
+        from: &str,
+        options: migrate::Options,
+    ) -> io::Result<()> {
+        let (name, socket) = migrate::find_source(from, &context::docker_config(home), home)?;
+        let source = Side::connect(&name, &socket)?;
+        let target = Side::connect("hideCore", &paths.docker_socket)?;
+        let report = migrate::migrate(&source, &target, options)?;
+        report.print(&source.name, &target.name, options.dry_run);
+        match report.failed.len() {
+            0 => Ok(()),
+            failed => Err(io::Error::other(format!(
+                "{failed} could not be copied; running this again copies only what is missing"
+            ))),
+        }
     }
 }

@@ -21,8 +21,8 @@ pub fn docker_config(home: &Path) -> PathBuf {
         .map_or_else(|| home.join(".docker"), PathBuf::from)
 }
 
-fn meta_dir(docker_config: &Path) -> PathBuf {
-    let digest = Sha256::digest(NAME.as_bytes());
+fn meta_dir(docker_config: &Path, name: &str) -> PathBuf {
+    let digest = Sha256::digest(name.as_bytes());
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     docker_config.join("contexts").join("meta").join(hex)
 }
@@ -41,7 +41,7 @@ pub fn install(docker_config: &Path, socket: &Path) -> io::Result<bool> {
         }
     });
     let text = serde_json::to_string(&meta).map_err(io::Error::other)?;
-    let dir = meta_dir(docker_config);
+    let dir = meta_dir(docker_config, NAME);
     let file = dir.join("meta.json");
     if fs::read_to_string(&file).is_ok_and(|current| current == text) {
         return Ok(false);
@@ -56,9 +56,24 @@ pub fn install(docker_config: &Path, socket: &Path) -> io::Result<bool> {
 
 /// Removes the context. Returns whether it was there.
 pub fn remove(docker_config: &Path) -> io::Result<bool> {
-    match fs::remove_dir_all(meta_dir(docker_config)) {
+    match fs::remove_dir_all(meta_dir(docker_config, NAME)) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Where the context called `name` reaches its engine, such as
+/// `unix:///var/run/docker.sock`. `None` without such a context.
+pub fn host(docker_config: &Path, name: &str) -> io::Result<Option<String>> {
+    match fs::read_to_string(meta_dir(docker_config, name).join("meta.json")) {
+        Ok(text) => {
+            let meta: serde_json::Value = serde_json::from_str(&text).map_err(io::Error::other)?;
+            Ok(meta["Endpoints"]["docker"]["Host"]
+                .as_str()
+                .map(str::to_owned))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
 }
