@@ -5,8 +5,9 @@
 //! CPUs, how much memory) stay `None` here and are resolved by the daemon,
 //! which knows the host.
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -111,20 +112,21 @@ impl Default for SharesConfig {
     }
 }
 
-/// Folders that stay on a guest-local volume, at native speed, in projects
-/// that turn hybrid storage on.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+/// Generated folders that containers keep on the VM's disk, at native speed,
+/// instead of the host's (ADR 0017). Only for the projects listed:
+///
+/// ```toml
+/// [hybrid.projects]
+/// "~/Git/shop" = ["node_modules", "packages/web/node_modules"]
+/// "~/Git/api" = ["target"]
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HybridConfig {
-    pub folders: Vec<String>,
-}
-
-impl Default for HybridConfig {
-    fn default() -> Self {
-        Self {
-            folders: vec!["node_modules".into(), "target".into(), ".venv".into()],
-        }
-    }
+    /// By project folder (`~` stands for the user's home), the folders
+    /// below it.
+    #[serde(deserialize_with = "hybrid_projects")]
+    pub projects: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -242,6 +244,21 @@ fn optional_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<By
     ByteSize::deserialize(deserializer).map(Some)
 }
 
+fn hybrid_projects<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    let projects = BTreeMap::<String, Vec<String>>::deserialize(deserializer)?;
+    for folder in projects.values().flatten() {
+        let mut parts = Path::new(folder).components().peekable();
+        if parts.peek().is_none() || !parts.all(|part| matches!(part, Component::Normal(_))) {
+            return Err(serde::de::Error::custom(format!(
+                "{folder:?} is not a folder inside the project, such as \"node_modules\""
+            )));
+        }
+    }
+    Ok(projects)
+}
+
 /// Parses a duration: a number of seconds, or a string such as `"90s"`,
 /// `"5m"` or `"1h"`.
 pub fn parse_duration(text: &str) -> Result<Duration, String> {
@@ -297,7 +314,7 @@ mod tests {
         } else {
             assert_eq!(config.shares.paths, ["~"]);
         }
-        assert_eq!(config.hybrid.folders, ["node_modules", "target", ".venv"]);
+        assert!(config.hybrid.projects.is_empty());
     }
 
     #[test]
@@ -317,8 +334,8 @@ mod tests {
             [shares]
             paths = ["~", "/Volumes/Work"]
 
-            [hybrid]
-            folders = ["node_modules"]
+            [hybrid.projects]
+            "~/Git/shop" = ["node_modules", "packages/web/node_modules"]
             "#,
         )
         .unwrap();
@@ -329,7 +346,10 @@ mod tests {
         assert_eq!(config.idle.freeze, FreezePolicy::NoTraffic);
         assert_eq!(config.idle.after, Duration::from_secs(90));
         assert_eq!(config.shares.paths, ["~", "/Volumes/Work"]);
-        assert_eq!(config.hybrid.folders, ["node_modules"]);
+        assert_eq!(
+            config.hybrid.projects["~/Git/shop"],
+            ["node_modules", "packages/web/node_modules"]
+        );
     }
 
     #[test]
@@ -337,6 +357,14 @@ mod tests {
         let error = Config::parse("[vm]\ncpu = 4\n").unwrap_err().to_string();
         assert!(error.contains("cpu"), "{error}");
         assert!(Config::parse("[network]\n").is_err());
+    }
+
+    #[test]
+    fn hybrid_folders_stay_inside_their_project() {
+        for folder in ["", ".", "..", "../other", "/tmp", "a/../../b"] {
+            let text = format!("[hybrid.projects]\n\"~/app\" = [{folder:?}]\n");
+            assert!(Config::parse(&text).is_err(), "{folder:?}");
+        }
     }
 
     #[test]

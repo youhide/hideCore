@@ -114,17 +114,14 @@ another.
 
 ### The Docker socket proxy
 
-`docker.sock` is a proxy in the daemon, not a raw pipe to the guest. It
-understands just enough HTTP to:
+`docker.sock` belongs to the daemon, not to the guest. Each connection:
 
-1. **Wake the VM** when a client connects while it is paused or stopped.
-2. **Count activity**, which decides when the VM may freeze.
-3. **Rewrite container creation** for the hybrid storage mode (see
-   [Files](#files)), only for projects that turned it on.
+1. **Wakes the VM** when it is paused or stopped.
+2. **Counts as activity**, which decides when the VM may freeze.
 
-Everything else passes through byte for byte, including hijacked connections
-(`attach`, `exec`) and HTTP upgrades. The daemon never implements Docker API
-endpoints of its own.
+What passes through is never read: hijacked connections (`attach`, `exec`) and
+HTTP upgrades work because the daemon does not know about them. The daemon
+never implements Docker API endpoints of its own.
 
 ## The VM (macOS)
 
@@ -206,11 +203,12 @@ seconds and megabytes, not a new VM.
   changes to the agent, which sets each file's mode to the one it has: the
   guest's kernel then raises the event
   ([ADR 0015](adr/0015-file-events-reach-containers.md)).
-- **Hybrid storage** (opt-in per project): heavy, generated folders
-  (`node_modules`, `target`, `.venv`, configurable) stay on a guest-local
-  volume instead of the share, at native speed. The proxy adds the volume
-  mounts when the project's containers are created. Trade-off: the Mac no
-  longer sees those folders, which matters to editors that read
+- **Hybrid folders** (opt-in, per project and folder): generated folders
+  (`node_modules`, `target`, `.venv`) stay on the VM's disk instead of the
+  share, at native speed. dockerd's default runtime in the guest adds the
+  mounts as containers are created, then hands over to `runc`
+  ([ADR 0017](adr/0017-hybrid-folders-through-an-oci-runtime.md)). Trade-off:
+  the Mac no longer sees those folders, which matters to editors that read
   `node_modules`; a lazy copy back to the Mac is on the roadmap.
 
 ## Networking

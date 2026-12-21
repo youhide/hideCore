@@ -240,7 +240,8 @@ pub enum Exposure {
 }
 
 /// The guest's configuration at boot, passed on the kernel's command line as
-/// `hidecore.share=TAG:PATH` (once per share) and `hidecore.data=DEVICE`.
+/// `hidecore.share=TAG:PATH` (once per share), `hidecore.hybrid=PATH` (once
+/// per folder) and `hidecore.data=DEVICE`.
 /// Paths are percent-encoded, since the command line splits on spaces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BootConfig {
@@ -252,6 +253,9 @@ pub struct BootConfig {
     /// Rosetta is shared under [`ROSETTA_TAG`]: x86_64 programs run through
     /// it instead of QEMU (ADR 0014).
     pub rosetta: bool,
+    /// Folders in the shares that containers keep on the data disk instead
+    /// (ADR 0017), by their paths on the host.
+    pub hybrid: Vec<String>,
 }
 
 /// The virtio-fs tag of Rosetta's share.
@@ -282,6 +286,9 @@ impl BootConfig {
         if self.rosetta {
             args.push("hidecore.rosetta=1".into());
         }
+        for folder in &self.hybrid {
+            args.push(format!("hidecore.hybrid={}", percent_encode(folder)));
+        }
         args.join(" ")
     }
 
@@ -299,6 +306,8 @@ impl BootConfig {
                 }
             } else if let Some(value) = arg.strip_prefix("hidecore.data=") {
                 config.data_device = Some(percent_decode(value));
+            } else if let Some(value) = arg.strip_prefix("hidecore.hybrid=") {
+                config.hybrid.push(percent_decode(value));
             } else if arg == "hidecore.rosetta=1" {
                 config.rosetta = true;
             }
@@ -429,11 +438,12 @@ mod tests {
             ],
             data_device: Some("/dev/vdc".into()),
             rosetta: true,
+            hybrid: vec!["/Users/someone/my app/node_modules".into()],
         };
         let args = config.to_kernel_args();
         assert_eq!(
             args,
-            "hidecore.share=home:/Users/someone hidecore.share=volume:/Volumes/ROG%20STRIX%20Arion/Git hidecore.data=/dev/vdc hidecore.rosetta=1"
+            "hidecore.share=home:/Users/someone hidecore.share=volume:/Volumes/ROG%20STRIX%20Arion/Git hidecore.data=/dev/vdc hidecore.rosetta=1 hidecore.hybrid=/Users/someone/my%20app/node_modules"
         );
         let cmdline = format!("console=hvc0 root=/dev/vda ro {args} quiet");
         assert_eq!(BootConfig::from_kernel_args(&cmdline), config);

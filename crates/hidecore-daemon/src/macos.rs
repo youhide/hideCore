@@ -13,6 +13,10 @@ use hidecore_platform::macos::{Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmSta
 
 use crate::engine::{Backend, Machine};
 
+/// The longest command line the guest's kernel reads (`COMMAND_LINE_SIZE`, the
+/// same on x86_64 and arm64).
+const COMMAND_LINE_MAX: usize = 2048;
+
 pub struct VzBackend {
     spec: VmSpec,
 }
@@ -77,6 +81,21 @@ impl VzBackend {
                 Rosetta::NotSupported => false,
             };
 
+        boot.hybrid = hybrid_folders(config, paths);
+
+        let command_line = format!(
+            "console=hvc0 loglevel=4 root=/dev/vda rootfstype=erofs ro {}",
+            boot.to_kernel_args()
+        );
+        // The kernel would cut the rest off, silently.
+        if command_line.len() >= COMMAND_LINE_MAX {
+            return Err(io::Error::other(format!(
+                "the shares and hybrid folders in config.toml take {} bytes of the \
+                 {COMMAND_LINE_MAX} the VM's kernel can be told at boot: list fewer",
+                command_line.len()
+            )));
+        }
+
         let cpus = config
             .vm
             .cpus
@@ -91,10 +110,7 @@ impl VzBackend {
             spec: VmSpec {
                 kernel: guest.join("kernel"),
                 initramfs: None,
-                command_line: format!(
-                    "console=hvc0 loglevel=4 root=/dev/vda rootfstype=erofs ro {}",
-                    boot.to_kernel_args()
-                ),
+                command_line,
                 cpus,
                 memory,
                 console_log: logs.join("console.log"),
@@ -118,6 +134,23 @@ impl VzBackend {
             },
         })
     }
+}
+
+/// The hybrid folders at the paths the guest finds them: symlinks followed,
+/// and in the letter case they have.
+fn hybrid_folders(config: &Config, paths: &Paths) -> Vec<String> {
+    let mut found = Vec::new();
+    for (project, folders) in &config.hybrid.projects {
+        match paths.expand(project).canonicalize() {
+            Ok(project) if project.is_dir() => found.extend(
+                folders
+                    .iter()
+                    .map(|folder| project.join(folder).to_string_lossy().into_owned()),
+            ),
+            _ => log!("hybrid folders of {project}: not a folder, left out"),
+        }
+    }
+    found
 }
 
 /// Makes the data disk as an empty sparse file: it takes only what the guest

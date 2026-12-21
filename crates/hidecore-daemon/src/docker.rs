@@ -3,8 +3,7 @@
 //! (`attach`, `exec`) and upgrades included.
 //!
 //! A connection wakes the VM when it is stopped, and counts as activity while
-//! it is open. Rewriting container creation for hybrid storage, the one thing
-//! that will need to read the HTTP, comes with that feature.
+//! it is open.
 
 use std::io;
 use std::sync::Arc;

@@ -95,7 +95,8 @@ Prove the hard parts before building on them.
 - [ ] Memory reclamation through the balloon, with its measured limits documented.
 - [x] File events from the Mac reach watchers in containers, in about 40 ms:
       hot reload works ([ADR 0015](adr/0015-file-events-reach-containers.md)).
-- [ ] Hybrid storage, opt-in per project, for `node_modules`, `target`, `.venv`.
+- [x] Hybrid folders, opt-in per project, for `node_modules`, `target`, `.venv`
+      ([ADR 0017](adr/0017-hybrid-folders-through-an-oci-runtime.md)).
 - [ ] `hidecore migrate --from orbstack | docker-desktop`: images and volumes.
 - [ ] Optional takeover of `/var/run/docker.sock`, through the helper, and back.
 - [ ] Menu-bar item: state, start and stop, open a shell, quit.

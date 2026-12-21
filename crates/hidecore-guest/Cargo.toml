@@ -13,6 +13,7 @@ futures-util = { version = "0.3", default-features = false }
 hidecore-core.workspace = true
 rustix = { workspace = true, features = ["fs", "mount", "process", "system", "thread", "time"] }
 serde_json.workspace = true
+sha2.workspace = true
 tokio = { workspace = true, features = ["rt", "io-util", "macros", "net", "process", "signal", "sync", "time"] }
 tokio-vsock.workspace = true
 

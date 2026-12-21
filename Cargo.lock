@@ -477,6 +477,7 @@ dependencies = [
  "hidecore-core",
  "rustix",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-vsock",

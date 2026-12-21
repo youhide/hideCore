@@ -51,8 +51,15 @@ const DOCKER: Spec = Spec {
         // Only root reaches the socket, through the agent: no docker group.
         "--group=root",
         "--log-level=warn",
+        // runc, with the hybrid folders added (ADR 0017).
+        "--add-runtime=hidecore=/usr/local/bin/hidecore-runtime",
+        "--default-runtime=hidecore",
     ],
-    kept: &["/var/lib/docker", "/var/lib/containerd"],
+    kept: &[
+        "/var/lib/docker",
+        "/var/lib/containerd",
+        "/var/lib/hidecore",
+    ],
 };
 
 fn spec(name: &str) -> io::Result<&'static Spec> {
@@ -363,6 +370,8 @@ fn init_inner(name: &str) -> io::Result<()> {
     });
     // Orphans in the environment come to this process: reap them.
     let _ = reaper();
+    // No container uses what this deletes, so nothing waits for it.
+    std::thread::spawn(crate::hybrid::clean);
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

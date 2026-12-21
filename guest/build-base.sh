@@ -63,6 +63,8 @@ echo "docker-$DOCKER (static)" >> "$out/base.packages"
 # The agent is the init.
 install -m 755 "$CARGO_TARGET_DIR/$target/release/hidecore-guest" "$root/sbin/hidecore-guest"
 ln -sf hidecore-guest "$root/sbin/init"
+# The same binary is dockerd's runtime (ADR 0017).
+ln -s ../../../sbin/hidecore-guest "$root/usr/local/bin/hidecore-runtime"
 # Mount points the agent needs on a read-only root.
 mkdir -p "$root/mnt/data" "$root/sys/fs/cgroup"
 # What `docker info` and programs in the guest see as the system.
