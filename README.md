@@ -75,7 +75,8 @@ No account, no cloud, no telemetry.
 - **Fast dependencies.** In the projects you choose, `node_modules`, `target`
   and `.venv` live on the VM's own disk while the code stays shared.
 - **Plays well with others.** Runs next to OrbStack, Docker Desktop or Colima,
-  on its own Docker context.
+  on its own Docker context. `hidecore migrate` copies their images and
+  volumes.
 
 Planned, with the desktop app:
 

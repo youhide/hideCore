@@ -133,7 +133,7 @@ Docker context: hidecore (in use)</span></code></pre>
         <li><b>Published ports</b>, TCP and UDP, answer on the Mac's <code>localhost</code>.</li>
         <li><b>Bind mounts</b> from your home, other disks and the temporary folders.</li>
         <li><b>Other architectures</b> run too: arm64 images on an Intel Mac, through QEMU's user emulator.</li>
-        <li><b>Lives next to other engines</b>, on its own Docker context. Nothing is taken over.</li>
+        <li><b>Lives next to other engines</b>, on its own Docker context. <code>hidecore migrate</code> copies their images and volumes, and leaves them as they were.</li>
         <li><b>Space comes back</b>: files deleted in the VM shrink its disk on the Mac.</li>
         <li><b>Runs as you</b>, never as root, and starts at login.</li>
       </ul>
@@ -146,7 +146,7 @@ Docker context: hidecore (in use)</span></code></pre>
         <p class="sub">None of this can be used today. The <a href="https://github.com/youhide/hideCore/blob/main/docs/ROADMAP.md">roadmap</a> says what is done, what is next and what is not planned.</p>
       </div>
       <ol class="next">
-        <li class="reveal"><span class="tag now">Next</span><h3>A first release</h3><p>A signed, notarized app that updates itself, with a menu-bar item and a Homebrew cask. And a command that brings your images and volumes from OrbStack or Docker Desktop.</p></li>
+        <li class="reveal"><span class="tag now">Next</span><h3>A first release</h3><p>A signed, notarized app that updates itself, with a menu-bar item and a Homebrew cask.</p></li>
         <li class="reveal"><span class="tag">v0.2</span><h3>The desktop app</h3><p>Projects first: each Compose project with its services, logs, ports and what it costs. A native window, drawn on the GPU.</p></li>
         <li class="reveal"><span class="tag">v0.2</span><h3>Apple silicon</h3><p>The first build on an M5, with amd64 images through Rosetta. It is the machine that decides when hideCore is ready.</p></li>
         <li class="reveal"><span class="tag">v0.3</span><h3>Names, not ports</h3><p>A local domain for each container and project, with HTTPS, and containers reachable by IP.</p></li>

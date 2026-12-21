@@ -100,8 +100,7 @@ Prove the hard parts before building on them.
 - [ ] `hidecore migrate --from orbstack | docker-desktop`: images and volumes
       ([ADR 0016](adr/0016-migrating-between-docker-engines.md)). *Written, and
       tested between two Docker engines on Linux and two hideCores on a Mac;
-      the run from the real
-      OrbStack and Docker Desktop on a Mac is still to be done.*
+      the run from the real OrbStack and Docker Desktop is still to be done.*
 - [ ] Optional takeover of `/var/run/docker.sock`, through the helper, and back.
 - [ ] Menu-bar item: state, start and stop, open a shell, quit.
 - [ ] Releases as hideTerm does them: `scripts/release.sh` on the Mac builds

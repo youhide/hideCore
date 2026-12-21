@@ -176,7 +176,9 @@ network:
   containers run, the ports they publish and the folders they mount.
 - **Streams:** every forwarded connection (the Docker socket, a published port;
   later a shell) opens its own vsock connection, starting with a small header
-  that names its target.
+  that names its target. The Docker socket and TCP ports then have flow control
+  of their own, so a client that stops reading holds up nobody else
+  ([ADR 0019](adr/0019-every-stream-has-its-own-flow-control.md)).
 
 ## The guest
 
