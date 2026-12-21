@@ -63,7 +63,7 @@ and permissions are asked for and remembered in hideCore's name.
   The first container that mounts a folder there waits while macOS asks
   the user to let hideCore read the disk; once allowed, macOS remembers it,
   and the next container mounting the same folder started in 0.7 s. The
-  app's onboarding (M6) should explain that question before it appears.
+  app's onboarding (M4) should explain that question before it appears.
 - launchd keeps the signature of the daemon it registered and refuses to
   run another (`EX_CONFIG`): after an update or a new build, `hidecore
   start` unregisters and registers the agent again when the running daemon

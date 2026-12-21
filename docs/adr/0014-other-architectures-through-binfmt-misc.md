@@ -50,7 +50,8 @@ on Rosetta.
 
 - amd64 images run on every Apple silicon Mac; arm64 images run on Intel
   Macs, slowly. Verified on the Intel Mac (`alpine` for arm64 through QEMU);
-  Rosetta is verified on the M5 with the finished build.
+  Rosetta is verified on the M5 with the first build it runs, the app's
+  (M4).
 - The base image grows by the emulator (7 MB, about 3 MB compressed).
 - Rosetta's translation cache (`VZLinuxRosettaCachingOptions`, macOS 14+) is
   not used yet; it is measured on the M5 before it is.

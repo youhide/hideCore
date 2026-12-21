@@ -224,7 +224,7 @@ seconds and megabytes, not a new VM.
   client address on the Mac, carrying its datagrams both ways, closed after
   two quiet minutes. Nothing listens on other interfaces unless the
   container asked for it.
-- **Domains and container IPs** (M4): `<container>.hide.local` and
+- **Domains and container IPs** (M5): `<container>.hide.local` and
   `<project>.hide.local` resolve to the container; containers are reachable by
   IP from the Mac. This needs a resolver file and a route, which only the
   privileged helper may install ([ADR 0006](adr/0006-per-user-daemon-and-helper.md)).
@@ -246,7 +246,7 @@ seconds and megabytes, not a new VM.
   Mac can (Apple silicon), and only pauses where it cannot (Intel). The
   balloon returns nothing to macOS on Intel; on Apple silicon it is measured
   before it is relied on.
-- **Per-container cost** (M4): the agent attributes guest memory and CPU to
+- **Per-container cost** (M5): the agent attributes guest memory and CPU to
   containers and environments, so hideCore can say what each one costs the Mac,
   not what its cgroup reports.
 

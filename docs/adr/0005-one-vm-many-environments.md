@@ -33,5 +33,5 @@ the start.
 - Environments are isolated like containers, not like VMs. Untrusted workloads
   need a separate VM (backlog).
 - Whether environments are managed by our own code or by an existing tool
-  (LXC/Incus) is decided in M5, by measurement; M2's `docker` environment can
+  (LXC/Incus) is decided in M6, by measurement; M2's `docker` environment can
   start simple.

@@ -101,7 +101,7 @@ Tried and left out:
 
 On the Intel Mac a cold start stays about two seconds: the one-second goal is
 measured on the M5, the reference machine, with the first build that runs
-there.
+there: the desktop app's (M4).
 
 ## The data disk's flushes
 

@@ -55,7 +55,7 @@ the VM's network namespace (Docker manages its bridges and NAT on the VM's
 interface, and the agent reaches published ports directly). Its root is an
 overlay on the same base image with a tmpfs upper layer; Docker's state is
 bound from the data disk, and its `/run` is a folder of the VM's, so the
-agent reaches `docker.sock` without entering it. Linux machines (M5) are more
+agent reaches `docker.sock` without entering it. Linux machines (M6) are more
 system containers of the same kind, from their own root filesystems on the
 data disk.
 

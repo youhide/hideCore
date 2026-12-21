@@ -104,30 +104,13 @@ Prove the hard parts before building on them.
       version by the tap's own `update.yml`, as `hideterm` is.
 - [ ] Updates as in hideTerm: the app checks GitHub's latest release and
       replaces itself; the guest image updates with it.
-- [ ] Acceptance suite passes on the M5; benchmarks published, losses included.
-- [ ] On the M5: a cold `docker version` within a second, and amd64 images
-      through Rosetta.
 - [ ] Website, in hideTerm's style.
 
-## M4: v0.2, networking and visibility
+## M4: v0.2, the desktop app, and the first build on the M5
 
-- [ ] `<container>.hide.local` and `<project>.hide.local` domains.
-- [ ] Containers reachable by IP from the Mac.
-- [ ] Local HTTPS for those domains, through a local CA the user installs.
-- [ ] What each container really costs the Mac in memory and CPU.
-- [ ] VPN compatibility: measure the NAT attachment against common VPNs; build
-      the userspace network stack if it fails.
-- [ ] Lazy copy of hybrid-storage folders back to the Mac, for editors.
-
-## M5: v0.3, Linux machines
-
-- [ ] `hidecore machine create ubuntu`, `hidecore shell ubuntu`.
-- [ ] Images for Ubuntu, Debian, Fedora, Arch and Alpine.
-- [ ] systemd inside, the user's name and home, the Mac's files at the same
-      paths, and Mac commands runnable from inside.
-- [ ] Machines reachable by name (`ubuntu.hide.local`), SSH included.
-
-## M6: v0.4, the desktop app
+The M5 runs hideCore only once it is a complete app: menus, the dashboard,
+updates on its own. So the app comes before the rest, and with it the first
+checks on Apple silicon.
 
 GPUI, with hideTerm's visual identity ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)).
 
@@ -160,6 +143,30 @@ The sidebar, grouped:
 - [ ] Onboarding: the first start explains the Docker context and macOS's
       question about reading other disks, and offers to
       move existing Docker Desktop or OrbStack data.
+- [ ] On the M5, with the app installed from a release: the boot, a cold
+      `docker version` within a second
+      ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)), amd64 images
+      through Rosetta ([ADR 0014](adr/0014-other-architectures-through-binfmt-misc.md)),
+      and the balloon and saving the VM's state measured.
+- [ ] Acceptance suite passes on the M5; benchmarks published, losses included.
+
+## M5: v0.3, networking and visibility
+
+- [ ] `<container>.hide.local` and `<project>.hide.local` domains.
+- [ ] Containers reachable by IP from the Mac.
+- [ ] Local HTTPS for those domains, through a local CA the user installs.
+- [ ] What each container really costs the Mac in memory and CPU.
+- [ ] VPN compatibility: measure the NAT attachment against common VPNs; build
+      the userspace network stack if it fails.
+- [ ] Lazy copy of hybrid-storage folders back to the Mac, for editors.
+
+## M6: v0.4, Linux machines
+
+- [ ] `hidecore machine create ubuntu`, `hidecore shell ubuntu`.
+- [ ] Images for Ubuntu, Debian, Fedora, Arch and Alpine.
+- [ ] systemd inside, the user's name and home, the Mac's files at the same
+      paths, and Mac commands runnable from inside.
+- [ ] Machines reachable by name (`ubuntu.hide.local`), SSH included.
 
 ## M7: Linux host
 
