@@ -81,6 +81,11 @@ pub enum FreezePolicy {
 }
 
 /// Host folders the guest may see, mounted at the same paths.
+///
+/// On macOS the default is where projects and the files tools hand to
+/// containers live: every home (`/Users`), other disks (`/Volumes`), and
+/// the temporary folders (`/tmp` and `$TMPDIR` under `/var/folders`, both in
+/// `/private`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SharesConfig {
@@ -91,7 +96,13 @@ pub struct SharesConfig {
 impl Default for SharesConfig {
     fn default() -> Self {
         Self {
-            paths: vec!["~".into()],
+            paths: if cfg!(target_os = "macos") {
+                ["/Users", "/Volumes", "/private", "/tmp", "/var/folders"]
+                    .map(String::from)
+                    .to_vec()
+            } else {
+                vec!["~".into()]
+            },
         }
     }
 }
@@ -274,7 +285,14 @@ mod tests {
         assert_eq!(config.vm.disk, ByteSize::gib(256));
         assert_eq!(config.idle.freeze, FreezePolicy::NoContainers);
         assert_eq!(config.idle.after, Duration::from_secs(300));
-        assert_eq!(config.shares.paths, ["~"]);
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                config.shares.paths,
+                ["/Users", "/Volumes", "/private", "/tmp", "/var/folders"]
+            );
+        } else {
+            assert_eq!(config.shares.paths, ["~"]);
+        }
         assert_eq!(config.hybrid.folders, ["node_modules", "target", ".venv"]);
     }
 

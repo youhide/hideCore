@@ -10,7 +10,7 @@ use std::ffi::CString;
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hidecore_core::guest::BootConfig;
@@ -30,6 +30,13 @@ pub const DATA: &str = "/mnt/data";
 
 /// The network's state, kept by udhcpc: `resolv.conf`.
 pub const NETWORK: &str = "/run/network";
+/// Where the host's shared folders are mounted in the guest system.
+pub const HOST: &str = "/mnt/host";
+
+/// Where the host's folder `path` is in the guest system.
+pub fn shared(path: &str) -> PathBuf {
+    Path::new(HOST).join(path.trim_start_matches('/'))
+}
 
 /// The device of the base image: the first disk.
 const BASE_DEVICE: &str = "/dev/vda";
@@ -170,10 +177,20 @@ pub fn system() -> io::Result<System> {
         }
     };
 
+    // Under HOST, not at their own paths: the host's `/tmp` is not the
+    // guest system's. Environments bind them where the host has them.
     for share in &config.shares {
-        fs::create_dir_all(&share.path)?;
-        if let Err(error) = mount_fs(&share.tag, &share.path, "virtiofs", MountFlags::empty(), "") {
-            log!("share {}: {error}", share.tag);
+        let target = shared(&share.path);
+        fs::create_dir_all(&target)?;
+        match mount_fs(
+            &share.tag,
+            &target.to_string_lossy(),
+            "virtiofs",
+            MountFlags::empty(),
+            "",
+        ) {
+            Ok(()) => log!("share {} at {}", share.tag, share.path),
+            Err(error) => log!("share {}: {error}", share.tag),
         }
     }
     Ok(System { data })

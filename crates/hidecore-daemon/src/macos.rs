@@ -40,11 +40,16 @@ impl VzBackend {
         let mut shares = Vec::new();
         let mut boot = BootConfig::default();
         for (index, path) in config.shares.paths.iter().enumerate() {
+            // The guest sees the folder at the path as written (`/tmp`);
+            // the framework shares what it points to (`/private/tmp`).
             let path = paths.expand(path);
-            if !path.is_dir() {
-                log!("share {}: not a folder, left out", path.display());
-                continue;
-            }
+            let host = match path.canonicalize() {
+                Ok(host) if host.is_dir() => host,
+                _ => {
+                    log!("share {}: not a folder, left out", path.display());
+                    continue;
+                }
+            };
             let tag = format!("share{index}");
             boot.shares.push(BootShare {
                 tag: tag.clone(),
@@ -52,7 +57,7 @@ impl VzBackend {
             });
             shares.push(Share {
                 tag,
-                path,
+                path: host,
                 read_only: false,
             });
         }

@@ -71,7 +71,8 @@ Prove the hard parts before building on them.
 - [x] Published TCP ports reach `localhost` on the Mac (every interface only
       when the container asks for an address).
 - [ ] Published UDP ports.
-- [ ] Bind mounts of anything under the shared home, at the same paths.
+- [x] Bind mounts at the same paths, from every home, other disks and the
+      temporary folders.
 - [ ] amd64 images on Apple silicon through `binfmt_misc`, with the emulator
       chosen at runtime: Rosetta while Apple ships it for Linux VMs, FEX-Emu
       (MIT) otherwise, so hideCore never depends on Rosetta. Decided in an

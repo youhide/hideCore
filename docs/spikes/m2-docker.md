@@ -23,6 +23,11 @@ order between them is trusted.
   `localhost:18080` (IPv4 and IPv6, 2 ms for a page) a second after the
   container starts; `-p 0.0.0.0:…` listens on every interface; the listeners
   close when the container goes. UDP is not forwarded yet.
+- Bind mounts work from the home, another disk (`/Volumes`), a symlink
+  from the home to another disk, `/tmp` and `$TMPDIR`; a file written in the
+  container is on the Mac at once. Sharing the home alone left a project on
+  another disk as an empty folder in the container: Docker creates a bind
+  source that does not exist.
 - Stopping the daemon powers the guest off cleanly: the docker environment
   stops `dockerd`, the data disk is remounted read-only, the VM stops.
 - A new data disk is an empty 256 GiB sparse file, formatted by the guest on

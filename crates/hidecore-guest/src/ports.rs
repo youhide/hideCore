@@ -50,6 +50,9 @@ async fn follow_engine(
     socket: &str,
     ports: &watch::Sender<Vec<PublishedPort>>,
 ) -> Result<(), String> {
+    if !std::path::Path::new(socket).exists() {
+        return Err(String::new());
+    }
     let docker = Docker::connect_with_unix(socket, 30, bollard::API_DEFAULT_VERSION)
         .map_err(|error| error.to_string())?;
     if docker.ping().await.is_err() {

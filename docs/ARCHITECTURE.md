@@ -191,9 +191,13 @@ seconds and megabytes, not a new VM.
 
 ## Files
 
-- **Shares:** the user's home (configurable) is shared over VirtioFS and
-  mounted at the **same path** in the guest, so `-v $PWD:/app` works with no
-  translation. Other paths are shared only when the user allows them.
+- **Shares:** on macOS, `/Users`, `/Volumes`, `/private`, `/tmp` and
+  `/var/folders` (configurable) are shared over VirtioFS and appear at the
+  **same paths** in every environment, so `-v $PWD:/app` works with no
+  translation, from another disk, through a symlink, or from a temporary
+  folder a tool made. The guest system mounts them under `/mnt/host`, since
+  the Mac's `/tmp` is not its own; environments bind them at the Mac's
+  paths. Other paths are shared only when the user adds them.
 - **File events:** VirtioFS does not tell the guest about changes made on the
   Mac, so file watchers (Vite, Next.js, nodemon, cargo-watch) would never fire.
   The daemon watches the shared paths that running containers mount and sends

@@ -27,7 +27,7 @@ use rustix::mount::{
 use rustix::process::{chroot, getpid, pivot_root};
 use rustix::thread::UnshareFlags;
 
-use crate::init::{AGENT, BASE, DATA, NETWORK, delegate_controllers, mount_fs};
+use crate::init::{AGENT, BASE, DATA, NETWORK, delegate_controllers, mount_fs, shared};
 use crate::reaper::{reaper, supervise};
 
 /// The environments' state on the VM's `/run`.
@@ -163,10 +163,19 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
         fs::create_dir_all(inside(kept))?;
         mount_bind(&on_disk, inside(kept))?;
     }
-    for share in &config.shares {
-        if Path::new(&share.path).is_dir() {
-            fs::create_dir_all(inside(&share.path))?;
-            mount_bind_recursive(&share.path, inside(&share.path))?;
+    // The host's folders at the host's paths, outer ones first so that a
+    // folder inside another stays visible.
+    let mut shares: Vec<&str> = config
+        .shares
+        .iter()
+        .map(|share| share.path.as_str())
+        .collect();
+    shares.sort_by_key(|path| path.len());
+    for path in shares {
+        let source = shared(path);
+        if source.is_dir() {
+            fs::create_dir_all(inside(path))?;
+            mount_bind_recursive(&source, inside(path))?;
         }
     }
     // The VM's DNS servers, which `/etc/resolv.conf` points to.
@@ -316,6 +325,10 @@ fn init_inner(name: &str) -> io::Result<()> {
         ),
         ("tmpfs", "/tmp", "tmpfs", nosuid_nodev, "mode=1777"),
     ] {
+        // The host's `/tmp`, when shared, is already there.
+        if target == "/tmp" && is_mount_point(target) {
+            continue;
+        }
         fs::create_dir_all(target)?;
         mount_fs(source, target, fstype, flags, data)?;
     }
@@ -344,4 +357,15 @@ fn init_inner(name: &str) -> io::Result<()> {
     log!("environment {name}: stopping");
     program.stop(Duration::from_secs(20));
     Ok(())
+}
+
+/// Whether something is mounted at `path`: it sits on another file system
+/// than its parent.
+fn is_mount_point(path: &str) -> bool {
+    let path = Path::new(path);
+    let device = |path: &Path| rustix::fs::stat(path).map(|stat| stat.st_dev).ok();
+    match (device(path), path.parent().and_then(device)) {
+        (Some(own), Some(parent)) => own != parent,
+        _ => false,
+    }
 }
