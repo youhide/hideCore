@@ -60,9 +60,9 @@ and permissions are asked for and remembered in hideCore's name.
   Homebrew cask links it from the app; whether `SMAppService` finds the
   bundle through that link is checked when the cask exists (M3).
 - Starting the daemon from the external disk works through `SMAppService`.
-  Whether macOS then asks to let hideCore read the external disk, and
-  whether allowing it is enough for the VM's file server, is not verified
-  yet: in the first test the container waited, and whether a question was
-  on screen was not seen.
+  The first container that mounts a folder there waits while macOS asks
+  the user to let hideCore read the disk; once allowed, macOS remembers it,
+  and the next container mounting the same folder started in 0.7 s. The
+  app's onboarding (M6) should explain that question before it appears.
 - A clean stop has one deadline (20 s), shorter than launchd's 30 s, so a
   guest stuck on a share is powered off rather than killed with the daemon.

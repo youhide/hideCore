@@ -62,7 +62,7 @@ Prove the hard parts before building on them.
 - [x] `hidecored`: the per-user daemon, with the control API.
 - [x] `hidecored` as the app's launch agent, started by the CLI
       ([ADR 0013](adr/0013-the-daemon-is-the-app-s-launch-agent.md)).
-- [ ] Folders on other disks readable by the launch agent: macOS's
+- [x] Folders on other disks readable by the launch agent: macOS's
       permission for hideCore, asked for and granted once.
 - [x] The Docker socket proxy, with wake-on-connect.
 - [x] The `hidecore` Docker context
@@ -150,7 +150,8 @@ The sidebar, grouped:
 - [ ] Shells open in hideTerm when it is installed, with the container's name
       and color; in the default terminal otherwise.
 - [ ] Settings window writing `config.toml` without losing its comments.
-- [ ] Onboarding: the first start explains the Docker context and offers to
+- [ ] Onboarding: the first start explains the Docker context and macOS's
+      question about reading other disks, and offers to
       move existing Docker Desktop or OrbStack data.
 
 ## M7: Linux host

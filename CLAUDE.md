@@ -135,7 +135,8 @@ Results and numbers: `docs/spikes/`.
 - A launch agent loaded with `launchctl` cannot read an external disk, not
   even its own binary there: macOS asks for that permission in an app's
   name, and such an agent has none. Through `SMAppService` the app is
-  responsible (ADR 0013). `SPIKE_RUN="cmd args"` runs a command in the spike's
+  responsible (ADR 0013): macOS asks once, on screen, and remembers. A
+  container that hangs on a bind mount may be waiting on that question. `SPIKE_RUN="cmd args"` runs a command in the spike's
   guest.
 
 ## Not verified yet
