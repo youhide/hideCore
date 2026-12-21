@@ -22,11 +22,12 @@ start, light when idle, free and open source. Written in Rust, as a sibling of
 </div>
 
 > [!NOTE]
-> hideCore is in early development and does not run containers yet. Its Linux
-> guest already boots on the Mac with Virtualization.framework, in 2.4 seconds
-> on a 2018 Intel MacBook Pro, and answers the host over vsock
-> ([the spike](docs/spikes/m1-hello-vm.md)). Follow along in the
-> [roadmap](docs/ROADMAP.md).
+> hideCore is in early development and has no release yet. Built from source,
+> it runs Docker containers on an Intel Mac today, from the command line:
+> `docker`, Compose and buildx, published ports, bind mounts with hot reload,
+> and images for other architectures. The desktop app, Linux machines and the
+> first build on Apple silicon are still to come: the
+> [roadmap](docs/ROADMAP.md) says what is done and what is next.
 
 ## Why hideCore
 
@@ -43,9 +44,9 @@ on Windows. No Electron, no QEMU. A small app drawn on the GPU with
 <td width="50%" valign="top">
 
 ### 💤 Light when idle
-An idle hideCore costs no CPU: the VM freezes when nothing uses it and wakes
-on the next connection. Memory the containers no longer use goes back to the
-system.
+With no container running, the VM stops and its memory goes back to the
+system. With idle containers it can freeze instead, costing no CPU. The next
+connection wakes it.
 
 </td>
 </tr>
@@ -54,8 +55,8 @@ system.
 
 ### 🐳 Compatible
 The real Docker Engine runs inside, so the `docker` CLI, Compose, buildx,
-IDEs and Testcontainers work unchanged. Linux machines, too, for when a
-container is not enough.
+IDEs and Testcontainers work unchanged. Linux machines are planned, for when
+a container is not enough.
 
 </td>
 <td width="50%" valign="top">
@@ -69,15 +70,17 @@ No account, no cloud, no telemetry.
 </tr>
 </table>
 
-### Beyond the others
+### And more
+
+- **Fast dependencies.** In the projects you choose, `node_modules`, `target`
+  and `.venv` live on the VM's own disk while the code stays shared.
+- **Plays well with others.** Runs next to OrbStack, Docker Desktop or Colima,
+  on its own Docker context.
+
+Planned, with the desktop app:
 
 - **Projects first.** Containers grouped by Compose project, with their ports,
   logs and real memory cost at a glance.
-- **Fast dependencies.** `node_modules`, `target` and `.venv` live on the VM's
-  own disk while the code stays shared, so installs and builds run at native
-  speed.
-- **Plays well with others.** Runs next to OrbStack, Docker Desktop or Colima,
-  on its own Docker context, and imports their images and volumes.
 - **hideTerm inside.** Open a shell in any container or machine from the app,
   in [hideTerm](https://github.com/youhide/hideTerm).
 

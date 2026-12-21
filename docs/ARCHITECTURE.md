@@ -3,8 +3,24 @@
 This document describes how hideCore is organized. It changes together with the
 code: if a change contradicts something here, update this file in the same
 commit. Major decisions, and the reasons for them, live in the
-[ADRs](adr/README.md). Nothing below is implemented yet: where a design still
-has to survive a spike, it says so.
+[ADRs](adr/README.md).
+
+## What is built
+
+| Built, on macOS | Still a design |
+|---|---|
+| The VM, its guest and the docker environment | Linux machines (M6) |
+| The daemon: the Docker socket, published ports, idle stop and freeze, file events | Its event subscriptions, logs and stats for clients |
+| The control API's `status`, `start` and `stop`, and the CLI on top | The desktop app and the menu-bar item (`hidecore-ui`, M4) |
+| Shares at the same paths, and hybrid folders | Copying hybrid folders back to the Mac |
+| Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | Domains, container IPs and local HTTPS, and the privileged helper they need (M5) |
+| | What each container costs, and memory given back while the VM runs |
+| | Signed guest images, checked before they boot |
+| | Linux (M7) and Windows (M8) as hosts |
+
+Everything built so far was run on an Intel Mac; the first run on Apple
+silicon comes with the desktop app. Below, a section or an item that is still
+a design says so.
 
 ## What hideCore is
 
@@ -108,9 +124,9 @@ environments. Clients never talk to the guest directly.
 
 Length-prefixed JSON frames over the control socket, the same shape as
 hideTerm's session protocol: a `hello` with a version check, then requests and
-replies, plus event subscriptions (state changes, logs, stats). Streams such as
-logs and shells get their own connection, so a slow consumer never blocks
-another.
+replies. The requests are `status`, `start` and `stop`. Still a design: event
+subscriptions (state changes, logs, stats), with streams such as logs and
+shells on connections of their own, so a slow consumer never blocks another.
 
 ### The Docker socket proxy
 
@@ -132,9 +148,8 @@ The macOS backend uses Virtualization.framework directly, through
   (`VZLinuxBootLoader`): no firmware, no bootloader.
 - **Disks:** a read-only base image (the guest system, replaced whole on
   update) and a sparse data disk (images, volumes, machines) that persists.
-  Freeing space inside the guest must shrink the file on the Mac: whether
-  Virtualization.framework passes discards through is checked in the first
-  spike.
+  Freeing space inside the guest shrinks the file on the Mac: the data disk is
+  mounted with `discard`, and Virtualization.framework passes it through.
 - **Architectures:** the guest matches the host (arm64 on Apple silicon,
   x86_64 on Intel). Images for the other architecture run through
   `binfmt_misc` ([ADR 0014](adr/0014-other-architectures-through-binfmt-misc.md)):
@@ -155,25 +170,24 @@ The macOS backend uses Virtualization.framework directly, through
 All host↔guest traffic goes over virtio sockets (vsock), never over the
 network:
 
-- **Control:** one long-lived connection to the agent (frames as in the control
-  API): environment lifecycle, Docker events, stats, clock sync, file events.
-- **Streams:** every forwarded connection (the Docker socket, a published port,
-  a shell) opens its own vsock connection, starting with a small header that
-  names its target.
+- **Control:** connections to the agent (frames as in the control API) for the
+  clock, file events and power off. One of them is a feed that says which
+  containers run, the ports they publish and the folders they mount.
+- **Streams:** every forwarded connection (the Docker socket, a published port;
+  later a shell) opens its own vsock connection, starting with a small header
+  that names its target.
 
 ## The guest
 
 `guest/` holds what builds the guest image: the kernel configuration (virtio
 fs, vsock, balloon, network, `binfmt_misc`, the cgroup and namespace features
 Docker needs), a minimal root filesystem, and the scripts that build both for
-arm64 and x86_64 in CI. Images are reproducible, signed, and checked by the
-daemon before it boots them.
+arm64 and x86_64 in CI. Still a design: signing the images, and the daemon
+checking them before it boots them.
 
 `hidecore-guest` is the guest's init (PID 1), so boot does not wait on a
 general-purpose init system. It mounts the filesystems, brings up the network,
-starts the environments and reports readiness over vsock. To be confirmed in
-the first spike: if PID 1 duties (reaping, shutdown, cgroups) cost more than
-they save, a minimal init starts the agent instead.
+starts the environments and reports readiness over vsock.
 
 ### Environments
 
@@ -250,14 +264,14 @@ seconds and megabytes, not a new VM.
   containers and environments, so hideCore can say what each one costs the Mac,
   not what its cgroup reports.
 
-## Linux host
+## Linux host (M7, a design)
 
 The kernel is already Linux, so there is no VM. The backend manages a
 hideCore-owned `dockerd` (rootless where possible) or uses one that already
 runs; Linux machines run as system containers on the host. Optional KVM VMs are
 in the backlog.
 
-## Windows host
+## Windows host (M8, a design)
 
 WSL2 is the VM. hideCore imports and owns a `hidecore` WSL distribution, runs
 the same guest agent and environments inside it, and exposes Docker on a named
@@ -268,12 +282,12 @@ smarter is built.
 
 - No unauthenticated Docker API on TCP, ever. Sockets and pipes are reachable by
   the user only.
-- The daemon runs unprivileged. The helper does a fixed list of privileged
-  tasks (the `/var/run/docker.sock` link when the user asks for it, the
-  resolver file, routes) and takes no free-form commands.
+- The daemon runs unprivileged. The helper, still a design, does a fixed list
+  of privileged tasks (the `/var/run/docker.sock` link when the user asks for
+  it, the resolver file, routes) and takes no free-form commands.
 - The guest sees only the paths the user shared.
-- Guest images and releases are signed and verified; downloads are checked
-  against published checksums.
+- Still a design, with the first release: guest images and releases are signed
+  and verified, and downloads are checked against published checksums.
 - Linux machines and containers share the guest kernel: they are isolated from
   each other like containers, not like VMs. Untrusted workloads need a
   separate VM (microVM isolation is in the backlog).
@@ -281,9 +295,10 @@ smarter is built.
 ## Testing
 
 - `hidecore-core`: unit tests, no I/O.
-- `hidecore-daemon` and `hidecore-guest`: protocol tests against fakes of the
-  other side, plus integration tests that boot a real guest. Those run on the
-  development Macs: hosted macOS runners cannot run Virtualization.framework.
+- `hidecore-daemon`: tests against a fake machine. `hidecore-guest`: unit
+  tests, on Linux. The Guest workflow also boots the real guest in QEMU and waits
+  for Docker to answer. With Virtualization.framework it is run by hand, on
+  the development Macs: hosted macOS runners cannot run it.
 - **Acceptance:** the owner's real projects must work unchanged. That suite
   decides when a release is ready for daily use.
 - `hidecore-ui`: as little logic as possible; whatever can be tested without a
