@@ -1,0 +1,165 @@
+//! `hidecored`: hideCore's per-user daemon (ADR 0006). It owns the engine
+//! host and serves the Docker socket and the control socket; the VM starts
+//! when something needs it (ADR 0010).
+//!
+//! ```text
+//! hidecored --guest guest/out/x86_64
+//! ```
+//!
+//! In the app, the guest image comes from the bundle's resources.
+
+macro_rules! log {
+    ($($arg:tt)*) => { eprintln!("hidecored: {}", format_args!($($arg)*)) };
+}
+
+// The engine, the proxy and the control API are the same on every Unix; only
+// macOS has a backend until Linux's (M7).
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod agent;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod control;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod docker;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod engine;
+#[cfg(target_os = "macos")]
+mod macos;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::Parser;
+
+#[derive(Parser)]
+#[command(version, about = "hideCore's per-user daemon")]
+struct Args {
+    /// The guest image: a folder with `kernel` and `base.img`. Defaults to
+    /// the app bundle's.
+    #[arg(long)]
+    guest: Option<PathBuf>,
+}
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+    #[cfg(target_os = "macos")]
+    {
+        let runtime = match tokio::runtime::Runtime::new() {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                log!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        match runtime.block_on(run::run(args)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                log!("{error}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = args;
+        log!("the daemon runs on macOS for now: Linux comes in M7, Windows in M8");
+        ExitCode::FAILURE
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod run {
+    use std::io;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::path::{Path, PathBuf};
+
+    use hidecore_core::config::Config;
+    use hidecore_core::paths::Paths;
+    use tokio::net::UnixListener;
+    use tokio::signal::unix::{SignalKind, signal};
+
+    use crate::engine::Engine;
+    use crate::macos::VzBackend;
+    use crate::{Args, control, docker};
+
+    pub async fn run(args: Args) -> io::Result<()> {
+        let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
+        paths.check_sockets().map_err(io::Error::other)?;
+        let config = Config::load(&paths.config_file).map_err(io::Error::other)?;
+        let guest = match args.guest {
+            Some(guest) => guest,
+            None => bundled_guest()?,
+        };
+        private_dir(&paths.data_dir)?;
+        private_dir(&paths.run_dir)?;
+
+        let host = hidecore_platform::detect();
+        let engine = Engine::new(VzBackend::new(&config, &paths, &guest, host.memory)?);
+        let docker_socket = bind(&paths.docker_socket)?;
+        let control_socket = bind(&paths.control_socket)?;
+        log!(
+            "ready: Docker on {}, control on {}",
+            paths.docker_socket.display(),
+            paths.control_socket.display()
+        );
+        tokio::spawn(docker::serve(docker_socket, engine.clone()));
+        tokio::spawn(control::serve(control_socket, engine.clone()));
+
+        let mut term = signal(SignalKind::terminate())?;
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+        log!("stopping");
+        let stopped = engine.stop().await;
+        let _ = std::fs::remove_file(&paths.docker_socket);
+        let _ = std::fs::remove_file(&paths.control_socket);
+        stopped
+    }
+
+    /// `Contents/Resources/guest` in the app bundle the daemon runs from.
+    fn bundled_guest() -> io::Result<PathBuf> {
+        let exe = std::env::current_exe()?;
+        let guest = exe
+            .parent()
+            .and_then(Path::parent)
+            .map(|contents| contents.join("Resources").join("guest"))
+            .filter(|guest| guest.is_dir())
+            .ok_or_else(|| {
+                io::Error::other("not in the app bundle: say where the guest is with --guest")
+            })?;
+        Ok(guest)
+    }
+
+    /// Makes a folder only the user can enter.
+    fn private_dir(path: &Path) -> io::Result<()> {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+    }
+
+    /// Binds a socket, replacing a stale one but never a live one: that is
+    /// another daemon.
+    fn bind(path: &Path) -> io::Result<UnixListener> {
+        if std::os::unix::net::UnixStream::connect(path).is_ok() {
+            return Err(io::Error::other(format!(
+                "{} answers: another hidecored is running",
+                path.display()
+            )));
+        }
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(listener)
+    }
+}

@@ -5,10 +5,12 @@
 //! cargo run --release -p hidecore-platform --example spike -- guest/out/x86_64
 //! ```
 //!
-//! The folder holds `kernel`, `initramfs` and `disk.img` from `guest/`. Name
-//! sections after it to run only those (the boot always runs): `vsock`,
-//! `virtiofs`, `pause`, `balloon`, `pressure`, `disk`, `save`. `SPIKE_KERNEL_ARGS`
-//! adds to the kernel's command line.
+//! The folder holds `kernel` and `base.img` from `guest/`; the spike makes a
+//! new data disk each run. Name sections after it to run only those (the
+//! boot always runs): `docker`, `vsock`, `virtiofs`, `pause`, `balloon`,
+//! `pressure`, `disk`, `save`. `SPIKE_KERNEL_ARGS` adds to the kernel's
+//! command line; `SPIKE_RUN` runs a command in the guest after the boot and
+//! prints its output.
 //! Prints a JSON report; the guest's console goes to `<work>/console.log`.
 
 #[cfg(not(target_os = "macos"))]
@@ -38,10 +40,11 @@ mod spike {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use hidecore_core::guest::{
-        AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, MemInfo,
+        AGENT_PORT, AgentMessage, BootConfig, BootShare, GUEST_PROTOCOL_VERSION, HostMessage,
+        MemInfo, STREAM_PORT, StreamTarget,
     };
     use hidecore_core::protocol::{FrameDecoder, encode};
-    use hidecore_platform::macos::{Disk, Share, Vm, VmSpec, VmState};
+    use hidecore_platform::macos::{Disk, DiskSync, Share, Vm, VmSpec, VmState};
     use serde_json::{Value, json};
 
     const MIB: u64 = 1 << 20;
@@ -94,17 +97,12 @@ mod spike {
             .join("target/spike");
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(work.join("share")).map_err(|e| e.to_string())?;
-        let disk = work.join("disk.img");
-        // A clone on APFS: instant, and as sparse as the original.
-        let status = Command::new("cp")
-            .args(["-c"])
-            .arg(guest.join("disk.img"))
-            .arg(&disk)
-            .status()
+        // A new data disk, blank and sparse, as the daemon makes it: the
+        // guest formats it.
+        let disk = work.join("data.img");
+        std::fs::File::create(&disk)
+            .and_then(|file| file.set_len(8 << 30))
             .map_err(|e| e.to_string())?;
-        if !status.success() {
-            return Err("copying disk.img failed".into());
-        }
 
         if !Vm::is_supported() {
             return Err("this Mac cannot run VMs".into());
@@ -112,10 +110,18 @@ mod spike {
         let share = work.join("share");
         let spec = VmSpec {
             kernel: guest.join("kernel"),
-            initramfs: guest.join("initramfs"),
+            initramfs: None,
             // SPIKE_KERNEL_ARGS adds to the command line, to look into the boot.
             command_line: format!(
-                "console=hvc0 loglevel=4 {}",
+                "console=hvc0 loglevel=4 root=/dev/vda rootfstype=erofs ro {} {}",
+                BootConfig {
+                    shares: vec![BootShare {
+                        tag: "work".into(),
+                        path: share.to_string_lossy().into_owned(),
+                    }],
+                    data_device: None,
+                }
+                .to_kernel_args(),
                 std::env::var("SPIKE_KERNEL_ARGS").unwrap_or_default()
             ),
             cpus: 2,
@@ -126,10 +132,19 @@ mod spike {
                 path: share.clone(),
                 read_only: false,
             }],
-            disks: vec![Disk {
-                path: disk.clone(),
-                read_only: false,
-            }],
+            // The base image is vda, the data disk vdb.
+            disks: vec![
+                Disk {
+                    path: guest.join("base.img"),
+                    read_only: true,
+                    sync: DiskSync::None,
+                },
+                Disk {
+                    path: disk.clone(),
+                    read_only: false,
+                    sync: DiskSync::Fsync,
+                },
+            ],
             network: true,
         };
         let mut vm = Vm::new(&spec)?;
@@ -175,6 +190,29 @@ mod spike {
             std::fs::write(work.join("kernel.log"), text).map_err(|e| e.to_string())?;
         }
 
+        if let Ok(command) = std::env::var("SPIKE_RUN") {
+            let argv = command.split_whitespace().map(str::to_owned).collect();
+            if let AgentMessage::Output {
+                code,
+                stdout,
+                stderr,
+            } = agent.ask(&HostMessage::Run { argv })?
+            {
+                eprintln!("{command}: {code:?}\n{stdout}{stderr}");
+            }
+        }
+
+        // Docker: from start() to the engine's API answering over vsock.
+        if wants("docker") {
+            let version = docker_version(&vm, begin)?;
+            let docker_ms = ms(begin);
+            eprintln!("docker answered {docker_ms:.0} ms after start: {version}");
+            report.insert(
+                "docker".into(),
+                json!({ "api_answered_ms": docker_ms, "version": version }),
+            );
+        }
+
         // Round trips over vsock.
         if wants("vsock") {
             let mut rtts: Vec<f64> = (0..500)
@@ -195,11 +233,8 @@ mod spike {
 
         // VirtioFS at the same path as on the Mac.
         if wants("virtiofs") {
+            // Mounted at boot, from the kernel's command line.
             let share_path = share.to_string_lossy().into_owned();
-            agent.ask(&HostMessage::Mount {
-                tag: "work".into(),
-                path: share_path.clone(),
-            })?;
             let begin = Instant::now();
             agent.ask(&HostMessage::WriteFile {
                 path: format!("{share_path}/written-by-guest.bin"),
@@ -315,10 +350,7 @@ mod spike {
 
         // Disk: do deletions in the guest shrink the image on the Mac?
         if wants("disk") {
-            agent.ask(&HostMessage::MountDisk {
-                device: "/dev/vda".into(),
-                path: "/mnt/data".into(),
-            })?;
+            // Mounted at boot, at /mnt/data.
             let empty = allocated(&disk)?;
             agent.ask(&HostMessage::WriteFile {
                 path: "/mnt/data/big.bin".into(),
@@ -415,6 +447,43 @@ mod spike {
             serde_json::to_string_pretty(&Value::Object(report)).expect("plain data")
         );
         Ok(())
+    }
+
+    /// Asks the Docker engine for its version through a stream, as the
+    /// daemon's proxy will, retrying until it answers or 30 s pass.
+    fn docker_version(vm: &Vm, begin: Instant) -> Result<String, String> {
+        loop {
+            let answer = (|| -> Result<String, String> {
+                let mut stream = vm.connect(STREAM_PORT)?;
+                let mut request = encode(&StreamTarget::Docker).map_err(|e| e.to_string())?;
+                request.extend_from_slice(
+                    b"GET /version HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n\r\n",
+                );
+                stream.write_all(&request).map_err(|e| e.to_string())?;
+                let mut response = String::new();
+                stream
+                    .read_to_string(&mut response)
+                    .map_err(|e| e.to_string())?;
+                let body = response
+                    .split_once("\r\n\r\n")
+                    .map(|(_, body)| body)
+                    .filter(|_| response.starts_with("HTTP/1.1 200"))
+                    .ok_or_else(|| format!("unexpected answer: {response:.200}"))?;
+                let version: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+                Ok(format!(
+                    "Docker {} (API {})",
+                    version["Version"].as_str().unwrap_or("?"),
+                    version["ApiVersion"].as_str().unwrap_or("?")
+                ))
+            })();
+            match answer {
+                Ok(version) => return Ok(version),
+                Err(_) if begin.elapsed() < Duration::from_secs(30) => {
+                    sleep(Duration::from_millis(5))
+                }
+                Err(error) => return Err(format!("docker never answered: {error}")),
+            }
+        }
     }
 
     fn ms(since: Instant) -> f64 {

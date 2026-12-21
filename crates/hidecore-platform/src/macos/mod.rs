@@ -1,8 +1,8 @@
 //! The macOS backend: a Linux VM on Apple's Virtualization.framework
 //! (ADR 0004).
 //!
-//! The only module in the workspace allowed `unsafe`: every call into the
-//! framework is an Objective-C message.
+//! Allowed `unsafe`, as only the guest's `sys.rs` is besides: every call
+//! into the framework is an Objective-C message.
 //!
 //! # Threading
 //!
@@ -15,4 +15,4 @@
 
 mod vm;
 
-pub use vm::{Disk, Share, Vm, VmSpec, VmState};
+pub use vm::{Disk, DiskSync, Share, Vm, VmSpec, VmState};

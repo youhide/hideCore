@@ -1,0 +1,61 @@
+# M2, first part: Docker through hidecored
+
+The guest system of [ADR 0011](../adr/0011-the-guest-system-image.md) running
+Docker 29.10.2, reached from the Mac's own `docker` CLI through
+`~/.hidecore/run/docker.sock`.
+
+## Conditions
+
+Intel MacBook Pro 2018 (i7-8750H, 16 GB, macOS 15.8), kernel 6.18.70 built
+from `allnoconfig`, base image 97 MB, 12 CPUs and 8 GiB for the VM
+(`hidecored`'s defaults: all the CPUs, half the memory). Other builds ran on
+the Mac throughout (load 4 to 24), so these are development numbers, not
+benchmark results: variants were compared by alternating them, and only the
+order between them is trusted.
+
+## What works
+
+- `docker version`, `docker info` (which reports "hideCore" and cgroup v2),
+  pulling from Docker Hub, `docker run` with the bridge network and outbound
+  traffic, from a VM that was powered off: the first connection to the socket
+  boots it.
+- Stopping the daemon powers the guest off cleanly: the docker environment
+  stops `dockerd`, the data disk is remounted read-only, the VM stops.
+- A new data disk is an empty 256 GiB sparse file, formatted by the guest on
+  first boot; deleting files in the guest gives the space back to the Mac.
+- The same boot in QEMU (no Virtualization.framework), on both architectures:
+  the Guest workflow waits for the Docker engine to answer.
+
+## Times
+
+| What | Time |
+|---|---|
+| `start()` to the agent's hello | 1.0–2.2 s |
+| Kernel start to the Docker engine answering `/_ping` (guest uptime) | 2.1 s |
+| `docker version` from a powered-off VM, through `hidecored` | 2.8–3.7 s |
+| `docker version` with the VM up | 40 ms |
+| `docker run --rm --network none alpine true` | 0.22–0.45 s |
+| The same with the default bridge network | +0.26 s |
+| `e2fsck -p` on the data disk at boot | 33 ms |
+| In QEMU without acceleration, either architecture: agent, Docker engine answering | 3–6 s, 22–23 s |
+
+The cold start is most of what separates hideCore from the one-second goal
+of [ADR 0010](../adr/0010-memory-comes-back-by-stopping.md): `dockerd`
+answers about 1.5 s after the agent is up. Next: see where `dockerd`'s start
+goes (its debug log is timestamped) and what the guest can do before it.
+
+## The data disk's flushes
+
+`docker run` took 1.84–2.07 s with Virtualization.framework flushing the
+data disk with `F_FULLFSYNC`, against 0.22–0.45 s with `fsync`; not flushing
+at all was no faster than `fsync`. Hence
+[ADR 0012](../adr/0012-the-data-disk-is-flushed-with-fsync.md).
+
+## What the console showed missing
+
+`dockerd`'s warnings on the guest's console named what the minimal kernel and
+image lacked, all fixed: inotify (`INOTIFY_USER`), conntrack over netlink
+(`NF_CT_NETLINK`), an `os-release`, the `docker` group (the socket is now
+root's alone: only the agent reaches it). Left as they are: no `nft` tool
+(Docker uses iptables), no fs-verity, no IPsec (Swarm's encrypted overlay
+networks), no `git` (BuildKit's git sources: to settle with buildx).

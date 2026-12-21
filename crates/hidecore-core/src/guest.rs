@@ -4,6 +4,13 @@
 //! connects to [`AGENT_PORT`], sends [`HostMessage::Hello`], and the agent
 //! answers with its own. Then each request gets one reply.
 //!
+//! Streams (the Docker socket, published ports) use [`STREAM_PORT`]: each
+//! connection starts with one frame, a [`StreamTarget`], and then carries raw
+//! bytes both ways.
+//!
+//! What the guest needs before the daemon is there (its shares, its data
+//! disk) comes on the kernel's command line, as a [`BootConfig`].
+//!
 //! Some requests exist to measure the guest (allocate memory, write a file):
 //! the benchmarks and the M1 spike drive them, and they stay useful for
 //! testing how the guest behaves under load.
@@ -13,8 +20,23 @@ use serde::{Deserialize, Serialize};
 /// The vsock port the agent listens on.
 pub const AGENT_PORT: u32 = 1024;
 
+/// The vsock port for streams: one connection per forwarded connection.
+pub const STREAM_PORT: u32 = 1025;
+
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 1;
+pub const GUEST_PROTOCOL_VERSION: u32 = 2;
+
+/// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
+/// connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StreamTarget {
+    /// The Docker engine's API socket, in the docker environment. The agent
+    /// waits for the engine to be up before connecting.
+    Docker,
+    /// A TCP port on the guest's loopback.
+    Port { port: u16 },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -23,16 +45,6 @@ pub enum HostMessage {
         version: u32,
     },
     Ping,
-    /// Mounts the virtio-fs share `tag` at `path`, creating it if needed.
-    Mount {
-        tag: String,
-        path: String,
-    },
-    /// Mounts an ext4 block device at `path`, with online discard.
-    MountDisk {
-        device: String,
-        path: String,
-    },
     MemInfo,
     /// Sets the guest's clock, after a resume.
     SetClock {
@@ -58,6 +70,11 @@ pub enum HostMessage {
     },
     /// The kernel's log since boot, as far as its buffer reaches.
     KernelLog,
+    /// Runs a program in the guest system and returns its output: for
+    /// diagnostics and tests, never for the daemon's own work.
+    Run {
+        argv: Vec<String>,
+    },
     PowerOff,
 }
 
@@ -75,6 +92,12 @@ pub enum AgentMessage {
     MemInfo(MemInfo),
     KernelLog {
         records: Vec<KernelRecord>,
+    },
+    Output {
+        /// The exit code, or `None` when a signal ended the program.
+        code: Option<i32>,
+        stdout: String,
+        stderr: String,
     },
     /// The request was carried out.
     Done,
@@ -159,6 +182,102 @@ impl std::fmt::Display for KernelRecord {
     }
 }
 
+/// The guest's configuration at boot, passed on the kernel's command line as
+/// `hidecore.share=TAG:PATH` (once per share) and `hidecore.data=DEVICE`.
+/// Paths are percent-encoded, since the command line splits on spaces.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BootConfig {
+    /// virtio-fs tags and where they are mounted: the same path as on the
+    /// host.
+    pub shares: Vec<BootShare>,
+    /// The block device of the data disk; `/dev/vdb` when unset.
+    pub data_device: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BootShare {
+    pub tag: String,
+    pub path: String,
+}
+
+impl BootConfig {
+    pub const DEFAULT_DATA_DEVICE: &str = "/dev/vdb";
+
+    /// The arguments to add to the kernel's command line.
+    pub fn to_kernel_args(&self) -> String {
+        let mut args = Vec::new();
+        for share in &self.shares {
+            args.push(format!(
+                "hidecore.share={}:{}",
+                percent_encode(&share.tag),
+                percent_encode(&share.path)
+            ));
+        }
+        if let Some(device) = &self.data_device {
+            args.push(format!("hidecore.data={}", percent_encode(device)));
+        }
+        args.join(" ")
+    }
+
+    /// Reads the configuration from a kernel command line
+    /// (`/proc/cmdline`), ignoring everything that is not hideCore's.
+    pub fn from_kernel_args(cmdline: &str) -> Self {
+        let mut config = Self::default();
+        for arg in cmdline.split_whitespace() {
+            if let Some(value) = arg.strip_prefix("hidecore.share=") {
+                if let Some((tag, path)) = value.split_once(':') {
+                    config.shares.push(BootShare {
+                        tag: percent_decode(tag),
+                        path: percent_decode(path),
+                    });
+                }
+            } else if let Some(value) = arg.strip_prefix("hidecore.data=") {
+                config.data_device = Some(percent_decode(value));
+            }
+        }
+        config
+    }
+
+    pub fn data_device(&self) -> &str {
+        self.data_device
+            .as_deref()
+            .unwrap_or(Self::DEFAULT_DATA_DEVICE)
+    }
+}
+
+/// Encodes every byte but letters, digits and `/._-~` as `%XX`.
+fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/._-~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let Some(byte) = text
+                .get(i + 1..i + 3)
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        {
+            out.push(byte);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,15 +300,14 @@ mod tests {
             HostMessage::Hello {
                 version: GUEST_PROTOCOL_VERSION,
             },
-            HostMessage::Mount {
-                tag: "home".into(),
-                path: "/Users/ana".into(),
-            },
             HostMessage::SetClock {
                 secs: 1_766_300_000,
                 nanos: 123_456_789,
             },
             HostMessage::KernelLog,
+            HostMessage::Run {
+                argv: vec!["ip".into(), "addr".into()],
+            },
             HostMessage::PowerOff,
         ];
         let mut decoder = FrameDecoder::new();
@@ -225,5 +343,50 @@ mod tests {
         // Facility 3 (daemon), level 4.
         assert_eq!(KernelRecord::parse("28,1,0,-;x").map(|r| r.level), Some(4));
         assert_eq!(KernelRecord::parse("no header"), None);
+    }
+
+    #[test]
+    fn boot_config_round_trips() {
+        let config = BootConfig {
+            shares: vec![
+                BootShare {
+                    tag: "home".into(),
+                    path: "/Users/someone".into(),
+                },
+                BootShare {
+                    tag: "volume".into(),
+                    path: "/Volumes/ROG STRIX Arion/Git".into(),
+                },
+            ],
+            data_device: Some("/dev/vdc".into()),
+        };
+        let args = config.to_kernel_args();
+        assert_eq!(
+            args,
+            "hidecore.share=home:/Users/someone hidecore.share=volume:/Volumes/ROG%20STRIX%20Arion/Git hidecore.data=/dev/vdc"
+        );
+        let cmdline = format!("console=hvc0 root=/dev/vda ro {args} quiet");
+        assert_eq!(BootConfig::from_kernel_args(&cmdline), config);
+    }
+
+    #[test]
+    fn boot_config_defaults() {
+        let config = BootConfig::from_kernel_args("console=hvc0 hidecore.share=broken");
+        assert!(config.shares.is_empty());
+        assert_eq!(config.data_device(), "/dev/vdb");
+        // A stray percent sign is kept as it is.
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("a%2Gb"), "a%2Gb");
+    }
+
+    #[test]
+    fn stream_targets() {
+        let frame = encode(&StreamTarget::Port { port: 8080 }).expect("encodes");
+        let mut decoder = FrameDecoder::new();
+        decoder.push(&frame);
+        assert_eq!(
+            decoder.next_message::<StreamTarget>().expect("decodes"),
+            Some(StreamTarget::Port { port: 8080 })
+        );
     }
 }

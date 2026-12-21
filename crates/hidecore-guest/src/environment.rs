@@ -1,0 +1,346 @@
+//! Environments: system containers that share the VM's kernel, network and
+//! data disk (ADRs 0005 and 0011). The docker environment is the first.
+//!
+//! An environment runs in two processes, both this binary:
+//!
+//! - the **launcher** (`hidecore-guest environment NAME`), a service of the
+//!   agent: it enters the environment's cgroup, makes new mount, PID, UTS,
+//!   IPC and cgroup namespaces, builds the root (an overlay on the base
+//!   image, Docker's state bound from the data disk, the shares at their
+//!   paths), moves into it and starts the init, then forwards a stop to it;
+//! - the **init** (`hidecore-guest environment-init NAME`), PID 1 inside: it
+//!   mounts `/proc`, `/sys` and the cgroups, and keeps the environment's
+//!   program running until it is told to stop.
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::time::Duration;
+
+use hidecore_core::guest::BootConfig;
+use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::mount::{
+    MountFlags, MountPropagationFlags, UnmountFlags, mount_bind, mount_bind_recursive,
+    mount_change, unmount,
+};
+use rustix::process::{chroot, getpid, pivot_root};
+use rustix::thread::UnshareFlags;
+
+use crate::init::{AGENT, BASE, DATA, NETWORK, delegate_controllers, mount_fs};
+use crate::reaper::{reaper, supervise};
+
+/// The environments' state on the VM's `/run`.
+const STATE: &str = "/run/environments";
+
+/// Where the environments' cgroups live.
+const CGROUPS: &str = "/sys/fs/cgroup/environments";
+
+/// What an environment runs and keeps.
+struct Spec {
+    /// The program the init keeps running.
+    program: &'static [&'static str],
+    /// Directories kept on the data disk, by where they appear inside.
+    kept: &'static [&'static str],
+}
+
+const DOCKER: Spec = Spec {
+    program: &[
+        "/usr/local/bin/dockerd",
+        "--host=unix:///run/docker.sock",
+        // Only root reaches the socket, through the agent: no docker group.
+        "--group=root",
+        "--log-level=warn",
+    ],
+    kept: &["/var/lib/docker", "/var/lib/containerd"],
+};
+
+fn spec(name: &str) -> io::Result<&'static Spec> {
+    match name {
+        "docker" => Ok(&DOCKER),
+        _ => Err(io::Error::other(format!("no environment named {name}"))),
+    }
+}
+
+/// The docker environment's API socket, as the VM sees it.
+pub fn docker_socket() -> PathBuf {
+    Path::new(STATE).join("docker/run/docker.sock")
+}
+
+/// Prepares the VM for environments: their cgroup, with every controller.
+pub fn prepare() -> io::Result<()> {
+    fs::create_dir_all(CGROUPS)?;
+    delegate_controllers(Path::new(CGROUPS))
+}
+
+/// The launcher's entry point.
+pub fn launch(args: &[String]) -> ExitCode {
+    let Some(name) = args.first() else {
+        log!("environment: which one?");
+        return ExitCode::FAILURE;
+    };
+    match launch_inner(name) {
+        Ok(code) => code,
+        Err(error) => {
+            log!("environment {name}: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn launch_inner(name: &str) -> io::Result<ExitCode> {
+    let spec = spec(name)?;
+    let config = BootConfig::from_kernel_args(&fs::read_to_string("/proc/cmdline")?);
+    // Its own cgroup, which becomes the root of its cgroup namespace. The
+    // launcher then steps into a leaf of it, so the init can hand every
+    // controller down: a cgroup with processes in it cannot. Whatever a
+    // previous run left there is killed first, and only then its state
+    // removed: an overlay still in use must never lose its upper layer.
+    let cgroup = Path::new(CGROUPS).join(name);
+    kill_cgroup(&cgroup)?;
+    remove_cgroup(&cgroup)?;
+    fs::create_dir_all(cgroup.join("supervisor"))?;
+    let state = Path::new(STATE).join(name);
+    let _ = fs::remove_dir_all(&state);
+    let (upper, work, root, run) = (
+        state.join("upper"),
+        state.join("work"),
+        state.join("root"),
+        state.join("run"),
+    );
+    for dir in [&upper, &work, &root, &run] {
+        fs::create_dir_all(dir)?;
+    }
+
+    let cgroup_dir = open(
+        &cgroup,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    fs::write(
+        cgroup.join("cgroup.procs"),
+        getpid().as_raw_nonzero().to_string(),
+    )?;
+
+    // Built before the unshare: a runtime on the current thread starts none.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    crate::sys::unshare(
+        UnshareFlags::NEWNS
+            | UnshareFlags::NEWPID
+            | UnshareFlags::NEWUTS
+            | UnshareFlags::NEWIPC
+            | UnshareFlags::NEWCGROUP,
+    )?;
+    mount_change(
+        "/",
+        MountPropagationFlags::PRIVATE | MountPropagationFlags::REC,
+    )?;
+
+    let root_str = root.to_string_lossy();
+    mount_fs(
+        "overlay",
+        &root_str,
+        "overlay",
+        MountFlags::empty(),
+        &format!(
+            "lowerdir={BASE},upperdir={},workdir={}",
+            upper.display(),
+            work.display()
+        ),
+    )?;
+    let inside = |path: &str| root.join(path.trim_start_matches('/'));
+    mount_bind_recursive("/dev", inside("/dev"))?;
+    fs::create_dir_all(inside("/run"))?;
+    mount_bind(&run, inside("/run"))?;
+    for kept in spec.kept {
+        let on_disk = Path::new(DATA)
+            .join("environments")
+            .join(name)
+            .join(kept.trim_start_matches('/').replace('/', "-"));
+        fs::create_dir_all(&on_disk)?;
+        fs::create_dir_all(inside(kept))?;
+        mount_bind(&on_disk, inside(kept))?;
+    }
+    for share in &config.shares {
+        if Path::new(&share.path).is_dir() {
+            fs::create_dir_all(inside(&share.path))?;
+            mount_bind_recursive(&share.path, inside(&share.path))?;
+        }
+    }
+    // The VM's DNS servers, which `/etc/resolv.conf` points to.
+    fs::create_dir_all(inside(NETWORK))?;
+    mount_bind(NETWORK, inside(NETWORK))?;
+    mount_remount_readonly(&inside(NETWORK))?;
+    fs::write(inside("/etc/hostname"), format!("{name}\n"))?;
+    fs::write(
+        inside("/etc/hosts"),
+        format!("127.0.0.1\tlocalhost {name}\n::1\tlocalhost {name}\n"),
+    )?;
+
+    // Move in.
+    fs::create_dir_all(inside("/.oldroot"))?;
+    std::env::set_current_dir(&root)?;
+    pivot_root(".", ".oldroot")?;
+    chroot(".")?;
+    std::env::set_current_dir("/")?;
+    unmount("/.oldroot", UnmountFlags::DETACH)?;
+    fs::remove_dir("/.oldroot")?;
+
+    let mut procs = fs::File::from(openat(
+        &cgroup_dir,
+        "supervisor/cgroup.procs",
+        OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    procs.write_all(getpid().as_raw_nonzero().to_string().as_bytes())?;
+
+    // The init is PID 1 of the new PID namespace, and dies with the
+    // launcher. Since the unshare, the launcher cannot start threads (the
+    // kernel refuses them a PID namespace other than their process's), so it
+    // waits on one thread: for the init, and for a stop to pass on.
+    runtime.block_on(async {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        let mut command = tokio::process::Command::new(AGENT);
+        command
+            .args(["environment-init", name])
+            .env_clear()
+            .env("PATH", PATH);
+        crate::sys::die_with_parent(&mut command);
+        let mut init = command.spawn()?;
+        loop {
+            tokio::select! {
+                status = init.wait() => {
+                    return Ok(if status?.success() {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    });
+                }
+                _ = term.recv() => {
+                    if let Some(pid) = init.id().and_then(|pid| i32::try_from(pid).ok()) {
+                        crate::reaper::signal(pid, rustix::process::Signal::TERM);
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// Kills every process in the cgroup at `dir` and below, and waits until
+/// they are gone.
+fn kill_cgroup(dir: &Path) -> io::Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    fs::write(dir.join("cgroup.kill"), "1")?;
+    for _ in 0..500 {
+        let events = fs::read_to_string(dir.join("cgroup.events"))?;
+        if events.lines().any(|line| line == "populated 0") {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Err(io::Error::other(format!(
+        "the processes in {} do not end",
+        dir.display()
+    )))
+}
+
+/// Removes the cgroup at `dir` and those below it, deepest first. Fails if a
+/// process is still in one.
+fn remove_cgroup(dir: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            remove_cgroup(&entry.path())?;
+        }
+    }
+    fs::remove_dir(dir)
+        .map_err(|error| io::Error::other(format!("removing {}: {error}", dir.display())))
+}
+
+/// Makes a bind mount read-only: it takes a second call, after the bind.
+fn mount_remount_readonly(target: &Path) -> io::Result<()> {
+    rustix::mount::mount_remount(target, MountFlags::BIND | MountFlags::RDONLY, "")
+        .map_err(io::Error::from)
+}
+
+const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// The init's entry point, PID 1 inside the environment.
+pub fn init(args: &[String]) -> ExitCode {
+    let Some(name) = args.first() else {
+        return ExitCode::FAILURE;
+    };
+    match init_inner(name) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            log!("environment {name}: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn init_inner(name: &str) -> io::Result<()> {
+    let spec = spec(name)?;
+    let nosuid_nodev = MountFlags::NOSUID | MountFlags::NODEV;
+    for (source, target, fstype, flags, data) in [
+        (
+            "proc",
+            "/proc",
+            "proc",
+            nosuid_nodev | MountFlags::NOEXEC,
+            "",
+        ),
+        (
+            "sysfs",
+            "/sys",
+            "sysfs",
+            nosuid_nodev | MountFlags::NOEXEC,
+            "",
+        ),
+        (
+            "cgroup2",
+            "/sys/fs/cgroup",
+            "cgroup2",
+            nosuid_nodev | MountFlags::NOEXEC,
+            "",
+        ),
+        ("tmpfs", "/tmp", "tmpfs", nosuid_nodev, "mode=1777"),
+    ] {
+        fs::create_dir_all(target)?;
+        mount_fs(source, target, fstype, flags, data)?;
+    }
+    // Out of the namespace's root cgroup, so it can hand controllers down.
+    fs::create_dir_all("/sys/fs/cgroup/init")?;
+    fs::write("/sys/fs/cgroup/init/cgroup.procs", "1")?;
+    delegate_controllers(Path::new("/sys/fs/cgroup"))?;
+    let _ = rustix::system::sethostname(name.as_bytes());
+
+    let program = supervise(name, move || {
+        let mut command = Command::new(spec.program[0]);
+        command.args(&spec.program[1..]).env("PATH", PATH);
+        command
+    });
+    // Orphans in the environment come to this process: reap them.
+    let _ = reaper();
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        term.recv().await;
+        io::Result::Ok(())
+    })?;
+    log!("environment {name}: stopping");
+    program.stop(Duration::from_secs(20));
+    Ok(())
+}

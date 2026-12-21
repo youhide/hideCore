@@ -55,13 +55,18 @@ Prove the hard parts before building on them.
 
 ## M2: Docker works
 
-- [ ] The `docker` environment: `dockerd` and `containerd` in a system container
+- [x] The guest system: a read-only base image with Docker's static build
+      ([ADR 0011](adr/0011-the-guest-system-image.md)).
+- [x] The `docker` environment: `dockerd` and `containerd` in a system container
       in the guest.
-- [ ] `hidecored`: the per-user daemon, as a launch agent, with the control API.
-- [ ] The Docker socket proxy, with wake-on-connect, and the `hidecore` Docker
-      context ([ADR 0007](adr/0007-coexist-with-other-engines.md)).
+- [x] `hidecored`: the per-user daemon, with the control API.
+- [ ] `hidecored` as a launch agent, started by the CLI and the app.
+- [x] The Docker socket proxy, with wake-on-connect.
+- [ ] The `hidecore` Docker context
+      ([ADR 0007](adr/0007-coexist-with-other-engines.md)).
 - [ ] From a powered-off VM, `docker version` answers within a second
-      ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)).
+      ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)). On the Intel
+      Mac it takes 2.8–3.7 s today ([results](spikes/m2-docker.md)).
 - [ ] `docker run`, `docker compose`, `docker buildx` (BuildKit) work unchanged.
 - [ ] Published ports reach `localhost` on the Mac.
 - [ ] Bind mounts of anything under the shared home, at the same paths.

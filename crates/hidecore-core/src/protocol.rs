@@ -105,6 +105,12 @@ impl FrameDecoder {
     pub fn pending(&self) -> usize {
         self.buffer.len()
     }
+
+    /// The bytes received after the last whole frame, for a connection that
+    /// switches from frames to raw bytes (a stream after its header).
+    pub fn into_remaining(self) -> Vec<u8> {
+        self.buffer
+    }
 }
 
 #[cfg(test)]
@@ -186,5 +192,18 @@ mod tests {
             Err(FrameError::Json(_))
         ));
         assert_eq!(decoder.pending(), 0);
+    }
+
+    #[test]
+    fn keeps_what_follows_a_frame() {
+        let mut bytes = encode(&"header").expect("encodes");
+        bytes.extend_from_slice(b"GET / HTTP/1.1");
+        let mut decoder = FrameDecoder::new();
+        decoder.push(&bytes);
+        assert_eq!(
+            decoder.next_message::<String>().expect("decodes"),
+            Some("header".into())
+        );
+        assert_eq!(decoder.into_remaining(), b"GET / HTTP/1.1");
     }
 }

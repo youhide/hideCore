@@ -71,9 +71,9 @@ graph TD
 | Crate | Responsibility | May depend on |
 |---|---|---|
 | `hidecore-core` | The model (environments, containers as hideCore sees them, projects, ports, mounts), configuration (`config.toml`), and the wire types of both protocols: client↔daemon and host↔guest. | `serde`, `toml`. No I/O beyond reading files, no platform code. |
-| `hidecore-platform` | One backend per platform behind a common interface: start, stop, pause and resume the engine host; open streams to it; share folders; report resources. The macOS backend drives Virtualization.framework. | `hidecore-core`, `objc2-virtualization` (macOS). The only crate allowed `unsafe`, and only in `src/macos/`. |
+| `hidecore-platform` | One backend per platform behind a common interface: start, stop, pause and resume the engine host; open streams to it; share folders; report resources. The macOS backend drives Virtualization.framework. | `hidecore-core`, `objc2-virtualization` (macOS). Allowed `unsafe` only in `src/macos/`. |
 | `hidecore-daemon` | `hidecored`: the per-user daemon. Lifecycle, the Docker socket proxy, port forwarding, file events, idle freezing, memory reclamation, the control API. | `hidecore-core`, `hidecore-platform`, `tokio`. |
-| `hidecore-guest` | The agent inside the VM, built for Linux (musl, static). Brings the guest up, runs the environments, watches Docker events, answers the daemon. | `hidecore-core`, `tokio`, `tokio-vsock`, `bollard`. |
+| `hidecore-guest` | The agent inside the VM, built for Linux (musl, static): the guest's init ([ADR 0011](adr/0011-the-guest-system-image.md)). Brings the guest up, runs the environments, watches Docker events, answers the daemon. | `hidecore-core`, `rustix`, `tokio`, `tokio-vsock`. Allowed `unsafe` only in `src/sys.rs`, to enter namespaces. |
 | `hidecore-cli` | `hidecore`: a thin client of the control API. | `hidecore-core`, `clap`. |
 | `hidecore-ui` | The desktop app and the menu-bar item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-core`, `gpui`, `tray-icon`. |
 | `hidecore-bench` | The benchmark runner: drives hideCore and the other engines through the same scenarios and records the results. | `hidecore-core`. |

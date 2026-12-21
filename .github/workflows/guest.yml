@@ -1,9 +1,9 @@
 name: Guest
 
-# Builds the guest (kernel and initramfs) for both architectures, checks the
-# kernel against Docker's needs and boots each in QEMU, so the Macs can use
-# images they did not build. Linux runners only; the kernel is rebuilt only
-# when its configuration changes.
+# Builds the guest (kernel and base image) for both architectures, checks the
+# kernel against Docker's needs and boots each in QEMU until the Docker
+# engine answers, so the Macs can use images they did not build. Linux
+# runners only; the kernel is rebuilt only when its configuration changes.
 on:
   push:
     branches: [main]
@@ -47,10 +47,10 @@ jobs:
           docker run --rm -v "$PWD/guest:/guest" hidecore-guest-build
           /guest/build-kernel.sh ${{ matrix.arch }} /guest/out/${{ matrix.arch }}
 
-      - name: Agent and initramfs
+      - name: Agent and base image
         run: >
           docker run --rm -v "$PWD:/src:ro" -v "$PWD/guest/out:/out" hidecore-guest-build
-          /src/guest/build-initramfs.sh ${{ matrix.arch }} /out/${{ matrix.arch }}
+          /src/guest/build-base.sh ${{ matrix.arch }} /out/${{ matrix.arch }}
 
       - name: Boot test (QEMU)
         run: >
@@ -63,5 +63,6 @@ jobs:
           path: |
             guest/out/${{ matrix.arch }}/kernel
             guest/out/${{ matrix.arch }}/kernel.config
-            guest/out/${{ matrix.arch }}/initramfs
+            guest/out/${{ matrix.arch }}/base.img
+            guest/out/${{ matrix.arch }}/base.packages
           retention-days: 14

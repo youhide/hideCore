@@ -22,6 +22,8 @@ moving the boundary between crates, or defining a protocol.
 | [0008](0008-mit-or-apache-license.md) | MIT or Apache-2.0 license | Accepted |
 | [0009](0009-apple-silicon-first.md) | Apple silicon first, Intel supported | Accepted |
 | [0010](0010-memory-comes-back-by-stopping.md) | Memory comes back by stopping the VM, not by ballooning | Accepted |
+| [0011](0011-the-guest-system-image.md) | The guest system: a read-only EROFS image, with Docker in a system container | Accepted |
+| [0012](0012-the-data-disk-is-flushed-with-fsync.md) | The data disk is flushed with fsync, not F_FULLFSYNC | Accepted |
 
 ## Template
 

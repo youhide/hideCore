@@ -1,33 +1,42 @@
+//! The agent proper: the guest system's PID 1, and the daemon's hands in
+//! the guest. It starts the system ([`crate::init`]), the network and the
+//! environments, then serves the daemon on vsock: requests on
+//! [`AGENT_PORT`], streams on [`STREAM_PORT`].
+
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, KernelRecord, MemInfo,
+    STREAM_PORT, StreamTarget,
 };
 use hidecore_core::protocol::{FrameDecoder, encode};
-use rustix::mount::{MountFlags, mount};
-use rustix::process::{WaitOptions, getpid, wait};
-use rustix::system::{RebootCommand, reboot, uname};
+use rustix::process::getpid;
+use rustix::system::uname;
 use rustix::time::{ClockId, Timespec, clock_settime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_vsock::{VMADDR_CID_ANY, VsockAddr, VsockListener, VsockStream};
 
-macro_rules! log {
-    ($($arg:tt)*) => { eprintln!("hidecore-guest: {}", format_args!($($arg)*)) };
+use crate::reaper::{Service, reaper, supervise};
+use crate::{environment, init, network};
+
+/// What the agent keeps between requests.
+#[derive(Default)]
+struct Agent {
+    /// Programs it keeps running, stopped in reverse order at power off.
+    services: Mutex<Vec<Service>>,
+    /// Memory held by [`HostMessage::Allocate`] until [`HostMessage::Free`].
+    held: Mutex<Vec<Vec<u8>>>,
 }
 
-/// Memory held by [`HostMessage::Allocate`] until [`HostMessage::Free`].
-type Held = Arc<Mutex<Vec<Vec<u8>>>>;
-
 pub fn main() -> ExitCode {
-    if getpid().is_init()
-        && let Err(error) = init()
-    {
-        log!("init failed: {error}");
+    let agent = Arc::new(Agent::default());
+    if getpid().is_init() {
+        start_system(&agent);
     }
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -39,94 +48,161 @@ pub fn main() -> ExitCode {
             return halt();
         }
     };
-    if let Err(error) = runtime.block_on(serve()) {
+    if let Err(error) = runtime.block_on(serve(agent)) {
         log!("{error}");
     }
     halt()
 }
 
+/// The system, its network and its environments. Failures are logged, not
+/// fatal: the agent still answers, so the host can find out what went wrong.
+fn start_system(agent: &Agent) {
+    let data = match init::system() {
+        Ok(system) => system.data,
+        Err(error) => {
+            log!("system: {error}");
+            false
+        }
+    };
+    let _ = reaper();
+    let mut services = agent.services.lock().expect("never poisoned");
+    services.push(network::start());
+    if let Err(error) = environment::prepare() {
+        log!("environments: {error}");
+    } else if data {
+        services.push(supervise("docker environment", || {
+            let mut command = Command::new(init::AGENT);
+            command.args(["environment", "docker"]);
+            command
+        }));
+        std::thread::spawn(report_docker_up);
+    }
+}
+
+/// Logs when the Docker engine first answers its API, with the time since
+/// boot: the readiness the boot test waits for, and a measure of the cold
+/// start. The socket listens well before the engine answers on it.
+fn report_docker_up() {
+    let socket = environment::docker_socket();
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    while std::time::Instant::now() < deadline {
+        if docker_pings(&socket) {
+            let uptime = fs::read_to_string("/proc/uptime").unwrap_or_default();
+            let since_boot = uptime.split_whitespace().next().unwrap_or("?");
+            log!("the Docker engine is up, {since_boot} s after boot");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    log!("the Docker engine is not up after five minutes");
+}
+
+/// Whether the engine answers `GET /_ping` with 200.
+fn docker_pings(socket: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(socket) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    if stream
+        .write_all(b"GET /_ping HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut status = [0; 12];
+    stream.read_exact(&mut status).is_ok() && &status == b"HTTP/1.1 200"
+}
+
 /// PID 1 must never exit: the kernel would panic. Power off instead.
 fn halt() -> ExitCode {
     if getpid().is_init() {
-        rustix::fs::sync();
-        let _ = reboot(RebootCommand::PowerOff);
+        init::power_off();
     }
     ExitCode::FAILURE
 }
 
-/// The init system's duties: the kernel's filesystems, and reaping.
-fn init() -> std::io::Result<()> {
-    let mounts: [(&str, &str, &str, MountFlags); 6] = [
-        (
-            "proc",
-            "/proc",
-            "proc",
-            MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC,
-        ),
-        (
-            "sysfs",
-            "/sys",
-            "sysfs",
-            MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC,
-        ),
-        ("devtmpfs", "/dev", "devtmpfs", MountFlags::NOSUID),
-        (
-            "tmpfs",
-            "/run",
-            "tmpfs",
-            MountFlags::NOSUID | MountFlags::NODEV,
-        ),
-        (
-            "tmpfs",
-            "/tmp",
-            "tmpfs",
-            MountFlags::NOSUID | MountFlags::NODEV,
-        ),
-        (
-            "cgroup2",
-            "/sys/fs/cgroup",
-            "cgroup2",
-            MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC,
-        ),
-    ];
-    for (source, target, fstype, flags) in mounts {
-        fs::create_dir_all(target)?;
-        if let Err(error) = mount(source, target, fstype, flags, None) {
-            // devtmpfs may already be mounted by the kernel.
-            if error != rustix::io::Errno::BUSY {
-                log!("mounting {target}: {error}");
-            }
-        }
-    }
-    let _ = rustix::system::sethostname(b"hidecore");
-    std::thread::spawn(|| {
+async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
+    let requests = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, AGENT_PORT))?;
+    let streams = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, STREAM_PORT))?;
+    log!("listening on vsock ports {AGENT_PORT} and {STREAM_PORT}");
+    tokio::spawn(async move {
         loop {
-            match wait(WaitOptions::empty()) {
-                Ok(_) => {}
-                // No children: nothing to reap until one is started.
-                Err(_) => std::thread::sleep(Duration::from_secs(5)),
+            match streams.accept().await {
+                Ok((stream, _)) => {
+                    tokio::spawn(async move {
+                        if let Err(error) = forward(stream).await {
+                            log!("stream: {error}");
+                        }
+                    });
+                }
+                Err(error) => log!("streams: {error}"),
             }
         }
     });
-    Ok(())
-}
-
-async fn serve() -> std::io::Result<()> {
-    let listener = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, AGENT_PORT))?;
-    log!("listening on vsock port {AGENT_PORT}");
-    let held: Held = Arc::default();
     loop {
-        let (stream, peer) = listener.accept().await?;
-        let held = held.clone();
+        let (stream, peer) = requests.accept().await?;
+        let agent = agent.clone();
         tokio::spawn(async move {
-            if let Err(error) = connection(stream, held).await {
+            if let Err(error) = connection(stream, agent).await {
                 log!("connection from {peer:?}: {error}");
             }
         });
     }
 }
 
-async fn connection(mut stream: VsockStream, held: Held) -> std::io::Result<()> {
+/// One stream: its target, then bytes both ways until either side closes.
+async fn forward(mut stream: VsockStream) -> std::io::Result<()> {
+    let mut decoder = FrameDecoder::new();
+    let mut buffer = vec![0; 4096];
+    let target = loop {
+        if let Some(target) = decoder
+            .next_message::<StreamTarget>()
+            .map_err(std::io::Error::other)?
+        {
+            break target;
+        }
+        let read = AsyncReadExt::read(&mut stream, &mut buffer).await?;
+        if read == 0 {
+            return Ok(());
+        }
+        decoder.push(&buffer[..read]);
+    };
+    let early = decoder.into_remaining();
+    match target {
+        StreamTarget::Docker => {
+            let mut docker = connect_docker().await?;
+            AsyncWriteExt::write_all(&mut docker, &early).await?;
+            tokio::io::copy_bidirectional(&mut stream, &mut docker).await?;
+        }
+        StreamTarget::Port { port } => {
+            let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+            AsyncWriteExt::write_all(&mut tcp, &early).await?;
+            tokio::io::copy_bidirectional(&mut stream, &mut tcp).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The Docker engine's socket, waiting up to half a minute for the engine:
+/// right after boot, the first client arrives before it is up.
+async fn connect_docker() -> std::io::Result<tokio::net::UnixStream> {
+    let socket = environment::docker_socket();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        match tokio::net::UnixStream::connect(&socket).await {
+            Ok(stream) => return Ok(stream),
+            Err(error) if tokio::time::Instant::now() > deadline => {
+                return Err(std::io::Error::other(format!(
+                    "the Docker engine is not up: {error}"
+                )));
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    }
+}
+
+async fn connection(mut stream: VsockStream, agent: Arc<Agent>) -> std::io::Result<()> {
     let mut decoder = FrameDecoder::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
@@ -142,22 +218,44 @@ async fn connection(mut stream: VsockStream, held: Held) -> std::io::Result<()> 
                 Err(error) => return Err(std::io::Error::other(error)),
             };
             let power_off = message == HostMessage::PowerOff;
-            let reply = handle(message, &held).unwrap_or_else(|error| AgentMessage::Error {
-                message: error.to_string(),
-            });
+            let reply = if power_off {
+                // Stopping the environments takes time: off the runtime.
+                let agent = agent.clone();
+                tokio::task::spawn_blocking(move || stop_services(&agent))
+                    .await
+                    .map_err(std::io::Error::other)?;
+                AgentMessage::Done
+            } else {
+                let agent = agent.clone();
+                tokio::task::spawn_blocking(move || handle(message, &agent))
+                    .await
+                    .map_err(std::io::Error::other)?
+                    .unwrap_or_else(|error| AgentMessage::Error {
+                        message: error.to_string(),
+                    })
+            };
             let frame = encode(&reply).map_err(std::io::Error::other)?;
             AsyncWriteExt::write_all(&mut stream, &frame).await?;
             AsyncWriteExt::flush(&mut stream).await?;
             if power_off {
                 // Give the reply a moment to leave before the machine stops.
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                reboot(RebootCommand::PowerOff)?;
+                init::power_off();
             }
         }
     }
 }
 
-fn handle(message: HostMessage, held: &Held) -> std::io::Result<AgentMessage> {
+/// Stops every service, the last started first: the environments before the
+/// network.
+fn stop_services(agent: &Agent) {
+    let services = std::mem::take(&mut *agent.services.lock().expect("never poisoned"));
+    for service in services.iter().rev() {
+        service.stop(Duration::from_secs(20));
+    }
+}
+
+fn handle(message: HostMessage, agent: &Agent) -> std::io::Result<AgentMessage> {
     Ok(match message {
         HostMessage::Hello { version } => {
             if version != GUEST_PROTOCOL_VERSION {
@@ -174,28 +272,6 @@ fn handle(message: HostMessage, held: &Held) -> std::io::Result<AgentMessage> {
             }
         }
         HostMessage::Ping => AgentMessage::Pong,
-        HostMessage::Mount { tag, path } => {
-            fs::create_dir_all(&path)?;
-            mount(
-                tag.as_str(),
-                path.as_str(),
-                "virtiofs",
-                MountFlags::empty(),
-                None,
-            )?;
-            AgentMessage::Done
-        }
-        HostMessage::MountDisk { device, path } => {
-            fs::create_dir_all(&path)?;
-            mount(
-                device.as_str(),
-                path.as_str(),
-                "ext4",
-                MountFlags::NOATIME,
-                Some(c"discard"),
-            )?;
-            AgentMessage::Done
-        }
         HostMessage::MemInfo => {
             AgentMessage::MemInfo(MemInfo::parse(&fs::read_to_string("/proc/meminfo")?))
         }
@@ -218,11 +294,11 @@ fn handle(message: HostMessage, held: &Held) -> std::io::Result<AgentMessage> {
                 state ^= state << 17;
                 *word = state.to_le_bytes();
             }
-            held.lock().expect("never poisoned").push(block);
+            agent.held.lock().expect("never poisoned").push(block);
             AgentMessage::Done
         }
         HostMessage::Free => {
-            let mut held = held.lock().expect("never poisoned");
+            let mut held = agent.held.lock().expect("never poisoned");
             held.clear();
             held.shrink_to_fit();
             AgentMessage::Done
@@ -244,10 +320,19 @@ fn handle(message: HostMessage, held: &Held) -> std::io::Result<AgentMessage> {
         HostMessage::KernelLog => AgentMessage::KernelLog {
             records: kernel_log()?,
         },
-        HostMessage::PowerOff => {
-            rustix::fs::sync();
-            AgentMessage::Done
+        HostMessage::Run { argv } => {
+            let (program, args) = argv
+                .split_first()
+                .ok_or_else(|| std::io::Error::other("nothing to run"))?;
+            let (exit, stdout, stderr) = reaper().output(Command::new(program).args(args))?;
+            AgentMessage::Output {
+                code: exit.code,
+                stdout,
+                stderr,
+            }
         }
+        // Answered by `connection`, which must also stop the machine.
+        HostMessage::PowerOff => AgentMessage::Done,
     })
 }
 

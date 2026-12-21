@@ -1,0 +1,258 @@
+//! The guest system's start, as PID 1 (ADR 0011).
+//!
+//! The kernel mounts the read-only base image as `/` and runs the agent.
+//! [`overlay_root`] lays a tmpfs over it, so the system is writable and
+//! nothing written survives a reboot, then runs the agent again from there.
+//! [`system`] mounts the kernel's filesystems, the base image (the lower
+//! layer of every environment), the data disk and the shares.
+
+use std::ffi::CString;
+use std::fs;
+use std::io;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
+
+use hidecore_core::guest::BootConfig;
+use rustix::mount::{
+    MountFlags, MountPropagationFlags, UnmountFlags, mount, mount_change, unmount,
+};
+use rustix::process::{chroot, pivot_root};
+
+/// The agent's own path in the base image.
+pub const AGENT: &str = "/sbin/hidecore-guest";
+
+/// Where the base image stays mounted, read-only, once the system runs.
+pub const BASE: &str = "/run/base";
+
+/// Where the data disk is mounted.
+pub const DATA: &str = "/mnt/data";
+
+/// The network's state, kept by udhcpc: `resolv.conf`.
+pub const NETWORK: &str = "/run/network";
+
+/// The device of the base image: the first disk.
+const BASE_DEVICE: &str = "/dev/vda";
+
+/// Mounts `fstype` from `source` on `target`, with `data` as its options.
+pub fn mount_fs(
+    source: &str,
+    target: &str,
+    fstype: &str,
+    flags: MountFlags,
+    data: &str,
+) -> io::Result<()> {
+    let data = CString::new(data).map_err(io::Error::other)?;
+    mount(source, target, fstype, flags, Some(data.as_c_str()))
+        .map_err(|error| io::Error::other(format!("mounting {fstype} on {target}: {error}")))
+}
+
+/// Puts a writable tmpfs over the read-only root and runs the agent again
+/// from the new root. Returns only if that fails.
+pub fn overlay_root() -> io::Error {
+    let moved = (|| -> io::Result<()> {
+        // pivot_root refuses a shared root.
+        mount_change(
+            "/",
+            MountPropagationFlags::PRIVATE | MountPropagationFlags::REC,
+        )?;
+        mount_fs("tmpfs", "/mnt", "tmpfs", MountFlags::empty(), "mode=0755")?;
+        for dir in ["/mnt/upper", "/mnt/work", "/mnt/root"] {
+            fs::create_dir(dir)?;
+        }
+        mount_fs(
+            "overlay",
+            "/mnt/root",
+            "overlay",
+            MountFlags::empty(),
+            "lowerdir=/,upperdir=/mnt/upper,workdir=/mnt/work",
+        )?;
+        fs::create_dir_all("/mnt/root/run/oldroot")?;
+        std::env::set_current_dir("/mnt/root")?;
+        pivot_root(".", "run/oldroot")?;
+        chroot(".")?;
+        std::env::set_current_dir("/")?;
+        // The overlay holds its own references to its layers.
+        unmount("/run/oldroot", UnmountFlags::DETACH)?;
+        fs::remove_dir("/run/oldroot")?;
+        Ok(())
+    })();
+    match moved {
+        Ok(()) => Command::new(AGENT).arg("agent").exec(),
+        Err(error) => error,
+    }
+}
+
+/// What [`system`] found.
+pub struct System {
+    /// Whether the data disk is mounted at [`DATA`]: the environments keep
+    /// their state there, and do not start without it.
+    pub data: bool,
+}
+
+/// Mounts what the system needs, from the root left by [`overlay_root`].
+/// The boot configuration is read once `/proc` is there.
+pub fn system() -> io::Result<System> {
+    let nosuid_nodev = MountFlags::NOSUID | MountFlags::NODEV;
+    let mounts: [(&str, &str, &str, MountFlags, &str); 10] = [
+        (
+            "proc",
+            "/proc",
+            "proc",
+            nosuid_nodev | MountFlags::NOEXEC,
+            "",
+        ),
+        (
+            "sysfs",
+            "/sys",
+            "sysfs",
+            nosuid_nodev | MountFlags::NOEXEC,
+            "",
+        ),
+        (
+            "devtmpfs",
+            "/dev",
+            "devtmpfs",
+            MountFlags::NOSUID,
+            "mode=0755",
+        ),
+        (
+            "devpts",
+            "/dev/pts",
+            "devpts",
+            MountFlags::NOSUID | MountFlags::NOEXEC,
+            "newinstance,ptmxmode=0666,mode=0620,gid=5",
+        ),
+        ("shm", "/dev/shm", "tmpfs", nosuid_nodev, "mode=1777"),
+        (
+            "mqueue",
+            "/dev/mqueue",
+            "mqueue",
+            nosuid_nodev | MountFlags::NOEXEC,
+            "",
+        ),
+        ("tmpfs", "/run", "tmpfs", nosuid_nodev, "mode=0755"),
+        ("tmpfs", "/tmp", "tmpfs", nosuid_nodev, "mode=1777"),
+        (
+            "cgroup2",
+            "/sys/fs/cgroup",
+            "cgroup2",
+            nosuid_nodev | MountFlags::NOEXEC,
+            "",
+        ),
+        (BASE_DEVICE, BASE, "erofs", MountFlags::RDONLY, ""),
+    ];
+    for (source, target, fstype, flags, data) in mounts {
+        fs::create_dir_all(target)?;
+        mount_fs(source, target, fstype, flags, data)?;
+    }
+
+    let config = BootConfig::from_kernel_args(&fs::read_to_string("/proc/cmdline")?);
+    let _ = rustix::system::sethostname(b"hidecore");
+    fs::write("/etc/hostname", "hidecore\n")?;
+    fs::write(
+        "/etc/hosts",
+        "127.0.0.1\tlocalhost hidecore\n::1\tlocalhost hidecore\n",
+    )?;
+    // `/etc/resolv.conf` points here, in the VM and in every environment;
+    // udhcpc replaces the file whenever the servers change.
+    fs::create_dir_all(NETWORK)?;
+    fs::write(Path::new(NETWORK).join("resolv.conf"), "")?;
+
+    // Every controller, for the environments and their containers.
+    delegate_controllers(Path::new("/sys/fs/cgroup"))?;
+
+    let data = match mount_data(config.data_device()) {
+        Ok(mounted) => mounted,
+        Err(error) => {
+            log!("data disk: {error}");
+            false
+        }
+    };
+
+    for share in &config.shares {
+        fs::create_dir_all(&share.path)?;
+        if let Err(error) = mount_fs(&share.tag, &share.path, "virtiofs", MountFlags::empty(), "") {
+            log!("share {}: {error}", share.tag);
+        }
+    }
+    Ok(System { data })
+}
+
+/// Mounts the data disk at [`DATA`], formatting it first if it is new: the
+/// host creates it as an empty sparse file, since macOS cannot make ext4.
+/// Returns whether it is mounted.
+fn mount_data(device: &str) -> io::Result<bool> {
+    if !Path::new(device).exists() {
+        log!("no data disk at {device}: nothing will be kept");
+        return Ok(false);
+    }
+    let reaper = crate::reaper::reaper();
+    if is_blank(device)? {
+        log!("formatting the new data disk");
+        let (exit, _, stderr) =
+            reaper.output(std::process::Command::new("/sbin/mkfs.ext4").args([
+                "-q",
+                "-L",
+                "hidecore-data",
+                "-E",
+                "nodiscard",
+                device,
+            ]))?;
+        if exit.code != Some(0) {
+            return Err(io::Error::other(format!("mkfs.ext4: {exit}: {stderr}")));
+        }
+    } else {
+        // Flushes reach the Mac's drive but not its medium (ADR 0012): after
+        // a power cut, repair what can be repaired safely before mounting.
+        let begin = std::time::Instant::now();
+        let (exit, stdout, stderr) =
+            reaper.output(std::process::Command::new("/sbin/e2fsck").args(["-p", device]))?;
+        match exit.code {
+            Some(0) => {}
+            Some(1 | 2) => log!("the data disk was repaired: {}", stdout.trim()),
+            _ => {
+                return Err(io::Error::other(format!(
+                    "the data disk has errors e2fsck cannot repair on its own ({exit}): {}",
+                    stderr.trim()
+                )));
+            }
+        }
+        log!("data disk checked in {} ms", begin.elapsed().as_millis());
+    }
+    fs::create_dir_all(DATA)?;
+    mount_fs(device, DATA, "ext4", MountFlags::NOATIME, "discard")?;
+    Ok(true)
+}
+
+/// Whether a disk has never been written: its first MiB is zeros. Anything
+/// else, even a filesystem that will not mount, is never formatted.
+fn is_blank(device: &str) -> io::Result<bool> {
+    use std::io::Read;
+    let mut start = vec![0; 1024 * 1024];
+    fs::File::open(device)?.read_exact(&mut start)?;
+    Ok(start.iter().all(|&byte| byte == 0))
+}
+
+/// Lets the children of the cgroup at `dir` use every controller it has.
+pub fn delegate_controllers(dir: &Path) -> io::Result<()> {
+    let controllers = fs::read_to_string(dir.join("cgroup.controllers"))?;
+    let enable: Vec<String> = controllers
+        .split_whitespace()
+        .map(|name| format!("+{name}"))
+        .collect();
+    if !enable.is_empty() {
+        fs::write(dir.join("cgroup.subtree_control"), enable.join(" "))?;
+    }
+    Ok(())
+}
+
+/// Brings the system down: syncs, stops writing to the data disk and powers
+/// off.
+pub fn power_off() -> ! {
+    rustix::fs::sync();
+    let _ = rustix::mount::mount_remount(DATA, MountFlags::RDONLY, "");
+    let _ = rustix::system::reboot(rustix::system::RebootCommand::PowerOff);
+    // The kernel does not come back from a power off.
+    std::process::exit(0)
+}

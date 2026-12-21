@@ -1,0 +1,5 @@
+# What goes into the base image, pinned. Sourced by build-base.sh.
+ALPINE=3.25
+DOCKER=29.10.2
+DOCKER_SHA256_x86_64=6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9
+DOCKER_SHA256_aarch64=99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f

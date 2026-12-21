@@ -1,0 +1,27 @@
+[package]
+name = "hidecore-daemon"
+description = "hidecored: hideCore's per-user daemon. Owns the VM, the Docker socket and the control API."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hidecored"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+hidecore-core.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+# The only backend so far (Linux's comes in M7).
+[target.'cfg(target_os = "macos")'.dependencies]
+hidecore-platform.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

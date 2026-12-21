@@ -49,7 +49,9 @@ the guest agent is Linux-only, so the Mac's own clippy never sees it. CI runs th
 runner costs ten times a Linux one, and hosted macOS runners cannot run
 Virtualization.framework anyway. macOS is checked on the Macs before pushing.
 `unsafe_code` is denied in the workspace; only
-`crates/hidecore-platform/src/macos/` allows it.
+`crates/hidecore-platform/src/macos/` (the framework's Objective-C calls) and
+`crates/hidecore-guest/src/sys.rs` (namespaces, and a child's parent-death
+signal) allow it.
 
 ## Signing
 
@@ -112,6 +114,19 @@ Results and numbers: `docs/spikes/`.
   the variants, and take benchmark numbers only with the Mac idle.
 - Never pipe a build into `tail` without `set -o pipefail`: the failure is
   swallowed and the old output looks new.
+- `allnoconfig` turns off visible options that default to on: EROFS hides
+  behind `MISC_FILESYSTEMS`, and `INOTIFY_USER`, `TUN` and
+  `NF_CT_NETLINK` had to be listed. Look at the guest's console after a
+  change: Docker's warnings name what is missing.
+- After `unshare(CLONE_NEWPID)` the kernel refuses the process new threads:
+  the environment launcher waits on one thread, with a runtime built before
+  the unshare (ADR 0011).
+- `F_FULLFSYNC` on the data disk made every container start 1.5 s slower:
+  the data disk uses `fsync` (ADR 0012).
+- `hidecored --guest guest/out/x86_64` (signed through
+  `scripts/run-signed.sh`) serves `~/.hidecore/run/docker.sock`; point
+  `DOCKER_HOST` at it. `SPIKE_RUN="cmd args"` runs a command in the spike's
+  guest.
 
 ## Not verified yet
 
@@ -123,5 +138,7 @@ Results and numbers: `docs/spikes/`.
 ## Next
 
 See `docs/ROADMAP.md`. M0 lacks only the baseline numbers, which the owner
-takes on both Macs (`bench/README.md`). M1 is done. Next, M2: Docker works,
-answering within a second of a cold boot (ADR 0010).
+takes on both Macs (`bench/README.md`). M1 is done. M2 is under way: Docker
+answers through `hidecored`; next, the cold start (2.8–3.7 s on Intel, the
+goal is one second: `dockerd`'s own start is most of it), the launch agent,
+the Docker context, ports and the CLI.

@@ -9,9 +9,9 @@ publish.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 hidecore-core.workspace = true
-rustix = { workspace = true, features = ["fs", "mount", "process", "system", "time"] }
+rustix = { workspace = true, features = ["fs", "mount", "process", "system", "thread", "time"] }
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt", "io-util", "macros", "time"] }
+tokio = { workspace = true, features = ["rt", "io-util", "macros", "net", "process", "signal", "time"] }
 tokio-vsock.workspace = true
 
 [lints]

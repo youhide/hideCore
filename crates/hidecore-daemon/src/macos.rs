@@ -1,0 +1,159 @@
+//! The engine host on macOS: a VM on Virtualization.framework (ADR 0004),
+//! booted from the guest image (ADR 0011).
+
+use std::io;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use hidecore_core::config::Config;
+use hidecore_core::guest::{BootConfig, BootShare};
+use hidecore_core::paths::Paths;
+use hidecore_platform::macos::{Disk, DiskSync, Share, Vm, VmSpec, VmState};
+
+use crate::engine::{Backend, Machine};
+
+pub struct VzBackend {
+    spec: VmSpec,
+}
+
+impl VzBackend {
+    /// The VM for `config`, booting the guest image in `guest` (its `kernel`
+    /// and `base.img`) with the data disk in the data folder, made if new.
+    pub fn new(config: &Config, paths: &Paths, guest: &Path, host_memory: u64) -> io::Result<Self> {
+        if !Vm::is_supported() {
+            return Err(io::Error::other(
+                "this Mac cannot run virtual machines (Virtualization.framework says no)",
+            ));
+        }
+        for file in ["kernel", "base.img"] {
+            if !guest.join(file).is_file() {
+                return Err(io::Error::other(format!(
+                    "no {file} in {}: build the guest (guest/README.md)",
+                    guest.display()
+                )));
+            }
+        }
+        let data = paths.data_dir.join("data.img");
+        make_data_disk(&data, config.vm.disk.0)?;
+
+        let mut shares = Vec::new();
+        let mut boot = BootConfig::default();
+        for (index, path) in config.shares.paths.iter().enumerate() {
+            let path = paths.expand(path);
+            if !path.is_dir() {
+                log!("share {}: not a folder, left out", path.display());
+                continue;
+            }
+            let tag = format!("share{index}");
+            boot.shares.push(BootShare {
+                tag: tag.clone(),
+                path: path.to_string_lossy().into_owned(),
+            });
+            shares.push(Share {
+                tag,
+                path,
+                read_only: false,
+            });
+        }
+
+        let cpus = config
+            .vm
+            .cpus
+            .map_or_else(available_cpus, |cpus| cpus as usize);
+        let memory = config
+            .vm
+            .memory
+            .map_or_else(|| default_memory(host_memory), |size| size.0);
+        let logs = paths.data_dir.join("logs");
+        std::fs::create_dir_all(&logs)?;
+        Ok(Self {
+            spec: VmSpec {
+                kernel: guest.join("kernel"),
+                initramfs: None,
+                command_line: format!(
+                    "console=hvc0 loglevel=4 root=/dev/vda rootfstype=erofs ro {}",
+                    boot.to_kernel_args()
+                ),
+                cpus,
+                memory,
+                console_log: logs.join("console.log"),
+                shares,
+                // The base image is vda, read-only, so nothing to flush; the
+                // data disk is vdb, flushed with fsync (ADR 0012).
+                disks: vec![
+                    Disk {
+                        path: guest.join("base.img"),
+                        read_only: true,
+                        sync: DiskSync::None,
+                    },
+                    Disk {
+                        path: data,
+                        read_only: false,
+                        sync: DiskSync::Fsync,
+                    },
+                ],
+                network: true,
+            },
+        })
+    }
+}
+
+/// Makes the data disk as an empty sparse file: it takes only what the guest
+/// writes, and the guest formats it on first boot. An existing disk only
+/// grows, never shrinks, to the configured size.
+fn make_data_disk(path: &PathBuf, size: u64) -> io::Result<()> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    if file.metadata()?.len() < size {
+        file.set_len(size)?;
+    }
+    Ok(())
+}
+
+fn available_cpus() -> usize {
+    std::thread::available_parallelism().map_or(2, usize::from)
+}
+
+/// Half the Mac's memory: a ceiling, not a reservation.
+fn default_memory(host: u64) -> u64 {
+    const MIB: u64 = 1 << 20;
+    // Virtualization.framework wants a multiple of 1 MiB.
+    (host / 2) / MIB * MIB
+}
+
+impl Backend for VzBackend {
+    type Machine = VzMachine;
+
+    fn boot(&self) -> io::Result<VzMachine> {
+        let vm = Vm::new(&self.spec).map_err(io::Error::other)?;
+        vm.start().map_err(io::Error::other)?;
+        vm.wait_for(VmState::Running, Duration::from_secs(10))
+            .map_err(io::Error::other)?;
+        Ok(VzMachine { vm })
+    }
+}
+
+pub struct VzMachine {
+    vm: Vm,
+}
+
+impl Machine for VzMachine {
+    fn connect(&self, port: u32) -> io::Result<UnixStream> {
+        self.vm.connect(port).map_err(io::Error::other)
+    }
+
+    fn running(&self) -> bool {
+        matches!(
+            self.vm.state(),
+            Ok(VmState::Running | VmState::Paused | VmState::Pausing | VmState::Resuming)
+        )
+    }
+
+    fn kill(&self) -> io::Result<()> {
+        self.vm.stop().map_err(io::Error::other)
+    }
+}

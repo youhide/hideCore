@@ -1,0 +1,79 @@
+#!/bin/sh
+# Builds the guest's base image (ADR 0011) inside guest/Dockerfile's image,
+# with the repository at /src. The data disk is not built: the daemon makes
+# it empty and the guest formats it.
+# Usage: build-base.sh x86_64|arm64 OUT_DIR
+set -eu
+arch=$1
+out=$2
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/versions"
+
+case $arch in
+  x86_64) target=x86_64-unknown-linux-musl; alpine_arch=x86_64 ;;
+  arm64)
+    target=aarch64-unknown-linux-musl; alpine_arch=aarch64
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc
+    ;;
+  *) echo "unknown architecture $arch" >&2; exit 1 ;;
+esac
+mkdir -p "$out"
+
+# The agent.
+export CARGO_TARGET_DIR=/build/target
+(cd /src && cargo build --locked --release -p hidecore-guest --target $target)
+
+# Alpine's userland, every package's signature checked.
+root=/build/base-$arch
+rm -rf "$root"
+mkdir -p "$root"
+mirror=https://dl-cdn.alpinelinux.org/alpine/v$ALPINE
+# No install scripts: they would run the target's binaries, which an x86_64
+# host cannot for arm64. What they do that the guest needs is done below.
+apk.static --quiet --root "$root" --arch "$alpine_arch" --initdb --no-cache --no-scripts \
+  --keys-dir "/usr/share/apk/keys/$alpine_arch" \
+  --repository "$mirror/main" --repository "$mirror/community" \
+  add alpine-baselayout busybox busybox-binsh ca-certificates-bundle e2fsprogs iptables musl
+cp -r "/usr/share/apk/keys/$alpine_arch/." "$root/etc/apk/keys/"
+# busybox's applets, from the list its package ships.
+while read -r applet; do
+  [ -e "$root/$applet" ] || [ -L "$root/$applet" ] || ln -s /bin/busybox "$root/$applet"
+done < "$root/etc/busybox-paths.d/busybox"
+# Record exactly what went in.
+awk -F: '/^P:/ {p=$2} /^V:/ {print p "-" $2}' "$root/lib/apk/db/installed" | sort > "$out/base.packages"
+
+# Docker's static release, checked against the pinned checksum.
+tarball=/build/docker-$DOCKER-$alpine_arch.tgz
+[ -f "$tarball" ] || curl -sSfL -o "$tarball" \
+  "https://download.docker.com/linux/static/stable/$alpine_arch/docker-$DOCKER.tgz"
+eval "sum=\$DOCKER_SHA256_$alpine_arch"
+echo "$sum  $tarball" | sha256sum -c - >/dev/null
+# Everything but the CLI, which runs on the host.
+tar -xzf "$tarball" -C "$root/usr/local/bin" --strip-components=1 --exclude docker/docker
+echo "docker-$DOCKER (static)" >> "$out/base.packages"
+
+# The agent is the init.
+install -m 755 "$CARGO_TARGET_DIR/$target/release/hidecore-guest" "$root/sbin/hidecore-guest"
+ln -sf hidecore-guest "$root/sbin/init"
+# Mount points the agent needs on a read-only root.
+mkdir -p "$root/mnt/data" "$root/sys/fs/cgroup"
+# What `docker info` and programs in the guest see as the system.
+rm -f "$root/etc/os-release" "$root/usr/lib/os-release"
+cat > "$root/usr/lib/os-release" <<EOF
+NAME="hideCore"
+ID=hidecore
+ID_LIKE=alpine
+VERSION_ID=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../Cargo.toml" | head -1)
+PRETTY_NAME="hideCore"
+HOME_URL="https://github.com/youhide/hideCore"
+EOF
+ln -s ../usr/lib/os-release "$root/etc/os-release"
+# DNS: udhcpc replaces the file on /run, which the VM and every environment
+# see through the same link.
+ln -sf /run/network/resolv.conf "$root/etc/resolv.conf"
+mkdir -p "$root/etc/udhcpc"
+echo 'RESOLV_CONF="/run/network/resolv.conf"' > "$root/etc/udhcpc/udhcpc.conf"
+
+rm -f "$out/base.img"
+mkfs.erofs --quiet -zlz4hc -T0 --all-root "$out/base.img" "$root"
+echo "base image for $arch: $out/base.img ($(du -h "$out/base.img" | cut -f1))"

@@ -26,7 +26,8 @@ use objc2_virtualization::{
 #[derive(Clone, Debug)]
 pub struct VmSpec {
     pub kernel: PathBuf,
-    pub initramfs: PathBuf,
+    /// Booting from a disk (the base image) needs none.
+    pub initramfs: Option<PathBuf>,
     pub command_line: String,
     pub cpus: usize,
     /// Bytes. The most the guest may use; the balloon gives some back.
@@ -52,6 +53,20 @@ pub struct Share {
 pub struct Disk {
     pub path: PathBuf,
     pub read_only: bool,
+    pub sync: DiskSync,
+}
+
+/// What a flush in the guest (`fsync`) does to the image on the Mac.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskSync {
+    /// `F_FULLFSYNC`: the data is on the drive's medium, safe from a power
+    /// cut. Slow: each one waits for the drive to empty its cache.
+    Full,
+    /// `fsync`: the data is in the drive, safe from macOS crashing but not
+    /// from a power cut.
+    Fsync,
+    /// Nothing: the data reaches the drive when macOS writes it back.
+    None,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,7 +297,9 @@ fn configuration(spec: &VmSpec) -> Result<Retained<VZVirtualMachineConfiguration
     unsafe {
         let loader =
             VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &url(&spec.kernel));
-        loader.setInitialRamdiskURL(Some(&url(&spec.initramfs)));
+        if let Some(initramfs) = &spec.initramfs {
+            loader.setInitialRamdiskURL(Some(&url(initramfs)));
+        }
         loader.setCommandLine(&NSString::from_str(&spec.command_line));
 
         let config = VZVirtualMachineConfiguration::new();
@@ -345,7 +362,11 @@ fn configuration(spec: &VmSpec) -> Result<Retained<VZVirtualMachineConfiguration
                 &url(&disk.path),
                 disk.read_only,
                 VZDiskImageCachingMode::Automatic,
-                VZDiskImageSynchronizationMode::Full,
+                match disk.sync {
+                    DiskSync::Full => VZDiskImageSynchronizationMode::Full,
+                    DiskSync::Fsync => VZDiskImageSynchronizationMode::Fsync,
+                    DiskSync::None => VZDiskImageSynchronizationMode::None,
+                },
             )
             .map_err(|e| format!("{}: {}", disk.path.display(), describe(Retained::as_ptr(&e).cast_mut())))?;
             let device = VZVirtioBlockDeviceConfiguration::initWithAttachment(
