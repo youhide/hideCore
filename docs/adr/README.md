@@ -21,6 +21,7 @@ moving the boundary between crates, or defining a protocol.
 | [0007](0007-coexist-with-other-engines.md) | Coexist with other Docker engines | Accepted |
 | [0008](0008-mit-or-apache-license.md) | MIT or Apache-2.0 license | Accepted |
 | [0009](0009-apple-silicon-first.md) | Apple silicon first, Intel supported | Accepted |
+| [0010](0010-memory-comes-back-by-stopping.md) | Memory comes back by stopping the VM, not by ballooning | Accepted |
 
 ## Template
 

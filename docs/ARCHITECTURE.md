@@ -230,11 +230,13 @@ seconds and megabytes, not a new VM.
   goes through. After a resume the agent fixes the guest clock. The policy is
   configurable; an aggressive mode also freezes with containers running but
   no traffic.
-- **Memory:** the VM gets a ceiling, not a reservation. The agent reports what
-  the guest really uses; the daemon returns the rest to macOS through the
-  memory balloon. Virtualization.framework only offers the traditional
-  balloon, so how fast and how much comes back is measured before anything is
-  promised.
+- **Memory:** the VM gets a ceiling, not a reservation, and gives its memory
+  back by stopping ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)):
+  with nothing running, an idle VM powers off and boots again on the next
+  connection; with containers running, it saves its state and stops where the
+  Mac can (Apple silicon), and only pauses where it cannot (Intel). The
+  balloon returns nothing to macOS on Intel; on Apple silicon it is measured
+  before it is relied on.
 - **Per-container cost** (M4): the agent attributes guest memory and CPU to
   containers and environments, so hideCore can say what each one costs the Mac,
   not what its cgroup reports.

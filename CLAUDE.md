@@ -82,7 +82,14 @@ Results and numbers: `docs/spikes/`.
   them; every call goes through that queue (`OnQueue` in `macos/vm.rs`).
 - On Intel, the traditional memory balloon inflates inside the guest but
   returns nothing to macOS: the VM process keeps every page the guest ever
-  touched until the VM stops.
+  touched, as dirty memory, until the VM stops. Memory comes back by stopping
+  the VM (ADR 0010).
+- Saving a VM's state does not exist on Intel: the method is missing, and
+  calling it raises an Objective-C exception. Every framework call goes
+  through `guarded` in `macos/vm.rs`; an uncaught exception aborts the
+  process.
+- Test memory with incompressible data: zero pages cost macOS almost nothing
+  and hide the real cost.
 - ext4 mounted with `discard` on a sparse raw image does shrink the image on
   APFS: deleting a file in the guest gives the space back at once.
 - Pausing takes 8–20 ms and resuming about 1 ms; the guest's clock must be
@@ -93,15 +100,13 @@ Results and numbers: `docs/spikes/`.
 
 ## Not verified yet
 
-- Anything on Apple silicon (the M5): boot, the balloon, Rosetta.
-- What returns memory to macOS: saving the VM's state and stopping it when
-  idle, and how long restoring takes.
+- Anything on Apple silicon: boot, the balloon, saving and restoring,
+  Rosetta. The M5 only runs finished builds; it is never used for spikes.
 - How to make Mac file changes visible to inotify in the guest.
 - NAT networking with corporate VPNs.
 
 ## Next
 
 See `docs/ROADMAP.md`. M0 lacks only the baseline numbers, which the owner
-takes on both Macs (`bench/README.md`). M1 works on Intel; left: run the spike
-on the M5, and try saving and restoring the VM's state as the way to give
-memory back.
+takes on both Macs (`bench/README.md`). M1 is done on Intel; left in it: a
+cold boot under a second (ADR 0010 depends on it). Then M2: Docker works.

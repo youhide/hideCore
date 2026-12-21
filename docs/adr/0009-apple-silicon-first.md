@@ -22,5 +22,6 @@ runtime.
 - Everything is built and tried on both Macs before a release; the universal
   app bundle carries both architectures, as hideTerm's does.
 - The guest image is built for arm64 and x86_64.
-- Work that needs Apple silicon (Rosetta, its benchmarks) is done on the M5.
+- Work that needs Apple silicon (Rosetta, its benchmarks) is done on the M5,
+  through the finished product the owner uses there ([ADR 0010](0010-memory-comes-back-by-stopping.md)).
 - Dropping Intel later is a new ADR, not a silent change.

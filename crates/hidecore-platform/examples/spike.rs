@@ -5,7 +5,9 @@
 //! cargo run --release -p hidecore-platform --example spike -- guest/out/x86_64
 //! ```
 //!
-//! The folder holds `kernel`, `initramfs` and `disk.img` from `guest/`.
+//! The folder holds `kernel`, `initramfs` and `disk.img` from `guest/`. Name
+//! sections after it to run only those (the boot always runs): `vsock`,
+//! `virtiofs`, `pause`, `balloon`, `pressure`, `disk`, `save`.
 //! Prints a JSON report; the guest's console goes to `<work>/console.log`.
 
 #[cfg(not(target_os = "macos"))]
@@ -82,11 +84,10 @@ mod spike {
     }
 
     pub fn run() -> Result<(), String> {
-        let guest = PathBuf::from(
-            std::env::args()
-                .nth(1)
-                .unwrap_or_else(|| "guest/out/x86_64".into()),
-        );
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let guest = PathBuf::from(args.first().map_or("guest/out/x86_64", String::as_str));
+        let only = &args[args.len().min(1)..];
+        let wants = |section: &str| only.is_empty() || only.iter().any(|s| s == section);
         let work = std::env::current_dir()
             .map_err(|e| e.to_string())?
             .join("target/spike");
@@ -126,7 +127,7 @@ mod spike {
             }],
             network: true,
         };
-        let vm = Vm::new(&spec)?;
+        let mut vm = Vm::new(&spec)?;
         let mut report = serde_json::Map::new();
 
         // Boot: from start() to the agent's hello.
@@ -164,130 +165,233 @@ mod spike {
         );
 
         // Round trips over vsock.
-        let mut rtts: Vec<f64> = (0..500)
-            .map(|_| {
-                let begin = Instant::now();
-                agent
-                    .ask(&HostMessage::Ping)
-                    .map(|_| begin.elapsed().as_secs_f64() * 1e6)
-            })
-            .collect::<Result<_, _>>()?;
-        rtts.sort_by(f64::total_cmp);
-        report.insert(
+        if wants("vsock") {
+            let mut rtts: Vec<f64> = (0..500)
+                .map(|_| {
+                    let begin = Instant::now();
+                    agent
+                        .ask(&HostMessage::Ping)
+                        .map(|_| begin.elapsed().as_secs_f64() * 1e6)
+                })
+                .collect::<Result<_, _>>()?;
+            rtts.sort_by(f64::total_cmp);
+            report.insert(
             "vsock_round_trip_us".into(),
             json!({ "median": rtts[rtts.len() / 2], "p95": rtts[rtts.len() * 95 / 100], "max": rtts[rtts.len() - 1] }),
         );
-        eprintln!("vsock round trip: median {:.0} µs", rtts[rtts.len() / 2]);
+            eprintln!("vsock round trip: median {:.0} µs", rtts[rtts.len() / 2]);
+        }
 
         // VirtioFS at the same path as on the Mac.
-        let share_path = share.to_string_lossy().into_owned();
-        agent.ask(&HostMessage::Mount {
-            tag: "work".into(),
-            path: share_path.clone(),
-        })?;
-        let begin = Instant::now();
-        agent.ask(&HostMessage::WriteFile {
-            path: format!("{share_path}/written-by-guest.bin"),
-            mib: 256,
-        })?;
-        let seconds = begin.elapsed().as_secs_f64();
-        let seen = std::fs::metadata(share.join("written-by-guest.bin"))
-            .map_err(|e| e.to_string())?
-            .len();
-        report.insert(
+        if wants("virtiofs") {
+            let share_path = share.to_string_lossy().into_owned();
+            agent.ask(&HostMessage::Mount {
+                tag: "work".into(),
+                path: share_path.clone(),
+            })?;
+            let begin = Instant::now();
+            agent.ask(&HostMessage::WriteFile {
+                path: format!("{share_path}/written-by-guest.bin"),
+                mib: 256,
+            })?;
+            let seconds = begin.elapsed().as_secs_f64();
+            let seen = std::fs::metadata(share.join("written-by-guest.bin"))
+                .map_err(|e| e.to_string())?
+                .len();
+            report.insert(
             "virtiofs".into(),
             json!({ "same_path_mount": true, "write_mib_per_s": 256.0 / seconds, "host_sees_bytes": seen }),
         );
-        eprintln!(
-            "virtio-fs: {:.0} MiB/s written, host sees {} MiB",
-            256.0 / seconds,
-            seen / MIB
-        );
+            eprintln!(
+                "virtio-fs: {:.0} MiB/s written, host sees {} MiB",
+                256.0 / seconds,
+                seen / MIB
+            );
+        }
 
         // Pause and resume.
-        let begin = Instant::now();
-        vm.pause()?;
-        let pause_ms = ms(begin);
-        sleep(Duration::from_secs(3));
-        let begin = Instant::now();
-        vm.resume()?;
-        let resume_ms = ms(begin);
-        agent.ask(&HostMessage::Ping)?;
-        let first_reply_ms = ms(begin);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?;
-        agent.ask(&HostMessage::SetClock {
-            secs: now.as_secs(),
-            nanos: now.subsec_nanos(),
-        })?;
-        report.insert(
+        if wants("pause") {
+            let begin = Instant::now();
+            vm.pause()?;
+            let pause_ms = ms(begin);
+            sleep(Duration::from_secs(3));
+            let begin = Instant::now();
+            vm.resume()?;
+            let resume_ms = ms(begin);
+            agent.ask(&HostMessage::Ping)?;
+            let first_reply_ms = ms(begin);
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|e| e.to_string())?;
+            agent.ask(&HostMessage::SetClock {
+                secs: now.as_secs(),
+                nanos: now.subsec_nanos(),
+            })?;
+            report.insert(
             "pause_resume".into(),
             json!({ "pause_ms": pause_ms, "resume_ms": resume_ms, "first_reply_after_resume_ms": first_reply_ms }),
         );
-        eprintln!(
-            "pause {pause_ms:.1} ms, resume {resume_ms:.1} ms, first reply after {first_reply_ms:.1} ms"
-        );
+            eprintln!(
+                "pause {pause_ms:.1} ms, resume {resume_ms:.1} ms, first reply after {first_reply_ms:.1} ms"
+            );
+        }
 
         // Memory: does the balloon give memory back to macOS?
-        let pid = vm_process().ok_or("no Virtualization.framework process found")?;
-        let mut steps = Vec::new();
-        let mut step = |name: &str, agent: &mut Agent| -> Result<(), String> {
-            sleep(Duration::from_secs(3));
-            let info = agent.meminfo()?;
-            let host = footprint(pid).unwrap_or(0);
-            let resident = rss(pid).unwrap_or(0);
-            eprintln!(
-                "memory, {name}: host footprint {} MiB, resident {} MiB, guest available {} MiB",
-                host / MIB,
-                resident / MIB,
-                info.available / MIB
+        if wants("balloon") || wants("pressure") {
+            let pid = vm_process().ok_or("no Virtualization.framework process found")?;
+            let mut steps = Vec::new();
+            let mut step = |name: &str, agent: &mut Agent| -> Result<(), String> {
+                sleep(Duration::from_secs(3));
+                let info = agent.meminfo()?;
+                let host = footprint(pid).unwrap_or(0);
+                let resident = rss(pid).unwrap_or(0);
+                eprintln!(
+                    "memory, {name}: host footprint {} MiB, resident {} MiB, guest available {} MiB",
+                    host / MIB,
+                    resident / MIB,
+                    info.available / MIB
+                );
+                steps.push(json!({ "step": name, "host_footprint_mib": host / MIB, "host_resident_mib": resident / MIB, "guest_total_mib": info.total / MIB, "guest_available_mib": info.available / MIB }));
+                Ok(())
+            };
+            step("booted", &mut agent)?;
+            agent.ask(&HostMessage::Allocate { mib: 1200 })?;
+            step("guest holds 1200 MiB", &mut agent)?;
+            agent.ask(&HostMessage::Free)?;
+            agent.ask(&HostMessage::DropCaches)?;
+            step("guest freed it", &mut agent)?;
+            vm.set_memory_target(1024 * MIB)?;
+            step("balloon target 1024 MiB", &mut agent)?;
+            vm.set_memory_target(512 * MIB)?;
+            step("balloon target 512 MiB", &mut agent)?;
+            let _ = std::fs::write(
+                work.join("footprint-ballooned.txt"),
+                footprint_text(pid).unwrap_or_default(),
             );
-            steps.push(json!({ "step": name, "host_footprint_mib": host / MIB, "host_resident_mib": resident / MIB, "guest_total_mib": info.total / MIB, "guest_available_mib": info.available / MIB }));
-            Ok(())
-        };
-        step("booted", &mut agent)?;
-        agent.ask(&HostMessage::Allocate { mib: 1200 })?;
-        step("guest holds 1200 MiB", &mut agent)?;
-        agent.ask(&HostMessage::Free)?;
-        agent.ask(&HostMessage::DropCaches)?;
-        step("guest freed it", &mut agent)?;
-        vm.set_memory_target(1024 * MIB)?;
-        step("balloon target 1024 MiB", &mut agent)?;
-        vm.set_memory_target(512 * MIB)?;
-        step("balloon target 512 MiB", &mut agent)?;
-        sleep(Duration::from_secs(20));
-        step("balloon target 512 MiB, 20 s later", &mut agent)?;
-        vm.set_memory_target(MEMORY)?;
-        step("balloon released", &mut agent)?;
-        report.insert("memory".into(), Value::Array(steps));
+            if wants("pressure") {
+                // Does macOS take the ballooned pages back when it needs memory?
+                let mut pressure = Command::new("memory_pressure")
+                    .args(["-l", "warn", "-Q"])
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+                let begin = Instant::now();
+                let mut lowest = u64::MAX;
+                while begin.elapsed() < Duration::from_secs(45) {
+                    sleep(Duration::from_secs(3));
+                    let now = footprint(pid).unwrap_or(0);
+                    lowest = lowest.min(now);
+                    eprintln!(
+                        "memory, host under pressure, {:.0} s: footprint {} MiB",
+                        begin.elapsed().as_secs_f64(),
+                        now / MIB
+                    );
+                }
+                let _ = pressure.kill();
+                let _ = pressure.wait();
+                report.insert(
+                    "pressure".into(),
+                    json!({ "lowest_footprint_mib": lowest / MIB }),
+                );
+                step("host pressure over", &mut agent)?;
+            } else {
+                sleep(Duration::from_secs(20));
+                step("balloon target 512 MiB, 20 s later", &mut agent)?;
+            }
+            vm.set_memory_target(MEMORY)?;
+            step("balloon released", &mut agent)?;
+            report.insert("memory".into(), Value::Array(steps));
+        }
 
         // Disk: do deletions in the guest shrink the image on the Mac?
-        agent.ask(&HostMessage::MountDisk {
-            device: "/dev/vda".into(),
-            path: "/mnt/data".into(),
-        })?;
-        let empty = allocated(&disk)?;
-        agent.ask(&HostMessage::WriteFile {
-            path: "/mnt/data/big.bin".into(),
-            mib: 1024,
-        })?;
-        let full = allocated(&disk)?;
-        agent.ask(&HostMessage::Remove {
-            path: "/mnt/data/big.bin".into(),
-        })?;
-        sleep(Duration::from_secs(3));
-        let freed = allocated(&disk)?;
-        report.insert(
+        if wants("disk") {
+            agent.ask(&HostMessage::MountDisk {
+                device: "/dev/vda".into(),
+                path: "/mnt/data".into(),
+            })?;
+            let empty = allocated(&disk)?;
+            agent.ask(&HostMessage::WriteFile {
+                path: "/mnt/data/big.bin".into(),
+                mib: 1024,
+            })?;
+            let full = allocated(&disk)?;
+            agent.ask(&HostMessage::Remove {
+                path: "/mnt/data/big.bin".into(),
+            })?;
+            sleep(Duration::from_secs(3));
+            let freed = allocated(&disk)?;
+            report.insert(
             "disk".into(),
             json!({ "allocated_empty_mib": empty / MIB, "after_1024_mib_write_mib": full / MIB, "after_delete_mib": freed / MIB, "discard_shrinks_image": freed + 256 * MIB < full }),
         );
-        eprintln!(
-            "disk image: {} MiB empty, {} MiB after writing 1 GiB, {} MiB after deleting it",
-            empty / MIB,
-            full / MIB,
-            freed / MIB
-        );
+            eprintln!(
+                "disk image: {} MiB empty, {} MiB after writing 1 GiB, {} MiB after deleting it",
+                empty / MIB,
+                full / MIB,
+                freed / MIB
+            );
+        }
+
+        // Save the VM's state, stop it to free everything, and restore it.
+        if wants("save") {
+            vm.savable()?;
+            agent.ask(&HostMessage::Allocate { mib: 1200 })?;
+            agent.ask(&HostMessage::Free)?;
+            agent.ask(&HostMessage::DropCaches)?;
+            let pid = vm_process().ok_or("no Virtualization.framework process found")?;
+            let before = footprint(pid).unwrap_or(0);
+            let state = work.join("state.vzsave");
+            let begin = Instant::now();
+            vm.pause()?;
+            vm.save_state(&state)?;
+            let save_ms = ms(begin);
+            let size = std::fs::metadata(&state).map_err(|e| e.to_string())?;
+            vm.stop()?;
+            vm.wait_for(VmState::Stopped, Duration::from_secs(30))?;
+            vm = Vm::new(&spec)?;
+            sleep(Duration::from_secs(2));
+            let stopped = footprint(pid).unwrap_or(0);
+            eprintln!(
+                "save: {save_ms:.0} ms, file {} MiB ({} MiB on disk); footprint {} MiB before, {} MiB once stopped",
+                size.len() / MIB,
+                size.blocks() * 512 / MIB,
+                before / MIB,
+                stopped / MIB
+            );
+
+            let begin = Instant::now();
+            vm.restore_state(&state)?;
+            let restore_ms = ms(begin);
+            vm.resume()?;
+            agent = loop {
+                match vm.connect(AGENT_PORT) {
+                    Ok(stream) => {
+                        break Agent {
+                            stream,
+                            decoder: FrameDecoder::new(),
+                        };
+                    }
+                    Err(_) if begin.elapsed() < Duration::from_secs(30) => {
+                        sleep(Duration::from_millis(5))
+                    }
+                    Err(error) => return Err(format!("no agent after restoring: {error}")),
+                }
+            };
+            agent.ask(&HostMessage::Ping)?;
+            let wake_ms = ms(begin);
+            let pid = vm_process().ok_or("no Virtualization.framework process found")?;
+            let restored = footprint(pid).unwrap_or(0);
+            sleep(Duration::from_secs(10));
+            let settled = footprint(pid).unwrap_or(0);
+            eprintln!(
+                "restore: {restore_ms:.0} ms, agent answers after {wake_ms:.0} ms; footprint {} MiB, {} MiB 10 s later",
+                restored / MIB,
+                settled / MIB
+            );
+            report.insert(
+                "save_restore".into(),
+                json!({ "save_ms": save_ms, "file_mib": size.len() / MIB, "file_on_disk_mib": size.blocks() * 512 / MIB, "footprint_before_mib": before / MIB, "footprint_stopped_mib": stopped / MIB, "restore_ms": restore_ms, "agent_after_restore_ms": wake_ms, "footprint_restored_mib": restored / MIB, "footprint_restored_10s_mib": settled / MIB }),
+            );
+        }
 
         // Power off.
         let begin = Instant::now();
@@ -332,6 +436,15 @@ mod spike {
             .parse::<u64>()
             .ok()
             .map(|kib| kib * 1024)
+    }
+
+    fn footprint_text(pid: u32) -> Option<String> {
+        let output = Command::new("footprint")
+            .args(["-p"])
+            .arg(pid.to_string())
+            .output()
+            .ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
     fn footprint(pid: u32) -> Option<u64> {

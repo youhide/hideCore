@@ -10,7 +10,7 @@
 - **How:** `cargo run --release -p hidecore-platform --example spike --
   guest/out/x86_64`, three runs.
 
-Apple silicon (the M5) has not been tried yet.
+Apple silicon is tried through the finished product, on the owner's M5.
 
 ## Results
 
@@ -41,24 +41,29 @@ Memory the guest has touched once stays with the VM process until the VM
 stops. The traditional balloon inflates in the guest, but on this Mac
 Virtualization.framework does not return the pages to macOS.
 
+A second round filled the guest's memory with incompressible data, as real
+programs leave behind, and then looked closer:
+
+- `footprint -p` shows the 1.3 GB as **dirty, 0 reclaimable**: macOS counts
+  the ballooned pages as memory in use.
+- Under host memory pressure (`memory_pressure -l warn`, 45 s) the VM's
+  footprint did not move.
+- Saving the VM's state (`saveMachineStateTo`) does not exist on Intel: the
+  framework raises *unrecognized selector* for
+  `validateSaveRestoreSupportWithError:`. The backend now checks for it and
+  reports "this Mac cannot save a VM's state".
+
 ## What it means
 
 - **Idle freeze by pausing works:** pausing and resuming take milliseconds,
-  and the agent answers right away. Waking on the next connection costs
-  nothing a user can notice. After a resume the host sets the guest's clock.
+  and the agent answers right away. After a resume the host sets the guest's
+  clock.
 - **Discard works:** deleting in the guest shrinks the data disk on the Mac.
-  The architecture's open question is closed.
 - **virtio-fs at the same path works** as the architecture assumes.
   Throughput is to be measured properly in the benchmarks, against the others.
-- **Memory is the real problem.** Returning memory to macOS is a promise of
-  the product, and the balloon alone does not keep it here. Next, in order:
-  1. Run the same test on the M5 with the newest macOS: Apple silicon may
-     behave differently.
-  2. Deep freeze: save the VM's state, stop it (freeing all its memory), and
-     restore it on the next connection (`saveMachineStateTo`, macOS 14+).
-     Measure the restore time and the memory after it.
-  3. Look at what OrbStack's VM process does under the same load, to know
-     what is possible.
+- **Memory comes back by stopping the VM**, not by the balloon:
+  [ADR 0010](../adr/0010-memory-comes-back-by-stopping.md). That makes a fast
+  cold boot a requirement.
 - **Boot has room:** 2.4 s with a generic `defconfig`. A trimmed kernel (only
   the drivers Virtualization.framework exposes) and a look at the second
   before the kernel's clock starts should bring it well under a second.

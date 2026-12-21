@@ -34,14 +34,18 @@ Prove the hard parts before building on them.
 
 - [ ] Boot a Linux kernel and initramfs with Virtualization.framework from
       Rust, on Intel and on Apple silicon, signed with the virtualization
-      entitlement. *Intel done (2.4 s to the agent); Apple silicon next.*
+      entitlement. *Intel done (2.4 s to the agent); Apple silicon is
+      tried with the first usable build.*
 - [x] `hidecore-guest` as PID 1 answers over vsock.
 - [x] VirtioFS share mounted at the same path in the guest.
 - [x] Pause and resume the VM; measure how long resuming takes (about 1 ms).
 - [x] Memory balloon: measure how much memory comes back to macOS, and how fast.
       *None, on Intel: see [the spike](spikes/m1-hello-vm.md).*
-- [ ] Find what does return memory to macOS: the balloon on Apple silicon,
-      or saving the VM's state and stopping it when idle (macOS 14+).
+- [x] Decide how memory goes back to macOS: by stopping the VM
+      ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)).
+- [ ] Cold boot under a second: a kernel trimmed to the devices
+      Virtualization.framework exposes, and a look at the time before the
+      kernel's clock starts.
 - [x] Check whether discards on the data disk shrink the file on the Mac (they do).
 - [ ] `guest/`: kernel and root filesystem built reproducibly for arm64 and
       x86_64 in CI.
@@ -57,7 +61,10 @@ Prove the hard parts before building on them.
 - [ ] `docker run`, `docker compose`, `docker buildx` (BuildKit) work unchanged.
 - [ ] Published ports reach `localhost` on the Mac.
 - [ ] Bind mounts of anything under the shared home, at the same paths.
-- [ ] Rosetta for amd64 images on Apple silicon; QEMU user emulation elsewhere.
+- [ ] amd64 images on Apple silicon through `binfmt_misc`, with the emulator
+      chosen at runtime: Rosetta while Apple ships it for Linux VMs, FEX-Emu
+      (MIT) otherwise, so hideCore never depends on Rosetta. Decided in an
+      ADR.
 - [ ] `hidecore` CLI: `start`, `stop`, `status`, `logs`, `config`, `delete`.
 - [ ] Bundled `docker` CLI, Compose and buildx plugins, for Macs without them.
 

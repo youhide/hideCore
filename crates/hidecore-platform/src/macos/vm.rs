@@ -1,13 +1,15 @@
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
-use objc2::AllocAnyThread;
 use objc2::rc::Retained;
+use objc2::runtime::NSObjectProtocol;
+use objc2::{AllocAnyThread, sel};
 use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use objc2_virtualization::{
     VZDiskImageCachingMode, VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode,
@@ -76,6 +78,8 @@ unsafe impl<T> Send for OnQueue<T> {}
 pub struct Vm {
     queue: DispatchRetained<DispatchQueue>,
     vm: OnQueue<Retained<VZVirtualMachine>>,
+    /// Whether the configuration allows saving the VM's state, or why not.
+    savable: Result<()>,
 }
 
 // Every use of `vm` goes through `queue`.
@@ -92,7 +96,15 @@ impl Vm {
 
     /// Builds and validates the configuration, and creates the VM (stopped).
     pub fn new(spec: &VmSpec) -> Result<Self> {
-        let config = configuration(spec)?;
+        let config = guarded(|| configuration(spec))??;
+        // Saving exists only on Apple silicon (macOS 14+): elsewhere the
+        // framework does not even have the method.
+        let savable = if config.respondsToSelector(sel!(validateSaveRestoreSupportWithError:)) {
+            guarded(|| unsafe { config.validateSaveRestoreSupportWithError() })?
+                .map_err(|e| describe(Retained::as_ptr(&e).cast_mut()))
+        } else {
+            Err("this Mac cannot save a VM's state".to_owned())
+        };
         let queue = DispatchQueue::new("dev.hidecore.vm", None);
         let config = OnQueue(config);
         let (send, receive) = mpsc::channel();
@@ -100,20 +112,20 @@ impl Vm {
         queue.exec_sync(move || {
             let config = config;
             let queue_ref = queue_ref;
-            let vm = unsafe {
+            let vm = guarded(|| unsafe {
                 VZVirtualMachine::initWithConfiguration_queue(
                     VZVirtualMachine::alloc(),
                     &config.0,
                     &queue_ref.0,
                 )
-            };
-            let _ = send.send(OnQueue(vm));
+            });
+            let _ = send.send(vm.map(OnQueue));
         });
-        let vm = receive.recv().map_err(|_| "the VM queue went away")?;
-        Ok(Self { queue, vm })
+        let vm = receive.recv().map_err(|_| "the VM queue went away")??;
+        Ok(Self { queue, vm, savable })
     }
 
-    pub fn state(&self) -> VmState {
+    pub fn state(&self) -> Result<VmState> {
         self.on_queue(|vm| state(unsafe { vm.state() }))
     }
 
@@ -134,11 +146,38 @@ impl Vm {
         self.completion(|vm, done| unsafe { vm.stopWithCompletionHandler(done) })
     }
 
+    /// Whether the VM's state can be saved to a file (macOS 14+), or why not.
+    pub fn savable(&self) -> Result<()> {
+        self.savable.clone()
+    }
+
+    /// Saves the paused VM's whole state, memory included, to `path`. The
+    /// VM stays paused; stop it to free its memory.
+    pub fn save_state(&self, path: &Path) -> Result<()> {
+        self.savable()?;
+        let file = OnQueue(url(path));
+        self.completion(move |vm, done| {
+            let file = file;
+            unsafe { vm.saveMachineStateToURL_completionHandler(&file.0, done) }
+        })
+    }
+
+    /// Restores a stopped VM from a file `save_state` wrote, on this Mac and
+    /// with the same configuration. The VM comes back paused.
+    pub fn restore_state(&self, path: &Path) -> Result<()> {
+        self.savable()?;
+        let file = OnQueue(url(path));
+        self.completion(move |vm, done| {
+            let file = file;
+            unsafe { vm.restoreMachineStateFromURL_completionHandler(&file.0, done) }
+        })
+    }
+
     /// Waits until the VM reaches `wanted`, for at most `timeout`.
     pub fn wait_for(&self, wanted: VmState, timeout: Duration) -> Result<()> {
         let deadline = std::time::Instant::now() + timeout;
         loop {
-            let now = self.state();
+            let now = self.state()?;
             if now == wanted {
                 return Ok(());
             }
@@ -177,7 +216,7 @@ impl Vm {
                 },
             );
             unsafe { device.connectToPort_completionHandler(port, &handler) };
-        });
+        })?;
         let fd = receive.recv().map_err(|_| "the VM queue went away")??;
         Ok(UnixStream::from(fd))
     }
@@ -195,22 +234,25 @@ impl Vm {
                 .ok_or("the VM has no memory balloon")?;
             unsafe { balloon.setTargetVirtualMachineMemorySize(bytes) };
             Ok(())
-        })
+        })?
     }
 
-    /// Runs `work` on the VM's queue and returns its result.
+    /// Runs `work` on the VM's queue and returns its result. Every call into
+    /// the framework goes through here (or `guarded` directly).
     fn on_queue<R: Send + 'static>(
         &self,
         work: impl FnOnce(&VZVirtualMachine) -> R + Send + 'static,
-    ) -> R {
+    ) -> Result<R> {
         let vm = OnQueue(self.vm.0.clone());
         let (send, receive) = mpsc::channel();
         let work = OnQueue(work);
         self.queue.exec_async(move || {
             let (vm, work) = (vm, work);
-            let _ = send.send((work.0)(&vm.0));
+            let _ = send.send(guarded(|| (work.0)(&vm.0)));
         });
-        receive.recv().expect("the VM queue runs every block")
+        receive
+            .recv()
+            .map_err(|_| "the VM queue went away".to_owned())?
     }
 
     /// Calls a framework method that reports through a completion handler,
@@ -229,7 +271,7 @@ impl Vm {
                 });
             });
             call(vm, &handler);
-        });
+        })?;
         receive
             .recv()
             .map_err(|_| "the VM queue went away".to_owned())?
@@ -322,6 +364,16 @@ fn configuration(spec: &VmSpec) -> Result<Retained<VZVirtualMachineConfiguration
         })?;
         Ok(config)
     }
+}
+
+/// Runs framework code, turning an Objective-C exception into an error.
+/// Virtualization.framework raises them for misuse and for what a host does
+/// not support; uncaught, they would abort the whole process.
+fn guarded<R>(work: impl FnOnce() -> R) -> Result<R> {
+    objc2::exception::catch(AssertUnwindSafe(work)).map_err(|exception| match exception {
+        Some(exception) => format!("Virtualization.framework: {exception}"),
+        None => "Virtualization.framework raised an exception".to_owned(),
+    })
 }
 
 fn url(path: &Path) -> Retained<NSURL> {

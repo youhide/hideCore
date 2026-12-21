@@ -209,9 +209,14 @@ fn handle(message: HostMessage, held: &Held) -> std::io::Result<AgentMessage> {
         }
         HostMessage::Allocate { mib } => {
             let mut block = vec![0u8; usize::try_from(mib << 20).map_err(std::io::Error::other)?];
-            // Touch every page, so the memory is really used.
-            for page in block.chunks_mut(4096) {
-                page[0] = 1;
+            // Fill it with noise, as real programs leave data behind: zeros
+            // would let the host compress it to nothing and hide the cost.
+            let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+            for word in block.as_chunks_mut::<8>().0 {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                *word = state.to_le_bytes();
             }
             held.lock().expect("never poisoned").push(block);
             AgentMessage::Done
