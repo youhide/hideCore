@@ -45,11 +45,12 @@ Prove the hard parts before building on them.
       ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)).
 - [x] Cold boot under a second to the agent: 0.8–0.9 s on the Intel Mac
       (no `DEBUG_WX`, an LZ4 kernel).
-- [ ] A minimal kernel configuration, built up for Virtualization.framework's
-      devices rather than trimmed from `defconfig`.
+- [x] A minimal kernel configuration, built up for Virtualization.framework's
+      devices rather than trimmed from `defconfig`, and checked against
+      Docker's needs.
 - [x] Check whether discards on the data disk shrink the file on the Mac (they do).
-- [ ] `guest/`: kernel and root filesystem built reproducibly for arm64 and
-      x86_64 in CI.
+- [x] `guest/`: kernel and initramfs built reproducibly for arm64 and
+      x86_64 in CI, and booted there in QEMU.
 - [x] Record what was learned: [docs/spikes/m1-hello-vm.md](spikes/m1-hello-vm.md).
 
 ## M2: Docker works

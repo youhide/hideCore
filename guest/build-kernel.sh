@@ -27,17 +27,22 @@ esac
 build=/build/kernel-$arch
 mkdir -p "$build"
 cd "$src"
-make -s O="$build" ARCH=$karch CROSS_COMPILE=$cross defconfig
-# The common fragment, then the architecture's own, if it has one.
-fragments="$here/kernel/hidecore.config"
-[ -f "$here/kernel/hidecore-$arch.config" ] && fragments="$fragments $here/kernel/hidecore-$arch.config"
-scripts/kconfig/merge_config.sh -m -O "$build" "$build/.config" $fragments >/dev/null
-make -s O="$build" ARCH=$karch CROSS_COMPILE=$cross olddefconfig
+# Nothing but what the fragments ask for: the common one, then the
+# architecture's own.
+cat "$here/kernel/hidecore.config" "$here/kernel/hidecore-$arch.config" > "$build/fragments.config"
+make -s O="$build" ARCH=$karch CROSS_COMPILE=$cross KCONFIG_ALLCONFIG="$build/fragments.config" allnoconfig
 # Every option of the fragments, set or unset, must have survived: a changed
 # one means a missing dependency or a default that won.
-cat $fragments | grep -E '^(CONFIG_|# CONFIG_.* is not set$)' | while read -r line; do
-  grep -qx "$line" "$build/.config" || { echo "kernel config lost: $line" >&2; exit 1; }
-done
+lost=$(grep -E '^(CONFIG_|# CONFIG_.* is not set$)' "$build/fragments.config" \
+  | while read -r line; do grep -qx "$line" "$build/.config" || echo "  $line"; done)
+if [ -n "$lost" ]; then
+  echo "kernel options lost (a dependency is missing):" >&2
+  echo "$lost" >&2
+  exit 1
+fi
+# And Docker must find everything it needs.
+"$here/check-docker.sh" "$build/.config"
+
 make -s O="$build" ARCH=$karch CROSS_COMPILE=$cross -j"$(nproc)" "$(basename $image)"
 cp "$build/$image" "$out/kernel"
 cp "$build/.config" "$out/kernel.config"

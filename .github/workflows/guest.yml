@@ -1,8 +1,9 @@
 name: Guest
 
-# Builds the guest (kernel and initramfs) for both architectures, so the Macs
-# can boot images they did not build. Linux runners only; the kernel is
-# rebuilt only when its configuration changes.
+# Builds the guest (kernel and initramfs) for both architectures, checks the
+# kernel against Docker's needs and boots each in QEMU, so the Macs can use
+# images they did not build. Linux runners only; the kernel is rebuilt only
+# when its configuration changes.
 on:
   push:
     branches: [main]
@@ -50,6 +51,11 @@ jobs:
         run: >
           docker run --rm -v "$PWD:/src:ro" -v "$PWD/guest/out:/out" hidecore-guest-build
           /src/guest/build-initramfs.sh ${{ matrix.arch }} /out/${{ matrix.arch }}
+
+      - name: Boot test (QEMU)
+        run: >
+          docker run --rm -v "$PWD/guest:/guest:ro" hidecore-guest-build
+          /guest/boot-test.sh ${{ matrix.arch }} /guest/out/${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v7
         with:

@@ -94,8 +94,15 @@ Results and numbers: `docs/spikes/`.
   APFS: deleting a file in the guest gives the space back at once.
 - Pausing takes 8–20 ms and resuming about 1 ms; the guest's clock must be
   set after a resume.
-- The guest kernel takes about 26 minutes to build from scratch in OrbStack
-  on the Intel Mac; the Guest workflow caches it by its configuration.
+- The guest kernel is built up from `allnoconfig` (`guest/kernel/`): about
+  ten minutes from scratch in OrbStack on the Intel Mac; the Guest workflow
+  caches it by its configuration. `guest/check-docker.sh` runs Moby's own
+  check; `defconfig` lacked 13 options Docker requires.
+- Linux 6.18 keeps iptables behind `NETFILTER_XTABLES_LEGACY`,
+  `IP_NF_IPTABLES_LEGACY` and `IP6_NF_IPTABLES_LEGACY`; Docker still needs
+  them.
+- `guest/boot-test.sh` boots either architecture in QEMU (q35, virt with
+  GICv3): the only way to boot arm64 without Apple silicon.
 - serde_json cannot put a `u128` in an internally tagged enum.
 - The `hvc0` console starts too late to show the start of the boot: read the
   kernel's log with the agent's `KernelLog` (the spike writes
@@ -116,6 +123,5 @@ Results and numbers: `docs/spikes/`.
 ## Next
 
 See `docs/ROADMAP.md`. M0 lacks only the baseline numbers, which the owner
-takes on both Macs (`bench/README.md`). M1 is done on Intel, except a
-minimal kernel configuration. Then M2: Docker works, answering within a
-second of a cold boot (ADR 0010).
+takes on both Macs (`bench/README.md`). M1 is done. Next, M2: Docker works,
+answering within a second of a cold boot (ADR 0010).

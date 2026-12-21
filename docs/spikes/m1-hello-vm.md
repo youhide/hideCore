@@ -90,5 +90,28 @@ which showed where the rest goes:
   starts.
 
 `tsc=reliable` and `no_timer_check` changed nothing; `pci=noacpi` does not
-boot. What is left in the kernel needs a configuration built up from nothing
-for Virtualization.framework's devices, instead of trimming `defconfig`.
+boot.
+
+### A minimal kernel
+
+The kernel is now built up from `allnoconfig` with only what the guest uses
+([`guest/kernel/`](../../guest/kernel/)), and checked against Moby's own
+`check-config.sh`. That check showed the `defconfig` kernel lacked 13 options
+Docker requires (legacy iptables, NAT, bridge netfilter, `CGROUP_BPF`): it
+would have failed in M2.
+
+| | `defconfig`, gzip | minimal, LZ4 |
+|---|---|---|
+| Kernel size | 15 MB | 6.9 MB |
+| Build from scratch | 21–26 min | 10 min |
+| Hello, alternated runs, Mac busy (load ~15) | 1946–2915 ms | 1098–1445 ms |
+| Guest clock at hello, same runs | 650–1030 ms | 390–480 ms |
+| Hello, Mac less busy | — | 759–947 ms |
+| Agent up in QEMU (emulated) | 12 s | 3 s |
+
+Everything the spike measures still works on it: vsock, virtio-fs, pause and
+resume, the balloon and discard. What remains in the kernel is about 80 ms
+bringing up the second CPU, 90 ms evaluating ACPI's PCI interrupt routing
+and about 10 ms per virtio device; telling the guest the TSC's frequency
+(`tsc_early_khz`) did not help. The rest of the time is
+Virtualization.framework's own, before and after the kernel runs.
