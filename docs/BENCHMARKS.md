@@ -94,10 +94,11 @@ and Podman (`podman machine`), each at its latest release on the day of the run.
 
 `hidecore-bench` runs the scenarios: it sets each engine up, runs the commands
 (through `hyperfine`, `fio`, `iperf3` and friends), samples memory and CPU, and
-writes one JSON file per run to `bench/results/<date>-<machine>.json`. The
-reference projects and Dockerfiles live in `bench/fixtures/`. Until the crate
-exists, M0's baseline is taken with scripts in `bench/` that write the same
-JSON.
+writes one JSON file per run to `bench/results/<date>-<machine>-<engine>.json`. The
+reference projects and Dockerfiles live in `bench/fixtures/`. Today it covers
+M0's baseline (cold start, container start, idle CPU and memory); the other
+scenarios join as hideCore can run them. How to run it:
+[bench/README.md](../bench/README.md).
 
 Benchmarks run by hand, on the Macs: hosted runners cannot run the engines and
 would measure noise.

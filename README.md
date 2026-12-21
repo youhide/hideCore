@@ -4,7 +4,7 @@
 
 hideCore runs Docker containers and Linux machines on macOS, Linux and Windows:
 fast to start, light when idle, native on every platform, and free and open
-source. Written in Rust, from the makers of [hideTerm](https://github.com/youhide/hideTerm).
+source. Written in Rust, as a sibling of [hideTerm](https://github.com/youhide/hideTerm).
 
 > **Status: planning.** Nothing works yet. The architecture, the roadmap and
 > the benchmark method are written; code comes next.

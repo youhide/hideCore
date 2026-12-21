@@ -1,0 +1,18 @@
+[package]
+name = "hidecore-platform"
+description = "hideCore's platform backends: what the host can do, and (from M1) the engine host itself."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+sysinfo.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

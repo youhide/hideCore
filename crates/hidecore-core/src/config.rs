@@ -1,0 +1,351 @@
+//! `config.toml`: what the user can set, and every default in one place.
+//!
+//! An empty file is a valid configuration. Unknown keys are errors, so a typo
+//! never silently does nothing. Values that depend on the machine (how many
+//! CPUs, how much memory) stay `None` here and are resolved by the daemon,
+//! which knows the host.
+
+use std::fmt;
+use std::path::Path;
+use std::str::FromStr;
+use std::time::Duration;
+
+use serde::{Deserialize, Deserializer};
+
+/// The whole configuration file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub vm: VmConfig,
+    pub idle: IdleConfig,
+    pub shares: SharesConfig,
+    pub hybrid: HybridConfig,
+}
+
+/// The Linux VM on macOS (and the WSL2 distribution on Windows).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VmConfig {
+    /// CPUs the VM may use. `None`: all of the host's.
+    pub cpus: Option<u32>,
+    /// The most memory the VM may hold. A ceiling, not a reservation: unused
+    /// memory goes back to the host. `None`: decided from the host's memory.
+    #[serde(deserialize_with = "optional_size")]
+    pub memory: Option<ByteSize>,
+    /// The largest the data disk may grow. It is sparse: it takes only the
+    /// space it uses.
+    pub disk: ByteSize,
+    /// Run amd64 images through Rosetta where the host has it.
+    pub rosetta: bool,
+}
+
+impl Default for VmConfig {
+    fn default() -> Self {
+        Self {
+            cpus: None,
+            memory: None,
+            disk: ByteSize::gib(256),
+            rosetta: true,
+        }
+    }
+}
+
+/// When the VM freezes because nothing uses it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IdleConfig {
+    pub freeze: FreezePolicy,
+    /// How long hideCore must be unused before it freezes.
+    #[serde(deserialize_with = "duration")]
+    pub after: Duration,
+}
+
+impl Default for IdleConfig {
+    fn default() -> Self {
+        Self {
+            freeze: FreezePolicy::NoContainers,
+            after: Duration::from_secs(5 * 60),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FreezePolicy {
+    /// Freeze only when no container runs and nothing is connected.
+    NoContainers,
+    /// Also freeze with containers running, when no traffic reaches them.
+    NoTraffic,
+    /// Never freeze.
+    Never,
+}
+
+/// Host folders the guest may see, mounted at the same paths.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SharesConfig {
+    /// `~` stands for the user's home.
+    pub paths: Vec<String>,
+}
+
+impl Default for SharesConfig {
+    fn default() -> Self {
+        Self {
+            paths: vec!["~".into()],
+        }
+    }
+}
+
+/// Folders that stay on a guest-local volume, at native speed, in projects
+/// that turn hybrid storage on.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HybridConfig {
+    pub folders: Vec<String>,
+}
+
+impl Default for HybridConfig {
+    fn default() -> Self {
+        Self {
+            folders: vec!["node_modules".into(), "target".into(), ".venv".into()],
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("reading {path}: {source}")]
+    Read {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("{path}: {source}")]
+    Parse {
+        path: String,
+        source: Box<toml::de::Error>,
+    },
+}
+
+impl Config {
+    /// Parses a configuration file's text.
+    pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(text)
+    }
+
+    /// Reads the configuration file. A missing file means the defaults.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(source) => {
+                return Err(ConfigError::Read {
+                    path: path.display().to_string(),
+                    source,
+                });
+            }
+        };
+        Self::parse(&text).map_err(|source| ConfigError::Parse {
+            path: path.display().to_string(),
+            source: Box::new(source),
+        })
+    }
+}
+
+/// A size in bytes. In the file: a number of bytes, or a string such as
+/// `"8 GiB"`, `"512M"` or `"2g"` (powers of 1024).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ByteSize(pub u64);
+
+impl ByteSize {
+    pub const fn mib(n: u64) -> Self {
+        Self(n * 1024 * 1024)
+    }
+
+    pub const fn gib(n: u64) -> Self {
+        Self(n * 1024 * 1024 * 1024)
+    }
+}
+
+impl fmt::Display for ByteSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+        let mut value = self.0;
+        let mut unit = 0;
+        while unit < UNITS.len() - 1 && value >= 1024 && value.is_multiple_of(1024) {
+            value /= 1024;
+            unit += 1;
+        }
+        write!(f, "{value} {}", UNITS[unit])
+    }
+}
+
+impl FromStr for ByteSize {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let text = text.trim();
+        let split = text
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len());
+        let (number, unit) = text.split_at(split);
+        let number: u64 = number
+            .parse()
+            .map_err(|_| format!("{text:?} is not a size, such as \"8 GiB\""))?;
+        let shift = match unit.trim().to_ascii_lowercase().as_str() {
+            "" | "b" => 0,
+            "k" | "kb" | "kib" => 10,
+            "m" | "mb" | "mib" => 20,
+            "g" | "gb" | "gib" => 30,
+            "t" | "tb" | "tib" => 40,
+            other => return Err(format!("unknown size unit {other:?} in {text:?}")),
+        };
+        number
+            .checked_mul(1 << shift)
+            .map(ByteSize)
+            .ok_or_else(|| format!("{text:?} is too large"))
+    }
+}
+
+impl<'de> Deserialize<'de> for ByteSize {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Bytes(u64),
+            Text(String),
+        }
+        match Raw::deserialize(deserializer)? {
+            Raw::Bytes(bytes) => Ok(ByteSize(bytes)),
+            Raw::Text(text) => text.parse().map_err(serde::de::Error::custom),
+        }
+    }
+}
+
+fn optional_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<ByteSize>, D::Error> {
+    ByteSize::deserialize(deserializer).map(Some)
+}
+
+/// Parses a duration: a number of seconds, or a string such as `"90s"`,
+/// `"5m"` or `"1h"`.
+pub fn parse_duration(text: &str) -> Result<Duration, String> {
+    let text = text.trim();
+    let split = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let number: u64 = number
+        .parse()
+        .map_err(|_| format!("{text:?} is not a duration, such as \"5m\""))?;
+    let seconds = match unit.trim() {
+        "" | "s" => 1,
+        "m" => 60,
+        "h" => 60 * 60,
+        other => return Err(format!("unknown duration unit {other:?} in {text:?}")),
+    };
+    number
+        .checked_mul(seconds)
+        .map(Duration::from_secs)
+        .ok_or_else(|| format!("{text:?} is too long"))
+}
+
+fn duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Seconds(u64),
+        Text(String),
+    }
+    match Raw::deserialize(deserializer)? {
+        Raw::Seconds(seconds) => Ok(Duration::from_secs(seconds)),
+        Raw::Text(text) => parse_duration(&text).map_err(serde::de::Error::custom),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_file_is_the_defaults() {
+        let config = Config::parse("").unwrap();
+        assert_eq!(config, Config::default());
+        assert_eq!(config.vm.disk, ByteSize::gib(256));
+        assert_eq!(config.idle.freeze, FreezePolicy::NoContainers);
+        assert_eq!(config.idle.after, Duration::from_secs(300));
+        assert_eq!(config.shares.paths, ["~"]);
+        assert_eq!(config.hybrid.folders, ["node_modules", "target", ".venv"]);
+    }
+
+    #[test]
+    fn reads_every_section() {
+        let config = Config::parse(
+            r#"
+            [vm]
+            cpus = 4
+            memory = "8 GiB"
+            disk = 68719476736
+            rosetta = false
+
+            [idle]
+            freeze = "no-traffic"
+            after = "90s"
+
+            [shares]
+            paths = ["~", "/Volumes/Work"]
+
+            [hybrid]
+            folders = ["node_modules"]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.vm.cpus, Some(4));
+        assert_eq!(config.vm.memory, Some(ByteSize::gib(8)));
+        assert_eq!(config.vm.disk, ByteSize::gib(64));
+        assert!(!config.vm.rosetta);
+        assert_eq!(config.idle.freeze, FreezePolicy::NoTraffic);
+        assert_eq!(config.idle.after, Duration::from_secs(90));
+        assert_eq!(config.shares.paths, ["~", "/Volumes/Work"]);
+        assert_eq!(config.hybrid.folders, ["node_modules"]);
+    }
+
+    #[test]
+    fn unknown_keys_are_errors() {
+        let error = Config::parse("[vm]\ncpu = 4\n").unwrap_err().to_string();
+        assert!(error.contains("cpu"), "{error}");
+        assert!(Config::parse("[network]\n").is_err());
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!("512M".parse(), Ok(ByteSize::mib(512)));
+        assert_eq!("2g".parse(), Ok(ByteSize::gib(2)));
+        assert_eq!("8 GiB".parse(), Ok(ByteSize::gib(8)));
+        assert_eq!("1024".parse(), Ok(ByteSize(1024)));
+        assert!("8 parsecs".parse::<ByteSize>().is_err());
+        assert!("GiB".parse::<ByteSize>().is_err());
+        assert!("99999999999 TiB".parse::<ByteSize>().is_err());
+        assert_eq!(ByteSize::gib(8).to_string(), "8 GiB");
+        assert_eq!(ByteSize(1536).to_string(), "1536 B");
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(parse_duration("45"), Ok(Duration::from_secs(45)));
+        assert_eq!(parse_duration("5m"), Ok(Duration::from_secs(300)));
+        assert_eq!(parse_duration("1h"), Ok(Duration::from_secs(3600)));
+        assert!(parse_duration("soon").is_err());
+        assert!(parse_duration("5d").is_err());
+        assert_eq!(
+            Config::parse("[idle]\nafter = 600\n").unwrap().idle.after,
+            Duration::from_secs(600)
+        );
+    }
+
+    #[test]
+    fn a_missing_file_is_the_defaults() {
+        let config = Config::load(Path::new("/nonexistent/hidecore/config.toml")).unwrap();
+        assert_eq!(config, Config::default());
+    }
+}

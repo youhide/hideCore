@@ -37,8 +37,6 @@ from anywhere, and nothing from OrbStack.
 
 ## Checks before every push
 
-Once there is a Cargo workspace:
-
 ```bash
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
@@ -74,5 +72,6 @@ shell runs in another security session, where it fails with
 
 ## Next
 
-See `docs/ROADMAP.md`: finish M0 (workspace, CI, baseline benchmarks of the
-other engines), then the M1 spike.
+See `docs/ROADMAP.md`. M0 lacks only the baseline numbers, which the owner
+takes on both Macs (`bench/README.md`). Then the M1 spike: boot a Linux VM
+with Virtualization.framework from Rust.

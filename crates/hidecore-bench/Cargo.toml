@@ -1,0 +1,17 @@
+[package]
+name = "hidecore-bench"
+description = "Measures hideCore and the other engines with the method in docs/BENCHMARKS.md."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+hidecore-platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

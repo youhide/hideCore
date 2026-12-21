@@ -1,0 +1,190 @@
+//! How clients (the CLI, the app) talk to the daemon.
+//!
+//! A connection carries frames: a 4-byte big-endian length, then that many
+//! bytes of JSON. The client opens with [`ClientMessage::Hello`]; the daemon
+//! answers with its own, or with an error when the protocol versions differ.
+//! Then each request gets one reply.
+//!
+//! [`FrameDecoder`] does no I/O: feed it whatever bytes arrived, take whole
+//! messages out. Blocking and async code use it the same way.
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::model::Status;
+
+/// Bumped whenever a message changes incompatibly.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// The largest frame either side accepts. Bulk data (logs, shells, the Docker
+/// API) travels on connections of its own, never in frames.
+pub const MAX_FRAME: usize = 16 * 1024 * 1024;
+
+const HEADER: usize = 4;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientMessage {
+    Hello { version: u32, client: String },
+    Status,
+    Start,
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerMessage {
+    Hello {
+        version: u32,
+        server: String,
+    },
+    Status(Status),
+    /// The request was carried out.
+    Done,
+    Error {
+        message: String,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum FrameError {
+    #[error("a frame of {0} bytes is larger than the {MAX_FRAME} allowed")]
+    TooLarge(usize),
+    #[error("malformed message: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// Encodes one message as a frame.
+pub fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, FrameError> {
+    let mut frame = vec![0; HEADER];
+    serde_json::to_writer(&mut frame, message)?;
+    let len = frame.len() - HEADER;
+    if len > MAX_FRAME {
+        return Err(FrameError::TooLarge(len));
+    }
+    let len = u32::try_from(len).expect("MAX_FRAME fits in a u32");
+    frame[..HEADER].copy_from_slice(&len.to_be_bytes());
+    Ok(frame)
+}
+
+/// Collects bytes from a connection and splits them into messages.
+#[derive(Debug, Default)]
+pub struct FrameDecoder {
+    buffer: Vec<u8>,
+}
+
+impl FrameDecoder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds bytes read from the connection.
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    /// The next whole message, or `None` until more bytes arrive. After an
+    /// error the connection is out of step and must be closed.
+    pub fn next_message<T: DeserializeOwned>(&mut self) -> Result<Option<T>, FrameError> {
+        let Some(header) = self.buffer.first_chunk::<HEADER>() else {
+            return Ok(None);
+        };
+        let len = u32::from_be_bytes(*header) as usize;
+        if len > MAX_FRAME {
+            return Err(FrameError::TooLarge(len));
+        }
+        if self.buffer.len() < HEADER + len {
+            return Ok(None);
+        }
+        let message = serde_json::from_slice(&self.buffer[HEADER..HEADER + len]);
+        self.buffer.drain(..HEADER + len);
+        Ok(Some(message?))
+    }
+
+    /// Bytes received that do not make a whole frame yet.
+    pub fn pending(&self) -> usize {
+        self.buffer.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{EngineState, Environment, EnvironmentKind};
+
+    fn status() -> ServerMessage {
+        ServerMessage::Status(Status {
+            state: EngineState::Frozen,
+            environments: vec![Environment {
+                name: "docker".into(),
+                kind: EnvironmentKind::Docker,
+                running: true,
+            }],
+        })
+    }
+
+    #[test]
+    fn messages_on_the_wire() {
+        let hello = ClientMessage::Hello {
+            version: PROTOCOL_VERSION,
+            client: "hidecore-cli 0.0.1".into(),
+        };
+        let frame = encode(&hello).unwrap();
+        let body = br#"{"type":"hello","version":1,"client":"hidecore-cli 0.0.1"}"#;
+        assert_eq!(&frame[..4], &(body.len() as u32).to_be_bytes());
+        assert_eq!(&frame[4..], body);
+        assert_eq!(
+            &encode(&ClientMessage::Status).unwrap()[4..],
+            br#"{"type":"status"}"#
+        );
+    }
+
+    #[test]
+    fn decodes_frames_split_anywhere() {
+        let messages = [
+            status(),
+            ServerMessage::Done,
+            ServerMessage::Error {
+                message: "no VM".into(),
+            },
+        ];
+        let stream: Vec<u8> = messages
+            .iter()
+            .flat_map(|message| encode(message).unwrap())
+            .collect();
+        for chunk in 1..=stream.len() {
+            let mut decoder = FrameDecoder::new();
+            let mut decoded = Vec::new();
+            for piece in stream.chunks(chunk) {
+                decoder.push(piece);
+                while let Some(message) = decoder.next_message::<ServerMessage>().unwrap() {
+                    decoded.push(message);
+                }
+            }
+            assert_eq!(decoded, messages, "chunks of {chunk} bytes");
+            assert_eq!(decoder.pending(), 0);
+        }
+    }
+
+    #[test]
+    fn rejects_oversized_frames_before_reading_them() {
+        let mut decoder = FrameDecoder::new();
+        decoder.push(&(MAX_FRAME as u32 + 1).to_be_bytes());
+        assert!(matches!(
+            decoder.next_message::<ServerMessage>(),
+            Err(FrameError::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_malformed_json_and_moves_past_it() {
+        let mut decoder = FrameDecoder::new();
+        decoder.push(&3u32.to_be_bytes());
+        decoder.push(b"{x}");
+        assert!(matches!(
+            decoder.next_message::<ServerMessage>(),
+            Err(FrameError::Json(_))
+        ));
+        assert_eq!(decoder.pending(), 0);
+    }
+}

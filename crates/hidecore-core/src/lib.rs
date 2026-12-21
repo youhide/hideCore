@@ -1,0 +1,18 @@
+//! The heart of hideCore that every other crate shares.
+//!
+//! - [`config`]: `config.toml`, with every default in one place.
+//! - [`paths`]: where hideCore keeps its configuration, data and sockets.
+//! - [`model`]: the engine and its environments as clients see them.
+//! - [`protocol`]: the frames and messages between clients and the daemon.
+//!
+//! No platform code and no I/O beyond reading a file: whatever needs a VM, a
+//! socket or a system call lives in `hidecore-platform` or the daemon.
+
+pub mod config;
+pub mod model;
+pub mod paths;
+pub mod protocol;
+
+pub use config::Config;
+pub use model::{EngineState, Environment, EnvironmentKind, Status};
+pub use paths::Paths;

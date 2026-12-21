@@ -17,10 +17,13 @@ The machines that decide "done":
 ## M0: foundation
 
 - [x] Architecture, roadmap, benchmark method and ADRs.
-- [ ] Cargo workspace with `hidecore-core` and `hidecore-platform`; the other
-      crates come with their code.
-- [ ] CI on Linux and Windows: formatting, clippy and tests (no macOS runner:
+- [x] Cargo workspace with `hidecore-core` (configuration, paths, model,
+      client protocol) and `hidecore-platform` (what the host can do); the
+      other crates come with their code.
+- [x] CI on Linux and Windows: formatting, clippy and tests (no macOS runner:
       macOS is checked on the Macs).
+- [x] `hidecore-bench baseline`: cold start, container start, idle CPU and
+      memory, written as JSON ([bench/README.md](../bench/README.md)).
 - [ ] Baseline: OrbStack, Docker Desktop and Colima measured on both Macs with
       the [benchmark method](BENCHMARKS.md), before hideCore exists. The numbers
       to beat.

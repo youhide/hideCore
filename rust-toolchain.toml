@@ -1,0 +1,4 @@
+[toolchain]
+# Track the latest stable Rust, as GPUI (and hideTerm) do.
+channel = "stable"
+components = ["rustfmt", "clippy"]

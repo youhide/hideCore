@@ -1,0 +1,168 @@
+//! Where hideCore keeps things.
+//!
+//! | What | Where |
+//! |---|---|
+//! | Configuration | `~/.config/hidecore/config.toml` |
+//! | Data (disks, images, logs) | `~/.hidecore/` |
+//! | Sockets | `~/.hidecore/run/` |
+//!
+//! The data folder is short on purpose: a Unix socket's path must fit in
+//! `sockaddr_un`, 104 bytes on macOS and 108 on Linux, terminator included.
+//! On Windows, the sockets are named pipes instead (see [`pipe_name`]).
+
+use std::path::{Path, PathBuf};
+
+/// The longest socket path the platform accepts, in bytes, without the
+/// terminating NUL.
+pub const MAX_SOCKET_PATH: usize = if cfg!(target_os = "macos") { 103 } else { 107 };
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paths {
+    pub config_file: PathBuf,
+    pub data_dir: PathBuf,
+    pub run_dir: PathBuf,
+    /// Clients talk to the daemon here.
+    pub control_socket: PathBuf,
+    /// The Docker API, behind the `hidecore` Docker context.
+    pub docker_socket: PathBuf,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the socket path {path} is {len} bytes long, more than the {MAX_SOCKET_PATH} the system accepts"
+)]
+pub struct SocketPathTooLong {
+    pub path: PathBuf,
+    pub len: usize,
+}
+
+impl Paths {
+    /// The paths for a user whose home folder is `home`.
+    pub fn for_home(home: &Path) -> Self {
+        let data_dir = home.join(".hidecore");
+        let run_dir = data_dir.join("run");
+        Self {
+            config_file: home.join(".config").join("hidecore").join("config.toml"),
+            control_socket: run_dir.join("hidecore.sock"),
+            docker_socket: run_dir.join("docker.sock"),
+            data_dir,
+            run_dir,
+        }
+    }
+
+    /// The paths for the current user, or `None` without a home folder.
+    pub fn current() -> Option<Self> {
+        std::env::home_dir()
+            .filter(|home| home.is_absolute())
+            .map(|home| Self::for_home(&home))
+    }
+
+    /// Checks that both sockets' paths are short enough to bind.
+    pub fn check_sockets(&self) -> Result<(), SocketPathTooLong> {
+        for path in [&self.control_socket, &self.docker_socket] {
+            let len = path.as_os_str().len();
+            if len > MAX_SOCKET_PATH {
+                return Err(SocketPathTooLong {
+                    path: path.clone(),
+                    len,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Expands a leading `~` in a configured path to the home folder these
+    /// paths belong to.
+    pub fn expand(&self, path: &str) -> PathBuf {
+        let home = self
+            .data_dir
+            .parent()
+            .expect("the data folder is inside the home folder");
+        match path.strip_prefix('~') {
+            Some("") => home.to_path_buf(),
+            Some(rest) if rest.starts_with('/') || rest.starts_with('\\') => home.join(&rest[1..]),
+            _ => PathBuf::from(path),
+        }
+    }
+}
+
+/// The named pipes that stand in for the sockets on Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pipe {
+    Control,
+    Docker,
+}
+
+/// A pipe's full name for `user`, such as `\\.\pipe\hidecore-docker-ana`.
+pub fn pipe_name(pipe: Pipe, user: &str) -> String {
+    let user: String = user
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    match pipe {
+        Pipe::Control => format!(r"\\.\pipe\hidecore-{user}"),
+        Pipe::Docker => format!(r"\\.\pipe\hidecore-docker-{user}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout() {
+        let paths = Paths::for_home(Path::new("/Users/ana"));
+        assert_eq!(
+            paths.config_file,
+            Path::new("/Users/ana/.config/hidecore/config.toml")
+        );
+        assert_eq!(paths.data_dir, Path::new("/Users/ana/.hidecore"));
+        assert_eq!(
+            paths.control_socket,
+            Path::new("/Users/ana/.hidecore/run/hidecore.sock")
+        );
+        assert_eq!(
+            paths.docker_socket,
+            Path::new("/Users/ana/.hidecore/run/docker.sock")
+        );
+        assert_eq!(paths.check_sockets(), Ok(()));
+    }
+
+    #[test]
+    fn a_deep_home_makes_sockets_too_long() {
+        let home = format!("/Users/{}", "a".repeat(100));
+        let error = Paths::for_home(Path::new(&home))
+            .check_sockets()
+            .unwrap_err();
+        assert!(error.len > MAX_SOCKET_PATH);
+    }
+
+    #[test]
+    fn expands_the_home() {
+        let paths = Paths::for_home(Path::new("/home/ana"));
+        assert_eq!(paths.expand("~"), Path::new("/home/ana"));
+        assert_eq!(paths.expand("~/code"), Path::new("/home/ana/code"));
+        assert_eq!(paths.expand("/srv/data"), Path::new("/srv/data"));
+        assert_eq!(paths.expand("~bob/x"), Path::new("~bob/x"));
+    }
+
+    #[test]
+    fn pipe_names_are_per_user_and_safe() {
+        assert_eq!(pipe_name(Pipe::Control, "ana"), r"\\.\pipe\hidecore-ana");
+        assert_eq!(
+            pipe_name(Pipe::Docker, r"CORP\ana.s"),
+            r"\\.\pipe\hidecore-docker-CORP_ana_s"
+        );
+    }
+
+    #[test]
+    fn the_current_user_has_paths() {
+        assert!(Paths::current().is_some());
+    }
+}
