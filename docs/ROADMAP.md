@@ -1,0 +1,138 @@
+# Roadmap
+
+Every milestone ends with something that works and can be used or measured.
+Order matters more than dates.
+
+What gets in is decided by one question: **does it get hideCore closer to
+replacing OrbStack on the owner's Mac, and then to doing the same on Linux and
+Windows?** The goals are free, native, fast and cross-platform.
+
+The machines that decide "done":
+
+- **Apple silicon (M5):** the reference. It runs OrbStack today; hideCore
+  replaces it when the [acceptance suite](#acceptance) passes there.
+- **Intel MacBook Pro 2018 (macOS 15):** the development machine, and the
+  check that Intel keeps working ([ADR 0009](adr/0009-apple-silicon-first.md)).
+
+## M0: foundation
+
+- [x] Architecture, roadmap, benchmark method and ADRs.
+- [ ] Cargo workspace with `hidecore-core` and `hidecore-platform`; the other
+      crates come with their code.
+- [ ] CI on Linux and Windows: formatting, clippy and tests (no macOS runner:
+      macOS is checked on the Macs).
+- [ ] Baseline: OrbStack, Docker Desktop and Colima measured on both Macs with
+      the [benchmark method](BENCHMARKS.md), before hideCore exists. The numbers
+      to beat.
+
+## M1: hello VM (the risky spike)
+
+Prove the hard parts before building on them.
+
+- [ ] Boot a Linux kernel and initramfs with Virtualization.framework from
+      Rust, on Intel and on Apple silicon, signed with the virtualization
+      entitlement.
+- [ ] `hidecore-guest` as PID 1 answers over vsock.
+- [ ] VirtioFS share mounted at the same path in the guest.
+- [ ] Pause and resume the VM; measure how long resuming takes.
+- [ ] Memory balloon: measure how much memory comes back to macOS, and how fast.
+- [ ] Check whether discards on the data disk shrink the file on the Mac.
+- [ ] `guest/`: kernel and root filesystem built reproducibly for arm64 and
+      x86_64 in CI.
+- [ ] Record what was learned (an ADR where a decision changed).
+
+## M2: Docker works
+
+- [ ] The `docker` environment: `dockerd` and `containerd` in a system container
+      in the guest.
+- [ ] `hidecored`: the per-user daemon, as a launch agent, with the control API.
+- [ ] The Docker socket proxy, with wake-on-connect, and the `hidecore` Docker
+      context ([ADR 0007](adr/0007-coexist-with-other-engines.md)).
+- [ ] `docker run`, `docker compose`, `docker buildx` (BuildKit) work unchanged.
+- [ ] Published ports reach `localhost` on the Mac.
+- [ ] Bind mounts of anything under the shared home, at the same paths.
+- [ ] Rosetta for amd64 images on Apple silicon; QEMU user emulation elsewhere.
+- [ ] `hidecore` CLI: `start`, `stop`, `status`, `logs`, `config`, `delete`.
+- [ ] Bundled `docker` CLI, Compose and buildx plugins, for Macs without them.
+
+## M3: v0.1, replaces OrbStack for Docker on the Mac
+
+- [ ] Idle freeze: the VM pauses when unused and wakes on the next connection.
+- [ ] Memory reclamation through the balloon, with its measured limits documented.
+- [ ] File events from the Mac reach watchers in containers (hot reload works).
+- [ ] Hybrid storage, opt-in per project, for `node_modules`, `target`, `.venv`.
+- [ ] `hidecore migrate --from orbstack | docker-desktop`: images and volumes.
+- [ ] Optional takeover of `/var/run/docker.sock`, through the helper, and back.
+- [ ] Menu-bar item: state, start and stop, open a shell, quit.
+- [ ] App bundle signed with Developer ID and notarized; Homebrew cask in
+      `youhide/homebrew-tap`; updates.
+- [ ] Acceptance suite passes on the M5; benchmarks published, losses included.
+- [ ] Website, in hideTerm's style.
+
+## M4: v0.2, networking and visibility
+
+- [ ] `<container>.hide.local` and `<project>.hide.local` domains.
+- [ ] Containers reachable by IP from the Mac.
+- [ ] Local HTTPS for those domains, through a local CA the user installs.
+- [ ] What each container really costs the Mac in memory and CPU.
+- [ ] VPN compatibility: measure the NAT attachment against common VPNs; build
+      the userspace network stack if it fails.
+- [ ] Lazy copy of hybrid-storage folders back to the Mac, for editors.
+
+## M5: v0.3, Linux machines
+
+- [ ] `hidecore machine create ubuntu`, `hidecore shell ubuntu`.
+- [ ] Images for Ubuntu, Debian, Fedora, Arch and Alpine.
+- [ ] systemd inside, the user's name and home, the Mac's files at the same
+      paths, and Mac commands runnable from inside.
+- [ ] Machines reachable by name (`ubuntu.hide.local`), SSH included.
+
+## M6: v0.4, the desktop app
+
+GPUI, with hideTerm's visual identity ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)).
+
+- [ ] Projects first: a Compose project as one item, with its services,
+      merged logs, domains and actions.
+- [ ] Containers, images, volumes, networks and machines.
+- [ ] Live logs, stats, and the real cost of each container.
+- [ ] Shells open in hideTerm when it is installed, with the container's name
+      and color; in the default terminal otherwise.
+- [ ] Settings window writing `config.toml` without losing its comments.
+
+## M7: Linux host
+
+- [ ] The Linux backend: a hideCore-owned `dockerd` (rootless where possible)
+      or an existing one.
+- [ ] Linux machines as system containers on the host.
+- [ ] The app and the CLI work the same as on macOS.
+- [ ] Packages: AppImage, `.deb`, `.rpm`.
+
+## M8: Windows host
+
+- [ ] The WSL2 backend: a hideCore-owned distribution running the same guest
+      agent and environments.
+- [ ] Docker on a named pipe; Docker context set up.
+- [ ] Ports, shares and file events measured and fixed where WSL2 falls short.
+- [ ] Signed installer.
+
+## Backlog
+
+Planned before any code, each with an ADR:
+
+- Kubernetes (k3s) as an environment.
+- Snapshots and cloning of environments and machines.
+- Remote engines over SSH.
+- MicroVM isolation for untrusted workloads.
+- Youki as an alternative OCI runtime.
+- KVM virtual machines on Linux hosts.
+- Linux GUI apps from machines, shown on the host.
+
+## Acceptance
+
+hideCore replaces OrbStack on a machine when, on that machine:
+
+1. Every project the owner runs today starts with the same commands and works
+   the same way (the list lives in `bench/acceptance/`).
+2. Hot reload works in those projects.
+3. No benchmark in the [method](BENCHMARKS.md) is meaningfully worse than
+   OrbStack's, or the regression is understood, documented and accepted.

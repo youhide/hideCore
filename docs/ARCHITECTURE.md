@@ -1,0 +1,299 @@
+# Architecture
+
+This document describes how hideCore is organized. It changes together with the
+code: if a change contradicts something here, update this file in the same
+commit. Major decisions, and the reasons for them, live in the
+[ADRs](adr/README.md). Nothing below is implemented yet: where a design still
+has to survive a spike, it says so.
+
+## What hideCore is
+
+A fast, light, native app that runs Docker containers and Linux machines on
+macOS, Linux and Windows, from the command line or a native window. Free and
+open source. The bar is "OrbStack-quality, on every platform".
+
+## Core principles
+
+- **Reuse the engine, own the experience.** Containers run on the real Docker
+  Engine (Moby, on containerd). hideCore owns what makes the difference: the
+  VM, its boot time and memory, file sharing, networking and the interface
+  ([ADR 0003](adr/0003-moby-in-the-guest.md)).
+- **Native on each platform.** Virtualization.framework on macOS, the native
+  kernel on Linux, WSL2 on Windows. No QEMU, no Electron, no web views.
+- **Nothing runs that nobody uses.** An idle hideCore costs no CPU. Everything
+  is event-driven; nothing polls.
+- **Measured, not claimed.** Every performance claim comes from the
+  [benchmark suite](BENCHMARKS.md), with its method and raw results published.
+- **Plays well with others.** hideCore runs next to OrbStack, Docker Desktop or
+  Colima without breaking them ([ADR 0007](adr/0007-coexist-with-other-engines.md)).
+- **Local and private.** No account, no cloud service, no telemetry.
+
+## Designed for what comes next
+
+Some goals in the [roadmap](ROADMAP.md) shape the architecture today, even
+though they are implemented later:
+
+- **Linux machines** (an Ubuntu or Arch shell next to Docker): the guest runs
+  *environments*, isolated system containers that share one kernel, and Docker
+  is just the first of them ([ADR 0005](adr/0005-one-vm-many-environments.md)).
+  The core's model speaks of environments, never of "the dockerd".
+- **Three platforms:** everything platform-specific sits behind one backend
+  interface in `hidecore-platform`. The daemon, CLI and UI do not know whether
+  the engine runs in a VM, in WSL2 or on the host kernel.
+- **A desktop app:** the daemon is the single owner of state and publishes
+  events. The CLI and the UI are clients of the same API, so the UI adds no
+  logic of its own.
+
+## Components
+
+```mermaid
+graph TD
+    cli["hidecore-cli<br/><i>hidecore</i>"]
+    ui["hidecore-ui<br/><i>hideCore.app</i><br/>window, menu bar"]
+    daemon["hidecore-daemon<br/><i>hidecored</i><br/>per-user, owns all state"]
+    core["hidecore-core<br/>model, config, protocols"]
+    platform["hidecore-platform<br/>macOS / Linux / Windows backends"]
+    guest["hidecore-guest<br/><i>agent inside the VM</i>"]
+    docker(["docker CLI, Compose,<br/>IDEs, Testcontainers"])
+    moby(["dockerd + containerd"])
+
+    cli -->|control socket| daemon
+    ui -->|control socket| daemon
+    docker -->|docker.sock| daemon
+    daemon --> core
+    daemon --> platform
+    platform -->|vsock| guest
+    guest --> moby
+    cli --> core
+    ui --> core
+```
+
+| Crate | Responsibility | May depend on |
+|---|---|---|
+| `hidecore-core` | The model (environments, containers as hideCore sees them, projects, ports, mounts), configuration (`config.toml`), and the wire types of both protocols: client↔daemon and host↔guest. | `serde`, `toml`. No I/O beyond reading files, no platform code. |
+| `hidecore-platform` | One backend per platform behind a common interface: start, stop, pause and resume the engine host; open streams to it; share folders; report resources. The macOS backend drives Virtualization.framework. | `hidecore-core`, `objc2-virtualization` (macOS). The only crate allowed `unsafe`, and only in `src/macos/`. |
+| `hidecore-daemon` | `hidecored`: the per-user daemon. Lifecycle, the Docker socket proxy, port forwarding, file events, idle freezing, memory reclamation, the control API. | `hidecore-core`, `hidecore-platform`, `tokio`. |
+| `hidecore-guest` | The agent inside the VM, built for Linux (musl, static). Brings the guest up, runs the environments, watches Docker events, answers the daemon. | `hidecore-core`, `tokio`, `tokio-vsock`, `bollard`. |
+| `hidecore-cli` | `hidecore`: a thin client of the control API. | `hidecore-core`, `clap`. |
+| `hidecore-ui` | The desktop app and the menu-bar item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-core`, `gpui`, `tray-icon`. |
+| `hidecore-bench` | The benchmark runner: drives hideCore and the other engines through the same scenarios and records the results. | `hidecore-core`. |
+
+Do not create crates before there is code for them. Split one out when the
+boundary is already clear inside an existing crate. The guest image is not a
+crate: it lives in `guest/` (see [The guest](#the-guest)).
+
+## The daemon
+
+`hidecored` runs as the logged-in user, never as root
+([ADR 0006](adr/0006-per-user-daemon-and-helper.md)). On macOS it is a launch
+agent inside the app bundle; the CLI and the app start it when it is not
+running.
+
+It owns everything with state: the VM, the forwarded ports, the shares, the
+environments. Clients never talk to the guest directly.
+
+### Paths
+
+| What | Where | Why |
+|---|---|---|
+| Configuration | `~/.config/hidecore/config.toml` | Lives in dotfiles, as hideTerm's does. |
+| Data (disks, images, logs) | `~/.hidecore/` | Short on purpose: Unix socket paths are limited to 104 bytes on macOS. |
+| Control socket | `~/.hidecore/run/hidecore.sock` | Mode `0600`, in a directory only the user can enter. |
+| Docker socket | `~/.hidecore/run/docker.sock` | Reached through the `hidecore` Docker context. |
+| Windows | Named pipes `\\.\pipe\hidecore-<user>` and `\\.\pipe\hidecore-docker-<user>` | Restricted to the user's SID. |
+
+### Control API
+
+Length-prefixed JSON frames over the control socket, the same shape as
+hideTerm's session protocol: a `hello` with a version check, then requests and
+replies, plus event subscriptions (state changes, logs, stats). Streams such as
+logs and shells get their own connection, so a slow consumer never blocks
+another.
+
+### The Docker socket proxy
+
+`docker.sock` is a proxy in the daemon, not a raw pipe to the guest. It
+understands just enough HTTP to:
+
+1. **Wake the VM** when a client connects while it is paused or stopped.
+2. **Count activity**, which decides when the VM may freeze.
+3. **Rewrite container creation** for the hybrid storage mode (see
+   [Files](#files)), only for projects that turned it on.
+
+Everything else passes through byte for byte, including hijacked connections
+(`attach`, `exec`) and HTTP upgrades. The daemon never implements Docker API
+endpoints of its own.
+
+## The VM (macOS)
+
+The macOS backend uses Virtualization.framework directly, through
+`objc2-virtualization` ([ADR 0004](adr/0004-virtualization-framework-directly.md)).
+
+- **One VM** per user, Linux, booted straight from our kernel and initramfs
+  (`VZLinuxBootLoader`): no firmware, no bootloader.
+- **Disks:** a read-only base image (the guest system, replaced whole on
+  update) and a sparse data disk (images, volumes, machines) that persists.
+  Freeing space inside the guest must shrink the file on the Mac: whether
+  Virtualization.framework passes discards through is checked in the first
+  spike.
+- **Architectures:** the guest matches the host (arm64 on Apple silicon,
+  x86_64 on Intel). On Apple silicon, amd64 images run through Rosetta
+  (`VZLinuxRosettaDirectoryShare`, registered with `binfmt_misc`); QEMU user
+  emulation is the fallback where Rosetta is missing.
+- **Threading:** Virtualization.framework objects must be used on the dispatch
+  queue that created them. The backend owns one serial queue and talks to the
+  async world only through channels; no `VZ*` object crosses it.
+- **Entitlement:** the binary that creates the VM needs
+  `com.apple.security.virtualization`, so even development builds are signed
+  (ad hoc locally, with Developer ID for releases).
+- **Supported systems:** macOS 13 or later on Apple silicon and Intel
+  ([ADR 0009](adr/0009-apple-silicon-first.md)). Features that need a newer
+  system are detected at runtime and turned off with a clear message.
+
+### Host ↔ guest
+
+All host↔guest traffic goes over virtio sockets (vsock), never over the
+network:
+
+- **Control:** one long-lived connection to the agent (frames as in the control
+  API): environment lifecycle, Docker events, stats, clock sync, file events.
+- **Streams:** every forwarded connection (the Docker socket, a published port,
+  a shell) opens its own vsock connection, starting with a small header that
+  names its target.
+
+## The guest
+
+`guest/` holds what builds the guest image: the kernel configuration (virtio
+fs, vsock, balloon, network, `binfmt_misc`, the cgroup and namespace features
+Docker needs), a minimal root filesystem, and the scripts that build both for
+arm64 and x86_64 in CI. Images are reproducible, signed, and checked by the
+daemon before it boots them.
+
+`hidecore-guest` is the guest's init (PID 1), so boot does not wait on a
+general-purpose init system. It mounts the filesystems, brings up the network,
+starts the environments and reports readiness over vsock. To be confirmed in
+the first spike: if PID 1 duties (reaping, shutdown, cgroups) cost more than
+they save, a minimal init starts the agent instead.
+
+### Environments
+
+Each environment is an isolated system container with its own root filesystem,
+namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
+
+- **docker** (always present): runs `dockerd` and `containerd`.
+- **Linux machines** (later): Ubuntu, Debian, Arch, Fedora, Alpine… with
+  systemd, the user's own name and home, and the Mac's files mounted at the
+  same paths.
+
+Environments share the kernel, the memory and the data disk, so a new one costs
+seconds and megabytes, not a new VM.
+
+## Files
+
+- **Shares:** the user's home (configurable) is shared over VirtioFS and
+  mounted at the **same path** in the guest, so `-v $PWD:/app` works with no
+  translation. Other paths are shared only when the user allows them.
+- **File events:** VirtioFS does not tell the guest about changes made on the
+  Mac, so file watchers (Vite, Next.js, nodemon, cargo-watch) would never fire.
+  The daemon watches the shared paths that running containers mount and sends
+  the changes to the agent, which makes them visible to the guest's inotify.
+  How (re-touching attributes, or another mechanism) is decided by measurement
+  in M3.
+- **Hybrid storage** (opt-in per project): heavy, generated folders
+  (`node_modules`, `target`, `.venv`, configurable) stay on a guest-local
+  volume instead of the share, at native speed. The proxy adds the volume
+  mounts when the project's containers are created. Trade-off: the Mac no
+  longer sees those folders, which matters to editors that read
+  `node_modules`; a lazy copy back to the Mac is on the roadmap.
+
+## Networking
+
+- **Outbound:** Virtualization.framework's NAT attachment in M2. Known weakness:
+  some corporate VPNs break it. A userspace network stack behind a file-handle
+  attachment is the planned answer, decided in an ADR when it is measured.
+- **Published ports:** the agent watches Docker events; for every published
+  port the daemon listens on the same port on `127.0.0.1` (and `::1`) and
+  carries each connection over vsock. Nothing listens on other interfaces
+  unless the container asked for it.
+- **Domains and container IPs** (M4): `<container>.hide.local` and
+  `<project>.hide.local` resolve to the container; containers are reachable by
+  IP from the Mac. This needs a resolver file and a route, which only the
+  privileged helper may install ([ADR 0006](adr/0006-per-user-daemon-and-helper.md)).
+  Local HTTPS through a local CA comes with it.
+
+## Resources
+
+- **Idle freeze:** when nothing has used hideCore for a while (no Docker client,
+  no forwarded traffic, no shell, and, by default, no running container), the
+  daemon pauses the VM: zero CPU. The next connection to the Docker socket or a
+  forwarded port, or any `hidecore` command, resumes it before the connection
+  goes through. After a resume the agent fixes the guest clock. The policy is
+  configurable; an aggressive mode also freezes with containers running but
+  no traffic.
+- **Memory:** the VM gets a ceiling, not a reservation. The agent reports what
+  the guest really uses; the daemon returns the rest to macOS through the
+  memory balloon. Virtualization.framework only offers the traditional
+  balloon, so how fast and how much comes back is measured before anything is
+  promised.
+- **Per-container cost** (M4): the agent attributes guest memory and CPU to
+  containers and environments, so hideCore can say what each one costs the Mac,
+  not what its cgroup reports.
+
+## Linux host
+
+The kernel is already Linux, so there is no VM. The backend manages a
+hideCore-owned `dockerd` (rootless where possible) or uses one that already
+runs; Linux machines run as system containers on the host. Optional KVM VMs are
+in the backlog.
+
+## Windows host
+
+WSL2 is the VM. hideCore imports and owns a `hidecore` WSL distribution, runs
+the same guest agent and environments inside it, and exposes Docker on a named
+pipe. Shares and ports follow WSL2's own mechanisms, measured before anything
+smarter is built.
+
+## Security
+
+- No unauthenticated Docker API on TCP, ever. Sockets and pipes are reachable by
+  the user only.
+- The daemon runs unprivileged. The helper does a fixed list of privileged
+  tasks (the `/var/run/docker.sock` link when the user asks for it, the
+  resolver file, routes) and takes no free-form commands.
+- The guest sees only the paths the user shared.
+- Guest images and releases are signed and verified; downloads are checked
+  against published checksums.
+- Linux machines and containers share the guest kernel: they are isolated from
+  each other like containers, not like VMs. Untrusted workloads need a
+  separate VM (microVM isolation is in the backlog).
+
+## Testing
+
+- `hidecore-core`: unit tests, no I/O.
+- `hidecore-daemon` and `hidecore-guest`: protocol tests against fakes of the
+  other side, plus integration tests that boot a real guest. Those run on the
+  development Macs: hosted macOS runners cannot run Virtualization.framework.
+- **Acceptance:** the owner's real projects (the ones that run on OrbStack
+  today) must work unchanged. That suite decides when a release can replace
+  OrbStack.
+- `hidecore-ui`: as little logic as possible; whatever can be tested without a
+  window belongs in another crate.
+
+## References
+
+Projects worth studying. Check licenses before copying any code.
+
+- [Moby](https://github.com/moby/moby) (Apache-2.0) and
+  [containerd](https://github.com/containerd/containerd) (Apache-2.0): the
+  engine we ship.
+- [Lima](https://github.com/lima-vm/lima) and
+  [Colima](https://github.com/abiosoft/colima) (Apache-2.0 / MIT): VMs for
+  containers on macOS, including Virtualization.framework.
+- [vfkit](https://github.com/crc-org/vfkit) (Apache-2.0): a small, readable
+  Virtualization.framework driver.
+- [gvisor-tap-vsock](https://github.com/containers/gvisor-tap-vsock)
+  (Apache-2.0): a userspace network stack over vsock.
+- [Incus](https://github.com/lxc/incus) (Apache-2.0): system containers, and the
+  distribution images they use.
+- OrbStack: proprietary. Its behavior and documentation are fair to study; its
+  code, assets and interface are not to be copied.
