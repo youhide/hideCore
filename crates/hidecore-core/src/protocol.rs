@@ -3,7 +3,7 @@
 //! A connection carries frames: a 4-byte big-endian length, then that many
 //! bytes of JSON. The client opens with [`ClientMessage::Hello`]; the daemon
 //! answers with its own, or with an error when the protocol versions differ.
-//! Then each request gets one reply.
+//! Then each request gets one reply, but for [`ClientMessage::Watch`].
 //!
 //! [`FrameDecoder`] does no I/O: feed it whatever bytes arrived, take whole
 //! messages out. Blocking and async code use it the same way.
@@ -25,10 +25,18 @@ const HEADER: usize = 4;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
-    Hello { version: u32, client: String },
+    Hello {
+        version: u32,
+        client: String,
+    },
     Status,
     Start,
     Stop,
+    /// Answered with a status at once, and with another whenever the engine's
+    /// state changes, until the client closes the connection, which carries
+    /// nothing else from then on. Watching is not use: it neither starts the
+    /// engine nor keeps it from stopping.
+    Watch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

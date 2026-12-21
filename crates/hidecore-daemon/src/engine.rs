@@ -175,12 +175,19 @@ impl<B: Backend> Engine<B> {
     }
 
     /// A connection to `port` in the guest if the machine runs, without
-    /// starting it: for what only matters while it runs.
+    /// starting or resuming it, nor waiting while it starts or stops: for
+    /// what only matters while it runs.
     pub async fn connect_running(&self, port: u32) -> io::Result<Option<UnixStream>> {
-        let machine = self.machine.lock().await.clone();
-        match machine {
-            Some(machine) => connect(&machine, port).await.map(Some),
-            None => Ok(None),
+        if *self.state.borrow() != EngineState::Running {
+            return Ok(None);
+        }
+        // Held until connected, so that it does not freeze meanwhile.
+        let slot = self.machine.lock().await;
+        match slot.as_ref() {
+            Some(machine) if *self.state.borrow() == EngineState::Running => {
+                connect(machine, port).await.map(Some)
+            }
+            _ => Ok(None),
         }
     }
 
@@ -242,7 +249,7 @@ impl<B: Backend> Engine<B> {
 
     /// How long nothing has used the engine; `None` while a connection is
     /// open.
-    fn quiet_for(&self) -> Option<Duration> {
+    pub(crate) fn quiet_for(&self) -> Option<Duration> {
         if self.active.load(Ordering::SeqCst) > 0 {
             return None;
         }

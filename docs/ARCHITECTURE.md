@@ -10,8 +10,8 @@ commit. Major decisions, and the reasons for them, live in the
 | Built, on macOS | Still a design |
 |---|---|
 | The VM, its guest and the docker environment | Linux machines (M6) |
-| The daemon: the Docker socket, published ports, idle stop and freeze, file events | Its event subscriptions, logs and stats for clients |
-| The control API's `status`, `start` and `stop`, and the CLI on top | The desktop app and the menu-bar item (`hidecore-ui`, M4) |
+| The daemon: the Docker socket, published ports, idle stop and freeze, file events | |
+| The control API's `status`, `start`, `stop` and `watch`, and the CLI on top | The desktop app and the menu-bar item (`hidecore-ui`, M4) |
 | Shares at the same paths, and hybrid folders | Copying hybrid folders back to the Mac |
 | Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | Domains, container IPs and local HTTPS, and the privileged helper they need (M5) |
 | | What each container costs, and memory given back while the VM runs |
@@ -125,9 +125,11 @@ environments. Clients never talk to the guest directly.
 
 Length-prefixed JSON frames over the control socket, the same shape as
 hideTerm's session protocol: a `hello` with a version check, then requests and
-replies. The requests are `status`, `start` and `stop`. Still a design: event
-subscriptions (state changes, logs, stats), with streams such as logs and
-shells on connections of their own, so a slow consumer never blocks another.
+replies. The requests are `status`, `start` and `stop`, and `watch`, which sends
+the status again on every change. Containers, logs and stats come from the
+Docker API itself, on a second socket, `docker-watch.sock`, whose connections
+neither start the VM nor keep it from stopping, so an app left open does not
+either.
 
 ### The Docker socket proxy
 

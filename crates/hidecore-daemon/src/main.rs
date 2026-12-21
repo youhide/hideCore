@@ -106,6 +106,7 @@ mod run {
         let host = hidecore_platform::detect();
         let engine = Engine::new(VzBackend::new(&config, &paths, &guest, host.memory)?);
         let docker_socket = bind(&paths.docker_socket)?;
+        let docker_watch_socket = bind(&paths.docker_watch_socket)?;
         let control_socket = bind(&paths.control_socket)?;
         log!(
             "ready: Docker on {}, control on {}",
@@ -113,6 +114,7 @@ mod run {
             paths.control_socket.display()
         );
         tokio::spawn(docker::serve(docker_socket, engine.clone()));
+        tokio::spawn(docker::watch(docker_watch_socket, engine.clone()));
         tokio::spawn(control::serve(control_socket, engine.clone()));
         tokio::spawn(ports::forward(engine.clone()));
         tokio::spawn(files::forward(engine.clone()));
@@ -127,6 +129,7 @@ mod run {
         log!("stopping");
         let stopped = engine.stop().await;
         let _ = std::fs::remove_file(&paths.docker_socket);
+        let _ = std::fs::remove_file(&paths.docker_watch_socket);
         let _ = std::fs::remove_file(&paths.control_socket);
         stopped
     }

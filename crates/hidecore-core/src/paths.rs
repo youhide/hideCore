@@ -25,6 +25,10 @@ pub struct Paths {
     pub control_socket: PathBuf,
     /// The Docker API, behind the `hidecore` Docker context.
     pub docker_socket: PathBuf,
+    /// The Docker API for who only watches, such as the app: it never starts
+    /// or resumes the engine, nor keeps it from stopping. Closes at once when
+    /// the engine does not run.
+    pub docker_watch_socket: PathBuf,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -45,6 +49,7 @@ impl Paths {
             config_file: home.join(".config").join("hidecore").join("config.toml"),
             control_socket: run_dir.join("hidecore.sock"),
             docker_socket: run_dir.join("docker.sock"),
+            docker_watch_socket: run_dir.join("docker-watch.sock"),
             data_dir,
             run_dir,
         }
@@ -57,9 +62,13 @@ impl Paths {
             .map(|home| Self::for_home(&home))
     }
 
-    /// Checks that both sockets' paths are short enough to bind.
+    /// Checks that the sockets' paths are short enough to bind.
     pub fn check_sockets(&self) -> Result<(), SocketPathTooLong> {
-        for path in [&self.control_socket, &self.docker_socket] {
+        for path in [
+            &self.control_socket,
+            &self.docker_socket,
+            &self.docker_watch_socket,
+        ] {
             let len = path.as_os_str().len();
             if len > MAX_SOCKET_PATH {
                 return Err(SocketPathTooLong {
@@ -91,6 +100,7 @@ impl Paths {
 pub enum Pipe {
     Control,
     Docker,
+    DockerWatch,
 }
 
 /// A pipe's full name for `user`, such as `\\.\pipe\hidecore-docker-ana`.
@@ -108,6 +118,7 @@ pub fn pipe_name(pipe: Pipe, user: &str) -> String {
     match pipe {
         Pipe::Control => format!(r"\\.\pipe\hidecore-{user}"),
         Pipe::Docker => format!(r"\\.\pipe\hidecore-docker-{user}"),
+        Pipe::DockerWatch => format!(r"\\.\pipe\hidecore-watch-{user}"),
     }
 }
 
@@ -130,6 +141,10 @@ mod tests {
         assert_eq!(
             paths.docker_socket,
             Path::new("/Users/ana/.hidecore/run/docker.sock")
+        );
+        assert_eq!(
+            paths.docker_watch_socket,
+            Path::new("/Users/ana/.hidecore/run/docker-watch.sock")
         );
         assert_eq!(paths.check_sockets(), Ok(()));
     }
