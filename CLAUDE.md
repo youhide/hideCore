@@ -58,6 +58,16 @@ owner's Terminal panel after they unlock the login keychain: the agent's own
 shell runs in another security session, where it fails with
 `errSecInternalComponent`.
 
+## Releasing
+
+Exactly as hideTerm (read its `CLAUDE.md`, "Releasing", and copy its
+`scripts/release.sh`, `scripts/package-*.sh`, `release.yml` and `update.rs`
+when M3 gets there): the macOS app is built, signed with the same Developer ID,
+notarized and drafted from the Mac; the tag's workflow builds Linux and
+Windows only and publishes; the `hidecore` cask lives in `youhide/homebrew-tap`
+and its `update.yml` moves it to new versions on its own schedule. The app
+updates itself from GitHub's latest release, as hideTerm does.
+
 ## Facts learned the hard way
 
 (Nothing yet. Add what the spikes teach, as hideTerm's `CLAUDE.md` does.)

@@ -11,13 +11,22 @@ repository = "https://github.com/youhide/hideCore"
 publish = false
 
 [workspace.dependencies]
+hidecore-core = { path = "crates/hidecore-core" }
 hidecore-platform = { path = "crates/hidecore-platform" }
 
+block2 = "0.6"
 clap = { version = "4", features = ["derive"] }
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-virtualization = "0.3"
+rustix = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 thiserror = "2"
+tokio = "1"
+tokio-vsock = "0.7"
 toml = "1"
 
 [workspace.lints.rust]

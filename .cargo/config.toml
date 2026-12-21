@@ -1,0 +1,4 @@
+# Binaries that create VMs need the virtualization entitlement, even in
+# development: sign every macOS binary before running it.
+[target.'cfg(target_os = "macos")']
+runner = "scripts/run-signed.sh"

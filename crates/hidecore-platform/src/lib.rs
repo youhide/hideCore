@@ -10,6 +10,8 @@
 //! any machine.
 
 mod detect;
+#[cfg(target_os = "macos")]
+pub mod macos;
 
 use serde::Serialize;
 

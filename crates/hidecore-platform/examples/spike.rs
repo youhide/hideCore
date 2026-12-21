@@ -1,0 +1,330 @@
+//! The M1 spike: boots the guest with Virtualization.framework and measures
+//! what the roadmap asks before anything is built on it.
+//!
+//! ```text
+//! cargo run --release -p hidecore-platform --example spike -- guest/out/x86_64
+//! ```
+//!
+//! The folder holds `kernel`, `initramfs` and `disk.img` from `guest/`.
+//! Prints a JSON report; the guest's console goes to `<work>/console.log`.
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("the spike runs on macOS");
+}
+
+#[cfg(target_os = "macos")]
+fn main() -> std::process::ExitCode {
+    match spike::run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("spike: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod spike {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::net::UnixStream;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::thread::sleep;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    use hidecore_core::guest::{
+        AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, MemInfo,
+    };
+    use hidecore_core::protocol::{FrameDecoder, encode};
+    use hidecore_platform::macos::{Disk, Share, Vm, VmSpec, VmState};
+    use serde_json::{Value, json};
+
+    const MIB: u64 = 1 << 20;
+    const MEMORY: u64 = 2048 * MIB;
+
+    struct Agent {
+        stream: UnixStream,
+        decoder: FrameDecoder,
+    }
+
+    impl Agent {
+        fn ask(&mut self, message: &HostMessage) -> Result<AgentMessage, String> {
+            let frame = encode(message).map_err(|e| e.to_string())?;
+            self.stream.write_all(&frame).map_err(|e| e.to_string())?;
+            let mut buffer = [0u8; 4096];
+            loop {
+                if let Some(reply) = self
+                    .decoder
+                    .next_message::<AgentMessage>()
+                    .map_err(|e| e.to_string())?
+                {
+                    if let AgentMessage::Error { message: error } = &reply {
+                        return Err(format!("{message:?}: {error}"));
+                    }
+                    return Ok(reply);
+                }
+                let read = self.stream.read(&mut buffer).map_err(|e| e.to_string())?;
+                if read == 0 {
+                    return Err("the agent closed the connection".into());
+                }
+                self.decoder.push(&buffer[..read]);
+            }
+        }
+
+        fn meminfo(&mut self) -> Result<MemInfo, String> {
+            match self.ask(&HostMessage::MemInfo)? {
+                AgentMessage::MemInfo(info) => Ok(info),
+                other => Err(format!("unexpected {other:?}")),
+            }
+        }
+    }
+
+    pub fn run() -> Result<(), String> {
+        let guest = PathBuf::from(
+            std::env::args()
+                .nth(1)
+                .unwrap_or_else(|| "guest/out/x86_64".into()),
+        );
+        let work = std::env::current_dir()
+            .map_err(|e| e.to_string())?
+            .join("target/spike");
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(work.join("share")).map_err(|e| e.to_string())?;
+        let disk = work.join("disk.img");
+        // A clone on APFS: instant, and as sparse as the original.
+        let status = Command::new("cp")
+            .args(["-c"])
+            .arg(guest.join("disk.img"))
+            .arg(&disk)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err("copying disk.img failed".into());
+        }
+
+        if !Vm::is_supported() {
+            return Err("this Mac cannot run VMs".into());
+        }
+        let share = work.join("share");
+        let spec = VmSpec {
+            kernel: guest.join("kernel"),
+            initramfs: guest.join("initramfs"),
+            command_line: "console=hvc0 loglevel=4".into(),
+            cpus: 2,
+            memory: MEMORY,
+            console_log: work.join("console.log"),
+            shares: vec![Share {
+                tag: "work".into(),
+                path: share.clone(),
+                read_only: false,
+            }],
+            disks: vec![Disk {
+                path: disk.clone(),
+                read_only: false,
+            }],
+            network: true,
+        };
+        let vm = Vm::new(&spec)?;
+        let mut report = serde_json::Map::new();
+
+        // Boot: from start() to the agent's hello.
+        let begin = Instant::now();
+        vm.start()?;
+        let started_ms = ms(begin);
+        let mut agent = loop {
+            match vm.connect(AGENT_PORT) {
+                Ok(stream) => {
+                    break Agent {
+                        stream,
+                        decoder: FrameDecoder::new(),
+                    };
+                }
+                Err(_) if begin.elapsed() < Duration::from_secs(30) => {
+                    sleep(Duration::from_millis(5))
+                }
+                Err(error) => return Err(format!("the agent never answered: {error}")),
+            }
+        };
+        let hello = agent.ask(&HostMessage::Hello {
+            version: GUEST_PROTOCOL_VERSION,
+        })?;
+        let boot_ms = ms(begin);
+        let AgentMessage::Hello {
+            kernel, uptime_ms, ..
+        } = hello
+        else {
+            return Err(format!("unexpected {hello:?}"));
+        };
+        eprintln!("booted in {boot_ms:.0} ms (kernel {kernel}, guest uptime {uptime_ms} ms)");
+        report.insert(
+            "boot".into(),
+            json!({ "start_returned_ms": started_ms, "agent_hello_ms": boot_ms, "guest_uptime_ms": uptime_ms, "kernel": kernel }),
+        );
+
+        // Round trips over vsock.
+        let mut rtts: Vec<f64> = (0..500)
+            .map(|_| {
+                let begin = Instant::now();
+                agent
+                    .ask(&HostMessage::Ping)
+                    .map(|_| begin.elapsed().as_secs_f64() * 1e6)
+            })
+            .collect::<Result<_, _>>()?;
+        rtts.sort_by(f64::total_cmp);
+        report.insert(
+            "vsock_round_trip_us".into(),
+            json!({ "median": rtts[rtts.len() / 2], "p95": rtts[rtts.len() * 95 / 100], "max": rtts[rtts.len() - 1] }),
+        );
+        eprintln!("vsock round trip: median {:.0} µs", rtts[rtts.len() / 2]);
+
+        // VirtioFS at the same path as on the Mac.
+        let share_path = share.to_string_lossy().into_owned();
+        agent.ask(&HostMessage::Mount {
+            tag: "work".into(),
+            path: share_path.clone(),
+        })?;
+        let begin = Instant::now();
+        agent.ask(&HostMessage::WriteFile {
+            path: format!("{share_path}/written-by-guest.bin"),
+            mib: 256,
+        })?;
+        let seconds = begin.elapsed().as_secs_f64();
+        let seen = std::fs::metadata(share.join("written-by-guest.bin"))
+            .map_err(|e| e.to_string())?
+            .len();
+        report.insert(
+            "virtiofs".into(),
+            json!({ "same_path_mount": true, "write_mib_per_s": 256.0 / seconds, "host_sees_bytes": seen }),
+        );
+        eprintln!(
+            "virtio-fs: {:.0} MiB/s written, host sees {} MiB",
+            256.0 / seconds,
+            seen / MIB
+        );
+
+        // Pause and resume.
+        let begin = Instant::now();
+        vm.pause()?;
+        let pause_ms = ms(begin);
+        sleep(Duration::from_secs(3));
+        let begin = Instant::now();
+        vm.resume()?;
+        let resume_ms = ms(begin);
+        agent.ask(&HostMessage::Ping)?;
+        let first_reply_ms = ms(begin);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?;
+        agent.ask(&HostMessage::SetClock {
+            secs: now.as_secs(),
+            nanos: now.subsec_nanos(),
+        })?;
+        report.insert(
+            "pause_resume".into(),
+            json!({ "pause_ms": pause_ms, "resume_ms": resume_ms, "first_reply_after_resume_ms": first_reply_ms }),
+        );
+        eprintln!(
+            "pause {pause_ms:.1} ms, resume {resume_ms:.1} ms, first reply after {first_reply_ms:.1} ms"
+        );
+
+        // Memory: does the balloon give memory back to macOS?
+        let pid = vm_process().ok_or("no Virtualization.framework process found")?;
+        let mut steps = Vec::new();
+        let mut step = |name: &str, agent: &mut Agent| -> Result<(), String> {
+            sleep(Duration::from_secs(3));
+            let info = agent.meminfo()?;
+            let host = footprint(pid).unwrap_or(0);
+            eprintln!(
+                "memory, {name}: host footprint {} MiB, guest available {} MiB",
+                host / MIB,
+                info.available / MIB
+            );
+            steps.push(json!({ "step": name, "host_footprint_mib": host / MIB, "guest_total_mib": info.total / MIB, "guest_available_mib": info.available / MIB }));
+            Ok(())
+        };
+        step("booted", &mut agent)?;
+        agent.ask(&HostMessage::Allocate { mib: 1200 })?;
+        step("guest holds 1200 MiB", &mut agent)?;
+        agent.ask(&HostMessage::Free)?;
+        agent.ask(&HostMessage::DropCaches)?;
+        step("guest freed it", &mut agent)?;
+        vm.set_memory_target(1024 * MIB)?;
+        step("balloon target 1024 MiB", &mut agent)?;
+        vm.set_memory_target(512 * MIB)?;
+        step("balloon target 512 MiB", &mut agent)?;
+        vm.set_memory_target(MEMORY)?;
+        step("balloon released", &mut agent)?;
+        report.insert("memory".into(), Value::Array(steps));
+
+        // Disk: do deletions in the guest shrink the image on the Mac?
+        agent.ask(&HostMessage::MountDisk {
+            device: "/dev/vda".into(),
+            path: "/mnt/data".into(),
+        })?;
+        let empty = allocated(&disk)?;
+        agent.ask(&HostMessage::WriteFile {
+            path: "/mnt/data/big.bin".into(),
+            mib: 1024,
+        })?;
+        let full = allocated(&disk)?;
+        agent.ask(&HostMessage::Remove {
+            path: "/mnt/data/big.bin".into(),
+        })?;
+        sleep(Duration::from_secs(3));
+        let freed = allocated(&disk)?;
+        report.insert(
+            "disk".into(),
+            json!({ "allocated_empty_mib": empty / MIB, "after_1024_mib_write_mib": full / MIB, "after_delete_mib": freed / MIB, "discard_shrinks_image": freed + 256 * MIB < full }),
+        );
+        eprintln!(
+            "disk image: {} MiB empty, {} MiB after writing 1 GiB, {} MiB after deleting it",
+            empty / MIB,
+            full / MIB,
+            freed / MIB
+        );
+
+        // Power off.
+        let begin = Instant::now();
+        agent.ask(&HostMessage::PowerOff)?;
+        vm.wait_for(VmState::Stopped, Duration::from_secs(30))?;
+        report.insert("power_off_ms".into(), json!(ms(begin)));
+
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&Value::Object(report)).expect("plain data")
+        );
+        Ok(())
+    }
+
+    fn ms(since: Instant) -> f64 {
+        since.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Bytes the file really takes on disk (it is sparse).
+    fn allocated(path: &Path) -> Result<u64, String> {
+        Ok(std::fs::metadata(path).map_err(|e| e.to_string())?.blocks() * 512)
+    }
+
+    /// The newest process that hosts a Virtualization.framework VM.
+    fn vm_process() -> Option<u32> {
+        let output = Command::new("pgrep")
+            .args(["-n", "-f", "com.apple.Virtualization.VirtualMachine"])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+    }
+
+    fn footprint(pid: u32) -> Option<u64> {
+        let output = Command::new("footprint")
+            .args(["-f", "bytes", "--noCategories", "-p"])
+            .arg(pid.to_string())
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("phys_footprint:"))
+            .and_then(|value| value.trim().trim_end_matches('B').trim().parse().ok())
+    }
+}

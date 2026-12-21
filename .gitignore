@@ -3,3 +3,4 @@
 .DS_Store
 /dist
 /scripts/release.env
+/guest/out

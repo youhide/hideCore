@@ -12,7 +12,15 @@ serde.workspace = true
 sysinfo.workspace = true
 
 [dev-dependencies]
+hidecore-core.workspace = true
 serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+dispatch2.workspace = true
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-virtualization.workspace = true

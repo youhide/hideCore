@@ -67,8 +67,13 @@ Prove the hard parts before building on them.
 - [ ] `hidecore migrate --from orbstack | docker-desktop`: images and volumes.
 - [ ] Optional takeover of `/var/run/docker.sock`, through the helper, and back.
 - [ ] Menu-bar item: state, start and stop, open a shell, quit.
-- [ ] App bundle signed with Developer ID and notarized; Homebrew cask in
-      `youhide/homebrew-tap`; updates.
+- [ ] Releases as hideTerm does them: `scripts/release.sh` on the Mac builds
+      the universal app, signs it with Developer ID, notarizes it and drafts
+      the release; the tag's workflow adds Linux and Windows and publishes.
+- [ ] Homebrew cask `hidecore` in `youhide/homebrew-tap`, moved to each new
+      version by the tap's own `update.yml`, as `hideterm` is.
+- [ ] Updates as in hideTerm: the app checks GitHub's latest release and
+      replaces itself; the guest image updates with it.
 - [ ] Acceptance suite passes on the M5; benchmarks published, losses included.
 - [ ] Website, in hideTerm's style.
 
@@ -129,6 +134,14 @@ Planned before any code, each with an ADR:
 - Youki as an alternative OCI runtime.
 - KVM virtual machines on Linux hosts.
 - Linux GUI apps from machines, shown on the host.
+
+## Not planned
+
+- **Android and iOS as hosts.** Neither lets third-party apps create VMs
+  (Android's Virtualization Framework needs a system permission), and
+  emulating Linux there would be too slow to keep hideCore's promise. GPUI
+  does not run there either. A remote companion app could come one day,
+  after remote engines, as a separate product.
 
 ## Acceptance
 

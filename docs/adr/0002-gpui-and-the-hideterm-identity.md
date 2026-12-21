@@ -24,9 +24,12 @@ identity in the app, the icon and the website:
   hideCore keeps these in one theme module from the first line of UI code,
   instead of repeating them per view.
 - Inter for interface text and JetBrains Mono for code, on the website.
-- An icon from the same family: a rounded square with the graphite gradient.
-  hideCore's own accent is cyan to green (`#8be9fd` to `#50fa7b`), so the two
-  apps read as siblings, not as the same app.
+- An icon from the same family ([`assets/icons/hidecore.svg`](../../assets/icons/hidecore.svg)):
+  hideTerm's rounded square with the graphite gradient, holding a honeycomb
+  of three hexagonal cells (the containers and machines), filled with a cyan
+  to purple gradient (`#8be9fd` to `#bd93f9`) at rising strength; the front
+  cell holds a green (`#50fa7b`) core. No terminal motif: hideCore is not a
+  terminal. The two apps read as siblings, not as the same app.
 
 The menu-bar item uses `tray-icon`, since GPUI has no tray support.
 

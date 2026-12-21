@@ -4,11 +4,13 @@
 //! - [`paths`]: where hideCore keeps its configuration, data and sockets.
 //! - [`model`]: the engine and its environments as clients see them.
 //! - [`protocol`]: the frames and messages between clients and the daemon.
+//! - [`guest`]: the messages between the daemon and the agent in the guest.
 //!
 //! No platform code and no I/O beyond reading a file: whatever needs a VM, a
 //! socket or a system call lives in `hidecore-platform` or the daemon.
 
 pub mod config;
+pub mod guest;
 pub mod model;
 pub mod paths;
 pub mod protocol;

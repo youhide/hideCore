@@ -1,0 +1,61 @@
+name: Guest
+
+# Builds the guest (kernel and initramfs) for both architectures, so the Macs
+# can boot images they did not build. Linux runners only; the kernel is
+# rebuilt only when its configuration changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "guest/**"
+      - "crates/hidecore-guest/**"
+      - "crates/hidecore-core/**"
+      - "Cargo.lock"
+      - ".github/workflows/guest.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: guest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build environment
+        run: docker build -q -t hidecore-guest-build guest
+
+      - name: Kernel cache
+        id: kernel
+        uses: actions/cache@v6
+        with:
+          path: guest/out/${{ matrix.arch }}/kernel*
+          key: kernel-${{ matrix.arch }}-${{ hashFiles('guest/kernel/**', 'guest/build-kernel.sh', 'guest/Dockerfile') }}
+
+      - name: Kernel
+        if: steps.kernel.outputs.cache-hit != 'true'
+        run: >
+          docker run --rm -v "$PWD/guest:/guest" hidecore-guest-build
+          /guest/build-kernel.sh ${{ matrix.arch }} /guest/out/${{ matrix.arch }}
+
+      - name: Agent and initramfs
+        run: >
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/guest/out:/out" hidecore-guest-build
+          /src/guest/build-initramfs.sh ${{ matrix.arch }} /out/${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest-${{ matrix.arch }}
+          path: |
+            guest/out/${{ matrix.arch }}/kernel
+            guest/out/${{ matrix.arch }}/kernel.config
+            guest/out/${{ matrix.arch }}/initramfs
+          retention-days: 14
