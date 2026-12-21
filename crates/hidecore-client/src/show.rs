@@ -5,7 +5,9 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use crate::model::{Container, ContainerState, Health, Port};
+use crate::live::Snapshot;
+use crate::model::{Container, ContainerState, Health, Image, Network, Port, Project, Volume};
+use crate::time::Time;
 
 /// Bytes, as Docker writes them.
 pub struct Size(pub u64);
@@ -167,6 +169,269 @@ fn searched(container: &Container) -> [String; 5] {
     ]
 }
 
+/// A project's state in a few words, and its mood: the worst among its
+/// services.
+pub fn project_state(project: &Project) -> (String, Mood) {
+    let services: Vec<_> = services(project).collect();
+    let up = services.iter().filter(|one| one.state.is_up()).count();
+    let moods: Vec<_> = services.iter().map(|one| state(one).1).collect();
+    let text = match (up, services.len()) {
+        (0, _) => "Stopped".to_owned(),
+        (up, all) if up == all => "Running".to_owned(),
+        (up, all) => format!("{up} of {all} running"),
+    };
+    let mood = if moods.contains(&Mood::Bad) {
+        Mood::Bad
+    } else if up == 0 {
+        Mood::Quiet
+    } else if up < services.len() || moods.contains(&Mood::Waiting) {
+        Mood::Waiting
+    } else {
+        Mood::Good
+    };
+    (text, mood)
+}
+
+/// A project's containers but for those `docker compose run` made.
+pub fn services(project: &Project) -> impl Iterator<Item = &Container> {
+    project
+        .containers
+        .iter()
+        .filter(|container| !container.is_one_off())
+}
+
+/// A column to order projects by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectColumn {
+    Name,
+    State,
+    Services,
+    Ports,
+}
+
+/// The published ports of a whole project.
+pub fn project_ports(project: &Project) -> String {
+    let ports: Vec<_> = project.containers.iter().map(published).collect();
+    let ports: Vec<_> = ports.iter().filter(|ports| !ports.is_empty()).collect();
+    ports
+        .iter()
+        .map(|ports| ports.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The projects `filter` finds, by their name or what is in them.
+pub fn projects(
+    snapshot: &Snapshot,
+    filter: &str,
+    column: ProjectColumn,
+    descending: bool,
+) -> Vec<Project> {
+    let mut shown = Project::all(&snapshot.containers);
+    shown.retain(|project| {
+        let mut texts = vec![project_state(project).0];
+        texts.extend(project.containers.iter().flat_map(searched));
+        finds(filter, &texts)
+    });
+    sort(
+        &mut shown,
+        descending,
+        |one, other| match column {
+            ProjectColumn::Name => Ordering::Equal,
+            // The most alive first.
+            ProjectColumn::State => other.running().cmp(&one.running()),
+            ProjectColumn::Services => one.containers.len().cmp(&other.containers.len()),
+            ProjectColumn::Ports => {
+                let (one, other) = (project_ports(one), project_ports(other));
+                (one.is_empty(), one).cmp(&(other.is_empty(), other))
+            }
+        },
+        |one, other| natural(&one.name, &other.name),
+    );
+    shown
+}
+
+/// Something containers use, and the names of those that do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Used<T> {
+    pub item: T,
+    pub by: Vec<String>,
+}
+
+impl<T> Used<T> {
+    fn new(item: T, containers: &[Container], uses: impl Fn(&Container, &T) -> bool) -> Self {
+        let by = containers
+            .iter()
+            .filter(|container| uses(container, &item))
+            .map(|container| container.name.clone())
+            .collect();
+        Self { item, by }
+    }
+
+    /// `2 containers`, or nothing.
+    pub fn count(&self) -> String {
+        match self.by.len() {
+            0 => String::new(),
+            1 => "1 container".to_owned(),
+            count => format!("{count} containers"),
+        }
+    }
+}
+
+/// A column to order images by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageColumn {
+    Name,
+    Used,
+    Size,
+    Created,
+}
+
+/// What an image is called: its first tag, or the start of its ID.
+pub fn image_name(image: &Image) -> &str {
+    image.tags.first().unwrap_or(&image.id)
+}
+
+pub fn images(
+    snapshot: &Snapshot,
+    filter: &str,
+    column: ImageColumn,
+    descending: bool,
+) -> Vec<Used<Image>> {
+    let mut shown: Vec<_> = snapshot
+        .images
+        .iter()
+        .filter(|image| {
+            let id = std::slice::from_ref(&image.id);
+            finds(filter, &[&image.tags[..], id].concat())
+        })
+        .map(|image| {
+            Used::new(image.clone(), &snapshot.containers, |container, image| {
+                container.image_id == image.id || image.tags.contains(&container.image)
+            })
+        })
+        .collect();
+    sort(
+        &mut shown,
+        descending,
+        |one, other| match column {
+            ImageColumn::Name => Ordering::Equal,
+            ImageColumn::Used => other.by.len().cmp(&one.by.len()),
+            // The largest and the newest first.
+            ImageColumn::Size => other.item.size.cmp(&one.item.size),
+            ImageColumn::Created => other.item.created.cmp(&one.item.created),
+        },
+        |one, other| {
+            // Those without a name last.
+            let key = |one: &Used<Image>| one.item.tags.is_empty();
+            let (first, second) = (image_name(&one.item), image_name(&other.item));
+            key(one)
+                .cmp(&key(other))
+                .then_with(|| natural(image(first), image(second)))
+        },
+    );
+    shown
+}
+
+/// A column to order volumes by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VolumeColumn {
+    Name,
+    Used,
+    Size,
+    Created,
+}
+
+pub fn volumes(
+    snapshot: &Snapshot,
+    filter: &str,
+    column: VolumeColumn,
+    descending: bool,
+) -> Vec<Used<Volume>> {
+    let mut shown: Vec<_> = snapshot
+        .volumes
+        .iter()
+        .map(|volume| {
+            Used::new(volume.clone(), &snapshot.containers, |container, volume| {
+                container.volumes.contains(&volume.name)
+            })
+        })
+        .filter(|used| {
+            let name = std::slice::from_ref(&used.item.name);
+            finds(filter, &[name, &used.by[..]].concat())
+        })
+        .collect();
+    let created = |one: &Used<Volume>| Time::parse(&one.item.created);
+    sort(
+        &mut shown,
+        descending,
+        |one, other| match column {
+            VolumeColumn::Name => Ordering::Equal,
+            VolumeColumn::Used => other.by.len().cmp(&one.by.len()),
+            VolumeColumn::Size => {
+                let size = |one: &Used<Volume>| snapshot.volume_sizes.get(&one.item.name).copied();
+                size(other).cmp(&size(one))
+            }
+            VolumeColumn::Created => created(other).cmp(&created(one)),
+        },
+        |one, other| {
+            // Those Docker named itself last: their names say nothing.
+            (one.item.is_anonymous().cmp(&other.item.is_anonymous()))
+                .then_with(|| natural(&one.item.name, &other.item.name))
+        },
+    );
+    shown
+}
+
+/// A column to order networks by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkColumn {
+    Name,
+    Driver,
+    Subnet,
+    Used,
+}
+
+pub fn networks(
+    snapshot: &Snapshot,
+    filter: &str,
+    column: NetworkColumn,
+    descending: bool,
+) -> Vec<Used<Network>> {
+    let mut shown: Vec<_> = snapshot
+        .networks
+        .iter()
+        .map(|network| {
+            Used::new(
+                network.clone(),
+                &snapshot.containers,
+                |container, network| container.networks.contains(&network.name),
+            )
+        })
+        .filter(|used| {
+            let own = [used.item.name.clone(), used.item.driver.clone()];
+            finds(filter, &[&own[..], &used.item.subnets, &used.by].concat())
+        })
+        .collect();
+    sort(
+        &mut shown,
+        descending,
+        |one, other| match column {
+            NetworkColumn::Name => Ordering::Equal,
+            NetworkColumn::Driver => one.item.driver.cmp(&other.item.driver),
+            NetworkColumn::Subnet => {
+                let subnet = |one: &Used<Network>| one.item.subnets.first().cloned();
+                let (one, other) = (subnet(one), subnet(other));
+                (one.is_none().cmp(&other.is_none()))
+                    .then_with(|| natural(&one.unwrap_or_default(), &other.unwrap_or_default()))
+            }
+            NetworkColumn::Used => other.by.len().cmp(&one.by.len()),
+        },
+        |one, other| natural(&one.item.name, &other.item.name),
+    );
+    shown
+}
+
 /// Whether every word of `filter` is somewhere in `texts`.
 pub fn finds(filter: &str, texts: &[String]) -> bool {
     filter.split_whitespace().all(|word| {
@@ -315,6 +580,91 @@ mod tests {
             words("exited", "Exited (1) 1 hour ago"),
             ("Failed (1)".into(), Mood::Bad)
         );
+    }
+
+    fn snapshot() -> Snapshot {
+        let service = |name: &str, state: &str, status: &str, volume: &str| {
+            Container::read(&json!({
+                "Id": name, "Names": [format!("/shop-{name}-1")], "State": state,
+                "Status": status, "Image": format!("me/{name}"), "ImageID": format!("sha256:{name}"),
+                "Mounts": [{ "Type": "volume", "Name": volume }],
+                "NetworkSettings": { "Networks": { "shop_default": {} } },
+                "Labels": { "com.docker.compose.project": "shop", "com.docker.compose.service": name },
+            }))
+        };
+        let image = |id: &str, tags: &[&str], size: u64| {
+            Image::read(&json!({ "Id": format!("sha256:{id}"), "RepoTags": tags, "Size": size }))
+        };
+        let volume = |name: &str, labels: &[&str]| {
+            let labels: std::collections::BTreeMap<_, _> =
+                labels.iter().map(|label| (*label, "")).collect();
+            Volume::read(&json!({ "Name": name, "Labels": labels }))
+        };
+        Snapshot {
+            containers: vec![
+                service("db", "running", "Up 1 hour (healthy)", "data"),
+                service("web", "exited", "Exited (1) 1 hour ago", "cache"),
+                container("alone", "running", "Up 1 hour", None),
+            ]
+            .into(),
+            images: vec![
+                image("old", &[], 9),
+                image("db", &["ghcr.io/z/db:1", "db:1"], 5),
+                image("web", &["me/web"], 7),
+            ]
+            .into(),
+            volumes: vec![
+                volume("0f0f", &["com.docker.volume.anonymous"]),
+                volume("data", &[]),
+                volume("cache", &[]),
+            ]
+            .into(),
+            networks: vec![
+                Network::read(&json!({ "Name": "bridge", "Driver": "bridge" })),
+                Network::read(&json!({
+                    "Name": "shop_default", "Driver": "bridge",
+                    "IPAM": { "Config": [{ "Subnet": "172.18.0.0/16" }] },
+                })),
+            ]
+            .into(),
+            ..Snapshot::default()
+        }
+    }
+
+    #[test]
+    fn a_project_is_as_well_as_its_worst_service() {
+        let found = projects(&snapshot(), "web", ProjectColumn::Name, false);
+        assert_eq!(found.len(), 1, "found by what is in it");
+        assert_eq!(found[0].containers.len(), 2, "and shown whole");
+        assert_eq!(
+            project_state(&found[0]),
+            ("1 of 2 running".to_owned(), Mood::Bad)
+        );
+    }
+
+    #[test]
+    fn what_uses_what() {
+        let snapshot = snapshot();
+        let images = images(&snapshot, "", ImageColumn::Name, false);
+        let names: Vec<_> = images.iter().map(|used| image_name(&used.item)).collect();
+        assert_eq!(names, ["me/web", "ghcr.io/z/db:1", "sha256:old"]);
+        assert_eq!(images[1].by, ["shop-db-1"], "by its ID");
+        assert_eq!(images[2].count(), "");
+        let largest = super::images(&snapshot, "", ImageColumn::Size, false);
+        assert_eq!(largest[0].item.size, 9);
+
+        let volumes = volumes(&snapshot, "", VolumeColumn::Name, false);
+        let names: Vec<_> = volumes.iter().map(|used| &used.item.name[..]).collect();
+        assert_eq!(names, ["cache", "data", "0f0f"]);
+        assert_eq!(volumes[0].count(), "1 container");
+        let by_user = super::volumes(&snapshot, "shop-db", VolumeColumn::Name, false);
+        assert_eq!(by_user[0].item.name, "data");
+
+        let networks = networks(&snapshot, "", NetworkColumn::Used, false);
+        assert_eq!(networks[0].item.name, "shop_default");
+        assert_eq!(networks[0].count(), "2 containers");
+        let by_subnet = super::networks(&snapshot, "", NetworkColumn::Subnet, false);
+        assert_eq!(by_subnet[1].item.name, "bridge", "without one, last");
     }
 
     #[test]

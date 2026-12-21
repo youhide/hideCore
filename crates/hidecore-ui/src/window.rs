@@ -11,9 +11,14 @@ use crate::commands::Commands;
 use crate::containers::Containers;
 use crate::engine;
 use crate::icons::{Icon, icon};
+use crate::images::Images;
+use crate::list::{List, ListEvent};
+use crate::networks::Networks;
+use crate::projects::Projects;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
+use crate::volumes::Volumes;
 use crate::widgets::{caption, pressable};
 use crate::{CloseWindow, FocusNext, FocusPrevious, Search, chrome};
 
@@ -23,34 +28,59 @@ const TITLE: &str = "hideCore";
 /// What the sidebar offers. A section is added here once it works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
+    Projects,
     Containers,
+    Images,
+    Volumes,
+    Networks,
     Commands,
 }
 
 impl Section {
     /// The sidebar's groups, in order.
     const GROUPS: [(&str, &[Self]); 2] = [
-        ("Docker", &[Self::Containers]),
+        (
+            "Docker",
+            &[
+                Self::Projects,
+                Self::Containers,
+                Self::Images,
+                Self::Volumes,
+                Self::Networks,
+            ],
+        ),
         ("General", &[Self::Commands]),
     ];
 
     fn title(self) -> &'static str {
         match self {
+            Self::Projects => "Projects",
             Self::Containers => "Containers",
+            Self::Images => "Images",
+            Self::Volumes => "Volumes",
+            Self::Networks => "Networks",
             Self::Commands => "Commands",
         }
     }
 
     fn icon(self) -> Icon {
         match self {
+            Self::Projects => Icon::Projects,
             Self::Containers => Icon::Container,
+            Self::Images => Icon::Images,
+            Self::Volumes => Icon::Volume,
+            Self::Networks => Icon::Network,
             Self::Commands => Icon::Terminal,
         }
     }
 
     fn search_hint(self) -> &'static str {
         match self {
+            Self::Projects => "Search projects",
             Self::Containers => "Search containers",
+            Self::Images => "Search images",
+            Self::Volumes => "Search volumes",
+            Self::Networks => "Search networks",
             Self::Commands => "Search commands",
         }
     }
@@ -61,7 +91,11 @@ pub struct MainWindow {
     focus_handle: FocusHandle,
     store: Entity<Store>,
     search: Entity<TextField>,
-    containers: Entity<Containers>,
+    projects: Entity<List<Projects>>,
+    containers: Entity<List<Containers>>,
+    images: Entity<List<Images>>,
+    volumes: Entity<List<Volumes>>,
+    networks: Entity<List<Networks>>,
     commands: Entity<Commands>,
     _subscriptions: Vec<Subscription>,
 }
@@ -88,12 +122,16 @@ pub fn open(cx: &mut App) {
 impl MainWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.set_global(Colors::of(window.appearance()));
-        let section = Section::Containers;
+        let section = Section::Projects;
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let store = cx.new(Store::new);
         let search = cx.new(|cx| TextField::new("", section.search_hint(), window, cx));
-        let containers = cx.new(|cx| Containers::new(store.clone(), cx));
+        let projects = cx.new(|cx| List::new(store.clone(), cx));
+        let containers = cx.new(|cx| List::new(store.clone(), cx));
+        let images = cx.new(|cx| List::new(store.clone(), cx));
+        let volumes = cx.new(|cx| List::new(store.clone(), cx));
+        let networks = cx.new(|cx| List::new(store.clone(), cx));
         let commands = cx.new(|_| Commands::new());
         // The app is this one window: closing it quits. It is never removed
         // on its own, which AppKit does not survive on a Mac with a Touch
@@ -113,12 +151,17 @@ impl MainWindow {
                     window.focus(&this.focus_handle, cx);
                 }),
                 cx.subscribe_in(&search, window, Self::search_changed),
+                cx.subscribe_in(&projects, window, Self::show_container),
                 // The foot of the sidebar tells the engine's state.
                 cx.observe(&store, |_, _, cx| cx.notify()),
             ],
             store,
             search,
+            projects,
             containers,
+            images,
+            volumes,
+            networks,
             commands,
         }
     }
@@ -138,13 +181,19 @@ impl MainWindow {
         match event {
             TextFieldEvent::Edited => {
                 let filter = search.read(cx).text().to_owned();
+                macro_rules! filter {
+                    ($view:ident) => {
+                        self.$view
+                            .update(cx, |view, cx| view.set_filter(&filter, cx))
+                    };
+                }
                 match self.section {
-                    Section::Containers => self
-                        .containers
-                        .update(cx, |view, cx| view.set_filter(&filter, cx)),
-                    Section::Commands => self
-                        .commands
-                        .update(cx, |view, cx| view.set_filter(&filter, cx)),
+                    Section::Projects => filter!(projects),
+                    Section::Containers => filter!(containers),
+                    Section::Images => filter!(images),
+                    Section::Volumes => filter!(volumes),
+                    Section::Networks => filter!(networks),
+                    Section::Commands => filter!(commands),
                 }
             }
             TextFieldEvent::Cancelled => {
@@ -162,7 +211,24 @@ impl MainWindow {
             search.set_placeholder(section.search_hint());
         });
         self.section = section;
+        if section == Section::Volumes {
+            self.volumes.update(cx, |volumes, cx| volumes.opened(cx));
+        }
         cx.notify();
+    }
+
+    /// Another section asked for a container.
+    fn show_container(
+        &mut self,
+        _: &Entity<List<Projects>>,
+        ListEvent::ShowContainer(id): &ListEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select(Section::Containers, cx);
+        self.containers.update(cx, |containers, cx| {
+            containers.select(id.clone(), window, cx)
+        });
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -328,7 +394,11 @@ impl Render for MainWindow {
                             .h_full()
                             .child(self.render_toolbar())
                             .child(div().flex_1().min_h_0().map(|content| match self.section {
+                                Section::Projects => content.child(self.projects.clone()),
                                 Section::Containers => content.child(self.containers.clone()),
+                                Section::Images => content.child(self.images.clone()),
+                                Section::Volumes => content.child(self.volumes.clone()),
+                                Section::Networks => content.child(self.networks.clone()),
                                 Section::Commands => content.child(self.commands.clone()),
                             })),
                     ),

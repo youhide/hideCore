@@ -10,6 +10,9 @@ use crate::docker::text;
 /// Compose writes these on everything it makes.
 const PROJECT: &str = "com.docker.compose.project";
 const SERVICE: &str = "com.docker.compose.service";
+const DEPENDS_ON: &str = "com.docker.compose.depends_on";
+const ONE_OFF: &str = "com.docker.compose.oneoff";
+const FOLDER: &str = "com.docker.compose.project.working_dir";
 /// Docker writes this on the volumes it names itself.
 const ANONYMOUS: &str = "com.docker.volume.anonymous";
 
@@ -65,6 +68,7 @@ pub struct Container {
     pub id: String,
     pub name: String,
     pub image: String,
+    pub image_id: String,
     pub state: ContainerState,
     /// How it ended, for one that did.
     pub exit_code: Option<i32>,
@@ -94,6 +98,7 @@ impl Container {
                 .trim_start_matches('/')
                 .to_owned(),
             image: text(&value["Image"]),
+            image_id: text(&value["ImageID"]),
             state: ContainerState::read(&text(&value["State"])),
             exit_code: exit_code(&status),
             health: health(&status),
@@ -120,6 +125,86 @@ impl Container {
     /// Its service in that project.
     pub fn service(&self) -> Option<&str> {
         self.labels.get(SERVICE).map(String::as_str)
+    }
+
+    /// The services that must be up before it: `db:service_healthy:false,…`.
+    fn depends_on(&self) -> impl Iterator<Item = &str> {
+        self.labels
+            .get(DEPENDS_ON)
+            .into_iter()
+            .flat_map(|services| services.split(','))
+            .filter_map(|service| service.split(':').next())
+            .filter(|service| !service.is_empty())
+    }
+
+    /// Whether `docker compose run` made it, for one command: it is not one
+    /// of the project's services.
+    pub fn is_one_off(&self) -> bool {
+        self.labels
+            .get(ONE_OFF)
+            .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+    }
+}
+
+/// A Compose project: the containers with its name on them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Project {
+    pub name: String,
+    /// The folder it was started from.
+    pub folder: Option<String>,
+    /// In the order of the list they came from.
+    pub containers: Vec<Container>,
+}
+
+impl Project {
+    /// The projects among `containers`, by name.
+    pub fn all(containers: &[Container]) -> Vec<Self> {
+        let mut projects: BTreeMap<&str, Vec<Container>> = BTreeMap::new();
+        for container in containers {
+            if let Some(name) = container.project() {
+                projects.entry(name).or_default().push(container.clone());
+            }
+        }
+        projects
+            .into_iter()
+            .map(|(name, containers)| Self {
+                name: name.to_owned(),
+                folder: containers
+                    .iter()
+                    .find_map(|container| container.labels.get(FOLDER).cloned()),
+                containers,
+            })
+            .collect()
+    }
+
+    pub fn running(&self) -> usize {
+        self.containers
+            .iter()
+            .filter(|container| container.state.is_up())
+            .count()
+    }
+
+    /// Its containers in steps: each needs only services of earlier ones.
+    /// What waits for itself, which Compose does not allow, comes last.
+    pub fn steps(&self) -> Vec<Vec<&Container>> {
+        let mut left: Vec<_> = self.containers.iter().collect();
+        let mut steps = Vec::new();
+        while !left.is_empty() {
+            let waits = |container: &Container| {
+                container.depends_on().any(|service| {
+                    left.iter()
+                        .any(|other| other.service() == Some(service) && other.id != container.id)
+                })
+            };
+            let (later, now): (Vec<_>, Vec<_>) = left.iter().partition(|one| waits(one));
+            if now.is_empty() {
+                steps.push(later);
+                break;
+            }
+            steps.push(now);
+            left = later;
+        }
+        steps
     }
 }
 
@@ -419,6 +504,43 @@ mod tests {
         );
         assert_eq!(health("Up 1 second (unhealthy)"), Some(Health::Unhealthy));
         assert_eq!(health("Up 1 second (Paused)"), None);
+    }
+
+    #[test]
+    fn a_project_in_the_order_it_needs() {
+        let container = |service: &str, project: &str, needs: &str| {
+            Container::read(&json!({
+                "Id": service, "State": "running", "Status": "Up 1 second",
+                "Labels": { PROJECT: project, SERVICE: service, DEPENDS_ON: needs },
+            }))
+        };
+        let projects = Project::all(&[
+            container("web", "shop", "api:service_started:false"),
+            container(
+                "api",
+                "shop",
+                "db:service_healthy:false,cache:service_started:true",
+            ),
+            container("db", "shop", ""),
+            container("other", "blog", "gone:service_started:false"),
+            container("cache", "shop", ""),
+        ]);
+        let steps = |project: &Project| -> Vec<Vec<String>> {
+            let steps = project.steps();
+            steps
+                .iter()
+                .map(|step| step.iter().map(|one| one.id.clone()).collect())
+                .collect()
+        };
+        assert_eq!(projects.len(), 2);
+        assert_eq!(steps(&projects[0]), [["other"]]);
+        assert_eq!(
+            steps(&projects[1]),
+            [vec!["db", "cache"], vec!["api"], vec!["web"]]
+        );
+        // Not from Compose, but it must end.
+        let circle = Project::all(&[container("a", "x", "b::"), container("b", "x", "a::")]);
+        assert_eq!(steps(&circle[0]), [["a", "b"]]);
     }
 
     #[test]

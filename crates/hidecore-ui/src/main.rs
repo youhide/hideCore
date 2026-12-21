@@ -9,11 +9,17 @@ mod container;
 mod containers;
 mod engine;
 mod icons;
+mod images;
+mod list;
+mod networks;
+mod pane;
+mod projects;
 mod prompt;
 mod store;
 mod table;
 mod text_field;
 mod theme;
+mod volumes;
 mod widgets;
 mod window;
 

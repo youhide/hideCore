@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use hidecore_client::live::{Action, Live, Snapshot};
-use hidecore_client::model::ContainerState;
+use hidecore_client::model::{ContainerState, Project};
 use hidecore_client::testing::{Daemon, FakeDaemon};
 use hidecore_core::model::EngineState;
 
@@ -193,7 +193,7 @@ fn a_container_from_close() {
     assert_eq!(details.mounts[0].source, "/tmp");
     assert!(!details.mounts[0].writable && details.command.starts_with("sh -c"));
 
-    let logs = window.live.logs(&id);
+    let logs = window.live.logs(&[(id.clone(), "it".into())]);
     let texts = || -> Vec<String> {
         let lines = logs.lines();
         lines.lines.iter().map(|line| line.text.clone()).collect()
@@ -248,7 +248,86 @@ fn a_container_from_close() {
         "printf '\\033[31mred\\033[0m\\n'; sleep 1000",
     );
     window.until("the second container", |now| now.container(&id).is_some());
-    let logs = window.live.logs(&id);
+    let logs = window.live.logs(&[(id.clone(), "it".into())]);
     window.until("its line", |_| !logs.lines().lines.is_empty());
     assert_eq!(logs.lines().lines[0].text, "red");
+}
+
+#[test]
+#[ignore = "starts a Docker engine"]
+fn a_whole_project() {
+    // With its network, which the other tests do without.
+    let docker = Daemon::start(&[]);
+    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    let daemon = FakeDaemon::start(&docker, EngineState::Running);
+    let window = Window::open(&daemon);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("compose.yaml");
+    let service = |name: &str, needs: &str| {
+        format!(
+            "  {name}:\n    image: {BUSYBOX}\n    network_mode: none\n    init: true\n    \
+             command: sh -c 'while true; do echo {name}; sleep 0.2; done'\n    \
+             volumes: ['data:/data']\n{needs}"
+        )
+    };
+    let compose = format!(
+        "name: shop\nservices:\n{}{}volumes: {{ data: {{}} }}\n",
+        service("db", ""),
+        service("web", "    depends_on: [db]\n"),
+    );
+    std::fs::write(&file, compose).unwrap();
+    let file = file.to_str().unwrap();
+    docker.docker(&["compose", "--file", file, "up", "--detach"]);
+
+    let running = |count: usize| {
+        window.until("the project", |now| {
+            let projects = Project::all(&now.containers);
+            projects
+                .first()
+                .is_some_and(|project| project.running() == count)
+        })
+    };
+    let now = running(2);
+    let project = Project::all(&now.containers).remove(0);
+    assert_eq!(project.folder.as_deref(), folder.path().to_str());
+    assert_eq!(project.steps().len(), 2, "one needs the other");
+
+    // Its output is one, in the order of time.
+    let sources: Vec<_> = project
+        .containers
+        .iter()
+        .map(|one| (one.id.clone(), one.service().unwrap().to_owned()))
+        .collect();
+    let logs = window.live.logs(&sources);
+    window.until("lines of both", |_| {
+        let lines = logs.lines();
+        let of = |name| lines.lines.iter().filter(|line| line.text == name).count();
+        of("db") > 5 && of("web") > 5
+    });
+    {
+        let lines = logs.lines();
+        assert!(lines.lines.iter().all(|line| *line.source == *line.text));
+        assert!(lines.lines.iter().is_sorted_by_key(|line| line.time));
+    }
+
+    let name = || "shop".to_owned();
+    window.act(Action::StopProject(name())).unwrap();
+    running(0);
+    window.act(Action::StartProject(name())).unwrap();
+    running(2);
+    window.act(Action::RestartProject(name())).unwrap();
+    running(2);
+    window.act(Action::RemoveProject(name())).unwrap();
+    let now = window.until("nothing left", |now| now.containers.is_empty());
+    assert_eq!(now.volumes[0].name, "shop_data", "the data stays");
+    let gone = window.act(Action::StartProject(name()));
+    assert!(gone.is_err());
+
+    // An image goes with all its names.
+    docker.docker(&["tag", BUSYBOX, "again:1"]);
+    let now = window.until("the new tag", |now| now.images[0].tags.len() == 2);
+    window
+        .act(Action::RemoveImage(now.images[0].tags.clone()))
+        .unwrap();
+    window.until("no image", |now| now.images.is_empty());
 }

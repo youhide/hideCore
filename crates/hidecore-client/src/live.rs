@@ -10,7 +10,7 @@
 //! Everything arrives as whole [`Snapshot`]s. `changed` is called, on one of
 //! this module's threads, whenever there is a new one or a [`Logs`] grew.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -26,7 +26,9 @@ use serde_json::{Value, json};
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
 use crate::logs::{Lines, LogLine};
-use crate::model::{Container, ContainerState, Details, Image, Network, Usage, Volume, array};
+use crate::model::{
+    Container, ContainerState, Details, Image, Network, Project, Usage, Volume, array,
+};
 use crate::time::Time;
 
 /// How long to wait before connecting again, at first and at most.
@@ -75,6 +77,8 @@ pub struct Snapshot {
     pub images: Arc<Vec<Image>>,
     pub volumes: Arc<Vec<Volume>>,
     pub networks: Arc<Vec<Network>>,
+    /// Bytes, by volume, as of the last [`Live::read_volume_sizes`].
+    pub volume_sizes: Arc<BTreeMap<String, u64>>,
 }
 
 impl Snapshot {
@@ -94,8 +98,16 @@ pub enum Action {
     UnpauseContainer(String),
     /// Stops it first when it runs. Its volumes stay.
     RemoveContainer(String),
-    /// By a tag, which only removes the image with its last one, or by ID.
-    RemoveImage(String),
+    /// The Compose project of this name: its services, in the order they need
+    /// each other.
+    StartProject(String),
+    StopProject(String),
+    RestartProject(String),
+    /// As `docker compose down`: its containers and networks. Its volumes
+    /// stay.
+    RemoveProject(String),
+    /// By all its tags, or by its ID when it has none.
+    RemoveImage(Vec<String>),
     RemoveVolume(String),
     RemoveNetwork(String),
 }
@@ -157,19 +169,45 @@ impl Live {
         });
     }
 
-    /// Follows a container's output until the [`Logs`] is dropped, through
-    /// the container's restarts and the VM's.
-    pub fn logs(&self, id: &str) -> Logs {
+    /// Follows the output of containers, each by its ID and what to call it,
+    /// until the [`Logs`] is dropped, through their restarts and the VM's.
+    pub fn logs(&self, containers: &[(String, String)]) -> Logs {
         let logs = Arc::new(LogsShared::default());
-        let (shared, weak, id) = (self.shared.clone(), Arc::downgrade(&logs), id.to_owned());
-        spawn("logs", move || shared.follow_logs(&id, &weak));
+        let tail = MOST_LINES / containers.len().max(1);
+        for (id, name) in containers {
+            let (shared, weak) = (self.shared.clone(), Arc::downgrade(&logs));
+            let source = LogSource {
+                id: id.clone(),
+                name: name.as_str().into(),
+                tail: tail.to_string(),
+            };
+            spawn("logs", move || shared.follow_logs(&source, &weak));
+        }
         Logs { shared: logs }
+    }
+
+    /// Reads [`Snapshot::volume_sizes`] again. Docker adds up every volume's
+    /// files for it, so it is only read when asked.
+    pub fn read_volume_sizes(&self) {
+        let shared = self.shared.clone();
+        spawn("sizes", move || {
+            let sizes =
+                Engine::connect(&shared.sockets.watch).and_then(|engine| volume_sizes(&engine));
+            // Without them, the lists do as before.
+            if let Ok(sizes) = sizes {
+                shared.update(|snapshot| {
+                    let changed = *snapshot.volume_sizes != sizes;
+                    snapshot.volume_sizes = Arc::new(sizes);
+                    changed
+                });
+            }
+        });
     }
 
     /// Follows what a container uses, a sample a second, until the
     /// [`Watching`] is dropped or the container stops.
     pub fn usage(&self, id: &str, mut on: impl FnMut(Usage) + Send + 'static) -> Watching {
-        let watching = Arc::new(Mutex::new(Stop::Open(None)));
+        let watching = Arc::new(Mutex::new(None));
         let (watch, weak, id) = (
             self.shared.sockets.watch.clone(),
             Arc::downgrade(&watching),
@@ -184,8 +222,11 @@ impl Live {
                     &[("stream", "1")],
                     Payload::Nothing,
                 )?;
-                if !Stop::arm(&weak, samples.stopper()?) {
-                    return Ok(());
+                match weak.upgrade() {
+                    Some(stop) => {
+                        *stop.lock().expect("never poisoned") = Some(samples.stopper()?);
+                    }
+                    None => return Ok(()),
                 }
                 for line in BufReader::new(samples).lines() {
                     let sample: Value = serde_json::from_str(&line?).map_err(io::Error::other)?;
@@ -443,12 +484,12 @@ impl Shared {
         Ok(())
     }
 
-    fn follow_logs(&self, id: &str, logs: &Weak<LogsShared>) {
+    fn follow_logs(&self, source: &LogSource, logs: &Weak<LogsShared>) {
         let mut last = None;
         let running = |snapshot: &Snapshot| {
             snapshot.engine == Some(EngineState::Running)
                 && snapshot
-                    .container(id)
+                    .container(&source.id)
                     .is_some_and(|container| container.state.is_up())
         };
         // At first even of a container that is stopped; then again whenever
@@ -457,7 +498,7 @@ impl Shared {
             snapshot.engine == Some(EngineState::Running)
         });
         while ready {
-            let result = self.log_session(id, &mut last, logs);
+            let result = self.log_session(source, &mut last, logs);
             let Some(shared) = logs.upgrade() else {
                 return;
             };
@@ -488,20 +529,20 @@ impl Shared {
     /// One stream of a container's output, from after `last`, to its end.
     fn log_session(
         &self,
-        id: &str,
+        source: &LogSource,
         last: &mut Option<Time>,
         logs: &Weak<LogsShared>,
     ) -> io::Result<()> {
         let engine = Engine::connect(&self.sockets.watch)?;
+        let id = &source.id;
         let terminal = details(&engine, id)?.terminal;
         let since = last.map(|time| format!("{}.{:09}", time.secs, time.nanos));
-        let tail = MOST_LINES.to_string();
         let mut query = vec![
             ("follow", "1"),
             ("stdout", "1"),
             ("stderr", "1"),
             ("timestamps", "1"),
-            ("tail", tail.as_str()),
+            ("tail", source.tail.as_str()),
         ];
         if let Some(since) = &since {
             query.push(("since", since));
@@ -513,15 +554,10 @@ impl Shared {
             Payload::Nothing,
         )?;
         match logs.upgrade() {
-            Some(logs)
-                if logs
-                    .stop
-                    .lock()
-                    .expect("never poisoned")
-                    .set(output.stopper()?) => {}
+            Some(logs) if logs.stop(id, output.stopper()?) => {}
             _ => return Ok(()),
         }
-        let mut lines = Lines::default();
+        let mut lines = Lines::new(source.name.clone());
         let before = *last;
         let mut add = |new: Vec<LogLine>| -> io::Result<()> {
             // `since` includes its own moment.
@@ -555,6 +591,14 @@ impl Shared {
         }
         add(lines.finish())
     }
+}
+
+/// One container whose output is followed.
+struct LogSource {
+    id: String,
+    name: Arc<str>,
+    /// How many of its past lines to ask for.
+    tail: String,
 }
 
 #[derive(Default)]
@@ -650,46 +694,123 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
         Action::RemoveContainer(id) => {
             engine.delete(&format!("/containers/{id}"), &[("force", "1")])
         }
-        Action::RemoveImage(name) => engine.delete(&format!("/images/{name}"), &[]),
+        Action::StartProject(name) => start_project(&engine, &project(&engine, name)?),
+        Action::StopProject(name) => stop_project(&engine, &project(&engine, name)?),
+        Action::RestartProject(name) => {
+            let project = project(&engine, name)?;
+            stop_project(&engine, &project)?;
+            start_project(&engine, &project)
+        }
+        Action::RemoveProject(name) => {
+            let project = project(&engine, name)?;
+            stop_project(&engine, &project)?;
+            together(&project.containers.iter().collect::<Vec<_>>(), |one| {
+                engine.delete(&format!("/containers/{}", one.id), &[("force", "1")])
+            })?;
+            for network in array(&engine.get("/networks", &[("filters", &of_project(name))])?) {
+                engine.delete(&format!("/networks/{}", text(&network["Id"])), &[])?;
+            }
+            Ok(())
+        }
+        Action::RemoveImage(names) => names
+            .iter()
+            .try_for_each(|name| engine.delete(&format!("/images/{name}"), &[])),
         Action::RemoveVolume(name) => engine.delete(&format!("/volumes/{name}"), &[]),
         Action::RemoveNetwork(id) => engine.delete(&format!("/networks/{id}"), &[]),
     }
 }
 
-/// How to end a stream that another thread reads.
-enum Stop {
-    /// Its connection, once there is one.
-    Open(Option<Stopper>),
-    Closed,
+fn of_project(name: &str) -> String {
+    json!({ "label": [format!("com.docker.compose.project={name}")] }).to_string()
 }
 
-impl Default for Stop {
-    fn default() -> Self {
-        Self::Open(None)
-    }
+/// A project as Docker has it now.
+fn project(engine: &Engine, name: &str) -> io::Result<Project> {
+    let query = [("all", "1"), ("filters", &of_project(name))];
+    let list = engine.get("/containers/json", &query)?;
+    let containers: Vec<_> = array(&list).iter().map(Container::read).collect();
+    Project::all(&containers)
+        .pop()
+        .ok_or_else(|| io::Error::other("it has no containers any more"))
 }
 
-impl Stop {
-    /// Gives it the connection to end. False when it was ended already.
-    fn set(&mut self, stopper: Stopper) -> bool {
-        match self {
-            Self::Open(current) => {
-                *current = Some(stopper);
-                true
-            }
-            Self::Closed => false,
-        }
+/// Starts a project's services, first those that the others need. It does
+/// not wait for a service to be healthy, which only Compose knows to ask.
+fn start_project(engine: &Engine, project: &Project) -> io::Result<()> {
+    for step in &project.steps() {
+        let services: Vec<_> = step
+            .iter()
+            .copied()
+            .filter(|one| !one.is_one_off())
+            .collect();
+        together(&services, |one| {
+            engine
+                .post(
+                    &format!("/containers/{}/start", one.id),
+                    &[],
+                    Payload::Nothing,
+                )
+                .map(drop)
+        })?;
     }
+    Ok(())
+}
 
-    fn arm(this: &Weak<Mutex<Self>>, stopper: Stopper) -> bool {
-        this.upgrade()
-            .is_some_and(|stop| stop.lock().expect("never poisoned").set(stopper))
+/// Stops a project's containers, first those that need the others.
+fn stop_project(engine: &Engine, project: &Project) -> io::Result<()> {
+    for step in project.steps().iter().rev() {
+        together(step, |one| {
+            engine
+                .post(
+                    &format!("/containers/{}/stop", one.id),
+                    &[],
+                    Payload::Nothing,
+                )
+                .map(drop)
+        })?;
     }
+    Ok(())
+}
+
+/// Does `what` to every container at once, and waits for all. The error is
+/// the first one's, with its name.
+fn together(
+    containers: &[&Container],
+    what: impl Fn(&Container) -> io::Result<()> + Sync,
+) -> io::Result<()> {
+    thread::scope(|scope| {
+        let what = &what;
+        let doing: Vec<_> = containers
+            .iter()
+            .map(|one| {
+                scope.spawn(move || {
+                    what(one).map_err(|error| io::Error::other(format!("{}: {error}", one.name)))
+                })
+            })
+            .collect();
+        let done: Vec<_> = doing
+            .into_iter()
+            .map(|one| one.join().expect("only asks Docker"))
+            .collect();
+        done.into_iter().collect()
+    })
+}
+
+fn volume_sizes(engine: &Engine) -> io::Result<BTreeMap<String, u64>> {
+    let usage = engine.get("/system/df", &[("type", "volume")])?;
+    Ok(array(&usage["Volumes"])
+        .iter()
+        .filter_map(|volume| {
+            // -1 when the engine does not know.
+            let size = volume["UsageData"]["Size"].as_i64()?;
+            Some((text(&volume["Name"]), u64::try_from(size).ok()?))
+        })
+        .collect())
 }
 
 /// Something followed until this is dropped.
 pub struct Watching {
-    _stop: Arc<Mutex<Stop>>,
+    _stop: Arc<Mutex<Option<Stopper>>>,
 }
 
 /// A container's output, growing.
@@ -697,15 +818,36 @@ pub struct Logs {
     shared: Arc<LogsShared>,
 }
 
-#[derive(Default)]
 struct LogsShared {
     lines: Mutex<LogLines>,
-    stop: Mutex<Stop>,
+    /// The open connections, by container. `None` once nobody reads.
+    open: Mutex<Option<BTreeMap<String, Stopper>>>,
+}
+
+impl Default for LogsShared {
+    fn default() -> Self {
+        Self {
+            lines: Mutex::default(),
+            open: Mutex::new(Some(BTreeMap::new())),
+        }
+    }
 }
 
 impl LogsShared {
     fn lines(&self) -> MutexGuard<'_, LogLines> {
         self.lines.lock().expect("never poisoned")
+    }
+
+    /// Keeps the way to end a container's connection. False when nobody
+    /// reads any more.
+    fn stop(&self, id: &str, stopper: Stopper) -> bool {
+        match &mut *self.open.lock().expect("never poisoned") {
+            Some(open) => {
+                open.insert(id.to_owned(), stopper);
+                true
+            }
+            None => false,
+        }
     }
 }
 
@@ -721,17 +863,12 @@ pub struct LogLines {
 
 impl LogLines {
     fn add(&mut self, new: Vec<LogLine>) {
-        for line in new {
-            // Docker reads the two outputs apart, and may hand over a line
-            // of one before an earlier line of the other.
-            let later = self
-                .lines
-                .iter()
-                .rev()
-                .take(100)
-                .take_while(|kept| line.time.is_some() && kept.time > line.time)
-                .count();
-            let place = self.lines.len() - later;
+        for mut line in new {
+            // Docker reads a container's two outputs apart, and several
+            // containers come each on its own: only time puts them in order.
+            // A line without one goes after what was there.
+            line.time = line.time.or(self.lines.back().and_then(|last| last.time));
+            let place = self.lines.partition_point(|kept| kept.time <= line.time);
             self.lines.insert(place, Arc::new(line));
         }
         let excess = self.lines.len().saturating_sub(MOST_LINES);
@@ -749,7 +886,7 @@ impl Logs {
 
 impl Drop for Logs {
     fn drop(&mut self) {
-        *self.shared.stop.lock().expect("never poisoned") = Stop::Closed;
+        *self.shared.open.lock().expect("never poisoned") = None;
     }
 }
 
@@ -776,6 +913,7 @@ mod tests {
             text: String::new(),
             time: Some(Time { secs: 5, nanos }),
             is_error: false,
+            source: "".into(),
         };
         let mut lines = LogLines::default();
         lines.add([1, 4, 2, 3, 5, 5].map(line).into());
@@ -793,6 +931,7 @@ mod tests {
             text: number.to_string(),
             time: None,
             is_error: false,
+            source: "".into(),
         };
         let mut lines = LogLines::default();
         lines.add((0..MOST_LINES).map(line).collect());

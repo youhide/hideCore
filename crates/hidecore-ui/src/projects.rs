@@ -1,0 +1,265 @@
+//! The Projects section: each Compose project as one item, with its
+//! services and their output together.
+
+use gpui::{
+    ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, Role, SharedString,
+    Subscription, Window, div, prelude::*, px,
+};
+use hidecore_client::live::{Action, Snapshot};
+use hidecore_client::model::{Container, Project};
+use hidecore_client::show::{self, ProjectColumn as Column};
+
+use crate::list::{Cell, Kind, Verb};
+use crate::pane::{self, LogView, Pane, PaneEvent};
+use crate::store::Store;
+use crate::table::Width;
+use crate::theme::Colors;
+use crate::widgets::{dot, pressable};
+
+pub struct Projects;
+
+impl Kind for Projects {
+    type Item = Project;
+    type Column = Column;
+    type Pane = ProjectPane;
+
+    const NAME: &'static str = "projects";
+    const COLUMNS: &'static [(Column, &'static str, Width)] = &[
+        (Column::Name, "Name", Width::Share),
+        (Column::State, "State", Width::Fixed(140.)),
+        (Column::Services, "Services", Width::Fixed(90.)),
+        (Column::Ports, "Ports", Width::Share),
+    ];
+    const VERBS: usize = 3;
+    const HINT: &'static str = "In a folder with a compose.yaml: docker compose up -d";
+
+    fn find(snapshot: &Snapshot, filter: &str, column: Column, descending: bool) -> Vec<Project> {
+        show::projects(snapshot, filter, column, descending)
+    }
+
+    fn id(item: &Project) -> &str {
+        &item.name
+    }
+
+    fn name(item: &Project) -> String {
+        item.name.clone()
+    }
+
+    fn cell(item: &Project, column: Column, _: &Snapshot, _: i64) -> Cell {
+        match column {
+            Column::Name => Cell::Text(item.name.clone()),
+            Column::State => {
+                let (text, mood) = show::project_state(item);
+                Cell::State(text, mood)
+            }
+            Column::Services => Cell::Muted(show::services(item).count().to_string()),
+            Column::Ports => Cell::Muted(show::project_ports(item)),
+        }
+    }
+
+    fn verbs(item: &Project) -> Vec<Verb> {
+        let all = show::services(item).count();
+        match item.running() {
+            0 => vec![Verb::Start, Verb::Delete],
+            // Starting it starts those that do not run.
+            up if up < all => vec![Verb::Start, Verb::Stop, Verb::Delete],
+            _ => vec![Verb::Stop, Verb::Restart, Verb::Delete],
+        }
+    }
+
+    fn action(verb: Verb, item: &Project) -> Action {
+        let name = item.name.clone();
+        match verb {
+            Verb::Start | Verb::Resume => Action::StartProject(name),
+            Verb::Stop => Action::StopProject(name),
+            Verb::Restart => Action::RestartProject(name),
+            Verb::Delete => Action::RemoveProject(name),
+        }
+    }
+
+    fn question(item: &Project) -> (String, String) {
+        let containers = match item.containers.len() {
+            1 => "Its container".to_owned(),
+            count => format!("Its {count} containers"),
+        };
+        (
+            format!("Delete the project {}?", item.name),
+            format!(
+                "{containers} and its networks go, as with docker compose down. Its volumes, \
+                 images and files stay, and docker compose up brings it back."
+            ),
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Services,
+    Logs,
+}
+
+const TABS: [(Tab, &str); 2] = [(Tab::Services, "Services"), (Tab::Logs, "Logs")];
+
+/// Containers by their ID, each with what to call it.
+type Sources = Vec<(String, String)>;
+
+pub struct ProjectPane {
+    store: Entity<Store>,
+    name: String,
+    project: Option<Project>,
+    tab: Tab,
+    /// The output, and the containers it is of.
+    logs: Option<(Sources, Entity<LogView>)>,
+    _news: Subscription,
+}
+
+impl EventEmitter<PaneEvent> for ProjectPane {}
+
+impl Pane for ProjectPane {
+    fn new(store: Entity<Store>, id: String, cx: &mut Context<Self>) -> Self {
+        let news = cx.observe(&store, |this: &mut Self, _, cx| this.refresh(cx));
+        let mut pane = Self {
+            store,
+            name: id,
+            project: None,
+            tab: Tab::Services,
+            logs: None,
+            _news: news,
+        };
+        pane.refresh(cx);
+        pane
+    }
+
+    fn show(&mut self, id: String, cx: &mut Context<Self>) {
+        self.name = id;
+        self.logs = None;
+        self.refresh(cx);
+    }
+}
+
+impl ProjectPane {
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.project = Projects::get(self.store.read(cx).snapshot(), &self.name);
+        self.follow_logs(cx);
+        cx.notify();
+    }
+
+    fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        self.follow_logs(cx);
+        cx.notify();
+    }
+
+    /// Follows the output once it is looked at, and again when the project
+    /// has other containers.
+    fn follow_logs(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.project.as_ref().filter(|_| self.tab == Tab::Logs) else {
+            return;
+        };
+        let containers: Vec<_> = project
+            .containers
+            .iter()
+            .map(|one| (one.id.clone(), service_name(one, &project.name)))
+            .collect();
+        if self.logs.as_ref().map(|(of, _)| of) != Some(&containers) {
+            self.logs = LogView::open(&self.store, &containers, cx).map(|view| (containers, view));
+        }
+    }
+
+    fn service(&self, container: &Container, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let colors = Colors::get(cx);
+        let (state, mood) = show::state(container);
+        let name = service_name(container, &self.name);
+        let id = container.id.clone();
+        let label = format!("{name}, {state}. Show the container");
+        pressable(SharedString::from(id.clone()), label, colors)
+            .role(Role::Link)
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .h(px(40.))
+            .rounded_md()
+            .hover(|row| row.bg(colors.hover))
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.emit(PaneEvent::ShowContainer(id.clone()));
+            }))
+            .child(dot(mood, colors))
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(colors.muted)
+                    .child(show::published(container)),
+            )
+            .child(
+                div()
+                    .w(px(80.))
+                    .text_xs()
+                    .text_color(colors.muted)
+                    .child(state),
+            )
+    }
+}
+
+/// `web`, or `web-2` for one of several.
+fn service_name(container: &Container, project: &str) -> String {
+    let name = container
+        .name
+        .strip_prefix(project)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .unwrap_or(&container.name);
+    match container.service() {
+        Some(service) if name == format!("{service}-1") => service.to_owned(),
+        _ => name.to_owned(),
+    }
+}
+
+impl Render for ProjectPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = Colors::get(cx);
+        let Some(project) = self.project.clone() else {
+            return div().size_full().into_any_element();
+        };
+        let content = match (self.tab, &self.logs) {
+            (Tab::Logs, Some((_, logs))) => logs.clone().into_any_element(),
+            (Tab::Logs, None) => div().into_any_element(),
+            (Tab::Services, _) => {
+                let services: Vec<_> = project
+                    .containers
+                    .iter()
+                    .map(|container| self.service(container, cx))
+                    .collect();
+                let mut groups = vec![
+                    div()
+                        .flex()
+                        .flex_col()
+                        .mx(px(-12.))
+                        .text_sm()
+                        .children(services),
+                ];
+                if let Some(folder) = project.folder.clone() {
+                    let folder = pane::pair("Folder", folder, colors);
+                    groups.push(pane::group("Project", colors).child(folder));
+                }
+                pane::scrolling("services", groups).into_any_element()
+            }
+        };
+        let state = show::project_state(&project);
+        let verbs = Projects::verbs(&project);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(pane::header(
+                project.name,
+                Some(state),
+                String::new(),
+                verbs,
+                cx,
+            ))
+            .child(pane::tabs(&TABS, self.tab, Self::select, cx))
+            .child(div().flex_1().min_h_0().child(content))
+            .into_any_element()
+    }
+}

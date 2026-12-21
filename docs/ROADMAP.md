@@ -139,11 +139,15 @@ The sidebar, grouped:
   passthrough lands, see the backlog), Settings.
 
 - [ ] Projects first: a Compose project as one item, with its services,
-      merged logs, domains and actions.
+      merged logs, domains and actions. *All but domains, which come with M5;
+      seen on Linux only, still to be run on a Mac.*
 - [ ] Containers, images, volumes, networks, builds and machines: search,
       sort, start, stop, restart, delete, and a detail pane (ports with a
       link to `localhost`, mounts, environment, labels, inspect).
-- [ ] Live logs, stats, and the real cost of each container.
+      *Containers, images, volumes and networks are there, seen on Linux
+      only; builds and machines are not.*
+- [ ] Live logs, stats, and the real cost of each container. *Logs and Docker's
+      own numbers are there; the real cost is not.*
 - [ ] Volumes and images browsable as files, opening in Finder.
 - [ ] Shells open in hideTerm when it is installed, with the container's name
       and color; in the default terminal otherwise.

@@ -1,5 +1,7 @@
 //! A container's output as lines of plain text.
 
+use std::sync::Arc;
+
 use crate::time::Time;
 
 /// One line a container wrote.
@@ -11,6 +13,8 @@ pub struct LogLine {
     /// Whether it came from the standard error. A container with a terminal
     /// has only one stream.
     pub is_error: bool,
+    /// Whose output it is, among several followed together.
+    pub source: Arc<str>,
 }
 
 /// The longest line kept whole: a program that never ends its line must not
@@ -18,13 +22,20 @@ pub struct LogLine {
 const LONGEST: usize = 64 * 1024;
 
 /// Turns the bytes of both streams into lines, whatever pieces they come in.
-#[derive(Default)]
 pub struct Lines {
+    source: Arc<str>,
     /// The unfinished line of the standard output and of the standard error.
     partial: [Vec<u8>; 2],
 }
 
 impl Lines {
+    pub fn new(source: Arc<str>) -> Self {
+        Self {
+            source,
+            partial: Default::default(),
+        }
+    }
+
     /// The lines that `bytes` finishes.
     pub fn push(&mut self, is_error: bool, bytes: &[u8]) -> Vec<LogLine> {
         let partial = &mut self.partial[usize::from(is_error)];
@@ -32,7 +43,7 @@ impl Lines {
         for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
             partial.extend_from_slice(piece);
             if piece.ends_with(b"\n") || partial.len() >= LONGEST {
-                lines.push(line(&std::mem::take(partial), is_error));
+                lines.push(line(&std::mem::take(partial), is_error, &self.source));
             }
         }
         lines
@@ -49,6 +60,7 @@ impl Lines {
                 line(
                     &std::mem::take(&mut self.partial[usize::from(is_error)]),
                     is_error,
+                    &self.source,
                 )
             })
             .collect()
@@ -56,7 +68,7 @@ impl Lines {
 }
 
 /// A line as Docker sends it with `timestamps`: the time, a space, the text.
-fn line(bytes: &[u8], is_error: bool) -> LogLine {
+fn line(bytes: &[u8], is_error: bool, source: &Arc<str>) -> LogLine {
     let stamped = bytes
         .iter()
         .take(40)
@@ -73,6 +85,7 @@ fn line(bytes: &[u8], is_error: bool) -> LogLine {
         text: plain(text),
         time,
         is_error,
+        source: source.clone(),
     }
 }
 
@@ -122,7 +135,7 @@ mod tests {
 
     #[test]
     fn lines_come_whole_from_any_pieces() {
-        let mut lines = Lines::default();
+        let mut lines = Lines::new("".into());
         assert!(lines.push(false, b"one, ").is_empty());
         let other = lines.push(true, b"an error\n");
         assert_eq!(texts(&other), ["an error"]);
@@ -136,7 +149,7 @@ mod tests {
 
     #[test]
     fn a_character_split_in_two_survives() {
-        let mut lines = Lines::default();
+        let mut lines = Lines::new("".into());
         let bytes = "é\n".as_bytes();
         assert!(lines.push(false, &bytes[..1]).is_empty());
         assert_eq!(texts(&lines.push(false, &bytes[1..])), ["é"]);
@@ -144,11 +157,11 @@ mod tests {
 
     #[test]
     fn the_time_is_apart_from_the_text() {
-        let line = line(b"2026-12-21T21:52:20.5Z  10%\r 20%\n", false);
+        let line = line(b"2026-12-21T21:52:20.5Z  10%\r 20%\n", false, &"".into());
         assert_eq!(line.time.unwrap().nanos, 500_000_000);
         assert_eq!(line.text, " 20%");
         // An empty line still has its time.
-        let empty = super::line(b"2026-12-21T21:52:20Z \n", false);
+        let empty = super::line(b"2026-12-21T21:52:20Z \n", false, &"".into());
         assert!(empty.time.is_some() && empty.text.is_empty());
     }
 
@@ -164,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_line_without_an_end_is_cut() {
-        let mut lines = Lines::default();
+        let mut lines = Lines::new("".into());
         assert_eq!(lines.push(false, &[b'a'; LONGEST + 1]).len(), 1);
     }
 }

@@ -35,6 +35,10 @@ macro_rules! icons {
 }
 
 icons! {
+    Images => "images",
+    Network => "network",
+    Projects => "projects",
+    Volume => "database",
     ArrowDown => "arrow-down",
     ArrowUp => "arrow-up",
     CaptionClose => "caption-close",

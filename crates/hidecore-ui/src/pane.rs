@@ -1,0 +1,465 @@
+//! What the panes beside the lists are made of: a header with what can be
+//! done, tabs, facts in pairs, and lines of output.
+
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gpui::{
+    AnyElement, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight,
+    IntoElement, ListHorizontalSizingBehavior, Render, Role, SharedString, Stateful, Subscription,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+};
+use hidecore_client::live::{Logs, Snapshot};
+use hidecore_client::show::{self, Mood};
+use hidecore_client::time::Time;
+
+use crate::engine;
+use crate::icons::Icon;
+use crate::list::{Kind, Verb};
+use crate::store::Store;
+use crate::theme::Colors;
+use crate::widgets::{button, caption, dot, icon_button, pressable};
+
+const LINE_HEIGHT: f32 = 18.;
+
+pub enum PaneEvent {
+    Close,
+    /// Something to do to the item the pane shows.
+    Do(Verb),
+    /// A container to show in its own section.
+    ShowContainer(String),
+}
+
+/// One item up close.
+pub trait Pane: Render + EventEmitter<PaneEvent> + Sized {
+    fn new(store: Entity<Store>, id: String, cx: &mut Context<Self>) -> Self;
+    /// Shows another item.
+    fn show(&mut self, id: String, cx: &mut Context<Self>);
+}
+
+/// The item's name, a line about it, what can be done, and the way out.
+pub fn header<P: Pane>(
+    name: String,
+    state: Option<(String, Mood)>,
+    about: String,
+    verbs: Vec<Verb>,
+    cx: &mut Context<P>,
+) -> impl IntoElement + use<P> {
+    let colors = Colors::get(cx);
+    let buttons: Vec<_> = verbs
+        .into_iter()
+        .map(|verb| {
+            let label = format!("{} {name}", verb.name());
+            icon_button(verb.name(), verb.icon(), label, colors)
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(PaneEvent::Do(verb))))
+        })
+        .collect();
+    let (state, mood) = state.unzip();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px_4()
+        .pt_3()
+        .pb_2()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(
+                    div()
+                        .id("name")
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .aria_label(name.clone())
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(colors.muted)
+                        .children(mood.map(|mood| dot(mood, colors)))
+                        .children(state)
+                        .child(about),
+                ),
+        )
+        .child(
+            div().flex().flex_none().children(buttons).child(
+                icon_button("close", Icon::Close, "Close", colors)
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(PaneEvent::Close))),
+            ),
+        )
+}
+
+/// The tabs under the header.
+pub fn tabs<P: Pane, T: Copy + PartialEq + 'static>(
+    all: &[(T, &'static str)],
+    current: T,
+    select: fn(&mut P, T, &mut Context<P>),
+    cx: &mut Context<P>,
+) -> impl IntoElement + use<P, T> {
+    let colors = Colors::get(cx);
+    let tabs: Vec<_> = all
+        .iter()
+        .map(|&(tab, title)| {
+            let selected = tab == current;
+            pressable(title, title, colors)
+                .role(Role::Tab)
+                .aria_selected(selected)
+                .px_2()
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .rounded_md()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .when(selected, |tab| {
+                    tab.bg(colors.accent.opacity(0.18)).text_color(colors.text)
+                })
+                .when(!selected, |tab| {
+                    tab.text_color(colors.muted)
+                        .hover(|tab| tab.bg(colors.hover))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| select(this, tab, cx)))
+                .child(title)
+        })
+        .collect();
+    div()
+        .id("tabs")
+        .role(Role::TabList)
+        .aria_label("Details")
+        .flex()
+        .flex_none()
+        .gap_1()
+        .px_3()
+        .pb_2()
+        .border_b_1()
+        .border_color(colors.border)
+        .children(tabs)
+}
+
+/// Groups one under the other, scrolling when they do not fit.
+pub fn scrolling(id: &'static str, groups: Vec<Div>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size_full()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .p_4()
+        .children(groups)
+}
+
+pub fn group(title: &'static str, colors: Colors) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .text_sm()
+        .child(caption(title, colors))
+}
+
+/// A name and its value, each wrapped where it must. Without a name, the value
+/// has all the width.
+pub fn pair(name: impl Into<SharedString>, value: impl Into<SharedString>, colors: Colors) -> Div {
+    let name = name.into();
+    div()
+        .flex()
+        .gap_3()
+        .text_xs()
+        .when(!name.is_empty(), |pair| {
+            pair.child(
+                div()
+                    .flex_none()
+                    .w(gpui::relative(0.34))
+                    .text_color(colors.muted)
+                    .child(name),
+            )
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .font_family(crate::MONOSPACE)
+                .child(value.into()),
+        )
+}
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |now| now.as_secs() as i64)
+}
+
+/// How long ago one of Docker's times was; empty for never.
+pub fn moment(text: &str) -> String {
+    Time::parse(text)
+        .filter(|time| time.secs > 0)
+        .map(|time| show::ago(time.secs, now()))
+        .unwrap_or_default()
+}
+
+/// A line of code or output, as wide as it is.
+fn code_line(text: impl Into<SharedString>) -> Div {
+    div()
+        .px_4()
+        .h(px(LINE_HEIGHT))
+        .flex_none()
+        .font_family(crate::MONOSPACE)
+        .text_xs()
+        .line_height(px(LINE_HEIGHT))
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+/// The line under a list of lines.
+fn bar(colors: Colors) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .h(px(40.))
+        .px_4()
+        .border_t_1()
+        .border_color(colors.border)
+        .text_xs()
+        .text_color(colors.muted)
+}
+
+/// Output as it comes, of one container or of several together.
+pub struct LogView {
+    logs: Logs,
+    /// Whether each line says whose it is.
+    named: bool,
+    /// Where the lines ended in the last frame, to tell when there are more.
+    end: usize,
+    scroll: UniformListScrollHandle,
+    _news: Subscription,
+}
+
+impl LogView {
+    /// Follows containers, each by its ID and what to call it. `None`
+    /// without a daemon to ask.
+    pub fn open(
+        store: &Entity<Store>,
+        containers: &[(String, String)],
+        cx: &mut gpui::App,
+    ) -> Option<Entity<Self>> {
+        let logs = store.read(cx).live()?.logs(containers);
+        let named = containers.len() > 1;
+        let store = store.clone();
+        Some(cx.new(|cx| Self {
+            logs,
+            named,
+            end: 0,
+            scroll: UniformListScrollHandle::new(),
+            _news: cx.observe(&store, |_, _, cx| cx.notify()),
+        }))
+    }
+
+    fn copy(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let mut text = String::new();
+        for line in &self.logs.lines().lines {
+            if self.named {
+                text.push_str(&line.source);
+                text.push_str("  ");
+            }
+            text.push_str(&line.text);
+            text.push('\n');
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+}
+
+impl Render for LogView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = Colors::get(cx);
+        let (count, widest, problem, end) = {
+            let lines = self.logs.lines();
+            let widest = (0..lines.lines.len())
+                .max_by_key(|&at| lines.lines[at].source.len() + lines.lines[at].text.len());
+            let end = lines.lines.len() + lines.dropped;
+            (lines.lines.len(), widest, lines.problem.clone(), end)
+        };
+        if count == 0 {
+            let text = problem.unwrap_or_default();
+            return engine::message("No output yet", text, colors).into_any_element();
+        }
+        // New lines pull the view along, unless the user went up to read.
+        if end != self.end {
+            self.end = end;
+            if self.scroll.is_scrolled_to_end().unwrap_or(true) {
+                self.scroll.scroll_to_bottom();
+            }
+        }
+        let list = uniform_list(
+            "log-lines",
+            count,
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                let colors = Colors::get(cx);
+                let lines = this.logs.lines();
+                range
+                    .filter_map(|at| lines.lines.get(at))
+                    .map(|line| {
+                        let text = code_line(line.text.clone())
+                            .when(line.is_error, |row| row.text_color(colors.bad));
+                        if !this.named {
+                            return text;
+                        }
+                        let source = SharedString::from(line.source.to_string());
+                        div()
+                            .flex()
+                            .child(
+                                code_line(source)
+                                    .pr_0()
+                                    .w(px(110.))
+                                    .overflow_hidden()
+                                    .text_color(colors.muted),
+                            )
+                            .child(text)
+                    })
+                    .collect()
+            }),
+        )
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .with_width_from_item(widest)
+        .track_scroll(&self.scroll)
+        .flex_1()
+        .min_h_0()
+        .py_2();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(list)
+            .child(
+                bar(colors).child(format!("{count} lines")).child(
+                    button("copy-logs", "Copy All", colors).on_click(cx.listener(Self::copy)),
+                ),
+            )
+            .into_any_element()
+    }
+}
+
+/// Text that does not change, line by line, with a button to copy it.
+pub fn code(
+    title: &'static str,
+    lines: Arc<Vec<SharedString>>,
+    scroll: &UniformListScrollHandle,
+    colors: Colors,
+) -> AnyElement {
+    let widest = (0..lines.len()).max_by_key(|&at| lines[at].len());
+    let shown = lines.clone();
+    let list = uniform_list("code-lines", lines.len(), move |range, _, _| {
+        range
+            .filter_map(|at| shown.get(at))
+            .map(|line| code_line(line.clone()))
+            .collect::<Vec<_>>()
+    })
+    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+    .with_width_from_item(widest)
+    .track_scroll(scroll)
+    .flex_1()
+    .min_h_0()
+    .py_2();
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(list)
+        .child(
+            bar(colors)
+                .child(title)
+                .child(
+                    button("copy-code", "Copy All", colors).on_click(move |_, _, cx| {
+                        let text = lines.join("\n");
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Facts about an item, by group: what a [`FactsPane`] shows.
+pub type Facts = Vec<(&'static str, Vec<(String, String)>)>;
+
+/// A kind whose items have nothing more to show than facts.
+pub trait HasFacts: Kind {
+    /// A line about it, under its name.
+    fn about(item: &Self::Item, snapshot: &Snapshot) -> String;
+    fn facts(item: &Self::Item, snapshot: &Snapshot) -> Facts;
+}
+
+pub struct FactsPane<K: HasFacts> {
+    store: Entity<Store>,
+    id: String,
+    _kind: std::marker::PhantomData<K>,
+    _news: Subscription,
+}
+
+impl<K: HasFacts> EventEmitter<PaneEvent> for FactsPane<K> {}
+
+impl<K: HasFacts> Pane for FactsPane<K> {
+    fn new(store: Entity<Store>, id: String, cx: &mut Context<Self>) -> Self {
+        Self {
+            _news: cx.observe(&store, |_, _, cx| cx.notify()),
+            _kind: std::marker::PhantomData,
+            store,
+            id,
+        }
+    }
+
+    fn show(&mut self, id: String, cx: &mut Context<Self>) {
+        self.id = id;
+        cx.notify();
+    }
+}
+
+impl<K: HasFacts> Render for FactsPane<K> {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = Colors::get(cx);
+        let snapshot = self.store.read(cx).snapshot();
+        let Some(item) = K::get(snapshot, &self.id) else {
+            return div().size_full().into_any_element();
+        };
+        let about = K::about(&item, snapshot);
+        let groups = K::facts(&item, snapshot)
+            .into_iter()
+            .map(|(title, facts)| {
+                let facts = facts.into_iter().filter(|(_, value)| !value.is_empty());
+                (title, facts.collect::<Vec<_>>())
+            })
+            .filter(|(_, facts)| !facts.is_empty())
+            .map(|(title, facts)| {
+                let pairs = facts
+                    .into_iter()
+                    .map(|(name, value)| pair(name, value, colors));
+                group(title, colors).children(pairs)
+            })
+            .collect();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header(K::name(&item), None, about, K::verbs(&item), cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .child(scrolling("facts", groups)),
+            )
+            .into_any_element()
+    }
+}

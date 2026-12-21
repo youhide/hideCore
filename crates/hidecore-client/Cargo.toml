@@ -22,6 +22,7 @@ tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 hidecore-client = { path = ".", features = ["testing"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true
