@@ -45,7 +45,7 @@ qemu_pid=$!
 
 agent=
 while kill -0 "$qemu_pid" 2>/dev/null; do
-  if [ -z "$agent" ] && grep -q "hidecore-guest: listening" "$log"; then
+  if [ -z "$agent" ] && grep -q "listening on vsock" "$log"; then
     agent=$(( $(date +%s) - begin ))
   fi
   if grep -q "the Docker engine is up" "$log"; then

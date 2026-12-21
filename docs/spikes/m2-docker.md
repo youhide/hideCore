@@ -40,9 +40,22 @@ order between them is trusted.
 | In QEMU without acceleration, either architecture: agent, Docker engine answering | 3–6 s, 22–23 s |
 
 The cold start is most of what separates hideCore from the one-second goal
-of [ADR 0010](../adr/0010-memory-comes-back-by-stopping.md): `dockerd`
-answers about 1.5 s after the agent is up. Next: see where `dockerd`'s start
-goes (its debug log is timestamped) and what the guest can do before it.
+of [ADR 0010](../adr/0010-memory-comes-back-by-stopping.md). The agent has
+the system ready 0.42 s after the kernel starts and starts the docker
+environment 0.05 s later; `dockerd` then takes 0.5 s on a new data disk and
+1.0–1.5 s with state on it. Its debug log shows where:
+
+| `dockerd`'s start, with state | Time |
+|---|---|
+| Loading `containerd`'s binary from the base image | 0.25 s |
+| 118 `iptables` calls, one process each | 0.5 s |
+| BuildKit's initialization, mostly its pool of network namespaces | 0.4 s |
+
+Docker's nftables firewall (`--firewall-backend=nftables`, with Alpine's
+`nftables`) was no faster: alternated three times each, the engine answered
+2.23–2.62 s after boot with iptables and 2.26–2.44 s with nftables, on a Mac
+under heavy load. Docker stays on iptables. (In nftables mode Docker leaves
+IPv4 forwarding to the system: the agent now turns it on in both.)
 
 ## The data disk's flushes
 

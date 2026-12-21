@@ -7,9 +7,21 @@
 //! `environment-init NAME`). Run by hand as any other PID (for a test), it
 //! skips the init duties and only listens.
 
+/// Logs to the console with the time since boot, as the kernel does. Each
+/// line is one write, so the lines of the agent's processes never mix.
 #[cfg(target_os = "linux")]
 macro_rules! log {
-    ($($arg:tt)*) => { eprintln!("hidecore-guest: {}", format_args!($($arg)*)) };
+    ($($arg:tt)*) => {{
+        let line = format!("hidecore-guest [{}]: {}\n", crate::since_boot(), format_args!($($arg)*));
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
+    }};
+}
+
+/// Seconds since the kernel started, to the millisecond.
+#[cfg(target_os = "linux")]
+fn since_boot() -> String {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    format!("{}.{:03}", now.tv_sec, now.tv_nsec / 1_000_000)
 }
 
 #[cfg(target_os = "linux")]

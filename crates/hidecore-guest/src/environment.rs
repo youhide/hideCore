@@ -209,6 +209,7 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
             .env("PATH", PATH);
         crate::sys::die_with_parent(&mut command);
         let mut init = command.spawn()?;
+        log!("environment {name}: started");
         loop {
             tokio::select! {
                 status = init.wait() => {

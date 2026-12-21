@@ -64,6 +64,7 @@ fn start_system(agent: &Agent) {
             false
         }
     };
+    log!("system ready");
     let _ = reaper();
     let mut services = agent.services.lock().expect("never poisoned");
     services.push(network::start());
