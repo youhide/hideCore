@@ -7,6 +7,7 @@ use gpui::{
     RenderablePromptHandle, Role, SharedString, Window, div, prelude::*, px,
 };
 
+use crate::chrome;
 use crate::theme::Colors;
 use crate::widgets::pressable;
 use crate::{FocusNext, FocusPrevious};
@@ -86,7 +87,7 @@ impl Question {
 }
 
 impl Render for Question {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
         let answers = self
             .answers
@@ -123,7 +124,8 @@ impl Render for Question {
         // The safe answer first, from the left.
         let mut answers: Vec<_> = answers.collect();
         answers.reverse();
-        div()
+        let backdrop = chrome::Frame::of(window).round(div(), true, true);
+        let backdrop = backdrop
             .id("question-backdrop")
             .size_full()
             .occlude()
@@ -171,6 +173,9 @@ impl Render for Question {
                             .child(detail)
                     }))
                     .child(div().flex().justify_end().gap_2().pt_3().children(answers)),
-            )
+            );
+        chrome::Frame::of(window)
+            .shadow(div().size_full())
+            .child(backdrop)
     }
 }

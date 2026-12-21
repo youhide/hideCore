@@ -1,5 +1,5 @@
 //! A one-line text field: typing (input methods included), Backspace, paste,
-//! Enter to confirm and Escape to give up.
+//! Enter to confirm and Escape to give up. The search is one, with a glass.
 
 use std::ops::Range;
 
@@ -9,6 +9,7 @@ use gpui::{
     UTF16Selection, Window, canvas, div, prelude::*, px,
 };
 
+use crate::icons::{Icon, icon};
 use crate::theme::Colors;
 
 pub enum TextFieldEvent {
@@ -223,9 +224,10 @@ impl Render for TextField {
             .relative()
             .flex()
             .items_center()
+            .gap_2()
             .h(px(30.))
-            .px_2()
-            .rounded_md()
+            .px_3()
+            .rounded_full()
             .border_1()
             .border_color(if focused {
                 colors.accent
@@ -236,6 +238,7 @@ impl Render for TextField {
             .text_sm()
             .cursor_text()
             .overflow_hidden()
+            .child(icon(Icon::Search, px(13.), colors.muted))
             .when(!empty, |field| {
                 field.child(
                     div()

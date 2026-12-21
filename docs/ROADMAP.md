@@ -126,8 +126,10 @@ The design starts from hideTerm's settings window and grows it into an
 app: the same
 sidebar (sections with an icon, the chosen one filled with the accent), the
 same rows and cards, colors from the same `Colors` ratios, and on top of
-that what a dashboard needs: a toolbar with search and the section's
-actions, tables that sort and filter, a detail pane, and live numbers.
+that what a dashboard needs: tables that sort and filter, a detail pane, and
+live numbers. One row at the top is the title bar and the toolbar: the
+window's buttons and the one that hides the sidebar, the section's title and
+its search, then the open item's name and actions.
 
 The sidebar, grouped:
 

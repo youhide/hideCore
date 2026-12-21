@@ -1,10 +1,11 @@
-//! The main window: a sidebar with the sections, a toolbar with the search,
-//! and the section's own view.
+//! The main window: a sidebar with the sections, the section's own view, and
+//! an open item beside it. Each has its part of the row at the top, which is
+//! the window's title bar too.
 
 use gpui::{
-    App, Bounds, ClickEvent, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Role,
-    SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size,
+    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
+    Render, Role, SharedString, Subscription, TitlebarOptions, Window, WindowBounds,
+    WindowDecorations, WindowOptions, div, point, prelude::*, px, size,
 };
 
 use crate::commands::Commands;
@@ -15,12 +16,13 @@ use crate::images::Images;
 use crate::list::{List, ListEvent};
 use crate::networks::Networks;
 use crate::projects::Projects;
+use crate::sidebar::Sidebar;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
 use crate::volumes::Volumes;
-use crate::widgets::{caption, pressable};
-use crate::{CloseWindow, FocusNext, FocusPrevious, Search, chrome};
+use crate::widgets::{caption, icon_button, pressable};
+use crate::{CloseWindow, FocusNext, FocusPrevious, Search, ToggleSidebar, chrome};
 
 const SIDEBAR_WIDTH: f32 = 210.;
 const TITLE: &str = "hideCore";
@@ -88,6 +90,9 @@ impl Section {
 
 pub struct MainWindow {
     section: Section,
+    sidebar: Sidebar,
+    /// The sidebar's button keeps the keyboard when it moves with it.
+    sidebar_button: FocusHandle,
     focus_handle: FocusHandle,
     store: Entity<Store>,
     search: Entity<TextField>,
@@ -107,8 +112,15 @@ pub fn open(cx: &mut App) {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some(TITLE.into()),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: Some(point(
+                    px(chrome::TRAFFIC_LIGHTS.0),
+                    px(chrome::TRAFFIC_LIGHTS.1),
+                )),
             }),
+            // Or macOS holds back the first click on what is in the bar.
+            app_owns_titlebar_drag: true,
+            window_decorations: Some(WindowDecorations::Client),
             window_min_size: Some(size(px(760.), px(480.))),
             app_id: Some(crate::APP_ID.into()),
             icon: crate::window_icon(),
@@ -125,6 +137,9 @@ impl MainWindow {
         let section = Section::Projects;
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let mut sidebar = Sidebar::remembered();
+        sidebar.fit(window.viewport_size().width.as_f32());
+        crate::set_menus(sidebar.shows(), cx);
         let store = cx.new(Store::new);
         let search = cx.new(|cx| TextField::new("", section.search_hint(), window, cx));
         let projects = cx.new(|cx| List::new(store.clone(), cx));
@@ -142,9 +157,16 @@ impl MainWindow {
         });
         Self {
             section,
+            sidebar,
+            sidebar_button: cx.focus_handle(),
             focus_handle,
             _subscriptions: vec![
                 cx.observe_window_appearance(window, Self::appearance_changed),
+                cx.observe_window_bounds(window, |this, window, cx| {
+                    if this.sidebar.fit(window.viewport_size().width.as_f32()) {
+                        this.sidebar_changed(cx);
+                    }
+                }),
                 // What had the keyboard is gone, such as a pressed button: without
                 // this no shortcut would work until the next click.
                 cx.on_focus_lost(window, |this, window, cx| {
@@ -169,6 +191,16 @@ impl MainWindow {
     fn appearance_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.set_global(Colors::of(window.appearance()));
         cx.refresh_windows();
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.toggle(cx);
+        self.sidebar_changed(cx);
+    }
+
+    fn sidebar_changed(&mut self, cx: &mut Context<Self>) {
+        crate::set_menus(self.sidebar.shows(), cx);
+        cx.notify();
     }
 
     fn search_changed(
@@ -211,6 +243,10 @@ impl MainWindow {
             search.set_placeholder(section.search_hint());
         });
         self.section = section;
+        if self.sidebar.floats() {
+            self.sidebar.dismiss();
+            self.sidebar_changed(cx);
+        }
         if section == Section::Volumes {
             self.volumes.update(cx, |volumes, cx| volumes.opened(cx));
         }
@@ -231,7 +267,7 @@ impl MainWindow {
         });
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = Colors::get(cx);
         let groups = Section::GROUPS.map(|(title, sections)| {
             let rows: Vec<_> = sections
@@ -245,7 +281,8 @@ impl MainWindow {
                 .child(caption(title, colors).px_2p5().pb_1())
                 .children(rows)
         });
-        div()
+        chrome::Frame::of(window)
+            .round(div(), true, false)
             .flex()
             .flex_col()
             .flex_none()
@@ -255,29 +292,9 @@ impl MainWindow {
             .border_r_1()
             .border_color(colors.border)
             .child(
-                div()
-                    .px_4()
-                    .pt_5()
-                    .pb_4()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(26.))
-                            .rounded_md()
-                            .bg(colors.accent)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(Icon::Container, px(16.), colors.on_accent)),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(TITLE),
-                    ),
+                chrome::bar("sidebar-bar", colors)
+                    .border_color(gpui::transparent_black())
+                    .child(self.render_sidebar_button(window, cx)),
             )
             .child(
                 div()
@@ -290,6 +307,7 @@ impl MainWindow {
                     .flex_col()
                     .gap_5()
                     .px_2()
+                    .pt_2()
                     .children(groups),
             )
             .child(engine::footer(&self.store, cx))
@@ -325,36 +343,156 @@ impl MainWindow {
             .child(section.title())
     }
 
-    fn render_toolbar(&self) -> impl IntoElement + use<> {
+    /// The button that hides and shows the sidebar, after the system's own.
+    fn render_sidebar_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let colors = Colors::get(cx);
+        let label = if self.sidebar.shows() {
+            "Hide the sidebar"
+        } else {
+            "Show the sidebar"
+        };
+        let lights = chrome::traffic_lights_width(window);
+        let left = if lights > 0. { lights } else { 10. };
+        chrome::controls().ml(px(left)).child(
+            icon_button("toggle-sidebar", Icon::Sidebar, label, colors)
+                .track_focus(&self.sidebar_button)
+                .rounded_full()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_sidebar(cx))),
+        )
+    }
+
+    /// The part of the top row over the section: its title and the search.
+    fn render_bar(
+        &self,
+        alone: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let colors = Colors::get(cx);
         let title = SharedString::from(self.section.title());
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .px_6()
-            .h(px(64.))
+        let captions = if alone {
+            chrome::captions_width(window)
+        } else {
+            0.
+        };
+        let button = (!self.sidebar.shows()).then(|| self.render_sidebar_button(window, cx));
+        let left = if button.is_some() { 10. } else { 16. };
+        chrome::bar("section-bar", colors)
+            .pr(px(12. + captions))
+            .children(button)
             .child(
                 div()
                     .id("title")
                     .role(Role::Heading)
                     .aria_level(1)
                     .aria_label(title.clone())
-                    .text_xl()
+                    .flex_none()
+                    .pl(px(left))
+                    .pr_4()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .child(div().w(px(260.)).child(self.search.clone()))
+            .child(
+                div().flex().flex_1().min_w_0().justify_end().child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .max_w(px(260.))
+                        .occlude()
+                        .child(self.search.clone()),
+                ),
+            )
+    }
+
+    /// The section's view, and the item open in it.
+    fn content(&self, cx: &App) -> (AnyView, Option<AnyView>) {
+        macro_rules! list {
+            ($view:ident) => {
+                (self.$view.clone().into(), self.$view.read(cx).pane(cx))
+            };
+        }
+        match self.section {
+            Section::Projects => list!(projects),
+            Section::Containers => list!(containers),
+            Section::Images => list!(images),
+            Section::Volumes => list!(volumes),
+            Section::Networks => list!(networks),
+            Section::Commands => (self.commands.clone().into(), None),
+        }
     }
 }
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
-        // Where the compositor draws no frame (GNOME on Wayland), the window
-        // draws its own title bar.
-        let client_frame = chrome::client_frame(window);
+        let (section, pane) = self.content(cx);
+        let captions = chrome::has_captions(window).then(|| {
+            let captions = chrome::Captions {
+                text: colors.muted,
+                hover: colors.hover,
+            };
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .h(px(chrome::BAR_HEIGHT))
+                .child(chrome::caption_buttons(window, captions, |_, cx| cx.quit()))
+        });
+        let content = div()
+            .size_full()
+            .relative()
+            .flex()
+            .bg(colors.window)
+            .text_color(colors.text)
+            .font_family(".SystemUIFont")
+            .children(
+                (self.sidebar.shows() && !self.sidebar.floats())
+                    .then(|| self.render_sidebar(window, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_bar(pane.is_none(), window, cx))
+                            .child(div().flex_1().min_h_0().child(section)),
+                    )
+                    .children(pane.map(|pane| {
+                        div()
+                            .flex_none()
+                            .w(gpui::relative(0.56))
+                            .h_full()
+                            .border_l_1()
+                            .border_color(colors.border)
+                            .child(pane)
+                    })),
+            )
+            .children(captions)
+            .children(self.sidebar.floats().then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .h_full()
+                    .occlude()
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.sidebar.dismiss();
+                        this.sidebar_changed(cx);
+                    }))
+                    .child(self.render_sidebar(window, cx).shadow_lg())
+            }));
         div()
             .id("main")
             .role(Role::Application)
@@ -370,71 +508,9 @@ impl Render for MainWindow {
                     .clone()
                     .focus(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(|_: &CloseWindow, _, cx| cx.quit())
             .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .bg(colors.window)
-            .text_color(colors.text)
-            .font_family(".SystemUIFont")
-            .children(client_frame.then(|| title_bar(window, colors)))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_sidebar(cx))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(self.render_toolbar())
-                            .child(div().flex_1().min_h_0().map(|content| match self.section {
-                                Section::Projects => content.child(self.projects.clone()),
-                                Section::Containers => content.child(self.containers.clone()),
-                                Section::Images => content.child(self.images.clone()),
-                                Section::Volumes => content.child(self.volumes.clone()),
-                                Section::Networks => content.child(self.networks.clone()),
-                                Section::Commands => content.child(self.commands.clone()),
-                            })),
-                    ),
-            )
-            .children((client_frame && !window.is_maximized()).then(chrome::resize_edges))
+            .child(chrome::Frame::of(window).around(content, window, colors))
     }
-}
-
-fn title_bar(window: &Window, colors: Colors) -> impl IntoElement + use<> {
-    div()
-        .flex()
-        .flex_none()
-        .h(px(32.))
-        .bg(colors.sidebar)
-        .border_b_1()
-        .border_color(colors.border)
-        .child(chrome::drag_area(
-            "drag",
-            div()
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_center()
-                .px_3()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(TITLE),
-        ))
-        .child(chrome::caption_buttons(
-            window,
-            chrome::Captions {
-                minimize: true,
-                maximize: true,
-                text: colors.muted,
-                hover: colors.hover,
-            },
-            |_, cx| cx.quit(),
-        ))
 }

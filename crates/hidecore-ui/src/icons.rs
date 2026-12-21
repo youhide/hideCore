@@ -52,6 +52,7 @@ icons! {
     Play => "play",
     Restart => "restart",
     Search => "search",
+    Sidebar => "sidebar",
     Stop => "stop",
     Terminal => "terminal",
     Trash => "trash",

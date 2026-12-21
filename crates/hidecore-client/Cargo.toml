@@ -18,10 +18,15 @@ required-features = ["testing"]
 [dependencies]
 hidecore-core.workspace = true
 serde_json.workspace = true
-tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 hidecore-client = { path = ".", features = ["testing"] }
+
+# The engines for tests run on Linux only.
+[target.'cfg(target_os = "linux")'.dependencies]
+tempfile = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile.workspace = true
 
 [lints]

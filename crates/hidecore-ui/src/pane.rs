@@ -13,6 +13,7 @@ use hidecore_client::live::{Logs, Snapshot};
 use hidecore_client::show::{self, Mood};
 use hidecore_client::time::Time;
 
+use crate::chrome;
 use crate::engine;
 use crate::icons::Icon;
 use crate::list::{Kind, Verb};
@@ -37,12 +38,14 @@ pub trait Pane: Render + EventEmitter<PaneEvent> + Sized {
     fn show(&mut self, id: String, cx: &mut Context<Self>);
 }
 
-/// The item's name, a line about it, what can be done, and the way out.
+/// The item's name, a line about it, what can be done, and the way out: the
+/// window's top bar over the pane.
 pub fn header<P: Pane>(
     name: String,
     state: Option<(String, Mood)>,
     about: String,
     verbs: Vec<Verb>,
+    window: &Window,
     cx: &mut Context<P>,
 ) -> impl IntoElement + use<P> {
     let colors = Colors::get(cx);
@@ -55,15 +58,11 @@ pub fn header<P: Pane>(
         })
         .collect();
     let (state, mood) = state.unzip();
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
+    chrome::bar("pane-bar", colors)
         .justify_between()
         .gap_3()
-        .px_4()
-        .pt_3()
-        .pb_2()
+        .pl_4()
+        .pr(px(8. + chrome::captions_width(window)))
         .child(
             div()
                 .flex()
@@ -76,6 +75,7 @@ pub fn header<P: Pane>(
                         .aria_level(2)
                         .aria_label(name.clone())
                         .truncate()
+                        .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(name),
                 )
@@ -92,7 +92,7 @@ pub fn header<P: Pane>(
                 ),
         )
         .child(
-            div().flex().flex_none().children(buttons).child(
+            chrome::controls().children(buttons).child(
                 icon_button("close", Icon::Close, "Close", colors)
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(PaneEvent::Close))),
             ),
@@ -140,7 +140,7 @@ pub fn tabs<P: Pane, T: Copy + PartialEq + 'static>(
         .flex_none()
         .gap_1()
         .px_3()
-        .pb_2()
+        .py_2()
         .border_b_1()
         .border_color(colors.border)
         .children(tabs)
@@ -426,7 +426,7 @@ impl<K: HasFacts> Pane for FactsPane<K> {
 }
 
 impl<K: HasFacts> Render for FactsPane<K> {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
         let snapshot = self.store.read(cx).snapshot();
         let Some(item) = K::get(snapshot, &self.id) else {
@@ -451,15 +451,15 @@ impl<K: HasFacts> Render for FactsPane<K> {
             .size_full()
             .flex()
             .flex_col()
-            .child(header(K::name(&item), None, about, K::verbs(&item), cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .child(scrolling("facts", groups)),
-            )
+            .child(header(
+                K::name(&item),
+                None,
+                about,
+                K::verbs(&item),
+                window,
+                cx,
+            ))
+            .child(div().flex_1().min_h_0().child(scrolling("facts", groups)))
             .into_any_element()
     }
 }

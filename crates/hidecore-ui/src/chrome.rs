@@ -1,31 +1,147 @@
-//! The parts of a window frame hideCore draws itself: the caption buttons
-//! of Windows, where hideCore draws the title bar, and the whole frame on
-//! Linux when the compositor draws none (GNOME on Wayland).
+//! The window's frame. The app draws its own title bar on every system: one
+//! row over the whole window, where the sidebar, the list and the pane each
+//! have their part. macOS puts its three buttons in it; on Windows and Linux
+//! the caption buttons are drawn here, and on Linux the shadow, the corners
+//! and the resize edges too, unless the compositor insists on its own.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    App, ClickEvent, CursorStyle, Decorations, Hsla, IntoElement, MouseButton, ResizeEdge,
-    SharedString, Window, div, prelude::*, px,
+    App, ClickEvent, CursorStyle, Decorations, Div, Hsla, IntoElement, MouseButton, ResizeEdge,
+    SharedString, Stateful, Tiling, Window, div, prelude::*, px,
 };
 
 use crate::icons::{Icon, icon};
+use crate::theme::Colors;
+
+/// The height of the top row.
+pub const BAR_HEIGHT: f32 = 52.;
+
+/// Where macOS puts the window's buttons, 14 px high: in the middle of the row.
+pub const TRAFFIC_LIGHTS: (f32, f32) = (19., 19.);
+const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
 
 /// The width of a caption button, as Windows draws its own.
-pub const CAPTION_BUTTON_WIDTH: f32 = 46.;
+const CAPTION_BUTTON_WIDTH: f32 = 46.;
 
-/// How far from a window edge a press resizes the window.
-const RESIZE_MARGIN: f32 = 5.;
+/// The room around a window that draws its own frame: for its shadow, and to
+/// take hold of its edges.
+const SHADOW: f32 = 12.;
+const CORNER: f32 = 10.;
 
-/// Whether `window` draws its own frame: title bar, buttons and resize
-/// edges. On Linux the compositor may leave it to the window, as GNOME's
-/// does on Wayland.
-pub fn client_frame(window: &Window) -> bool {
-    cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. })
+/// How much of its frame a window draws: `Some` on Linux, with the edges that
+/// touch the screen's or another window's, unless the compositor draws it.
+#[derive(Clone, Copy)]
+pub struct Frame(Option<Tiling>);
+
+impl Frame {
+    pub fn of(window: &Window) -> Self {
+        match window.window_decorations() {
+            Decorations::Client { tiling } if cfg!(target_os = "linux") => Self(Some(tiling)),
+            _ => Self(None),
+        }
+    }
+
+    fn is_drawn(self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Leaves room for the shadow around the window.
+    pub fn shadow(self, area: Div) -> Div {
+        let Some(tiling) = self.0 else { return area };
+        area.when(!tiling.top, |area| area.pt(px(SHADOW)))
+            .when(!tiling.bottom, |area| area.pb(px(SHADOW)))
+            .when(!tiling.left, |area| area.pl(px(SHADOW)))
+            .when(!tiling.right, |area| area.pr(px(SHADOW)))
+    }
+
+    /// Rounds the window's own corners, of an area on its `left`, on its
+    /// `right` or both. Nothing clips them, so each background does it.
+    pub fn round(self, area: Div, left: bool, right: bool) -> Div {
+        let Some(tiling) = self.0 else { return area };
+        let corner = px(CORNER);
+        area.when(left && !tiling.left && !tiling.top, |area| {
+            area.rounded_tl(corner)
+        })
+        .when(left && !tiling.left && !tiling.bottom, |area| {
+            area.rounded_bl(corner)
+        })
+        .when(right && !tiling.right && !tiling.top, |area| {
+            area.rounded_tr(corner)
+        })
+        .when(right && !tiling.right && !tiling.bottom, |area| {
+            area.rounded_br(corner)
+        })
+    }
+
+    /// `content`, which is all the window, in what the app draws around it.
+    pub fn around(self, content: Div, window: &mut Window, colors: Colors) -> Div {
+        let Some(tiling) = self.0 else {
+            return content;
+        };
+        window.set_client_inset(px(SHADOW));
+        let shadow = gpui::BoxShadow::new(px(0.), px(2.), gpui::black().opacity(0.35))
+            .blur_radius(px(SHADOW / 2.));
+        let content = self
+            .round(content, true, true)
+            .border_color(colors.border)
+            .when(!tiling.top, |area| area.border_t_1())
+            .when(!tiling.bottom, |area| area.border_b_1())
+            .when(!tiling.left, |area| area.border_l_1())
+            .when(!tiling.right, |area| area.border_r_1())
+            .when(!tiling.is_tiled(), |area| area.shadow(vec![shadow]));
+        self.shadow(div().size_full().relative())
+            .child(content)
+            .children((!tiling.is_tiled()).then(resize_edges))
+    }
+}
+
+/// The room macOS needs at the left end of the row for the window's buttons.
+/// In full screen they hide with the menu bar.
+pub fn traffic_lights_width(window: &Window) -> f32 {
+    if cfg!(target_os = "macos") && !window.is_fullscreen() {
+        TRAFFIC_LIGHTS_WIDTH
+    } else {
+        0.
+    }
+}
+
+/// Whether the app draws the caption buttons.
+pub fn has_captions(window: &Window) -> bool {
+    cfg!(target_os = "windows") || Frame::of(window).is_drawn()
+}
+
+/// The room they take at the right end of the row.
+pub fn captions_width(window: &Window) -> f32 {
+    if !has_captions(window) {
+        return 0.;
+    }
+    let controls = window.window_controls();
+    let shown = |control| usize::from(cfg!(target_os = "windows") || control);
+    CAPTION_BUTTON_WIDTH * (1 + shown(controls.minimize) + shown(controls.maximize)) as f32
+}
+
+/// A part of the top row, which drags the window.
+pub fn bar(id: &'static str, colors: Colors) -> Stateful<Div> {
+    drag_area(
+        id,
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(BAR_HEIGHT))
+            .border_b_1()
+            .border_color(colors.border),
+    )
+}
+
+/// Holds what is pressed inside a [`bar`], and so does not drag the window.
+pub fn controls() -> Div {
+    div().flex().flex_none().items_center().occlude()
 }
 
 /// What the caption buttons show.
 pub struct Captions {
-    pub minimize: bool,
-    pub maximize: bool,
     pub text: Hsla,
     pub hover: Hsla,
 }
@@ -40,8 +156,8 @@ pub fn caption_buttons(
 ) -> impl IntoElement {
     let controls = window.window_controls();
     let maximized = window.is_maximized();
-    let minimize = captions.minimize && (cfg!(target_os = "windows") || controls.minimize);
-    let maximize = captions.maximize && (cfg!(target_os = "windows") || controls.maximize);
+    let minimize = cfg!(target_os = "windows") || controls.minimize;
+    let maximize = cfg!(target_os = "windows") || controls.maximize;
     let (text, hover) = (captions.text, captions.hover);
     div()
         .flex()
@@ -126,7 +242,7 @@ fn button(
         .items_center()
         .justify_center()
         .cursor_default()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .occlude()
         .when(close, |button| {
             button.hover(|button| button.bg(gpui::rgb(0xc42b1c)))
         })
@@ -137,27 +253,47 @@ fn button(
         }))
 }
 
-/// Makes `area` move the window when dragged, and zoom it on a double
-/// click, as a title bar does. On Windows the system does it, for a drag
-/// area.
-pub fn drag_area(id: impl Into<gpui::ElementId>, area: gpui::Div) -> gpui::Stateful<gpui::Div> {
-    area.id(id)
-        .window_control_area(gpui::WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if cfg!(target_os = "windows") {
-                return;
-            }
+/// Makes `area` move the window when dragged, and do on a double click what
+/// the system's title bar does. On Windows the system does it, for a drag area.
+fn drag_area(id: &'static str, area: Div) -> Stateful<Div> {
+    let area = area
+        .id(id)
+        .window_control_area(gpui::WindowControlArea::Drag);
+    if cfg!(target_os = "windows") {
+        return area;
+    }
+    if cfg!(target_os = "macos") {
+        return area.on_mouse_down(MouseButton::Left, |event, window, _| {
             if event.click_count >= 2 {
                 window.titlebar_double_click();
             } else {
                 window.start_window_move();
             }
-        })
+        });
+    }
+    // On Linux whoever manages the windows takes the pointer once one moves,
+    // and with it the second click: the move waits for the pointer to go.
+    static HELD: AtomicBool = AtomicBool::new(false);
+    area.on_mouse_down(MouseButton::Left, |event, window, _| {
+        let again = event.click_count >= 2;
+        HELD.store(!again, Ordering::Relaxed);
+        if again {
+            window.zoom_window();
+        }
+    })
+    .on_mouse_move(|event, window, _| {
+        if HELD.swap(false, Ordering::Relaxed) && event.dragging() {
+            window.start_window_move();
+        }
+    })
+    .on_mouse_down(MouseButton::Right, |event, window, _| {
+        window.show_window_menu(event.position);
+    })
 }
 
 /// The edges and corners that resize a window drawing its own frame:
-/// thin strips over its sides, with the system's resize cursors.
-pub fn resize_edges() -> impl IntoElement {
+/// strips over its shadow, with the system's resize cursors.
+fn resize_edges() -> impl IntoElement {
     let edge = |id: &'static str, edge: ResizeEdge, cursor: CursorStyle| {
         div().id(id).absolute().cursor(cursor).on_mouse_down(
             MouseButton::Left,
@@ -167,8 +303,8 @@ pub fn resize_edges() -> impl IntoElement {
             },
         )
     };
-    let margin = px(RESIZE_MARGIN);
-    let corner = px(RESIZE_MARGIN * 2.);
+    let margin = px(SHADOW);
+    let corner = px(SHADOW + CORNER / 2.);
     div()
         .absolute()
         .inset_0()

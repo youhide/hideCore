@@ -272,7 +272,7 @@ impl ContainerPane {
 }
 
 impl Render for ContainerPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
         let Some(container) = self.container.clone() else {
             return div().size_full().into_any_element();
@@ -322,6 +322,7 @@ impl Render for ContainerPane {
                 Some(show::state(&container)),
                 usage,
                 Containers::verbs(&container),
+                window,
                 cx,
             ))
             .child(pane::tabs(&TABS, self.tab, Self::select, cx))

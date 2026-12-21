@@ -2496,6 +2496,9 @@ dependencies = [
  "hidecore-core",
  "image",
  "log",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

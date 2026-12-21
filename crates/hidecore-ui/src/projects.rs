@@ -216,7 +216,7 @@ fn service_name(container: &Container, project: &str) -> String {
 }
 
 impl Render for ProjectPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
         let Some(project) = self.project.clone() else {
             return div().size_full().into_any_element();
@@ -256,6 +256,7 @@ impl Render for ProjectPane {
                 Some(state),
                 String::new(),
                 verbs,
+                window,
                 cx,
             ))
             .child(pane::tabs(&TABS, self.tab, Self::select, cx))

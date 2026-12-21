@@ -15,6 +15,7 @@ mod networks;
 mod pane;
 mod projects;
 mod prompt;
+mod sidebar;
 mod store;
 mod table;
 mod text_field;
@@ -51,6 +52,7 @@ actions!(
         Quit,
         Search,
         ShowAll,
+        ToggleSidebar,
     ]
 );
 
@@ -81,30 +83,43 @@ fn main() {
             cx.bind_keys([
                 KeyBinding::new("cmd-h", Hide, None),
                 KeyBinding::new("alt-cmd-h", HideOthers, None),
+                KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
             ]);
+            #[cfg(not(target_os = "macos"))]
+            cx.bind_keys([KeyBinding::new("ctrl-b", ToggleSidebar, None)]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_action(|_: &Hide, cx| cx.hide());
             cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
             cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-            cx.set_menus([
-                Menu::new("hideCore").items([
-                    #[cfg(target_os = "macos")]
-                    MenuItem::action("Hide hideCore", Hide),
-                    #[cfg(target_os = "macos")]
-                    MenuItem::action("Hide Others", HideOthers),
-                    #[cfg(target_os = "macos")]
-                    MenuItem::action("Show All", ShowAll),
-                    #[cfg(target_os = "macos")]
-                    MenuItem::separator(),
-                    MenuItem::action("Quit hideCore", Quit),
-                ]),
-                Menu::new("Edit").items([MenuItem::action("Search", Search)]),
-                Menu::new("Window").items([MenuItem::action("Close", CloseWindow)]),
-            ]);
             prompt::init(cx);
             window::open(cx);
             cx.activate(true);
         });
+}
+
+/// The menu bar, which names what the sidebar does next.
+fn set_menus(sidebar_shows: bool, cx: &mut App) {
+    let sidebar = if sidebar_shows {
+        "Hide Sidebar"
+    } else {
+        "Show Sidebar"
+    };
+    cx.set_menus([
+        Menu::new("hideCore").items([
+            #[cfg(target_os = "macos")]
+            MenuItem::action("Hide hideCore", Hide),
+            #[cfg(target_os = "macos")]
+            MenuItem::action("Hide Others", HideOthers),
+            #[cfg(target_os = "macos")]
+            MenuItem::action("Show All", ShowAll),
+            #[cfg(target_os = "macos")]
+            MenuItem::separator(),
+            MenuItem::action("Quit hideCore", Quit),
+        ]),
+        Menu::new("Edit").items([MenuItem::action("Search", Search)]),
+        Menu::new("View").items([MenuItem::action(sidebar, ToggleSidebar)]),
+        Menu::new("Window").items([MenuItem::action("Close", CloseWindow)]),
+    ]);
 }
 
 /// The icon X11 shows in title bars and task switchers. The other systems

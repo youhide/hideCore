@@ -211,8 +211,7 @@ impl Render for Commands {
             .flex()
             .flex_col()
             .gap_6()
-            .px_6()
-            .pb_6()
+            .p_6()
             .max_w(px(900.))
             .children(groups)
             .when(empty, |list| {

@@ -1,13 +1,14 @@
 //! The view of every section that lists what Docker holds: a table that
 //! sorts, filters and moves with the keyboard, what can be done to each
-//! item, and a pane with one of them up close. A [`Kind`] says what is its
+//! item, and a pane with one of them up close, which the window puts beside
+//! it. A [`Kind`] says what is its
 //! own about containers, images and the others.
 
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, KeyDownEvent,
+    AnyView, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, KeyDownEvent,
     PromptButton, PromptLevel, Render, SharedString, Subscription, UniformListScrollHandle, Window,
     div, prelude::*, uniform_list,
 };
@@ -154,6 +155,15 @@ impl<K: Kind> List<K> {
             scroll: UniformListScrollHandle::new(),
             _news: news,
         }
+    }
+
+    /// The open item up close, for the window to put beside the list. `None`
+    /// also while there is no list to show.
+    pub fn pane(&self, cx: &gpui::App) -> Option<AnyView> {
+        let (pane, _) = self.pane.as_ref()?;
+        engine::instead_of_list(&self.store, cx)
+            .is_none()
+            .then(|| pane.clone().into())
     }
 
     pub fn opened(&mut self, cx: &mut Context<Self>) {
@@ -434,9 +444,7 @@ impl<K: Kind> List<K> {
         div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .child(
                 table::header_row(colors)
                     .children(headers)
@@ -473,20 +481,7 @@ impl<K: Kind> Render for List<K> {
         let colors = Colors::get(cx);
         let content = match engine::instead_of_list(&self.store, cx) {
             Some(instead) => instead,
-            None => div()
-                .flex()
-                .size_full()
-                .child(self.render_table(cx))
-                .children(self.pane.as_ref().map(|(pane, _)| {
-                    div()
-                        .flex_none()
-                        .w(gpui::relative(0.56))
-                        .h_full()
-                        .border_l_1()
-                        .border_color(colors.border)
-                        .child(pane.clone())
-                }))
-                .into_any_element(),
+            None => self.render_table(cx).into_any_element(),
         };
         div()
             .size_full()
@@ -502,13 +497,6 @@ impl<K: Kind> Render for List<K> {
                     )),
                 )
             }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .child(content),
-            )
+            .child(div().flex_1().min_h_0().child(content))
     }
 }
