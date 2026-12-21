@@ -35,6 +35,8 @@ macro_rules! icons {
 }
 
 icons! {
+    ArrowDown => "arrow-down",
+    ArrowUp => "arrow-up",
     CaptionClose => "caption-close",
     CaptionMaximize => "caption-maximize",
     CaptionMinimize => "caption-minimize",
@@ -43,8 +45,12 @@ icons! {
     Close => "close",
     Container => "container",
     Copy => "copy",
+    Play => "play",
+    Restart => "restart",
     Search => "search",
+    Stop => "stop",
     Terminal => "terminal",
+    Trash => "trash",
 }
 
 /// The icon, `size` square, in `color`. An icon does not take its

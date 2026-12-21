@@ -8,8 +8,11 @@ use gpui::{
 };
 
 use crate::commands::Commands;
+use crate::containers::Containers;
+use crate::engine;
 use crate::icons::{Icon, icon};
-use crate::text_field::{FieldColors, TextField, TextFieldEvent};
+use crate::store::Store;
+use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
 use crate::widgets::{caption, pressable};
 use crate::{CloseWindow, FocusNext, FocusPrevious, Search, chrome};
@@ -20,27 +23,34 @@ const TITLE: &str = "hideCore";
 /// What the sidebar offers. A section is added here once it works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
+    Containers,
     Commands,
 }
 
 impl Section {
     /// The sidebar's groups, in order.
-    const GROUPS: [(&str, &[Self]); 1] = [("General", &[Self::Commands])];
+    const GROUPS: [(&str, &[Self]); 2] = [
+        ("Docker", &[Self::Containers]),
+        ("General", &[Self::Commands]),
+    ];
 
     fn title(self) -> &'static str {
         match self {
+            Self::Containers => "Containers",
             Self::Commands => "Commands",
         }
     }
 
     fn icon(self) -> Icon {
         match self {
+            Self::Containers => Icon::Container,
             Self::Commands => Icon::Terminal,
         }
     }
 
     fn search_hint(self) -> &'static str {
         match self {
+            Self::Containers => "Search containers",
             Self::Commands => "Search commands",
         }
     }
@@ -48,9 +58,10 @@ impl Section {
 
 pub struct MainWindow {
     section: Section,
-    colors: Colors,
     focus_handle: FocusHandle,
+    store: Entity<Store>,
     search: Entity<TextField>,
+    containers: Entity<Containers>,
     commands: Entity<Commands>,
     _subscriptions: Vec<Subscription>,
 }
@@ -74,25 +85,16 @@ pub fn open(cx: &mut App) {
     .detach_and_log_err(cx);
 }
 
-fn field_colors(colors: Colors) -> FieldColors {
-    FieldColors {
-        text: colors.text,
-        placeholder: colors.muted,
-        background: colors.card,
-        border: colors.border,
-        focus: colors.accent,
-    }
-}
-
 impl MainWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let colors = Colors::of(window.appearance());
-        let section = Section::Commands;
+        cx.set_global(Colors::of(window.appearance()));
+        let section = Section::Containers;
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let search = cx
-            .new(|cx| TextField::new("", section.search_hint(), field_colors(colors), window, cx));
-        let commands = cx.new(|_| Commands::new(colors));
+        let store = cx.new(Store::new);
+        let search = cx.new(|cx| TextField::new("", section.search_hint(), window, cx));
+        let containers = cx.new(|cx| Containers::new(store.clone(), cx));
+        let commands = cx.new(|_| Commands::new());
         // The app is this one window: closing it quits. It is never removed
         // on its own, which AppKit does not survive on a Mac with a Touch
         // Bar (hideTerm's `close_window`).
@@ -102,25 +104,28 @@ impl MainWindow {
         });
         Self {
             section,
-            colors,
             focus_handle,
             _subscriptions: vec![
                 cx.observe_window_appearance(window, Self::appearance_changed),
+                // What had the keyboard is gone, such as a pressed button: without
+                // this no shortcut would work until the next click.
+                cx.on_focus_lost(window, |this, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                }),
                 cx.subscribe_in(&search, window, Self::search_changed),
+                // The foot of the sidebar tells the engine's state.
+                cx.observe(&store, |_, _, cx| cx.notify()),
             ],
+            store,
             search,
+            containers,
             commands,
         }
     }
 
     fn appearance_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.colors = Colors::of(window.appearance());
-        let colors = self.colors;
-        self.search
-            .update(cx, |search, _| search.set_colors(field_colors(colors)));
-        self.commands
-            .update(cx, |commands, _| commands.set_colors(colors));
-        cx.notify();
+        cx.set_global(Colors::of(window.appearance()));
+        cx.refresh_windows();
     }
 
     fn search_changed(
@@ -133,10 +138,14 @@ impl MainWindow {
         match event {
             TextFieldEvent::Edited => {
                 let filter = search.read(cx).text().to_owned();
-                self.commands.update(cx, |commands, cx| {
-                    commands.set_filter(&filter);
-                    cx.notify();
-                });
+                match self.section {
+                    Section::Containers => self
+                        .containers
+                        .update(cx, |view, cx| view.set_filter(&filter, cx)),
+                    Section::Commands => self
+                        .commands
+                        .update(cx, |view, cx| view.set_filter(&filter, cx)),
+                }
             }
             TextFieldEvent::Cancelled => {
                 search.update(cx, |search, cx| search.clear(cx));
@@ -147,13 +156,17 @@ impl MainWindow {
     }
 
     fn select(&mut self, section: Section, cx: &mut Context<Self>) {
+        // The search is about one section: it empties the old one's filter.
+        self.search.update(cx, |search, cx| {
+            search.clear(cx);
+            search.set_placeholder(section.search_hint());
+        });
         self.section = section;
-        self.search.update(cx, |search, cx| search.clear(cx));
         cx.notify();
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let colors = self.colors;
+        let colors = Colors::get(cx);
         let groups = Section::GROUPS.map(|(title, sections)| {
             let rows: Vec<_> = sections
                 .iter()
@@ -213,10 +226,11 @@ impl MainWindow {
                     .px_2()
                     .children(groups),
             )
+            .child(engine::footer(&self.store, cx))
     }
 
     fn sidebar_row(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let colors = self.colors;
+        let colors = Colors::get(cx);
         let selected = section == self.section;
         pressable(section.title(), section.title(), colors)
             .role(Role::Tab)
@@ -271,7 +285,7 @@ impl MainWindow {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.colors;
+        let colors = Colors::get(cx);
         // Where the compositor draws no frame (GNOME on Wayland), the window
         // draws its own title bar.
         let client_frame = chrome::client_frame(window);
@@ -313,11 +327,10 @@ impl Render for MainWindow {
                             .min_w_0()
                             .h_full()
                             .child(self.render_toolbar())
-                            .child(match self.section {
-                                Section::Commands => {
-                                    div().flex_1().min_h_0().child(self.commands.clone())
-                                }
-                            }),
+                            .child(div().flex_1().min_h_0().map(|content| match self.section {
+                                Section::Containers => content.child(self.containers.clone()),
+                                Section::Commands => content.child(self.commands.clone()),
+                            })),
                     ),
             )
             .children((client_frame && !window.is_maximized()).then(chrome::resize_edges))

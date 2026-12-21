@@ -2,7 +2,7 @@
 //! Alucard in the light, and the interface derived from them (ADR 0002).
 //! Views take [`Colors`]; no other module names a color.
 
-use gpui::{Hsla, Rgba, WindowAppearance};
+use gpui::{App, Global, Hsla, Rgba, WindowAppearance};
 
 /// A 24-bit color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,26 +88,32 @@ impl Rgb {
     }
 }
 
-/// What a theme gives: its two base colors, and the terminal palette's
-/// green and accent (colors 2 and 4).
+/// What a theme gives: its two base colors, and the terminal palette's red,
+/// green, yellow and accent (colors 1 to 4).
 struct Theme {
     background: u32,
     foreground: u32,
+    red: u32,
     green: u32,
+    yellow: u32,
     accent: u32,
 }
 
 const DRACULA: Theme = Theme {
     background: 0x282a36,
     foreground: 0xf8f8f2,
+    red: 0xff5555,
     green: 0x50fa7b,
+    yellow: 0xf1fa8c,
     accent: 0xbd93f9,
 };
 
 const ALUCARD: Theme = Theme {
     background: 0xfffbeb,
     foreground: 0x1f1f1f,
+    red: 0xcb3a2a,
     green: 0x14710a,
+    yellow: 0x846e15,
     accent: 0x644ac9,
 };
 
@@ -127,9 +133,20 @@ pub struct Colors {
     pub on_accent: Hsla,
     /// Something went well, or runs.
     pub good: Hsla,
+    /// Something is on its way, or on hold.
+    pub waiting: Hsla,
+    pub bad: Hsla,
 }
 
+impl Global for Colors {}
+
 impl Colors {
+    /// The colors in use. The window sets them, and sets them again when the
+    /// system's appearance changes.
+    pub fn get(cx: &App) -> Self {
+        *cx.global()
+    }
+
     /// The colors for the system's appearance.
     pub fn of(appearance: WindowAppearance) -> Self {
         match appearance {
@@ -145,6 +162,7 @@ impl Colors {
         let accent = Rgb::from_hex(theme.accent).readable_on(background, 3.);
         // What text can sit on, from the furthest to the nearest to it.
         let hover = shade(0.11);
+        let state = |color: u32| Rgb::from_hex(color).readable_on(hover, 4.5).hsla();
         Self {
             window: background.hsla(),
             sidebar: shade(0.045).hsla(),
@@ -156,7 +174,9 @@ impl Colors {
             faint: shade(0.38).hsla(),
             accent: accent.hsla(),
             on_accent: accent.ink().hsla(),
-            good: Rgb::from_hex(theme.green).readable_on(hover, 4.5).hsla(),
+            good: state(theme.green),
+            waiting: state(theme.yellow),
+            bad: state(theme.red),
         }
     }
 }

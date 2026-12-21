@@ -313,6 +313,7 @@ impl Shared {
                     if container.state.is_up() {
                         container.state = ContainerState::Exited;
                         container.health = None;
+                        container.ports.clear();
                     }
                 }
             }

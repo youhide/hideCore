@@ -13,8 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 env_logger.workspace = true
+futures.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+hidecore-client.workspace = true
 hidecore-core.workspace = true
 image.workspace = true
 log.workspace = true

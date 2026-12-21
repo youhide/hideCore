@@ -11,6 +11,10 @@ publish.workspace = true
 # Real Docker engines for tests, in this crate and in those that use it.
 testing = ["dep:tempfile"]
 
+[[example]]
+name = "fake-daemon"
+required-features = ["testing"]
+
 [dependencies]
 hidecore-core.workspace = true
 serde_json.workspace = true

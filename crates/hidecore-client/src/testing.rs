@@ -115,12 +115,14 @@ impl Drop for Daemon {
 /// tell: the control socket, the Docker socket that wakes the VM, and the one
 /// for watching, which does not. The "VM" is only a state.
 pub struct FakeDaemon {
-    dir: tempfile::TempDir,
+    sockets: Sockets,
     shared: Arc<Fake>,
+    _dir: Option<tempfile::TempDir>,
 }
 
 struct Fake {
     docker: PathBuf,
+    control: PathBuf,
     state: Mutex<EngineState>,
     news: Condvar,
     /// Connections that count as use, since the start.
@@ -131,14 +133,27 @@ struct Fake {
 impl FakeDaemon {
     pub fn start(docker: &Daemon, state: EngineState) -> Self {
         let dir = tempfile::tempdir().unwrap();
+        let sockets = Sockets {
+            control: dir.path().join("control.sock"),
+            watch: dir.path().join("watch.sock"),
+            docker: dir.path().join("docker.sock"),
+        };
+        let mut daemon = Self::serve(&docker.socket(), sockets, state);
+        daemon._dir = Some(dir);
+        daemon
+    }
+
+    /// Serves `sockets`, which must not exist yet, for the Docker engine
+    /// behind `docker`.
+    pub fn serve(docker: &Path, sockets: Sockets, state: EngineState) -> Self {
         let shared = Arc::new(Fake {
-            docker: docker.socket(),
+            docker: docker.to_path_buf(),
+            control: sockets.control.clone(),
             state: Mutex::new(state),
             news: Condvar::new(),
             uses: AtomicUsize::new(0),
             open: Mutex::default(),
         });
-        let sockets = sockets(dir.path());
         listen(&sockets.control, &shared, |client, fake| {
             let _ = fake.control(client);
         });
@@ -152,11 +167,15 @@ impl FakeDaemon {
             fake.set(EngineState::Running);
             fake.forward(client);
         });
-        Self { dir, shared }
+        Self {
+            sockets,
+            shared,
+            _dir: None,
+        }
     }
 
     pub fn sockets(&self) -> Sockets {
-        sockets(self.dir.path())
+        self.sockets.clone()
     }
 
     /// As when the VM boots, freezes or stops.
@@ -176,14 +195,6 @@ impl FakeDaemon {
     /// Cuts every open connection, as when the daemon is replaced.
     pub fn cut(&self) {
         self.shared.cut();
-    }
-}
-
-fn sockets(dir: &Path) -> Sockets {
-    Sockets {
-        control: dir.join("control.sock"),
-        watch: dir.join("watch.sock"),
-        docker: dir.join("docker.sock"),
     }
 }
 
@@ -226,7 +237,7 @@ impl Fake {
                 let control = stream.local_addr().is_ok_and(|address| {
                     address
                         .as_pathname()
-                        .is_some_and(|path| path.ends_with("control.sock"))
+                        .is_some_and(|path| path == self.control)
                 });
                 if !control {
                     let _ = stream.shutdown(Shutdown::Both);

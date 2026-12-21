@@ -5,9 +5,11 @@ use std::ops::Range;
 
 use gpui::{
     ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
-    Hsla, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Render, Role,
-    SharedString, UTF16Selection, Window, canvas, div, prelude::*, px,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Render, Role, SharedString,
+    UTF16Selection, Window, canvas, div, prelude::*, px,
 };
+
+use crate::theme::Colors;
 
 pub enum TextFieldEvent {
     /// The text changed.
@@ -18,21 +20,10 @@ pub enum TextFieldEvent {
     Cancelled,
 }
 
-/// Colors for a [`TextField`].
-#[derive(Clone, Copy)]
-pub struct FieldColors {
-    pub text: Hsla,
-    pub placeholder: Hsla,
-    pub background: Hsla,
-    pub border: Hsla,
-    pub focus: Hsla,
-}
-
 pub struct TextField {
     text: String,
     placeholder: SharedString,
     focus_handle: FocusHandle,
-    colors: FieldColors,
     edited: bool,
     /// Text an input method is composing.
     marked: Option<String>,
@@ -45,7 +36,6 @@ impl TextField {
     pub fn new(
         text: &str,
         placeholder: impl Into<SharedString>,
-        colors: FieldColors,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -60,7 +50,6 @@ impl TextField {
             text: text.to_owned(),
             placeholder: placeholder.into(),
             focus_handle,
-            colors,
             edited: false,
             marked: None,
             _blur: blur,
@@ -75,15 +64,15 @@ impl TextField {
         &self.text
     }
 
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>) {
+        self.placeholder = placeholder.into();
+    }
+
     /// Empties the field.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if !self.text.is_empty() {
             self.edit(cx, String::clear);
         }
-    }
-
-    pub fn set_colors(&mut self, colors: FieldColors) {
-        self.colors = colors;
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -211,7 +200,7 @@ impl EntityInputHandler for TextField {
 
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.colors;
+        let colors = Colors::get(cx);
         let focused = self.focus_handle.is_focused(window);
         let entity = cx.entity();
         let focus_handle = self.focus_handle.clone();
@@ -238,8 +227,12 @@ impl Render for TextField {
             .px_2()
             .rounded_md()
             .border_1()
-            .border_color(if focused { colors.focus } else { colors.border })
-            .bg(colors.background)
+            .border_color(if focused {
+                colors.accent
+            } else {
+                colors.border
+            })
+            .bg(colors.card)
             .text_sm()
             .cursor_text()
             .overflow_hidden()
@@ -252,12 +245,12 @@ impl Render for TextField {
                 )
             })
             .when(focused, |field| {
-                field.child(div().w(px(1.5)).h(px(16.)).bg(colors.focus))
+                field.child(div().w(px(1.5)).h(px(16.)).bg(colors.accent))
             })
             .when(empty, |field| {
                 field.child(
                     div()
-                        .text_color(colors.placeholder)
+                        .text_color(colors.muted)
                         .whitespace_nowrap()
                         .child(self.placeholder.clone()),
                 )

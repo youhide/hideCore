@@ -12,6 +12,7 @@ pub mod docker;
 pub mod live;
 pub mod logs;
 pub mod model;
+pub mod show;
 mod socket;
 #[cfg(all(target_os = "linux", feature = "testing"))]
 pub mod testing;

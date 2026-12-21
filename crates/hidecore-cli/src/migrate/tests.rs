@@ -66,20 +66,6 @@ fn sources_come_from_docker_contexts() {
 }
 
 #[test]
-fn sizes_read_as_docker_s() {
-    for (bytes, text) in [
-        (0, "0 B"),
-        (999, "999 B"),
-        (1_000, "1.0 kB"),
-        (99_960, "100 kB"),
-        (999_600, "1.0 MB"),
-        (1_234_567_890, "1.2 GB"),
-    ] {
-        assert_eq!(Size(bytes).to_string(), text);
-    }
-}
-
-#[test]
 fn only_the_end_of_the_complaints_is_kept() {
     let mut tail = Tail::default();
     tail.push(&[b'a'; 2000]);

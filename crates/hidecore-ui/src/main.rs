@@ -5,7 +5,13 @@
 
 mod chrome;
 mod commands;
+mod container;
+mod containers;
+mod engine;
 mod icons;
+mod prompt;
+mod store;
+mod table;
 mod text_field;
 mod theme;
 mod widgets;
@@ -89,6 +95,7 @@ fn main() {
                 Menu::new("Edit").items([MenuItem::action("Search", Search)]),
                 Menu::new("Window").items([MenuItem::action("Close", CloseWindow)]),
             ]);
+            prompt::init(cx);
             window::open(cx);
             cx.activate(true);
         });

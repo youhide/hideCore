@@ -7,11 +7,13 @@ use gpui::{
     ClickEvent, ClipboardItem, Context, IntoElement, Render, Role, SharedString, Window, div,
     prelude::*, px,
 };
+use hidecore_client::show;
 use hidecore_core::paths::Paths;
 
+use crate::engine;
 use crate::icons::Icon;
 use crate::theme::Colors;
-use crate::widgets::{caption, icon_button, nothing};
+use crate::widgets::{caption, icon_button};
 
 /// How long a copied command says so.
 const COPIED: Duration = Duration::from_millis(1500);
@@ -82,26 +84,21 @@ fn groups(paths: Option<&Paths>) -> Vec<Group> {
 pub struct Commands {
     groups: Vec<Group>,
     filter: String,
-    colors: Colors,
     copied: Option<SharedString>,
 }
 
 impl Commands {
-    pub fn new(colors: Colors) -> Self {
+    pub fn new() -> Self {
         Self {
             groups: groups(Paths::current().as_ref()),
             filter: String::new(),
-            colors,
             copied: None,
         }
     }
 
-    pub fn set_colors(&mut self, colors: Colors) {
-        self.colors = colors;
-    }
-
-    pub fn set_filter(&mut self, filter: &str) {
-        self.filter = filter.trim().to_lowercase();
+    pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
+        self.filter = filter.to_owned();
+        cx.notify();
     }
 
     fn copy(&mut self, command: SharedString, cx: &mut Context<Self>) {
@@ -122,7 +119,7 @@ impl Commands {
     }
 
     fn row(&self, entry: &Entry, last: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let colors = self.colors;
+        let colors = Colors::get(cx);
         let command = entry.command.clone();
         let copied = self.copied.as_ref() == Some(&command);
         let (glyph, label) = if copied {
@@ -165,12 +162,12 @@ impl Commands {
 }
 
 fn matches(entry: &Entry, filter: &str) -> bool {
-    entry.command.to_lowercase().contains(filter) || entry.what.to_lowercase().contains(filter)
+    show::finds(filter, &[entry.command.to_string(), entry.what.to_owned()])
 }
 
 impl Render for Commands {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.colors;
+        let colors = Colors::get(cx);
         let mut groups = Vec::new();
         for group in &self.groups {
             let shown: Vec<_> = group
@@ -219,7 +216,11 @@ impl Render for Commands {
             .max_w(px(900.))
             .children(groups)
             .when(empty, |list| {
-                list.child(nothing("No command matches the search.", colors))
+                list.child(engine::message(
+                    "Nothing found",
+                    "No command matches the search.",
+                    colors,
+                ))
             })
     }
 }

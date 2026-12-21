@@ -21,6 +21,7 @@ bollard = { version = "0.22", default-features = false, features = ["pipe"] }
 clap = { version = "4", features = ["derive"] }
 dispatch2 = "0.3"
 env_logger = "0.11"
+futures = "0.3"
 # GPUI is pre-1.0 and breaks its API between releases: pinned to the exact
 # version hideTerm uses, and upgraded together with it (ADR 0002).
 gpui = "=0.3.0"

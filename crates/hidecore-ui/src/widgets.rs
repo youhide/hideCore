@@ -2,6 +2,8 @@
 
 use gpui::{Div, ElementId, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
 
+use hidecore_client::show::Mood;
+
 use crate::icons::{Icon, icon};
 use crate::theme::Colors;
 
@@ -51,15 +53,54 @@ pub fn icon_button(
         .child(icon(glyph, px(14.), colors.muted))
 }
 
-/// What a list says when it has nothing to show.
-pub fn nothing(text: impl Into<SharedString>, colors: Colors) -> Div {
-    div()
-        .flex_1()
+/// A button with a word on it.
+pub fn button(id: &'static str, label: &'static str, colors: Colors) -> Stateful<Div> {
+    pressable(id, label, colors)
         .flex()
+        .flex_none()
         .items_center()
-        .justify_center()
-        .p_8()
+        .px_3()
+        .h(px(26.))
+        .rounded_md()
+        .border_color(colors.border)
+        .bg(colors.card)
+        .text_xs()
+        .text_color(colors.text)
+        .hover(move |button| button.bg(colors.hover))
+        .child(label)
+}
+
+/// The colored dot before a state. The word next to it says the same.
+pub fn dot(mood: Mood, colors: Colors) -> Div {
+    let dot = div().flex_none().size(px(8.)).rounded_full();
+    match mood {
+        Mood::Good => dot.bg(colors.good),
+        Mood::Waiting => dot.bg(colors.waiting),
+        Mood::Bad => dot.bg(colors.bad),
+        Mood::Quiet => dot.border_1().border_color(colors.muted),
+    }
+}
+
+/// What went wrong with the last thing asked for, over a list.
+pub fn problem_bar(problem: SharedString, colors: Colors) -> Stateful<Div> {
+    div()
+        .id("problem")
+        .role(Role::Alert)
+        .aria_label(problem.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .mx_6()
+        .mb_3()
+        .pl_3()
+        .pr_1()
+        .py_1()
+        .rounded_md()
+        .bg(colors.bad.opacity(0.14))
+        .border_1()
+        .border_color(colors.bad.opacity(0.5))
         .text_sm()
-        .text_color(colors.muted)
-        .child(text.into())
+        .child(div().min_w_0().child(problem))
 }

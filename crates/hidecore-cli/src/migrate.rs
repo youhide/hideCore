@@ -21,6 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hidecore_client::docker::{Engine, Payload, end_input, text};
+use hidecore_client::show::Size;
 use serde_json::{Value, json};
 
 use crate::context;
@@ -969,26 +970,6 @@ impl Tail {
 impl fmt::Display for Tail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(String::from_utf8_lossy(&self.0).trim())
-    }
-}
-
-/// Bytes, as Docker writes them.
-struct Size(u64);
-
-impl fmt::Display for Size {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const UNITS: [&str; 4] = ["kB", "MB", "GB", "TB"];
-        if self.0 < 1000 {
-            return write!(f, "{} B", self.0);
-        }
-        let mut size = self.0 as f64 / 1000.0;
-        let mut unit = 0;
-        while size >= 999.5 && unit + 1 < UNITS.len() {
-            size /= 1000.0;
-            unit += 1;
-        }
-        let decimals = usize::from(size < 99.95);
-        write!(f, "{size:.decimals$} {}", UNITS[unit])
     }
 }
 
