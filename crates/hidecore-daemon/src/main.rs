@@ -112,6 +112,7 @@ mod run {
         tokio::spawn(docker::serve(docker_socket, engine.clone()));
         tokio::spawn(control::serve(control_socket, engine.clone()));
         tokio::spawn(ports::forward(engine.clone()));
+        tokio::spawn(engine.clone().watch_idle(config.idle.clone()));
 
         let mut term = signal(SignalKind::terminate())?;
         let mut interrupt = signal(SignalKind::interrupt())?;

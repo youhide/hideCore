@@ -1,5 +1,6 @@
 //! The engine host's life: started when something needs it, stopped on
-//! request (ADR 0010: memory comes back by stopping).
+//! request or when nothing uses it, paused when only idle containers do
+//! (ADR 0010: memory comes back by stopping).
 //!
 //! The engine does not know how a machine is made: a [`Backend`] does
 //! (Virtualization.framework on macOS). Everything here is the same on every
@@ -8,9 +9,10 @@
 use std::io;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
+use hidecore_core::config::{FreezePolicy, IdleConfig};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::model::{EngineState, Environment, EnvironmentKind, Status};
 use tokio::net::UnixStream;
@@ -34,6 +36,9 @@ pub trait Machine: Send + Sync + 'static {
     fn running(&self) -> bool;
     /// Stops it at once, as pulling the plug.
     fn kill(&self) -> io::Result<()>;
+    /// Freezes it: no CPU, its memory kept.
+    fn pause(&self) -> io::Result<()>;
+    fn resume(&self) -> io::Result<()>;
 }
 
 /// How long the agent has to answer after the machine starts.
@@ -49,6 +54,11 @@ pub struct Engine<B: Backend> {
     state: watch::Sender<EngineState>,
     /// Connections in flight, for idle detection.
     active: AtomicUsize,
+    /// When something last used the engine: a connection opened or closed,
+    /// a container started or stopped, a boot.
+    used: std::sync::Mutex<Instant>,
+    /// Containers running in the guest, as its feed last said.
+    containers: AtomicU32,
 }
 
 impl<B: Backend> Engine<B> {
@@ -58,6 +68,8 @@ impl<B: Backend> Engine<B> {
             machine: Mutex::new(None),
             state: watch::Sender::new(EngineState::Stopped),
             active: AtomicUsize::new(0),
+            used: std::sync::Mutex::new(Instant::now()),
+            containers: AtomicU32::new(0),
         })
     }
 
@@ -78,8 +90,17 @@ impl<B: Backend> Engine<B> {
         let mut slot = self.machine.lock().await;
         if let Some(machine) = slot.as_ref() {
             let machine = machine.clone();
-            if blocking(move || Ok(machine.running())).await? {
-                return Ok(slot.as_ref().expect("checked above").clone());
+            if *self.state.borrow() == EngineState::Frozen {
+                self.resume(&machine).await?;
+                return Ok(machine);
+            }
+            if blocking({
+                let machine = machine.clone();
+                move || Ok(machine.running())
+            })
+            .await?
+            {
+                return Ok(machine);
             }
             log!("the VM stopped on its own");
             *slot = None;
@@ -94,6 +115,8 @@ impl<B: Backend> Engine<B> {
                     begin.elapsed().as_millis()
                 );
                 self.state.send_replace(EngineState::Running);
+                self.containers.store(0, Ordering::SeqCst);
+                self.touch();
                 *slot = Some(machine.clone());
                 Ok(machine)
             }
@@ -163,18 +186,133 @@ impl<B: Backend> Engine<B> {
     /// Counts a connection as activity until the guard is dropped.
     pub fn activity(self: &Arc<Self>) -> Activity<B> {
         self.active.fetch_add(1, Ordering::SeqCst);
+        self.touch();
         Activity {
             engine: self.clone(),
         }
+    }
+
+    /// What the guest's feed says runs: a change counts as use.
+    pub fn note_containers(&self, running: u32) {
+        if self.containers.swap(running, Ordering::SeqCst) != running {
+            self.touch();
+        }
+    }
+
+    fn touch(&self) {
+        *self.used.lock().expect("never poisoned") = Instant::now();
+    }
+
+    /// How long nothing has used the engine; `None` while a connection is
+    /// open.
+    fn quiet_for(&self) -> Option<Duration> {
+        if self.active.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
+        Some(self.used.lock().expect("never poisoned").elapsed())
+    }
+
+    /// Stops the machine once nothing has used it for `idle.after` and no
+    /// container runs; freezes it instead, with containers running, when the
+    /// policy says so. For as long as the daemon runs.
+    pub async fn watch_idle(self: Arc<Self>, idle: IdleConfig) {
+        if idle.freeze == FreezePolicy::Never {
+            return;
+        }
+        let tick = (idle.after / 4).clamp(Duration::from_secs(1), Duration::from_secs(30));
+        loop {
+            tokio::time::sleep(tick).await;
+            if *self.state.borrow() != EngineState::Running {
+                continue;
+            }
+            if !self.quiet_for().is_some_and(|quiet| quiet >= idle.after) {
+                continue;
+            }
+            let containers = self.containers.load(Ordering::SeqCst);
+            let result = if containers == 0 {
+                self.stop_if_idle(idle.after).await
+            } else if idle.freeze == FreezePolicy::NoTraffic {
+                self.freeze_if_idle(idle.after).await
+            } else {
+                Ok(())
+            };
+            if let Err(error) = result {
+                log!("idle: {error}");
+            }
+        }
+    }
+
+    /// Checked again under the lock: a connection that started meanwhile
+    /// counts, and one that comes after waits for the lock and finds the
+    /// machine stopped or frozen.
+    async fn stop_if_idle(&self, after: Duration) -> io::Result<()> {
+        let mut slot = self.machine.lock().await;
+        if !self.quiet_for().is_some_and(|quiet| quiet >= after)
+            || self.containers.load(Ordering::SeqCst) > 0
+            || *self.state.borrow() != EngineState::Running
+        {
+            return Ok(());
+        }
+        log!(
+            "nothing used the VM for {} s and no container runs: stopping it",
+            after.as_secs()
+        );
+        self.stop_locked(&mut slot).await
+    }
+
+    async fn freeze_if_idle(&self, after: Duration) -> io::Result<()> {
+        let slot = self.machine.lock().await;
+        let Some(machine) = slot.as_ref() else {
+            return Ok(());
+        };
+        if !self.quiet_for().is_some_and(|quiet| quiet >= after)
+            || *self.state.borrow() != EngineState::Running
+        {
+            return Ok(());
+        }
+        let machine = machine.clone();
+        blocking(move || machine.pause()).await?;
+        self.state.send_replace(EngineState::Frozen);
+        log!(
+            "nothing reached the containers for {} s: the VM is frozen",
+            after.as_secs()
+        );
+        Ok(())
+    }
+
+    /// Resumes a frozen machine and sets its clock, which stood still.
+    async fn resume(&self, machine: &Arc<B::Machine>) -> io::Result<()> {
+        let begin = Instant::now();
+        blocking({
+            let machine = machine.clone();
+            move || machine.resume()
+        })
+        .await?;
+        self.state.send_replace(EngineState::Running);
+        self.touch();
+        if let Err(error) = set_clock(machine).await {
+            log!("the guest's clock: {error}");
+        }
+        log!("the VM is resumed, in {} ms", begin.elapsed().as_millis());
+        Ok(())
     }
 
     /// Powers the guest off, so it can stop its environments cleanly, and
     /// kills the machine if it does not.
     pub async fn stop(&self) -> io::Result<()> {
         let mut slot = self.machine.lock().await;
+        self.stop_locked(&mut slot).await
+    }
+
+    async fn stop_locked(&self, slot: &mut Option<Arc<B::Machine>>) -> io::Result<()> {
         let Some(machine) = slot.take() else {
             return Ok(());
         };
+        // A frozen guest cannot take the power off.
+        if *self.state.borrow() == EngineState::Frozen {
+            let machine = machine.clone();
+            blocking(move || machine.resume()).await?;
+        }
         self.state.send_replace(EngineState::Stopping);
         // One deadline for the whole clean stop: a guest stuck in a request
         // (a container waiting on a share) must not hold the Mac up.
@@ -218,7 +356,25 @@ pub struct Activity<B: Backend> {
 
 impl<B: Backend> Drop for Activity<B> {
     fn drop(&mut self) {
+        self.engine.touch();
         self.engine.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+async fn set_clock<M: Machine>(machine: &Arc<M>) -> io::Result<()> {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(io::Error::other)?;
+    let mut agent = Agent::greet(connect(machine, AGENT_PORT).await?).await?;
+    match agent
+        .ask(&HostMessage::SetClock {
+            secs: now.as_secs(),
+            nanos: now.subsec_nanos(),
+        })
+        .await?
+    {
+        AgentMessage::Done => Ok(()),
+        other => Err(io::Error::other(format!("unexpected {other:?}"))),
     }
 }
 
@@ -257,6 +413,7 @@ pub(crate) mod tests {
 
     pub struct FakeMachine {
         running: Arc<AtomicBool>,
+        pub paused: AtomicBool,
     }
 
     impl Backend for Arc<FakeBackend> {
@@ -266,6 +423,7 @@ pub(crate) mod tests {
             self.boots.fetch_add(1, Ordering::SeqCst);
             Ok(FakeMachine {
                 running: Arc::new(AtomicBool::new(true)),
+                paused: AtomicBool::new(false),
             })
         }
     }
@@ -290,6 +448,16 @@ pub(crate) mod tests {
             self.running.store(false, Ordering::SeqCst);
             Ok(())
         }
+
+        fn pause(&self) -> io::Result<()> {
+            self.paused.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn resume(&self) -> io::Result<()> {
+            self.paused.store(false, Ordering::SeqCst);
+            Ok(())
+        }
     }
 
     fn agent(mut stream: StdUnixStream, running: &AtomicBool) {
@@ -311,6 +479,7 @@ pub(crate) mod tests {
                         running.store(false, Ordering::SeqCst);
                         AgentMessage::Done
                     }
+                    HostMessage::SetClock { .. } => AgentMessage::Done,
                     _ => AgentMessage::Pong,
                 };
                 let _ = stream.write_all(&encode(&reply).expect("encodes"));
@@ -363,5 +532,52 @@ pub(crate) mod tests {
         machine.kill().expect("stops");
         engine.machine().await.expect("boots again");
         assert_eq!(backend.boots.load(Ordering::SeqCst), 2);
+    }
+
+    fn idle(freeze: FreezePolicy) -> IdleConfig {
+        IdleConfig {
+            freeze,
+            after: Duration::from_millis(200),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stops_when_nothing_runs() {
+        let backend = Arc::new(FakeBackend::default());
+        let engine = Engine::new(backend.clone());
+        tokio::spawn(engine.clone().watch_idle(idle(FreezePolicy::NoContainers)));
+        engine.machine().await.expect("boots");
+        // An open connection keeps it running.
+        let activity = engine.activity();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(engine.status().state, EngineState::Running);
+        drop(activity);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(engine.status().state, EngineState::Stopped);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn containers_keep_it_running_or_frozen() {
+        let backend = Arc::new(FakeBackend::default());
+        let engine = Engine::new(backend.clone());
+        tokio::spawn(engine.clone().watch_idle(idle(FreezePolicy::NoContainers)));
+        engine.machine().await.expect("boots");
+        engine.note_containers(1);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(engine.status().state, EngineState::Running);
+
+        let engine = Engine::new(backend.clone());
+        tokio::spawn(engine.clone().watch_idle(idle(FreezePolicy::NoTraffic)));
+        let machine = engine.machine().await.expect("boots");
+        engine.note_containers(1);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(engine.status().state, EngineState::Frozen);
+        assert!(machine.paused.load(Ordering::SeqCst));
+        // The next use resumes it, without a new boot.
+        let boots = backend.boots.load(Ordering::SeqCst);
+        engine.machine().await.expect("resumes");
+        assert_eq!(engine.status().state, EngineState::Running);
+        assert!(!machine.paused.load(Ordering::SeqCst));
+        assert_eq!(backend.boots.load(Ordering::SeqCst), boots);
     }
 }

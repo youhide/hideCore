@@ -89,7 +89,9 @@ Prove the hard parts before building on them.
 
 ## M3: v0.1, Docker on the Mac, ready for daily use
 
-- [ ] Idle freeze: the VM pauses when unused and wakes on the next connection.
+- [x] Idle: the VM stops when unused with no container running, and, when
+      asked (`idle.freeze = "no-traffic"`), pauses with containers that get
+      no traffic; the next connection boots or resumes it (1 ms on Intel).
 - [ ] Memory reclamation through the balloon, with its measured limits documented.
 - [ ] File events from the Mac reach watchers in containers (hot reload works).
 - [ ] Hybrid storage, opt-in per project, for `node_modules`, `target`, `.venv`.

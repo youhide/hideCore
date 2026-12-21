@@ -24,7 +24,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 3;
+pub const GUEST_PROTOCOL_VERSION: u32 = 4;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -84,8 +84,9 @@ pub enum HostMessage {
     /// The kernel's log since boot, as far as its buffer reaches.
     KernelLog,
     /// Turns the connection into a feed: the agent sends
-    /// [`AgentMessage::Ports`] at once and again whenever the published
-    /// ports change, until the connection closes.
+    /// [`AgentMessage::Containers`] at once and again whenever the running
+    /// containers or their published ports change, until the connection
+    /// closes.
     Subscribe,
     /// Runs a program in the guest system and returns its output: for
     /// diagnostics and tests, never for the daemon's own work.
@@ -116,8 +117,9 @@ pub enum AgentMessage {
         stdout: String,
         stderr: String,
     },
-    /// Every port the containers publish, sorted.
-    Ports {
+    /// How many containers run, and every port they publish, sorted.
+    Containers {
+        running: u32,
         ports: Vec<PublishedPort>,
     },
     /// The request was carried out.
@@ -452,7 +454,8 @@ mod tests {
 
     #[test]
     fn ports_on_the_wire() {
-        let ports = AgentMessage::Ports {
+        let ports = AgentMessage::Containers {
+            running: 1,
             ports: vec![PublishedPort {
                 port: 8080,
                 protocol: Protocol::Tcp,
@@ -462,7 +465,7 @@ mod tests {
         let json = serde_json::to_string(&ports).expect("serializes");
         assert_eq!(
             json,
-            r#"{"type":"ports","ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}]}"#
+            r#"{"type":"containers","running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}]}"#
         );
         assert_eq!(
             serde_json::from_str::<AgentMessage>(&json).expect("parses"),

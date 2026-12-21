@@ -232,18 +232,20 @@ seconds and megabytes, not a new VM.
 
 ## Resources
 
-- **Idle freeze:** when nothing has used hideCore for a while (no Docker client,
-  no forwarded traffic, no shell, and, by default, no running container), the
-  daemon pauses the VM: zero CPU. The next connection to the Docker socket or a
-  forwarded port, or any `hidecore` command, resumes it before the connection
-  goes through. After a resume the agent fixes the guest clock. The policy is
-  configurable; an aggressive mode also freezes with containers running but
-  no traffic.
+- **Idle:** when nothing has used hideCore for `idle.after` (five minutes: no
+  connection to the Docker socket or a forwarded port opened or closed, no
+  container started or stopped), the daemon acts on what the guest's feed
+  says runs. With no container, it powers the VM off. With containers, and
+  `idle.freeze = "no-traffic"`, it pauses the VM: zero CPU, memory kept. The
+  next connection to the Docker socket or a forwarded port, or `hidecore
+  start`, boots or resumes it before the connection goes through; a resume
+  takes about a millisecond, and the daemon then sets the guest's clock.
 - **Memory:** the VM gets a ceiling, not a reservation, and gives its memory
   back by stopping ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)):
   with nothing running, an idle VM powers off and boots again on the next
-  connection; with containers running, it saves its state and stops where the
-  Mac can (Apple silicon), and only pauses where it cannot (Intel). The
+  connection; with containers running, it is meant to save its state and stop
+  where the Mac can (Apple silicon, measured on the M5 in M4), and only
+  pauses where it cannot (Intel). The
   balloon returns nothing to macOS on Intel; on Apple silicon it is measured
   before it is relied on.
 - **Per-container cost** (M5): the agent attributes guest memory and CPU to

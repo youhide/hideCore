@@ -65,7 +65,10 @@ async fn follow<B: Backend>(engine: &Arc<Engine<B>>, listeners: &mut Listeners) 
     agent.send(&HostMessage::Subscribe).await?;
     loop {
         match agent.next().await {
-            Ok(AgentMessage::Ports { ports }) => listeners.update(engine, &ports),
+            Ok(AgentMessage::Containers { running, ports }) => {
+                engine.note_containers(running);
+                listeners.update(engine, &ports);
+            }
             Ok(other) => return Err(io::Error::other(format!("unexpected {other:?}"))),
             // The guest powered off.
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),

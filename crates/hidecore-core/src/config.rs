@@ -50,12 +50,15 @@ impl Default for VmConfig {
     }
 }
 
-/// When the VM freezes because nothing uses it.
+/// What happens to the VM when nothing uses it (ADR 0010): with no container
+/// running it stops, and its memory goes back to the host; with containers
+/// running it may freeze. The next connection starts or resumes it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct IdleConfig {
     pub freeze: FreezePolicy,
-    /// How long hideCore must be unused before it freezes.
+    /// How long hideCore must be unused (no connection open or closed, no
+    /// container started or stopped) before the VM stops or freezes.
     #[serde(deserialize_with = "duration")]
     pub after: Duration,
 }
@@ -72,11 +75,12 @@ impl Default for IdleConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FreezePolicy {
-    /// Freeze only when no container runs and nothing is connected.
+    /// Stop the VM only when no container runs and nothing is connected.
     NoContainers,
-    /// Also freeze with containers running, when no traffic reaches them.
+    /// Also freeze it, with containers running, when no traffic reaches
+    /// them: no CPU, its memory kept.
     NoTraffic,
-    /// Never freeze.
+    /// Keep the VM running.
     Never,
 }
 

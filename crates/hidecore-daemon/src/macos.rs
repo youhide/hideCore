@@ -184,4 +184,12 @@ impl Machine for VzMachine {
     fn kill(&self) -> io::Result<()> {
         self.vm.stop().map_err(io::Error::other)
     }
+
+    fn pause(&self) -> io::Result<()> {
+        self.vm.pause().map_err(io::Error::other)
+    }
+
+    fn resume(&self) -> io::Result<()> {
+        self.vm.resume().map_err(io::Error::other)
+    }
 }

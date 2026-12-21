@@ -1,4 +1,6 @@
-//! The ports the containers publish, kept up to date from Docker's events.
+//! The running containers and the ports they publish, kept up to date from
+//! Docker's events. The host counts the containers to know when the VM is
+//! idle.
 //!
 //! The Mac forwards each one on the same number. A container's summary says
 //! where a port is bound (`0.0.0.0` for `-p 8080:80` as for
@@ -17,23 +19,31 @@ use tokio::sync::watch;
 
 use crate::environment;
 
-/// Starts watching; the receiver always holds the current ports.
-pub fn watch() -> watch::Receiver<Vec<PublishedPort>> {
-    let (sender, receiver) = watch::channel(Vec::new());
+/// What runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Running {
+    pub containers: u32,
+    pub ports: Vec<PublishedPort>,
+}
+
+/// Starts watching; the receiver always holds what runs now.
+pub fn watch() -> watch::Receiver<Running> {
+    let (sender, receiver) = watch::channel(Running::default());
     tokio::spawn(follow(sender));
     receiver
 }
 
 /// Follows Docker's events for as long as the agent runs, reconnecting
 /// whenever the engine restarts.
-async fn follow(ports: watch::Sender<Vec<PublishedPort>>) {
+async fn follow(running: watch::Sender<Running>) {
     let socket = environment::docker_socket();
     loop {
-        if let Err(error) = follow_engine(&socket.to_string_lossy(), &ports).await {
-            // The engine is starting or restarting: no ports until it is back.
-            ports.send_if_modified(|current| {
-                let had = !current.is_empty();
-                current.clear();
+        if let Err(error) = follow_engine(&socket.to_string_lossy(), &running).await {
+            // The engine is starting or restarting: nothing runs until it is
+            // back.
+            running.send_if_modified(|current| {
+                let had = *current != Running::default();
+                *current = Running::default();
                 had
             });
             if !error.is_empty() {
@@ -46,10 +56,7 @@ async fn follow(ports: watch::Sender<Vec<PublishedPort>>) {
 
 /// One engine's life: the ports now, then again after every container event.
 /// Returns an empty error while the engine is not up yet.
-async fn follow_engine(
-    socket: &str,
-    ports: &watch::Sender<Vec<PublishedPort>>,
-) -> Result<(), String> {
+async fn follow_engine(socket: &str, running: &watch::Sender<Running>) -> Result<(), String> {
     if !std::path::Path::new(socket).exists() {
         return Err(String::new());
     }
@@ -67,24 +74,25 @@ async fn follow_engine(
     };
     // Subscribe first, then read: a change between the two is not missed.
     let mut events = docker.events(Some(options));
-    refresh(&docker, ports).await?;
+    refresh(&docker, running).await?;
     while let Some(event) = events.next().await {
         let event = event.map_err(|error| error.to_string())?;
         if matches!(
             event.action.as_deref(),
             Some("start" | "die" | "stop" | "kill" | "pause" | "unpause" | "destroy")
         ) {
-            refresh(&docker, ports).await?;
+            refresh(&docker, running).await?;
         }
     }
     Err("Docker's event stream ended".into())
 }
 
-async fn refresh(docker: &Docker, ports: &watch::Sender<Vec<PublishedPort>>) -> Result<(), String> {
+async fn refresh(docker: &Docker, running: &watch::Sender<Running>) -> Result<(), String> {
     let containers = docker
         .list_containers(Some(ListContainersOptions::default()))
         .await
         .map_err(|error| error.to_string())?;
+    let count = u32::try_from(containers.len()).unwrap_or(u32::MAX);
     let mut found = BTreeSet::new();
     for summary in containers {
         let Some(id) = summary.id else { continue };
@@ -102,12 +110,17 @@ async fn refresh(docker: &Docker, ports: &watch::Sender<Vec<PublishedPort>>) -> 
             found.extend(published(&bound, asked.as_ref()));
         }
     }
-    let found: Vec<PublishedPort> = found.into_iter().collect();
-    ports.send_if_modified(|current| {
+    let found = Running {
+        containers: count,
+        ports: found.into_iter().collect(),
+    };
+    running.send_if_modified(|current| {
         if *current == found {
             return false;
         }
-        log!("published ports: {}", describe(&found));
+        if current.ports != found.ports {
+            log!("published ports: {}", describe(&found.ports));
+        }
         *current = found;
         true
     });
