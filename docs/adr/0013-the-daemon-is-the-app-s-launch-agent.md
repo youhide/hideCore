@@ -64,5 +64,9 @@ and permissions are asked for and remembered in hideCore's name.
   the user to let hideCore read the disk; once allowed, macOS remembers it,
   and the next container mounting the same folder started in 0.7 s. The
   app's onboarding (M6) should explain that question before it appears.
+- launchd keeps the signature of the daemon it registered and refuses to
+  run another (`EX_CONFIG`): after an update or a new build, `hidecore
+  start` unregisters and registers the agent again when the running daemon
+  is not its own version, or none runs.
 - A clean stop has one deadline (20 s), shorter than launchd's 30 s, so a
   guest stuck on a share is powered off rather than killed with the daemon.

@@ -13,6 +13,8 @@ use hidecore_core::protocol::{
 pub struct Client {
     stream: UnixStream,
     decoder: FrameDecoder,
+    /// The daemon's name and version, from its hello.
+    pub server: String,
 }
 
 impl Client {
@@ -33,12 +35,15 @@ impl Client {
         let mut client = Self {
             stream,
             decoder: FrameDecoder::new(),
+            server: String::new(),
         };
         let hello = ClientMessage::Hello {
             version: PROTOCOL_VERSION,
             client: format!("hidecore {}", env!("CARGO_PKG_VERSION")),
         };
-        client.ask(&hello)?;
+        if let ServerMessage::Hello { server, .. } = client.ask(&hello)? {
+            client.server = server;
+        }
         Ok(Some(client))
     }
 

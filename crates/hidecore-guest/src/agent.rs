@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hidecore_core::guest::{
-    AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, KernelRecord, MemInfo,
-    PublishedPort, STREAM_PORT, StreamTarget,
+    AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, KernelRecord, MAX_DATAGRAM,
+    MemInfo, PublishedPort, STREAM_PORT, StreamTarget, datagram_header,
 };
 use hidecore_core::protocol::{FrameDecoder, encode};
 use rustix::process::getpid;
@@ -184,8 +184,51 @@ async fn forward(mut stream: VsockStream) -> std::io::Result<()> {
             AsyncWriteExt::write_all(&mut tcp, &early).await?;
             tokio::io::copy_bidirectional(&mut stream, &mut tcp).await?;
         }
+        StreamTarget::UdpPort { port } => relay_udp(stream, early, port).await?,
     }
     Ok(())
+}
+
+/// One Mac client's datagrams to and from a UDP port, until the host
+/// closes the stream (it does when the client has been quiet a while).
+async fn relay_udp(stream: VsockStream, early: Vec<u8>, port: u16) -> std::io::Result<()> {
+    let udp = tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await?;
+    udp.connect(("127.0.0.1", port)).await?;
+    let (reader, mut writer) = tokio::io::split(stream);
+    let mut reader = std::io::Cursor::new(early).chain(reader);
+    let to_port = async {
+        let mut datagram = vec![0; MAX_DATAGRAM];
+        loop {
+            let mut header = [0; 2];
+            match reader.read_exact(&mut header).await {
+                Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return Ok(());
+                }
+                result => result?,
+            };
+            let len = usize::from(u16::from_be_bytes(header));
+            reader.read_exact(&mut datagram[..len]).await?;
+            // A port nobody listens on refuses: the datagram is lost, as on
+            // a network, and the next may find a listener.
+            let _ = udp.send(&datagram[..len]).await;
+        }
+    };
+    let from_port = async {
+        let mut datagram = vec![0; MAX_DATAGRAM];
+        loop {
+            let len = match udp.recv(&mut datagram).await {
+                Ok(len) => len,
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => continue,
+                Err(error) => return Err::<(), _>(error),
+            };
+            writer.write_all(&datagram_header(len)).await?;
+            writer.write_all(&datagram[..len]).await?;
+        }
+    };
+    tokio::select! {
+        result = to_port => result,
+        result = from_port => result,
+    }
 }
 
 /// The Docker engine's socket, waiting up to half a minute for the engine:

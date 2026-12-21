@@ -70,10 +70,11 @@ Prove the hard parts before building on them.
 - [ ] From a powered-off VM, `docker version` answers within a second
       ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)). On the Intel
       Mac it takes 2.8–3.7 s today ([results](spikes/m2-docker.md)).
-- [ ] `docker run`, `docker compose`, `docker buildx` (BuildKit) work unchanged.
+- [x] `docker run`, `docker compose`, `docker buildx` (BuildKit, its
+      container driver, git sources) work unchanged.
 - [x] Published TCP ports reach `localhost` on the Mac (every interface only
       when the container asks for an address).
-- [ ] Published UDP ports.
+- [x] Published UDP ports.
 - [x] Bind mounts at the same paths, from every home, other disks and the
       temporary folders.
 - [ ] amd64 images on Apple silicon through `binfmt_misc`, with the emulator
@@ -81,7 +82,7 @@ Prove the hard parts before building on them.
       (MIT) otherwise, so hideCore never depends on Rosetta. Decided in an
       ADR.
 - [x] `hidecore` CLI: `start`, `stop`, `status`, `logs`, `config`, `delete`.
-- [ ] Bundled `docker` CLI, Compose and buildx plugins, for Macs without them.
+- [x] Bundled `docker` CLI, Compose and buildx plugins, for Macs without them.
 
 ## M3: v0.1, Docker on the Mac, ready for daily use
 
@@ -93,8 +94,9 @@ Prove the hard parts before building on them.
 - [ ] Optional takeover of `/var/run/docker.sock`, through the helper, and back.
 - [ ] Menu-bar item: state, start and stop, open a shell, quit.
 - [ ] Releases as hideTerm does them: `scripts/release.sh` on the Mac builds
-      the universal app, signs it with Developer ID, notarizes it and drafts
-      the release; the tag's workflow adds Linux and Windows and publishes.
+      the universal app, signs it with Developer ID (the bundled Docker
+      tools too: Docker ships them signed ad hoc or not at all), notarizes
+      it and drafts the release; the tag's workflow adds Linux and Windows and publishes.
 - [ ] Homebrew cask `hidecore` in `youhide/homebrew-tap`, moved to each new
       version by the tap's own `update.yml`, as `hideterm` is.
 - [ ] Updates as in hideTerm: the app checks GitHub's latest release and

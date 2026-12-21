@@ -219,8 +219,10 @@ seconds and megabytes, not a new VM.
   attachment is the planned answer, decided in an ADR when it is measured.
 - **Published ports:** the agent watches Docker events; for every published
   port the daemon listens on the same port on `127.0.0.1` (and `::1`) and
-  carries each connection over vsock. Nothing listens on other interfaces
-  unless the container asked for it.
+  carries each connection over vsock. UDP ports get one vsock stream per
+  client address on the Mac, carrying its datagrams both ways, closed after
+  two quiet minutes. Nothing listens on other interfaces unless the
+  container asked for it.
 - **Domains and container IPs** (M4): `<container>.hide.local` and
   `<project>.hide.local` resolve to the container; containers are reachable by
   IP from the Mac. This needs a resolver file and a route, which only the

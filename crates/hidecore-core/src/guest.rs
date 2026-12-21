@@ -24,7 +24,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 2;
+pub const GUEST_PROTOCOL_VERSION: u32 = 3;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -36,6 +36,19 @@ pub enum StreamTarget {
     Docker,
     /// A TCP port on the guest's loopback.
     Port { port: u16 },
+    /// A UDP port on the guest's loopback, for one client on the Mac: the
+    /// stream then carries datagrams both ways, each as [`datagram_header`]
+    /// and its bytes.
+    UdpPort { port: u16 },
+}
+
+/// The largest datagram a UDP stream carries: IPv4's limit.
+pub const MAX_DATAGRAM: usize = 65_507;
+
+/// What goes before a datagram in a UDP stream: its length, big-endian.
+pub fn datagram_header(len: usize) -> [u8; 2] {
+    debug_assert!(len <= MAX_DATAGRAM);
+    (len as u16).to_be_bytes()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

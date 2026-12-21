@@ -15,6 +15,8 @@ mod client;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod context;
+#[cfg(target_os = "macos")]
+mod tools;
 
 use std::process::ExitCode;
 
@@ -90,7 +92,7 @@ mod macos {
     use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
     use crate::client::Client;
-    use crate::{Command, context};
+    use crate::{Command, context, tools};
 
     pub fn run(command: Command) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -121,28 +123,73 @@ mod macos {
                  (scripts/bundle.sh builds one), or run hidecored yourself",
             ));
         }
-        match agent::status() {
-            AgentStatus::RequiresApproval => return Err(needs_approval()),
-            AgentStatus::Enabled => {}
-            // Before its first registration an agent reads as not found.
-            AgentStatus::NotRegistered | AgentStatus::NotFound => {
-                agent::register().map_err(io::Error::other)?;
+        // launchd runs only the daemon it registered, by its signature: after
+        // an update or a new build, the agent is registered again from this
+        // app. A daemon that answers as this version is left running.
+        let ours = format!("hidecored {}", env!("CARGO_PKG_VERSION"));
+        // An older daemon may refuse this protocol's hello: not current either.
+        let current = Client::connect(&paths.control_socket)
+            .ok()
+            .flatten()
+            .is_some_and(|client| client.server == ours);
+        if !current {
+            match agent::status() {
+                AgentStatus::RequiresApproval => return Err(needs_approval()),
+                AgentStatus::Enabled => {
+                    agent::unregister().map_err(io::Error::other)?;
+                    wait_until_gone(paths)?;
+                    agent::register().map_err(io::Error::other)?;
+                }
+                // Before its first registration an agent reads as not found.
+                AgentStatus::NotRegistered | AgentStatus::NotFound => {
+                    agent::register().map_err(io::Error::other)?;
+                }
+            }
+            if agent::status() == AgentStatus::RequiresApproval {
+                return Err(needs_approval());
             }
         }
-        if agent::status() == AgentStatus::RequiresApproval {
-            return Err(needs_approval());
-        }
-        // The first start after a new build waits for macOS to check it.
         let mut client = Client::wait(&paths.control_socket, Duration::from_secs(30))?;
         client.ask(&ClientMessage::Start)?;
         let docker_config = context::docker_config(home);
         context::install(&docker_config, &paths.docker_socket)?;
+        let offered = tools::offer(
+            &bundle()?.join("Resources/docker"),
+            &docker_config,
+            &paths.data_dir,
+            std::env::var_os("PATH").as_deref(),
+        )?;
         println!(
             "hideCore is running ({:.1} s).",
             begun.elapsed().as_secs_f64()
         );
+        for plugin in &offered.plugins {
+            println!(
+                "`docker {}` now comes with hideCore.",
+                &plugin["docker-".len()..]
+            );
+        }
+        if let Some(bin) = &offered.add_to_path {
+            println!(
+                "No docker command on this Mac: add {} to your PATH for hideCore's.",
+                bin.display()
+            );
+        }
         if !context::is_current(&docker_config) {
             println!("Docker uses it after: docker context use {}", context::NAME);
+        }
+        Ok(())
+    }
+
+    /// Waits for an unregistered daemon to exit: launchd only signals it,
+    /// and it powers the VM off first.
+    fn wait_until_gone(paths: &Paths) -> io::Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        while Client::connect(&paths.control_socket)?.is_some() {
+            if Instant::now() >= deadline {
+                return Err(io::Error::other("the daemon is still stopping"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
         Ok(())
     }
@@ -150,13 +197,20 @@ mod macos {
     /// Whether this `hidecore` is the one in hideCore.app, next to the
     /// agent's file.
     fn in_bundle() -> io::Result<bool> {
+        Ok(bundle()?
+            .join("Library/LaunchAgents")
+            .join(agent::AGENT_PLIST)
+            .is_file())
+    }
+
+    /// The `Contents` folder of the hideCore.app this `hidecore` would be in.
+    fn bundle() -> io::Result<PathBuf> {
         let exe = std::env::current_exe()?.canonicalize()?;
-        Ok(exe.parent().and_then(Path::parent).is_some_and(|contents| {
-            contents
-                .join("Library/LaunchAgents")
-                .join(agent::AGENT_PLIST)
-                .is_file()
-        }))
+        Ok(exe
+            .parent()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_default())
     }
 
     /// The user turned hideCore off in Login Items, or has yet to allow it.
@@ -170,14 +224,7 @@ mod macos {
     fn stop(paths: &Paths) -> io::Result<()> {
         if agent::status() == AgentStatus::Enabled {
             agent::unregister().map_err(io::Error::other)?;
-            // launchd only signals it: the daemon powers the VM off first.
-            let deadline = Instant::now() + Duration::from_secs(40);
-            while Client::connect(&paths.control_socket)?.is_some() {
-                if Instant::now() >= deadline {
-                    return Err(io::Error::other("the daemon is still stopping"));
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            wait_until_gone(paths)?;
             println!("hideCore stopped.");
         } else if let Some(mut client) = Client::connect(&paths.control_socket)? {
             // A daemon started by hand: stop its VM, leave it to its owner.
@@ -336,6 +383,7 @@ mod macos {
             ));
         }
         context::remove(&context::docker_config(home))?;
+        tools::withdraw(&context::docker_config(home), &paths.data_dir)?;
         match fs::remove_dir_all(&paths.data_dir) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}

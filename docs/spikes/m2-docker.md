@@ -28,6 +28,10 @@ order between them is trusted.
   container is on the Mac at once. Sharing the home alone left a project on
   another disk as an empty folder in the container: Docker creates a bind
   source that does not exist.
+- A Compose project with a BuildKit build and a Redis service, buildx's
+  container driver, and a build from a git URL (git and ssh are in the
+  base image now, which grew from 96 to 110 MB) all work through the
+  `hidecore` context. A published UDP port echoes on IPv4 and IPv6.
 - Stopping the daemon powers the guest off cleanly: the docker environment
   stops `dockerd`, the data disk is remounted read-only, the VM stops.
 - A new data disk is an empty 256 GiB sparse file, formatted by the guest on

@@ -3,23 +3,32 @@
 //!
 //! The agent feeds the list ([`HostMessage::Subscribe`]) while the engine
 //! runs. A port is heard on `127.0.0.1` and `::1`, or on every interface
-//! when the container asked for an address. TCP only for now.
+//! when the container asked for an address.
+//!
+//! UDP has no connections: each client address on the Mac gets its own
+//! stream to the guest, which carries its datagrams both ways and closes
+//! after [`UDP_IDLE`] without any.
 
 use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use hidecore_core::guest::{
-    AGENT_PORT, AgentMessage, Exposure, HostMessage, Protocol, PublishedPort, STREAM_PORT,
-    StreamTarget,
+    AGENT_PORT, AgentMessage, Exposure, HostMessage, MAX_DATAGRAM, Protocol, PublishedPort,
+    STREAM_PORT, StreamTarget, datagram_header,
 };
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::encode;
 use socket2::{Domain, Socket, Type};
-use tokio::io::AsyncWriteExt;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+
+/// How long a UDP client may be quiet before its stream closes.
+const UDP_IDLE: Duration = Duration::from_secs(120);
 
 use crate::agent::Agent;
 use crate::engine::{Backend, Engine};
@@ -85,20 +94,16 @@ impl Listeners {
             if self.open.contains_key(port) {
                 continue;
             }
-            if port.protocol == Protocol::Udp {
-                log!(
-                    "UDP port {} is not forwarded: only TCP is, so far",
-                    port.port
-                );
-                self.open.insert(*port, Vec::new());
-                continue;
-            }
             let mut tasks = Vec::new();
             for address in addresses(port) {
-                match listen(address) {
-                    Ok(listener) => {
-                        tasks.push(tokio::spawn(accept(listener, port.port, engine.clone())));
-                    }
+                let task = match port.protocol {
+                    Protocol::Tcp => listen(address)
+                        .map(|listener| tokio::spawn(accept(listener, port.port, engine.clone()))),
+                    Protocol::Udp => bind_udp(address)
+                        .map(|socket| tokio::spawn(receive(socket, port.port, engine.clone()))),
+                };
+                match task {
+                    Ok(task) => tasks.push(task),
                     Err(error) => log!("cannot listen on {address}: {error}"),
                 }
             }
@@ -175,5 +180,109 @@ async fn carry<B: Backend>(
             Ok(())
         }
         Err(error) => Err(error),
+    }
+}
+
+fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
+    let socket = Socket::new(Domain::for_address(address), Type::DGRAM, None)?;
+    if address.is_ipv6() {
+        socket.set_only_v6(true)?;
+    }
+    socket.set_nonblocking(true)?;
+    socket.bind(&address.into())?;
+    UdpSocket::from_std(socket.into())
+}
+
+type Flows = Arc<Mutex<HashMap<SocketAddr, mpsc::Sender<Vec<u8>>>>>;
+
+/// Datagrams from the Mac's clients on one address, each client to its own
+/// stream.
+async fn receive<B: Backend>(socket: UdpSocket, port: u16, engine: Arc<Engine<B>>) {
+    let socket = Arc::new(socket);
+    let flows: Flows = Arc::default();
+    let mut datagram = vec![0; MAX_DATAGRAM];
+    loop {
+        let (len, client) = match socket.recv_from(&mut datagram).await {
+            Ok(received) => received,
+            Err(error) => {
+                log!("UDP port {port}: {error}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let existing = flows.lock().expect("never poisoned").get(&client).cloned();
+        let sender = match existing {
+            Some(sender) if !sender.is_closed() => sender,
+            _ => {
+                // Room for a burst; beyond it datagrams are dropped, as a
+                // busy network would.
+                let (sender, receiver) = mpsc::channel(256);
+                flows
+                    .lock()
+                    .expect("never poisoned")
+                    .insert(client, sender.clone());
+                let (socket, flows, engine) = (socket.clone(), flows.clone(), engine.clone());
+                tokio::spawn(async move {
+                    if let Err(error) = flow(receiver, &socket, client, port, &engine).await {
+                        log!("UDP port {port}, {client}: {error}");
+                    }
+                    flows.lock().expect("never poisoned").remove(&client);
+                });
+                sender
+            }
+        };
+        let _ = sender.try_send(datagram[..len].to_vec());
+    }
+}
+
+/// One client's stream to the guest, until neither side has sent anything
+/// for [`UDP_IDLE`].
+async fn flow<B: Backend>(
+    mut outgoing: mpsc::Receiver<Vec<u8>>,
+    socket: &UdpSocket,
+    client: SocketAddr,
+    port: u16,
+    engine: &Arc<Engine<B>>,
+) -> io::Result<()> {
+    let _activity = engine.activity();
+    let mut guest = engine.connect(STREAM_PORT).await?;
+    guest
+        .write_all(&encode(&StreamTarget::UdpPort { port }).map_err(io::Error::other)?)
+        .await?;
+    let (mut reader, mut writer) = guest.split();
+    let last_reply = Mutex::new(Instant::now());
+    // Each loop runs to its end: neither is cancelled halfway through a
+    // datagram.
+    let replies = async {
+        let mut datagram = vec![0; MAX_DATAGRAM];
+        loop {
+            let mut header = [0; 2];
+            reader.read_exact(&mut header).await?;
+            let len = usize::from(u16::from_be_bytes(header));
+            reader.read_exact(&mut datagram[..len]).await?;
+            socket.send_to(&datagram[..len], client).await?;
+            *last_reply.lock().expect("never poisoned") = Instant::now();
+        }
+    };
+    let requests = async {
+        loop {
+            match tokio::time::timeout(UDP_IDLE, outgoing.recv()).await {
+                Ok(Some(bytes)) => {
+                    writer.write_all(&datagram_header(bytes.len())).await?;
+                    writer.write_all(&bytes).await?;
+                }
+                Ok(None) => return Ok(()),
+                Err(_) => {
+                    let quiet = last_reply.lock().expect("never poisoned").elapsed();
+                    if quiet >= UDP_IDLE {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    };
+    tokio::select! {
+        result = replies => result,
+        result = requests => result,
     }
 }

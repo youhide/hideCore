@@ -136,7 +136,11 @@ Results and numbers: `docs/spikes/`.
   even its own binary there: macOS asks for that permission in an app's
   name, and such an agent has none. Through `SMAppService` the app is
   responsible (ADR 0013): macOS asks once, on screen, and remembers. A
-  container that hangs on a bind mount may be waiting on that question. `SPIKE_RUN="cmd args"` runs a command in the spike's
+  container that hangs on a bind mount may be waiting on that question.
+- launchd runs a registered agent only with the signature it registered:
+  after a new build or an update it fails with `EX_CONFIG` (`needs LWCR
+  update` in `launchctl print`). `hidecore start` registers it again when
+  the daemon does not answer as its own version. `SPIKE_RUN="cmd args"` runs a command in the spike's
   guest.
 
 ## Not verified yet

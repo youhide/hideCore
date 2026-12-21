@@ -30,6 +30,8 @@ cp "$target/hidecore" "$target/hidecored" "$app/Contents/MacOS/"
 # Clones on APFS: the base image costs no space or time.
 cp -c "$guest/kernel" "$guest/base.img" "$app/Contents/Resources/guest/"
 cp "$root/assets/macos/io.github.youhide.hidecore.daemon.plist" "$app/Contents/Library/LaunchAgents/"
+# The Docker command line, for Macs without one.
+"$here/fetch-docker-cli.sh" "$(uname -m | sed 's/arm64/aarch64/')" "$app/Contents/Resources/docker"
 sed "s/@VERSION@/$version/g" "$root/assets/macos/Info.plist" > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist" "$app/Contents/Library/LaunchAgents/"*.plist
 
