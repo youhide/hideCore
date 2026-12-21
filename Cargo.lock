@@ -2401,11 +2401,22 @@ name = "hidecore-cli"
 version = "0.0.1"
 dependencies = [
  "clap",
+ "hidecore-client",
  "hidecore-core",
  "hidecore-platform",
  "rustix",
  "serde_json",
  "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "hidecore-client"
+version = "0.0.1"
+dependencies = [
+ "hidecore-client",
+ "hidecore-core",
+ "serde_json",
  "tempfile",
 ]
 

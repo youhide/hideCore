@@ -2,16 +2,19 @@
 //! request at a time ([`hidecore_core::protocol`]).
 
 use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
+use hidecore_core::model::Status;
 use hidecore_core::protocol::{
     ClientMessage, FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode,
 };
 
+use crate::docker::Stopper;
+use crate::socket::Socket;
+
 pub struct Client {
-    stream: UnixStream,
+    stream: Socket,
     decoder: FrameDecoder,
     /// The daemon's name and version, from its hello.
     pub server: String,
@@ -20,7 +23,7 @@ pub struct Client {
 impl Client {
     /// Connects and says hello. `None` when no daemon answers.
     pub fn connect(socket: &Path) -> io::Result<Option<Self>> {
-        let stream = match UnixStream::connect(socket) {
+        let stream = match Socket::connect(socket) {
             Ok(stream) => stream,
             Err(error)
                 if matches!(
@@ -68,6 +71,31 @@ impl Client {
     pub fn ask(&mut self, message: &ClientMessage) -> io::Result<ServerMessage> {
         let frame = encode(message).map_err(io::Error::other)?;
         self.stream.write_all(&frame)?;
+        self.next()
+    }
+
+    /// Asks to be told the engine's state, now and whenever it changes.
+    /// [`Self::next_status`] waits for each; nothing else can be asked on
+    /// this connection. It does not keep the VM awake.
+    pub fn watch(&mut self) -> io::Result<()> {
+        let frame = encode(&ClientMessage::Watch).map_err(io::Error::other)?;
+        self.stream.write_all(&frame)
+    }
+
+    /// Ends the connection from another thread.
+    pub fn stopper(&self) -> io::Result<Stopper> {
+        self.stream.try_clone().map(Stopper)
+    }
+
+    pub fn next_status(&mut self) -> io::Result<Status> {
+        match self.next()? {
+            ServerMessage::Status(status) => Ok(status),
+            _ => Err(io::Error::other("the daemon answered something else")),
+        }
+    }
+
+    /// The daemon's next message; an error message is an error.
+    fn next(&mut self) -> io::Result<ServerMessage> {
         let mut buffer = [0; 16 * 1024];
         loop {
             if let Some(reply) = self

@@ -13,13 +13,7 @@
 
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod client;
-#[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod context;
-#[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod docker;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod migrate;
@@ -107,12 +101,12 @@ mod macos {
     use hidecore_platform::macos::agent::{self, AgentStatus};
     use std::time::{Duration, Instant};
 
+    use hidecore_client::control::Client;
     use hidecore_core::config::Config;
     use hidecore_core::model::{EngineState, EnvironmentKind};
     use hidecore_core::paths::Paths;
     use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
-    use crate::client::Client;
     use crate::migrate::{self, Side};
     use crate::{Command, context, tools};
 

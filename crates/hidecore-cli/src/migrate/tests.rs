@@ -93,106 +93,15 @@ mod engines {
     use std::collections::BTreeMap;
     use std::fs;
     use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Command, Stdio};
 
+    use hidecore_client::testing::Daemon;
     use rustix::fs::{XattrFlags, lgetxattr, llistxattr, lsetxattr};
 
     use super::*;
 
-    /// A `dockerd` of the test's own.
-    struct Daemon {
-        dir: tempfile::TempDir,
-        process: Child,
-    }
-
-    impl Daemon {
-        fn start(flags: &[&str]) -> Self {
-            let dir = tempfile::tempdir().unwrap();
-            let path = |name: &str| dir.path().join(name).display().to_string();
-            let process = Command::new("dockerd")
-                .args(["--data-root", &path("data"), "--exec-root", &path("exec")])
-                .args(["--pidfile", &path("pid")])
-                .args(["--host", &format!("unix://{}", path("docker.sock"))])
-                .args(["--bridge=none", "--iptables=false", "--ip6tables=false"])
-                .args(flags)
-                .stdout(Stdio::null())
-                .stderr(fs::File::create(path("log")).unwrap())
-                .spawn()
-                .expect("dockerd is installed");
-            let daemon = Self { dir, process };
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while Engine::connect(&daemon.socket()).is_err() {
-                assert!(
-                    Instant::now() < deadline,
-                    "dockerd did not start: {}",
-                    fs::read_to_string(daemon.dir.path().join("log")).unwrap()
-                );
-                thread::sleep(Duration::from_millis(100));
-            }
-            daemon
-        }
-
-        fn socket(&self) -> PathBuf {
-            self.dir.path().join("docker.sock")
-        }
-
-        fn side(&self, name: &str) -> Side {
-            Side::connect(name, &self.socket()).unwrap()
-        }
-
-        /// Runs the `docker` command, and returns what it printed.
-        fn docker(&self, args: &[&str]) -> String {
-            let output = Command::new("docker")
-                .arg("--host")
-                .arg(format!("unix://{}", self.socket().display()))
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "docker {args:?}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            String::from_utf8(output.stdout).unwrap().trim().to_owned()
-        }
-
-        /// A volume's files, on the disk of this machine.
-        fn files(&self, volume: &str) -> PathBuf {
-            self.dir
-                .path()
-                .join("data/volumes")
-                .join(volume)
-                .join("_data")
-        }
-
-        /// An image with one file, made without a registry.
-        fn image(&self, tag: &str, content: &str) {
-            let context = tempfile::tempdir().unwrap();
-            fs::write(context.path().join("file"), content).unwrap();
-            fs::write(
-                context.path().join("Dockerfile"),
-                "FROM scratch\nCOPY file /\nLABEL a=b\nENV c=d\nCMD [\"/file\"]\n",
-            )
-            .unwrap();
-            self.docker(&["build", "-q", "-t", tag, context.path().to_str().unwrap()]);
-        }
-
-        fn volumes(&self) -> Vec<String> {
-            self.docker(&["volume", "ls", "-q"])
-                .lines()
-                .map(str::to_owned)
-                .collect()
-        }
-    }
-
-    impl Drop for Daemon {
-        fn drop(&mut self) {
-            // SIGTERM, so that it stops its containerd and unmounts.
-            let _ = Command::new("kill")
-                .arg(self.process.id().to_string())
-                .status();
-            let _ = self.process.wait();
-        }
+    fn side(daemon: &Daemon, name: &str) -> Side {
+        Side::connect(name, &daemon.socket()).unwrap()
     }
 
     /// Everything about a file that a copy must keep.
@@ -356,7 +265,7 @@ mod engines {
         };
         let source_before = (state(source), tree(&source.files("full")));
         let target_before = state(target);
-        let (from, to) = (source.side("source"), target.side("target"));
+        let (from, to) = (side(source, "source"), side(target, "target"));
 
         let dry = Options {
             dry_run: true,
@@ -422,7 +331,7 @@ mod engines {
         assert_eq!((tagged.images, tagged.failed.len()), (1, 0));
         target.docker(&["image", "inspect", "one:1"]);
 
-        assert!(migrate(&from, &source.side("itself"), dry).is_err());
+        assert!(migrate(&from, &side(source, "itself"), dry).is_err());
     }
 
     #[test]
@@ -469,7 +378,7 @@ mod engines {
             ],
             &files,
         );
-        let (from, to) = (source.side("source"), target.side("target"));
+        let (from, to) = (side(&source, "source"), side(&target, "target"));
         let halfway = || {
             fs::metadata(target.files("large").join("data"))
                 .is_ok_and(|meta| meta.len() > 1_000_000)

@@ -1,17 +1,18 @@
 //! A Docker engine's API, over its Unix socket: blocking, one connection
 //! for each request, with bodies streamed both ways.
 //!
-//! `hidecore migrate` talks to other people's engines, of any age. Asking
+//! The engine may be hideCore's or, for `hidecore migrate`, another. Asking
 //! for one API version, no newer than [`API`], gets the same answers from all
 //! of them.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
+
+use crate::socket::Socket;
 
 /// The newest API used: Docker 28's. From 1.52 on, `/system/df` answers in
 /// another shape.
@@ -21,16 +22,14 @@ const API: (u32, u32) = (1, 51);
 /// to boot its VM first.
 const FIRST_ANSWER: Duration = Duration::from_secs(60);
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Engine {
     socket: PathBuf,
     api: (u32, u32),
-    /// Tells two engines apart, whatever sockets they are reached through.
-    pub id: String,
 }
 
 /// What a request carries.
-pub enum Send<'a> {
+pub enum Payload<'a> {
     Nothing,
     Json(&'a Value),
     /// A tar of unknown length.
@@ -43,19 +42,22 @@ impl Engine {
         let mut engine = Self {
             socket: socket.to_path_buf(),
             api: API,
-            id: String::new(),
         };
         let version =
-            parse(engine.exchange("GET", "/version", Send::Nothing, Some(FIRST_ANSWER))?)?;
+            parse(engine.exchange("GET", "/version", Payload::Nothing, Some(FIRST_ANSWER))?)?;
         let newest = api_version(&version["ApiVersion"]).unwrap_or(API);
         let oldest = api_version(&version["MinAPIVersion"]).unwrap_or(newest);
         engine.api = API.min(newest).max(oldest);
-        engine.id = text(&engine.get("/info", &[])?["ID"]);
         Ok(engine)
     }
 
+    /// Tells two engines apart, whatever sockets they are reached through.
+    pub fn id(&self) -> io::Result<String> {
+        Ok(text(&self.get("/info", &[])?["ID"]))
+    }
+
     pub fn get(&self, path: &str, query: &[(&str, &str)]) -> io::Result<Value> {
-        parse(self.stream("GET", path, query, Send::Nothing)?)
+        parse(self.stream("GET", path, query, Payload::Nothing)?)
     }
 
     /// [`Self::get`], with `None` for what does not exist.
@@ -67,17 +69,17 @@ impl Engine {
         }
     }
 
-    pub fn post(&self, path: &str, query: &[(&str, &str)], body: Send) -> io::Result<Value> {
+    pub fn post(&self, path: &str, query: &[(&str, &str)], body: Payload) -> io::Result<Value> {
         parse(self.stream("POST", path, query, body)?)
     }
 
     pub fn delete(&self, path: &str, query: &[(&str, &str)]) -> io::Result<()> {
-        parse(self.stream("DELETE", path, query, Send::Nothing)?).map(drop)
+        parse(self.stream("DELETE", path, query, Payload::Nothing)?).map(drop)
     }
 
     /// Runs a request whose answer is a log of JSON lines, to its end: such
     /// an answer starts as a success and reports its failure on the way.
-    pub fn follow(&self, path: &str, query: &[(&str, &str)], body: Send) -> io::Result<()> {
+    pub fn follow(&self, path: &str, query: &[(&str, &str)], body: Payload) -> io::Result<()> {
         for line in BufReader::new(self.stream("POST", path, query, body)?).lines() {
             let line = line?;
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
@@ -96,13 +98,13 @@ impl Engine {
         method: &str,
         path: &str,
         query: &[(&str, &str)],
-        body: Send,
+        body: Payload,
     ) -> io::Result<Body> {
         self.exchange(method, &self.target(path, query), body, None)
     }
 
     /// Attaches to a container: its framed output, and its input.
-    pub fn attach(&self, container: &str, stdin: bool) -> io::Result<(Frames, UnixStream)> {
+    pub fn attach(&self, container: &str, stdin: bool) -> io::Result<(Frames, Socket)> {
         let mut query = vec![("stream", "1"), ("stdout", "1"), ("stderr", "1")];
         if stdin {
             query.push(("stdin", "1"));
@@ -121,7 +123,7 @@ impl Engine {
         if head.status != 101 && head.status != 200 {
             return Err(refusal(head.status, head.body(reader)));
         }
-        Ok((Frames { reader }, input))
+        Ok((Frames::new(reader), input))
     }
 
     fn target(&self, path: &str, query: &[(&str, &str)]) -> String {
@@ -135,15 +137,15 @@ impl Engine {
         target
     }
 
-    fn open(&self) -> io::Result<UnixStream> {
-        UnixStream::connect(&self.socket)
+    fn open(&self) -> io::Result<Socket> {
+        Socket::connect(&self.socket)
     }
 
     fn exchange(
         &self,
         method: &str,
         target: &str,
-        body: Send,
+        body: Payload,
         timeout: Option<Duration>,
     ) -> io::Result<Body> {
         let mut stream = self.open()?;
@@ -153,8 +155,8 @@ impl Engine {
             "{method} {target} HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n"
         )?;
         let sent = match body {
-            Send::Nothing => stream.write_all(b"Content-Length: 0\r\n\r\n"),
-            Send::Json(value) => {
+            Payload::Nothing => stream.write_all(b"Content-Length: 0\r\n\r\n"),
+            Payload::Json(value) => {
                 let json = value.to_string();
                 write!(
                     stream,
@@ -162,7 +164,7 @@ impl Engine {
                     json.len()
                 )
             }
-            Send::Tar(tar) => {
+            Payload::Tar(tar) => {
                 stream.write_all(
                     b"Content-Type: application/x-tar\r\nTransfer-Encoding: chunked\r\n\r\n",
                 )?;
@@ -177,7 +179,8 @@ impl Engine {
         };
         let status = head.status;
         let body = head.body(reader);
-        if (200..300).contains(&status) {
+        // 304: it was as asked already, such as a container that runs.
+        if (200..300).contains(&status) || status == 304 {
             Ok(body)
         } else {
             Err(refusal(status, body))
@@ -188,7 +191,7 @@ impl Engine {
 /// Sends `tar` in chunks. Failing to read it is the outer error, and leaves
 /// the request unfinished, so the engine takes nothing for complete. Failing
 /// to send it is the inner one: the engine may have answered why.
-fn send_chunks(tar: &mut dyn Read, stream: &mut UnixStream) -> io::Result<io::Result<()>> {
+fn send_chunks(tar: &mut dyn Read, stream: &mut Socket) -> io::Result<io::Result<()>> {
     let mut buffer = vec![0; 256 * 1024];
     loop {
         let read = match tar.read(&mut buffer) {
@@ -238,8 +241,8 @@ impl Head {
         }
     }
 
-    fn body(self, reader: BufReader<UnixStream>) -> Body {
-        let left = if self.status == 204 {
+    fn body(self, reader: BufReader<Socket>) -> Body {
+        let left = if matches!(self.status, 204 | 304) {
             Left::Bytes(0)
         } else if self.chunked {
             Left::Chunk(0)
@@ -263,8 +266,26 @@ fn line(reader: &mut impl BufRead) -> io::Result<String> {
 
 /// An answer's body. An answer cut short is an error, never an early end.
 pub struct Body {
-    reader: BufReader<UnixStream>,
+    reader: BufReader<Socket>,
     left: Left,
+}
+
+impl Body {
+    /// Ends the answer from another thread, however long the engine means to
+    /// go on: the next read, or one that waits now, finds its end.
+    pub fn stopper(&self) -> io::Result<Stopper> {
+        self.reader.get_ref().try_clone().map(Stopper)
+    }
+}
+
+/// Ends an answer when it is dropped; see [`Body::stopper`].
+#[derive(Debug)]
+pub struct Stopper(pub(crate) Socket);
+
+impl Drop for Stopper {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Both);
+    }
 }
 
 enum Left {
@@ -314,11 +335,15 @@ impl Read for Body {
 
 /// A container's output, in Docker's frames: a byte for the stream, three
 /// of padding, the length in four, and the payload.
-pub struct Frames {
-    reader: BufReader<UnixStream>,
+pub struct Frames<R = BufReader<Socket>> {
+    reader: R,
 }
 
-impl Frames {
+impl<R: BufRead> Frames<R> {
+    pub fn new(reader: R) -> Self {
+        Self { reader }
+    }
+
     /// Hands every payload to `sink`, with whether it is the standard error,
     /// until the output ends.
     pub fn read(mut self, mut sink: impl FnMut(bool, &[u8]) -> io::Result<()>) -> io::Result<()> {
@@ -344,7 +369,7 @@ impl Frames {
 }
 
 /// Ends a container's input, leaving its output open.
-pub fn end_input(input: &UnixStream) -> io::Result<()> {
+pub fn end_input(input: &Socket) -> io::Result<()> {
     match input.shutdown(Shutdown::Write) {
         // The container is gone already.
         Err(error) if error.kind() == io::ErrorKind::NotConnected => Ok(()),
@@ -398,13 +423,13 @@ fn encode(text: &str) -> String {
     encoded
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// A body as an engine would send it.
     fn answer(bytes: &[u8]) -> io::Result<(u16, Body)> {
-        let (mut engine, client) = UnixStream::pair()?;
+        let (mut engine, client) = Socket::pair()?;
         engine.write_all(bytes)?;
         drop(engine);
         let mut reader = BufReader::new(client);
@@ -458,16 +483,13 @@ mod tests {
 
     #[test]
     fn output_comes_in_frames() {
-        let (mut engine, client) = UnixStream::pair().unwrap();
+        let (mut engine, client) = Socket::pair().unwrap();
         engine
             .write_all(b"\x01\0\0\0\0\0\0\x03tar\x02\0\0\0\0\0\0\x04oops\x01\0\0\0\0\0\0\x01!")
             .unwrap();
         drop(engine);
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let frames = Frames {
-            reader: BufReader::new(client),
-        };
-        frames
+        Frames::new(BufReader::new(client))
             .read(|is_error, bytes| {
                 if is_error { &mut err } else { &mut out }.extend_from_slice(bytes);
                 Ok(())

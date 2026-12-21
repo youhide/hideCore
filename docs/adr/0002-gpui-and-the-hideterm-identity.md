@@ -46,5 +46,7 @@ The menu-bar item uses `tray-icon`, since GPUI has no tray support.
   theme comes when both apps use the same code, not before.
 - GPUI is pre-1.0 and breaks its API between releases: upgrades are deliberate,
   in a commit of their own, ideally in both apps at once.
-- The UI holds no logic of its own; everything is in the daemon, behind the
-  same API the CLI uses, so GPUI's risk is limited to `hidecore-ui`.
+- The UI holds no logic of its own: that is in the daemon and in
+  `hidecore-client`, which the CLI uses too
+  ([ADR 0018](0018-the-app-looks-without-touching.md)), so GPUI's risk is
+  limited to `hidecore-ui`.

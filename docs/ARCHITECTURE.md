@@ -74,15 +74,17 @@ graph TD
     docker(["docker CLI, Compose,<br/>IDEs, Testcontainers"])
     moby(["dockerd + containerd"])
 
-    cli -->|control socket| daemon
-    ui -->|control socket| daemon
+    client["hidecore-client<br/>control and Docker APIs, live state"]
+    cli --> client
+    ui --> client
+    client -->|control socket| daemon
+    client -->|docker.sock, docker-watch.sock| daemon
     docker -->|docker.sock| daemon
     daemon --> core
     daemon --> platform
     platform -->|vsock| guest
     guest --> moby
-    cli --> core
-    ui --> core
+    client --> core
 ```
 
 | Crate | Responsibility | May depend on |
@@ -92,8 +94,9 @@ graph TD
 | `hidecore-stream` | How one connection crosses between host and guest, the same code at both ends, with flow control of its own ([ADR 0019](adr/0019-every-stream-has-its-own-flow-control.md)). | `tokio`. |
 | `hidecore-daemon` | `hidecored`: the per-user daemon. Lifecycle, the Docker socket proxy, port forwarding, file events, idle freezing, memory reclamation, the control API. | `hidecore-core`, `hidecore-platform`, `hidecore-stream`, `tokio`. |
 | `hidecore-guest` | The agent inside the VM, built for Linux (musl, static): the guest's init ([ADR 0011](adr/0011-the-guest-system-image.md)). Brings the guest up, runs the environments, watches Docker events, answers the daemon. | `hidecore-core`, `hidecore-stream`, `rustix`, `tokio`, `tokio-vsock`. Allowed `unsafe` only in `src/sys.rs`, to enter namespaces. |
-| `hidecore-cli` | `hidecore`: a thin client of the control API; on macOS it also registers the daemon's launch agent. | `hidecore-core`, `hidecore-platform` (macOS), `clap`. |
-| `hidecore-ui` | The desktop app and the menu-bar item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-core`, `gpui`, `tray-icon`. |
+| `hidecore-client` | What clients share: the control API, a small Docker API client, and the live picture of what runs ([ADR 0018](adr/0018-the-app-looks-without-touching.md)). Blocking, on threads of its own; no GPUI. | `hidecore-core`, `serde_json`. |
+| `hidecore-cli` | `hidecore`: a thin client of the control API; on macOS it also registers the daemon's launch agent. | `hidecore-client`, `hidecore-core`, `hidecore-platform` (macOS), `clap`. |
+| `hidecore-ui` | The desktop app and the menu-bar item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-client`, `hidecore-core`, `gpui`, `tray-icon`. |
 | `hidecore-bench` | The benchmark runner: drives hideCore and the other engines through the same scenarios and records the results. | `hidecore-core`. |
 
 Do not create crates before there is code for them. Split one out when the
@@ -119,6 +122,7 @@ environments. Clients never talk to the guest directly.
 | Data (disks, images, logs) | `~/.hidecore/` | Short on purpose: Unix socket paths are limited to 104 bytes on macOS. |
 | Control socket | `~/.hidecore/run/hidecore.sock` | Mode `0600`, in a directory only the user can enter. |
 | Docker socket | `~/.hidecore/run/docker.sock` | Reached through the `hidecore` Docker context. |
+| Docker socket for watching | `~/.hidecore/run/docker-watch.sock` | The app's: never wakes the VM, and does not count as use ([ADR 0018](adr/0018-the-app-looks-without-touching.md)). |
 | Windows | Named pipes `\\.\pipe\hidecore-<user>` and `\\.\pipe\hidecore-docker-<user>` | Restricted to the user's SID. |
 
 ### Control API

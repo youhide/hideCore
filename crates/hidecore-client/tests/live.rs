@@ -1,0 +1,254 @@
+//! The live picture against a real Docker engine, behind a daemon whose VM
+//! is only a state. They need Linux, root, `dockerd` and a registry, so they
+//! run only when asked:
+//!
+//! ```text
+//! cargo test -p hidecore-client -- --ignored
+//! ```
+#![cfg(target_os = "linux")]
+
+use std::io;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use hidecore_client::live::{Action, Live, Snapshot};
+use hidecore_client::model::ContainerState;
+use hidecore_client::testing::{Daemon, FakeDaemon};
+use hidecore_core::model::EngineState;
+
+/// Small, and not on Docker Hub, which limits how much an address may pull.
+const BUSYBOX: &str = "public.ecr.aws/docker/library/busybox:stable";
+
+struct Window {
+    live: Live,
+    changed: Receiver<()>,
+}
+
+impl Window {
+    fn open(daemon: &FakeDaemon) -> Self {
+        let (tell, changed) = mpsc::channel();
+        let live = Live::start(daemon.sockets(), move || {
+            let _ = tell.send(());
+        });
+        Self { live, changed }
+    }
+
+    /// Waits for `what`, looking again only when told of a change.
+    fn until(&self, what: &str, ready: impl Fn(&Snapshot) -> bool) -> Snapshot {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let snapshot = self.live.snapshot();
+            if ready(&snapshot) {
+                return snapshot;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                self.changed.recv_timeout(left).is_ok(),
+                "never saw {what}: {snapshot:?}"
+            );
+        }
+    }
+
+    fn act(&self, action: Action) -> io::Result<()> {
+        let (tell, done) = mpsc::channel();
+        self.live
+            .act(action, move |result| tell.send(result).unwrap());
+        done.recv_timeout(Duration::from_secs(30)).unwrap()
+    }
+}
+
+fn state(snapshot: &Snapshot, name: &str) -> Option<ContainerState> {
+    snapshot
+        .containers
+        .iter()
+        .find(|container| container.name == name)
+        .map(|container| container.state)
+}
+
+fn run(docker: &Daemon, args: &[&str], script: &str) -> String {
+    let base = ["run", "--detach", "--network=none"];
+    docker.docker(&[&base, args, &[BUSYBOX, "sh", "-c", script]].concat())
+}
+
+#[test]
+#[ignore = "starts a Docker engine"]
+fn the_picture_follows_the_engine() {
+    let docker = Daemon::start(&[]);
+    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    let daemon = FakeDaemon::start(&docker, EngineState::Stopped);
+    let window = Window::open(&daemon);
+
+    // Looking does not boot the VM.
+    let asleep = window.until("a stopped engine", |now| now.engine.is_some());
+    assert_eq!(asleep.engine, Some(EngineState::Stopped));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!window.live.snapshot().loaded);
+    assert_eq!((daemon.uses(), daemon.state()), (0, EngineState::Stopped));
+
+    daemon.set(EngineState::Running);
+    let first = window.until("the lists", |now| now.loaded);
+    assert_eq!(first.images[0].tags, [BUSYBOX]);
+    assert_eq!(first.networks.len(), 2, "{:?}", first.networks);
+
+    // What others do shows by itself.
+    let labels = ["--label", "com.docker.compose.project=shop"];
+    let volume = ["--volume", "shop_db:/data", "--name", "db"];
+    let id = run(&docker, &[&labels[..], &volume].concat(), "sleep 1000");
+    let now = window.until("the new container and volume", |now| {
+        state(now, "db") == Some(ContainerState::Running) && !now.volumes.is_empty()
+    });
+    let container = now.container(&id).unwrap();
+    assert_eq!(container.project(), Some("shop"));
+    assert_eq!(container.volumes, ["shop_db"]);
+    assert_eq!(now.volumes[0].name, "shop_db");
+    docker.docker(&["pause", "db"]);
+    window.until("the pause", |now| {
+        state(now, "db") == Some(ContainerState::Paused)
+    });
+    assert_eq!(daemon.uses(), 0, "looking does not count as use");
+
+    // What the user does, does.
+    window.act(Action::UnpauseContainer(id.clone())).unwrap();
+    window
+        .act(Action::StartContainer(id.clone()))
+        .expect("it runs already");
+    assert_eq!(daemon.uses(), 4, "two actions, two connections each");
+    docker.docker(&["kill", "db"]);
+    let now = window.until("the end", |now| {
+        state(now, "db") == Some(ContainerState::Exited)
+    });
+    assert_eq!(now.container(&id).unwrap().exit_code, Some(137));
+    window.act(Action::RestartContainer(id.clone())).unwrap();
+    window.until("the restart", |now| {
+        state(now, "db") == Some(ContainerState::Running)
+    });
+    let refused = window.act(Action::RemoveVolume("shop_db".into()));
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("in use"), "{refused}");
+
+    // A frozen VM keeps its picture, and goes on after the resume.
+    daemon.set(EngineState::Frozen);
+    let frozen = window.until("the freeze", |now| now.engine == Some(EngineState::Frozen));
+    assert_eq!(state(&frozen, "db"), Some(ContainerState::Running));
+    daemon.set(EngineState::Running);
+
+    // The daemon is replaced.
+    daemon.cut();
+    window.until("no daemon", |now| now.engine.is_none());
+    window.until("the daemon again", |now| {
+        now.engine == Some(EngineState::Running)
+    });
+    window.act(Action::RemoveContainer(id)).unwrap();
+    window.until("the removal", |now| {
+        state(now, "db").is_none() && now.problem.is_none()
+    });
+    window.act(Action::RemoveVolume("shop_db".into())).unwrap();
+    window.until("the volume's removal", |now| now.volumes.is_empty());
+
+    // Stopping the VM stops what ran in it.
+    run(&docker, &["--name", "left"], "sleep 1000");
+    window.until("one more", |now| {
+        state(now, "left") == Some(ContainerState::Running)
+    });
+    window.act(Action::StopEngine).unwrap();
+    let stopped = window.until("the stop", |now| now.engine == Some(EngineState::Stopped));
+    assert_eq!(state(&stopped, "left"), Some(ContainerState::Exited));
+    window.act(Action::StartEngine).unwrap();
+    window.until("it back", |now| {
+        state(now, "left") == Some(ContainerState::Running)
+    });
+}
+
+#[test]
+#[ignore = "starts a Docker engine"]
+fn a_container_from_close() {
+    let docker = Daemon::start(&[]);
+    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    let daemon = FakeDaemon::start(&docker, EngineState::Running);
+    let window = Window::open(&daemon);
+
+    // Docker reads the two outputs apart, so only time keeps their order.
+    let script = "echo started; sleep 0.1; echo oops >&2; i=0; while true; do i=$((i+1)); echo line $i; sleep 0.1; done";
+    let id = run(
+        &docker,
+        &[
+            "--env",
+            "A=b=c",
+            "--volume",
+            "/tmp:/host:ro",
+            "--workdir",
+            "/host",
+        ],
+        script,
+    );
+    window.until("the container", |now| now.container(&id).is_some());
+
+    let (tell, told) = mpsc::channel();
+    window
+        .live
+        .details(&id, move |details| tell.send(details).unwrap());
+    let details = told.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    assert!(details.environment.contains(&("A".into(), "b=c".into())));
+    assert_eq!(details.working_dir, "/host");
+    assert_eq!(details.mounts[0].source, "/tmp");
+    assert!(!details.mounts[0].writable && details.command.starts_with("sh -c"));
+
+    let logs = window.live.logs(&id);
+    let texts = || -> Vec<String> {
+        let lines = logs.lines();
+        lines.lines.iter().map(|line| line.text.clone()).collect()
+    };
+    window.until("some lines", |_| texts().len() > 10);
+    assert_eq!(texts()[0], "started");
+    let error = logs
+        .lines()
+        .lines
+        .iter()
+        .any(|line| line.is_error && line.text == "oops");
+    assert!(error);
+
+    // Through a restart: nothing twice, nothing missing.
+    docker.docker(&["restart", "--time", "0", &id]);
+    window.until("the second start", |_| {
+        texts().iter().filter(|text| *text == "started").count() == 2
+    });
+    window.until("lines after it", |_| {
+        let texts = texts();
+        let start = texts.iter().rposition(|text| text == "started").unwrap();
+        texts.len() > start + 10
+    });
+    let numbers: Vec<usize> = texts()
+        .iter()
+        .filter_map(|text| text.strip_prefix("line ")?.parse().ok())
+        .collect();
+    let restart = numbers.iter().rposition(|number| *number == 1).unwrap();
+    for run in [&numbers[..restart], &numbers[restart..]] {
+        assert!(run.iter().copied().eq(1..=run.len()), "{run:?}");
+    }
+
+    let (tell, told) = mpsc::channel();
+    let usage = window.live.usage(&id, move |usage| {
+        let _ = tell.send(usage);
+    });
+    let sample = told.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(sample.memory > 0 && sample.cpus < 8.);
+    drop(usage);
+    while told.recv_timeout(Duration::from_secs(5)).is_ok() {}
+    assert_eq!(told.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    assert_eq!(
+        daemon.uses(),
+        0,
+        "looking closer does not count as use either"
+    );
+
+    // A terminal's output comes without frames.
+    let id = run(
+        &docker,
+        &["--tty"],
+        "printf '\\033[31mred\\033[0m\\n'; sleep 1000",
+    );
+    window.until("the second container", |now| now.container(&id).is_some());
+    let logs = window.live.logs(&id);
+    window.until("its line", |_| !logs.lines().lines.is_empty());
+    assert_eq!(logs.lines().lines[0].text, "red");
+}

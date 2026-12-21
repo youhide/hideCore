@@ -20,10 +20,10 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hidecore_client::docker::{Engine, Payload, end_input, text};
 use serde_json::{Value, json};
 
 use crate::context;
-use crate::docker::{Engine, Send, end_input, text};
 
 /// On the containers that copy; its value is the volume's name.
 const LABEL: &str = "io.github.youhide.hidecore.migrate";
@@ -176,7 +176,8 @@ pub struct Report {
 /// Copies what `target` lacks. Only what stops everything is an error: what
 /// fails on its own is in the report.
 pub fn migrate(source: &Side, target: &Side, options: Options) -> io::Result<Report> {
-    if source.engine.id == target.engine.id && !source.engine.id.is_empty() {
+    let id = source.engine.id()?;
+    if id == target.engine.id()? && !id.is_empty() {
         return Err(io::Error::other(format!(
             "{} is {} itself",
             source.name, target.name
@@ -436,14 +437,14 @@ fn copy_image(source: &Side, target: &Side, image: &Image, tags: &[String]) -> i
     let names: Vec<_> = tags.iter().map(|tag| ("names", tag.as_str())).collect();
     let saved = source
         .engine
-        .stream("GET", "/images/get", &names, Send::Nothing)?;
+        .stream("GET", "/images/get", &names, Payload::Nothing)?;
     let mut tar = Metered {
         tar: saved,
         progress: Progress::new(&tags.join(", "), None),
     };
     target
         .engine
-        .follow("/images/load", &[("quiet", "1")], Send::Tar(&mut tar))?;
+        .follow("/images/load", &[("quiet", "1")], Payload::Tar(&mut tar))?;
     let bytes = tar.progress.done;
     drop(tar);
     let original = source.engine.get(&image_path(&image.id), &[])?;
@@ -470,7 +471,7 @@ fn tag_image(target: &Side, image: &Image, tags: &[String]) -> io::Result<()> {
         target.engine.post(
             &format!("/images/{}/tag", image.id),
             &[("repo", repository), ("tag", tag)],
-            Send::Nothing,
+            Payload::Nothing,
         )?;
     }
     Ok(())
@@ -606,7 +607,7 @@ fn define_volume(target: &Side, volume: &Volume) -> io::Result<()> {
     });
     target
         .engine
-        .post("/volumes/create", &[], Send::Json(&body))
+        .post("/volumes/create", &[], Payload::Json(&body))
         .map(drop)
 }
 
@@ -659,7 +660,10 @@ impl Helper {
         let mut errors = Vec::new();
         for (repository, image) in HELPER_REPOSITORIES.iter().zip(named) {
             let query = [("fromImage", *repository), ("tag", HELPER_DIGEST)];
-            match side.engine.follow("/images/create", &query, Send::Nothing) {
+            match side
+                .engine
+                .follow("/images/create", &query, Payload::Nothing)
+            {
                 Ok(()) => {
                     return Ok(Self {
                         image,
@@ -725,7 +729,7 @@ fn create_container(
     });
     let created = side
         .engine
-        .post("/containers/create", &[], Send::Json(&body))?;
+        .post("/containers/create", &[], Payload::Json(&body))?;
     Ok(text(&created["Id"]))
 }
 
@@ -921,7 +925,7 @@ fn start(engine: &Engine, container: &str) -> io::Result<()> {
         .post(
             &format!("/containers/{container}/start"),
             &[],
-            Send::Nothing,
+            Payload::Nothing,
         )
         .map(drop)
 }
@@ -932,7 +936,7 @@ fn wait(engine: &Engine, container: &str) -> io::Result<impl Read> {
         "POST",
         &format!("/containers/{container}/wait"),
         &[("condition", "next-exit")],
-        Send::Nothing,
+        Payload::Nothing,
     )
 }
 

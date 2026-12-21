@@ -1,0 +1,450 @@
+//! What the engine holds, as clients show it: read from Docker's answers
+//! once, so that no view looks into JSON.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+use crate::docker::text;
+
+/// Compose writes these on everything it makes.
+const PROJECT: &str = "com.docker.compose.project";
+const SERVICE: &str = "com.docker.compose.service";
+/// Docker writes this on the volumes it names itself.
+const ANONYMOUS: &str = "com.docker.volume.anonymous";
+
+pub type Labels = BTreeMap<String, String>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ContainerState {
+    Running,
+    Paused,
+    Restarting,
+    Created,
+    Exited,
+    /// Being removed, or beyond repair.
+    Dead,
+}
+
+impl ContainerState {
+    fn read(state: &str) -> Self {
+        match state {
+            "running" => Self::Running,
+            "paused" => Self::Paused,
+            "restarting" => Self::Restarting,
+            "created" => Self::Created,
+            "exited" => Self::Exited,
+            _ => Self::Dead,
+        }
+    }
+
+    /// Whether it has processes, so that it can be stopped.
+    pub fn is_up(self) -> bool {
+        matches!(self, Self::Running | Self::Paused | Self::Restarting)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Health {
+    Starting,
+    Healthy,
+    Unhealthy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Port {
+    pub container: u16,
+    /// `tcp`, `udp` or `sctp`.
+    pub protocol: String,
+    /// The port on this machine, when it is published.
+    pub host: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Container {
+    pub id: String,
+    pub name: String,
+    pub image: String,
+    pub state: ContainerState,
+    /// How it ended, for one that did.
+    pub exit_code: Option<i32>,
+    pub health: Option<Health>,
+    /// Seconds since the Unix epoch.
+    pub created: i64,
+    pub ports: Vec<Port>,
+    /// The named volumes it mounts.
+    pub volumes: Vec<String>,
+    pub networks: Vec<String>,
+    pub labels: Labels,
+}
+
+impl Container {
+    pub(crate) fn read(value: &Value) -> Self {
+        let status = text(&value["Status"]);
+        let mut ports: Vec<_> = array(&value["Ports"]).iter().filter_map(port).collect();
+        // Once for IPv4 and once for IPv6, usually.
+        ports.sort();
+        ports.dedup();
+        Self {
+            id: text(&value["Id"]),
+            name: array(&value["Names"])
+                .first()
+                .map(text)
+                .unwrap_or_default()
+                .trim_start_matches('/')
+                .to_owned(),
+            image: text(&value["Image"]),
+            state: ContainerState::read(&text(&value["State"])),
+            exit_code: exit_code(&status),
+            health: health(&status),
+            created: value["Created"].as_i64().unwrap_or(0),
+            ports,
+            volumes: array(&value["Mounts"])
+                .iter()
+                .filter(|mount| mount["Type"] == "volume")
+                .map(|mount| text(&mount["Name"]))
+                .collect(),
+            networks: value["NetworkSettings"]["Networks"]
+                .as_object()
+                .map(|networks| networks.keys().cloned().collect())
+                .unwrap_or_default(),
+            labels: labels(&value["Labels"]),
+        }
+    }
+
+    /// The Compose project it belongs to.
+    pub fn project(&self) -> Option<&str> {
+        self.labels.get(PROJECT).map(String::as_str)
+    }
+
+    /// Its service in that project.
+    pub fn service(&self) -> Option<&str> {
+        self.labels.get(SERVICE).map(String::as_str)
+    }
+}
+
+/// `Exited (137) 2 hours ago`.
+fn exit_code(status: &str) -> Option<i32> {
+    let code = status.strip_prefix("Exited (")?;
+    code.split(')').next()?.parse().ok()
+}
+
+/// `Up 5 minutes (healthy)`, or `(health: starting)`.
+fn health(status: &str) -> Option<Health> {
+    if !status.starts_with("Up ") {
+        None
+    } else if status.ends_with("(healthy)") {
+        Some(Health::Healthy)
+    } else if status.ends_with("(unhealthy)") {
+        Some(Health::Unhealthy)
+    } else if status.ends_with("(health: starting)") {
+        Some(Health::Starting)
+    } else {
+        None
+    }
+}
+
+fn port(value: &Value) -> Option<Port> {
+    let number = |value: &Value| value.as_u64().and_then(|port| u16::try_from(port).ok());
+    Some(Port {
+        container: number(&value["PrivatePort"])?,
+        protocol: text(&value["Type"]),
+        host: number(&value["PublicPort"]),
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub id: String,
+    /// Empty for an image nothing names any more.
+    pub tags: Vec<String>,
+    /// Bytes.
+    pub size: u64,
+    pub created: i64,
+    pub labels: Labels,
+}
+
+impl Image {
+    pub(crate) fn read(value: &Value) -> Self {
+        Self {
+            id: text(&value["Id"]),
+            tags: array(&value["RepoTags"])
+                .iter()
+                .map(text)
+                .filter(|tag| !tag.contains("<none>"))
+                .collect(),
+            size: value["Size"].as_u64().unwrap_or(0),
+            created: value["Created"].as_i64().unwrap_or(0),
+            labels: labels(&value["Labels"]),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Volume {
+    pub name: String,
+    pub driver: String,
+    /// As Docker writes it: RFC 3339.
+    pub created: String,
+    pub labels: Labels,
+}
+
+impl Volume {
+    pub(crate) fn read(value: &Value) -> Self {
+        Self {
+            name: text(&value["Name"]),
+            driver: text(&value["Driver"]),
+            created: text(&value["CreatedAt"]),
+            labels: labels(&value["Labels"]),
+        }
+    }
+
+    /// Whether Docker named it itself, for one container.
+    pub fn is_anonymous(&self) -> bool {
+        self.labels.contains_key(ANONYMOUS)
+    }
+
+    pub fn project(&self) -> Option<&str> {
+        self.labels.get(PROJECT).map(String::as_str)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Network {
+    pub id: String,
+    pub name: String,
+    pub driver: String,
+    pub subnets: Vec<String>,
+    pub labels: Labels,
+}
+
+impl Network {
+    pub(crate) fn read(value: &Value) -> Self {
+        Self {
+            id: text(&value["Id"]),
+            name: text(&value["Name"]),
+            driver: text(&value["Driver"]),
+            subnets: array(&value["IPAM"]["Config"])
+                .iter()
+                .map(|config| text(&config["Subnet"]))
+                .filter(|subnet| !subnet.is_empty())
+                .collect(),
+            labels: labels(&value["Labels"]),
+        }
+    }
+
+    /// Docker's own networks, which cannot be deleted.
+    pub fn is_builtin(&self) -> bool {
+        matches!(self.name.as_str(), "bridge" | "host" | "none")
+    }
+
+    pub fn project(&self) -> Option<&str> {
+        self.labels.get(PROJECT).map(String::as_str)
+    }
+}
+
+/// What only a closer look at one container tells.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Details {
+    pub command: String,
+    pub working_dir: String,
+    /// As Docker writes them: RFC 3339, or the year 1 for never.
+    pub started: String,
+    pub finished: String,
+    pub restart_policy: String,
+    pub mounts: Vec<MountPoint>,
+    /// In the container's order. A variable without a value has an empty one.
+    pub environment: Vec<(String, String)>,
+    /// Its address in each network.
+    pub addresses: Vec<(String, String)>,
+    /// Whether it has a terminal: its logs are then one stream.
+    pub terminal: bool,
+    /// All of it, indented.
+    pub inspect: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MountPoint {
+    /// A folder of this machine, or a volume's name.
+    pub source: String,
+    pub target: String,
+    /// `bind`, `volume` or `tmpfs`.
+    pub kind: String,
+    pub writable: bool,
+}
+
+impl Details {
+    pub(crate) fn read(value: &Value) -> Self {
+        let config = &value["Config"];
+        let words = std::iter::once(text(&value["Path"]))
+            .chain(array(&value["Args"]).iter().map(text))
+            .filter(|word| !word.is_empty());
+        Self {
+            command: words.collect::<Vec<_>>().join(" "),
+            working_dir: text(&config["WorkingDir"]),
+            started: text(&value["State"]["StartedAt"]),
+            finished: text(&value["State"]["FinishedAt"]),
+            restart_policy: text(&value["HostConfig"]["RestartPolicy"]["Name"]),
+            mounts: array(&value["Mounts"])
+                .iter()
+                .map(|mount| {
+                    let name = text(&mount["Name"]);
+                    MountPoint {
+                        source: if name.is_empty() {
+                            text(&mount["Source"])
+                        } else {
+                            name
+                        },
+                        target: text(&mount["Destination"]),
+                        kind: text(&mount["Type"]),
+                        writable: mount["RW"].as_bool().unwrap_or(true),
+                    }
+                })
+                .collect(),
+            environment: array(&config["Env"])
+                .iter()
+                .map(|variable| {
+                    let variable = text(variable);
+                    match variable.split_once('=') {
+                        Some((name, value)) => (name.to_owned(), value.to_owned()),
+                        None => (variable, String::new()),
+                    }
+                })
+                .collect(),
+            addresses: value["NetworkSettings"]["Networks"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(name, network)| (name.clone(), text(&network["IPAddress"])))
+                .filter(|(_, address)| !address.is_empty())
+                .collect(),
+            terminal: config["Tty"].as_bool().unwrap_or(false),
+            inspect: serde_json::to_string_pretty(value).unwrap_or_default(),
+        }
+    }
+}
+
+/// What a container uses, at one moment.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Usage {
+    /// 1.0 is one CPU, all of it.
+    pub cpus: f64,
+    /// Bytes, without the page cache it could give back.
+    pub memory: u64,
+}
+
+impl Usage {
+    /// Docker sends each sample with the one before it. `None` for the first,
+    /// which has nothing to compare to, and once the container stopped.
+    pub(crate) fn read(value: &Value) -> Option<Self> {
+        let number = |value: &Value| value.as_u64();
+        let (now, before) = (&value["cpu_stats"], &value["precpu_stats"]);
+        let used = number(&now["cpu_usage"]["total_usage"])?
+            .checked_sub(number(&before["cpu_usage"]["total_usage"])?)?;
+        let system =
+            number(&now["system_cpu_usage"])?.checked_sub(number(&before["system_cpu_usage"])?)?;
+        if system == 0 {
+            return None;
+        }
+        let cpus = number(&now["online_cpus"]).unwrap_or(1).max(1);
+        let memory = &value["memory_stats"];
+        let cache = number(&memory["stats"]["inactive_file"])
+            .or_else(|| number(&memory["stats"]["total_inactive_file"]))
+            .unwrap_or(0);
+        Some(Self {
+            cpus: used as f64 / system as f64 * cpus as f64,
+            memory: number(&memory["usage"])?.saturating_sub(cache),
+        })
+    }
+}
+
+pub(crate) fn array(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn labels(value: &Value) -> Labels {
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), text(value)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_container_from_docker_s_list() {
+        let container = Container::read(&json!({
+            "Id": "abc", "Names": ["/shop-db-1"], "Image": "postgres:18", "State": "running",
+            "Status": "Up 3 minutes (healthy)", "Created": 5,
+            "Ports": [
+                { "IP": "0.0.0.0", "PrivatePort": 5432, "PublicPort": 15432, "Type": "tcp" },
+                { "IP": "::", "PrivatePort": 5432, "PublicPort": 15432, "Type": "tcp" },
+                { "PrivatePort": 80, "Type": "tcp" },
+            ],
+            "Mounts": [
+                { "Type": "volume", "Name": "shop_db" },
+                { "Type": "bind", "Source": "/x" },
+            ],
+            "NetworkSettings": { "Networks": { "shop_default": {} } },
+            "Labels": { PROJECT: "shop", SERVICE: "db" },
+        }));
+        assert_eq!(container.name, "shop-db-1");
+        assert_eq!(container.state, ContainerState::Running);
+        assert_eq!(container.health, Some(Health::Healthy));
+        assert_eq!(container.project(), Some("shop"));
+        assert_eq!(container.service(), Some("db"));
+        assert_eq!(container.volumes, ["shop_db"]);
+        assert_eq!(container.networks, ["shop_default"]);
+        let ports: Vec<_> = container
+            .ports
+            .iter()
+            .map(|port| (port.container, port.host))
+            .collect();
+        assert_eq!(ports, [(80, None), (5432, Some(15432))]);
+    }
+
+    #[test]
+    fn what_a_status_says() {
+        assert_eq!(exit_code("Exited (137) 2 hours ago"), Some(137));
+        assert_eq!(exit_code("Up 2 hours"), None);
+        assert_eq!(
+            health("Up 1 second (health: starting)"),
+            Some(Health::Starting)
+        );
+        assert_eq!(health("Up 1 second (unhealthy)"), Some(Health::Unhealthy));
+        assert_eq!(health("Up 1 second (Paused)"), None);
+    }
+
+    #[test]
+    fn a_missing_list_is_an_empty_one() {
+        // Docker writes null for an empty list in many places.
+        let image = Image::read(&json!({ "Id": "x", "RepoTags": null, "Labels": null }));
+        assert!(image.tags.is_empty() && image.labels.is_empty());
+    }
+
+    #[test]
+    fn usage_compares_two_samples() {
+        let sample = |used: u64, system: u64| {
+            json!({
+                "cpu_stats": {
+                    "cpu_usage": { "total_usage": used }, "system_cpu_usage": system,
+                    "online_cpus": 4,
+                },
+                "precpu_stats": {
+                    "cpu_usage": { "total_usage": 100 }, "system_cpu_usage": 1000,
+                },
+                "memory_stats": { "usage": 700, "stats": { "inactive_file": 200 } },
+            })
+        };
+        let usage = Usage::read(&sample(600, 2000)).unwrap();
+        assert_eq!((usage.cpus, usage.memory), (2.0, 500));
+        assert_eq!(Usage::read(&sample(600, 1000)), None);
+        assert_eq!(Usage::read(&json!({ "cpu_stats": {} })), None);
+    }
+}

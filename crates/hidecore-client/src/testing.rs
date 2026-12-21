@@ -1,0 +1,307 @@
+//! Real Docker engines for tests, and hideCore's daemon in front of one.
+//! They need Linux, root and `dockerd`.
+
+use std::fs;
+use std::io;
+use std::net::Shutdown;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use hidecore_core::model::{EngineState, Status};
+use hidecore_core::protocol::{FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode};
+use serde_json::Value;
+
+use crate::docker::Engine;
+use crate::live::Sockets;
+
+/// A `dockerd` of the test's own.
+pub struct Daemon {
+    dir: tempfile::TempDir,
+    process: Child,
+}
+
+impl Daemon {
+    pub fn start(flags: &[&str]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).display().to_string();
+        let process = Command::new("dockerd")
+            .args(["--data-root", &path("data"), "--exec-root", &path("exec")])
+            .args(["--pidfile", &path("pid")])
+            .args(["--host", &format!("unix://{}", path("docker.sock"))])
+            .args(["--bridge=none", "--iptables=false", "--ip6tables=false"])
+            .args(flags)
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(path("log")).unwrap())
+            .spawn()
+            .expect("dockerd is installed");
+        let daemon = Self { dir, process };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Engine::connect(&daemon.socket()).is_err() {
+            assert!(
+                Instant::now() < deadline,
+                "dockerd did not start: {}",
+                fs::read_to_string(daemon.dir.path().join("log")).unwrap()
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
+        daemon
+    }
+
+    pub fn socket(&self) -> PathBuf {
+        self.dir.path().join("docker.sock")
+    }
+
+    /// Runs the `docker` command, and returns what it printed.
+    pub fn docker(&self, args: &[&str]) -> String {
+        let output = Command::new("docker")
+            .arg("--host")
+            .arg(format!("unix://{}", self.socket().display()))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "docker {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// A volume's files, on the disk of this machine.
+    pub fn files(&self, volume: &str) -> PathBuf {
+        self.dir
+            .path()
+            .join("data/volumes")
+            .join(volume)
+            .join("_data")
+    }
+
+    /// An image with one file, made without a registry.
+    pub fn image(&self, tag: &str, content: &str) {
+        let context = tempfile::tempdir().unwrap();
+        fs::write(context.path().join("file"), content).unwrap();
+        fs::write(
+            context.path().join("Dockerfile"),
+            "FROM scratch\nCOPY file /\nLABEL a=b\nENV c=d\nCMD [\"/file\"]\n",
+        )
+        .unwrap();
+        self.docker(&["build", "-q", "-t", tag, context.path().to_str().unwrap()]);
+    }
+
+    pub fn volumes(&self) -> Vec<String> {
+        self.docker(&["volume", "ls", "-q"])
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        // SIGTERM, so that it stops its containerd and unmounts.
+        let _ = Command::new("kill")
+            .arg(self.process.id().to_string())
+            .status();
+        let _ = self.process.wait();
+    }
+}
+
+/// hideCore's daemon in front of a real `dockerd`, as far as its clients can
+/// tell: the control socket, the Docker socket that wakes the VM, and the one
+/// for watching, which does not. The "VM" is only a state.
+pub struct FakeDaemon {
+    dir: tempfile::TempDir,
+    shared: Arc<Fake>,
+}
+
+struct Fake {
+    docker: PathBuf,
+    state: Mutex<EngineState>,
+    news: Condvar,
+    /// Connections that count as use, since the start.
+    uses: AtomicUsize,
+    open: Mutex<Vec<UnixStream>>,
+}
+
+impl FakeDaemon {
+    pub fn start(docker: &Daemon, state: EngineState) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Arc::new(Fake {
+            docker: docker.socket(),
+            state: Mutex::new(state),
+            news: Condvar::new(),
+            uses: AtomicUsize::new(0),
+            open: Mutex::default(),
+        });
+        let sockets = sockets(dir.path());
+        listen(&sockets.control, &shared, |client, fake| {
+            let _ = fake.control(client);
+        });
+        listen(&sockets.watch, &shared, |client, fake| {
+            if *fake.state.lock().unwrap() == EngineState::Running {
+                fake.forward(client);
+            }
+        });
+        listen(&sockets.docker, &shared, |client, fake| {
+            fake.uses.fetch_add(1, Ordering::SeqCst);
+            fake.set(EngineState::Running);
+            fake.forward(client);
+        });
+        Self { dir, shared }
+    }
+
+    pub fn sockets(&self) -> Sockets {
+        sockets(self.dir.path())
+    }
+
+    /// As when the VM boots, freezes or stops.
+    pub fn set(&self, state: EngineState) {
+        self.shared.set(state);
+    }
+
+    pub fn state(&self) -> EngineState {
+        *self.shared.state.lock().unwrap()
+    }
+
+    /// How many connections would have kept the VM awake, or woken it.
+    pub fn uses(&self) -> usize {
+        self.shared.uses.load(Ordering::SeqCst)
+    }
+
+    /// Cuts every open connection, as when the daemon is replaced.
+    pub fn cut(&self) {
+        self.shared.cut();
+    }
+}
+
+fn sockets(dir: &Path) -> Sockets {
+    Sockets {
+        control: dir.join("control.sock"),
+        watch: dir.join("watch.sock"),
+        docker: dir.join("docker.sock"),
+    }
+}
+
+fn listen(
+    socket: &Path,
+    shared: &Arc<Fake>,
+    serve: impl Fn(UnixStream, &Fake) + Copy + Send + 'static,
+) {
+    let listener = UnixListener::bind(socket).unwrap();
+    let shared = shared.clone();
+    thread::spawn(move || {
+        for client in listener.incoming() {
+            let (client, shared) = (client.unwrap(), shared.clone());
+            shared
+                .open
+                .lock()
+                .unwrap()
+                .push(client.try_clone().unwrap());
+            thread::spawn(move || {
+                let end = client.try_clone().unwrap();
+                serve(client, &shared);
+                let _ = end.shutdown(Shutdown::Both);
+            });
+        }
+    });
+}
+
+impl Fake {
+    fn set(&self, state: EngineState) {
+        let mut current = self.state.lock().unwrap();
+        if *current == state {
+            return;
+        }
+        *current = state;
+        self.news.notify_all();
+        drop(current);
+        if state == EngineState::Stopped {
+            // Docker's connections go with the VM; the daemon's stay.
+            for stream in self.open.lock().unwrap().iter() {
+                let control = stream.local_addr().is_ok_and(|address| {
+                    address
+                        .as_pathname()
+                        .is_some_and(|path| path.ends_with("control.sock"))
+                });
+                if !control {
+                    let _ = stream.shutdown(Shutdown::Both);
+                }
+            }
+        }
+    }
+
+    fn cut(&self) {
+        for stream in self.open.lock().unwrap().drain(..) {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn forward(&self, client: UnixStream) {
+        let Ok(docker) = UnixStream::connect(&self.docker) else {
+            return;
+        };
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let _ = io::copy(&mut &client, &mut &docker);
+                let _ = docker.shutdown(Shutdown::Write);
+            });
+            let _ = io::copy(&mut &docker, &mut &client);
+            let _ = client.shutdown(Shutdown::Both);
+        });
+    }
+
+    fn control(&self, mut client: UnixStream) -> io::Result<()> {
+        use std::io::{Read, Write};
+        let mut decoder = FrameDecoder::new();
+        let mut buffer = [0; 4096];
+        loop {
+            let read = client.read(&mut buffer)?;
+            if read == 0 {
+                return Ok(());
+            }
+            decoder.push(&buffer[..read]);
+            while let Some(message) = decoder.next_message::<Value>().map_err(io::Error::other)? {
+                let mut send = |message: &ServerMessage| {
+                    client.write_all(&encode(message).map_err(io::Error::other)?)
+                };
+                match message["type"].as_str().unwrap_or_default() {
+                    "hello" => send(&ServerMessage::Hello {
+                        version: PROTOCOL_VERSION,
+                        server: "a fake".into(),
+                    })?,
+                    "start" => {
+                        self.set(EngineState::Running);
+                        send(&ServerMessage::Done)?;
+                    }
+                    "stop" => {
+                        self.set(EngineState::Stopped);
+                        send(&ServerMessage::Done)?;
+                    }
+                    "watch" => {
+                        let mut last = None;
+                        loop {
+                            let mut state = self.state.lock().unwrap();
+                            while last == Some(*state) {
+                                state = self.news.wait(state).unwrap();
+                            }
+                            last = Some(*state);
+                            drop(state);
+                            send(&ServerMessage::Status(Status {
+                                state: last.expect("just set"),
+                                environments: Vec::new(),
+                            }))?;
+                        }
+                    }
+                    other => send(&ServerMessage::Error {
+                        message: format!("unexpected {other}"),
+                    })?,
+                }
+            }
+        }
+    }
+}

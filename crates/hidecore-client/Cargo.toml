@@ -1,0 +1,23 @@
+[package]
+name = "hidecore-client"
+description = "What hideCore's clients share: the daemon's control API, the Docker API, and the live picture of what runs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Real Docker engines for tests, in this crate and in those that use it.
+testing = ["dep:tempfile"]
+
+[dependencies]
+hidecore-core.workspace = true
+serde_json.workspace = true
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+hidecore-client = { path = ".", features = ["testing"] }
+
+[lints]
+workspace = true
