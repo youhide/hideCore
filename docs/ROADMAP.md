@@ -112,7 +112,8 @@ Prove the hard parts before building on them.
       version by the tap's own `update.yml`, as `hideterm` is.
 - [ ] Updates as in hideTerm: the app checks GitHub's latest release and
       replaces itself; the guest image updates with it.
-- [ ] Website, in hideTerm's style.
+- [ ] Website, in hideTerm's style. *Written (`site/`); publishing it waits for
+      GitHub Pages to be turned on.*
 
 ## M4: v0.2, the desktop app, and the first build on the M5
 
