@@ -38,8 +38,10 @@ pub trait Machine: Send + Sync + 'static {
 
 /// How long the agent has to answer after the machine starts.
 const AGENT_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long the guest has to power off before it is killed.
-const POWER_OFF_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the guest has to power off before it is killed: Docker's own
+/// 15 s for its containers to stop, and some room. Shorter than the 30 s
+/// launchd waits for the daemon to exit (the agent's `ExitTimeOut`).
+const POWER_OFF_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct Engine<B: Backend> {
     backend: B,
@@ -174,18 +176,21 @@ impl<B: Backend> Engine<B> {
             return Ok(());
         };
         self.state.send_replace(EngineState::Stopping);
-        let asked = async {
+        // One deadline for the whole clean stop: a guest stuck in a request
+        // (a container waiting on a share) must not hold the Mac up.
+        let deadline = Instant::now() + POWER_OFF_TIMEOUT;
+        let asked = tokio::time::timeout_at(deadline.into(), async {
             let mut agent = Agent::greet(connect(&machine, AGENT_PORT).await?).await?;
             match agent.ask(&HostMessage::PowerOff).await? {
                 AgentMessage::Done => Ok(()),
                 other => Err(io::Error::other(format!("unexpected {other:?}"))),
             }
-        }
-        .await;
+        })
+        .await
+        .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in time")));
         if let Err(error) = &asked {
             log!("the guest did not take the power off ({error}): stopping it");
         }
-        let deadline = Instant::now() + POWER_OFF_TIMEOUT;
         while asked.is_ok() && Instant::now() < deadline {
             let machine = machine.clone();
             if !blocking(move || Ok(machine.running())).await? {

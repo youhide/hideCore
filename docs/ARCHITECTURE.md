@@ -75,7 +75,7 @@ graph TD
 | `hidecore-platform` | One backend per platform behind a common interface: start, stop, pause and resume the engine host; open streams to it; share folders; report resources. The macOS backend drives Virtualization.framework. | `hidecore-core`, `objc2-virtualization` (macOS). Allowed `unsafe` only in `src/macos/`. |
 | `hidecore-daemon` | `hidecored`: the per-user daemon. Lifecycle, the Docker socket proxy, port forwarding, file events, idle freezing, memory reclamation, the control API. | `hidecore-core`, `hidecore-platform`, `tokio`. |
 | `hidecore-guest` | The agent inside the VM, built for Linux (musl, static): the guest's init ([ADR 0011](adr/0011-the-guest-system-image.md)). Brings the guest up, runs the environments, watches Docker events, answers the daemon. | `hidecore-core`, `rustix`, `tokio`, `tokio-vsock`. Allowed `unsafe` only in `src/sys.rs`, to enter namespaces. |
-| `hidecore-cli` | `hidecore`: a thin client of the control API. | `hidecore-core`, `clap`. |
+| `hidecore-cli` | `hidecore`: a thin client of the control API; on macOS it also registers the daemon's launch agent. | `hidecore-core`, `hidecore-platform` (macOS), `clap`. |
 | `hidecore-ui` | The desktop app and the menu-bar item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-core`, `gpui`, `tray-icon`. |
 | `hidecore-bench` | The benchmark runner: drives hideCore and the other engines through the same scenarios and records the results. | `hidecore-core`. |
 
@@ -86,9 +86,10 @@ crate: it lives in `guest/` (see [The guest](#the-guest)).
 ## The daemon
 
 `hidecored` runs as the logged-in user, never as root
-([ADR 0006](adr/0006-per-user-daemon-and-helper.md)). On macOS it is a launch
-agent inside the app bundle; the CLI and the app start it when it is not
-running.
+([ADR 0006](adr/0006-per-user-daemon-and-helper.md)). On macOS it is the app's
+launch agent, registered through `SMAppService`, so macOS asks for
+permissions in hideCore's name ([ADR 0013](adr/0013-the-daemon-is-the-app-s-launch-agent.md));
+`hidecore start` registers it and `hidecore stop` unregisters it.
 
 It owns everything with state: the VM, the forwarded ports, the shares, the
 environments. Clients never talk to the guest directly.

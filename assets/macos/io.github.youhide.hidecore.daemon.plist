@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.youhide.hidecore.daemon</string>
+	<!-- Relative to the bundle: launchd runs the daemon of the app that
+	     registered the agent (ADR 0013). -->
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/hidecored</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>io.github.youhide.hidecore</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- Again after a crash, not after a clean stop. -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<!-- Time to power the VM off cleanly after SIGTERM. -->
+	<key>ExitTimeOut</key>
+	<integer>30</integer>
+	<!-- The VM's work is the user's work: no background throttling. -->
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>

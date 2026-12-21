@@ -60,9 +60,12 @@ Prove the hard parts before building on them.
 - [x] The `docker` environment: `dockerd` and `containerd` in a system container
       in the guest.
 - [x] `hidecored`: the per-user daemon, with the control API.
-- [ ] `hidecored` as a launch agent, started by the CLI and the app.
+- [x] `hidecored` as the app's launch agent, started by the CLI
+      ([ADR 0013](adr/0013-the-daemon-is-the-app-s-launch-agent.md)).
+- [ ] Folders on other disks readable by the launch agent: macOS's
+      permission for hideCore, asked for and granted once.
 - [x] The Docker socket proxy, with wake-on-connect.
-- [ ] The `hidecore` Docker context
+- [x] The `hidecore` Docker context
       ([ADR 0007](adr/0007-coexist-with-other-engines.md)).
 - [ ] From a powered-off VM, `docker version` answers within a second
       ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)). On the Intel
@@ -77,7 +80,7 @@ Prove the hard parts before building on them.
       chosen at runtime: Rosetta while Apple ships it for Linux VMs, FEX-Emu
       (MIT) otherwise, so hideCore never depends on Rosetta. Decided in an
       ADR.
-- [ ] `hidecore` CLI: `start`, `stop`, `status`, `logs`, `config`, `delete`.
+- [x] `hidecore` CLI: `start`, `stop`, `status`, `logs`, `config`, `delete`.
 - [ ] Bundled `docker` CLI, Compose and buildx plugins, for Macs without them.
 
 ## M3: v0.1, Docker on the Mac, ready for daily use

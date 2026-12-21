@@ -1,0 +1,68 @@
+# 0013. The daemon is the app's launch agent, through SMAppService
+
+- **Status:** Accepted
+- **Date:** 2026-12-21
+
+## Context
+
+`hidecored` must run whenever the user may need Docker: after login, and
+again after a crash, without a terminal open
+([ADR 0006](0006-per-user-daemon-and-helper.md)). On macOS that is a launch
+agent.
+
+The first `hidecore start` wrote its own agent file into
+`~/Library/LaunchAgents` and loaded it with `launchctl bootstrap`. On the
+Intel Mac, where the repository lives on an external disk, the daemon never
+ran: `dyld` waited forever opening the binary. Started from the internal
+disk it ran, but the first container mounting a folder from the external
+disk waited forever too, in Virtualization.framework's file server. Run from
+a terminal, the same daemon reads the same folders: it inherits the
+terminal's permissions.
+
+macOS protects other disks, and folders such as Documents and Desktop, with
+per-app permissions (TCC). It asks the user in the name of the app
+responsible for the process that reaches them. A launch agent loaded by
+`launchctl` has no app behind it, so there is no one to ask in the name of,
+and the request waits.
+
+## Decision
+
+The launch agent's file ships inside the app bundle
+(`Contents/Library/LaunchAgents/io.github.youhide.hidecore.daemon.plist`,
+running `Contents/MacOS/hidecored` through `BundleProgram`), and the app's
+own `hidecore` registers it with ServiceManagement's `SMAppService` (macOS
+13, hideCore's minimum). launchd then treats hideCore.app as responsible for
+the daemon: it shows in System Settings, Login Items, under hideCore's name,
+and permissions are asked for and remembered in hideCore's name.
+
+- `hidecore start` registers the agent (launchd starts it now and at every
+  login) and boots the VM; `hidecore stop` unregisters it, so a stopped
+  hideCore stays stopped until the next `start`.
+- Development runs the same way: `scripts/bundle.sh` builds
+  `target/<profile>/hideCore.app` from a local build, signed ad hoc. A
+  `hidecored` started by hand still works, with the terminal's permissions.
+- The daemon writes its own log (`~/.hidecore/logs/hidecored.log`) when it
+  has no terminal: the bundle's agent file cannot name a home folder.
+
+## Alternatives considered
+
+- **`launchctl` and an agent file in `~/Library/LaunchAgents`:** what
+  failed above; it also leaves a file behind that no app owns.
+- **Full Disk Access for the daemon:** a heavier permission than any folder
+  needs, granted by hand in System Settings, and tied to the binary's
+  signature, so every development build would need it again.
+- **Sharing only the home folder:** leaves projects on other disks, and
+  tools' temporary folders, out.
+
+## Consequences
+
+- `hidecore` must be the copy inside hideCore.app to start the daemon. The
+  Homebrew cask links it from the app; whether `SMAppService` finds the
+  bundle through that link is checked when the cask exists (M3).
+- Starting the daemon from the external disk works through `SMAppService`.
+  Whether macOS then asks to let hideCore read the external disk, and
+  whether allowing it is enough for the VM's file server, is not verified
+  yet: in the first test the container waited, and whether a question was
+  on screen was not seen.
+- A clean stop has one deadline (20 s), shorter than launchd's 30 s, so a
+  guest stuck on a share is powered off rather than killed with the daemon.

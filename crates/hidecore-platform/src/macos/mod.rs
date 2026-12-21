@@ -1,8 +1,8 @@
 //! The macOS backend: a Linux VM on Apple's Virtualization.framework
-//! (ADR 0004).
+//! (ADR 0004), and the daemon as the app's launch agent (ADR 0013).
 //!
 //! Allowed `unsafe`, as only the guest's `sys.rs` is besides: every call
-//! into the framework is an Objective-C message.
+//! into Apple's frameworks is an Objective-C message.
 //!
 //! # Threading
 //!
@@ -13,6 +13,7 @@
 
 #![allow(unsafe_code)]
 
+pub mod agent;
 mod vm;
 
 pub use vm::{Disk, DiskSync, Share, Vm, VmSpec, VmState};

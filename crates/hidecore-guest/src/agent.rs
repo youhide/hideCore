@@ -279,7 +279,8 @@ async fn feed(
 fn stop_services(agent: &Agent) {
     let services = std::mem::take(&mut *agent.services.lock().expect("never poisoned"));
     for service in services.iter().rev() {
-        service.stop(Duration::from_secs(20));
+        // Docker gives its containers 15 s; the host waits 20 s in all.
+        service.stop(Duration::from_secs(15));
     }
 }
 

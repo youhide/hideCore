@@ -98,6 +98,7 @@ mod run {
         };
         private_dir(&paths.data_dir)?;
         private_dir(&paths.run_dir)?;
+        log_to_file(&paths.data_dir.join("logs").join("hidecored.log"))?;
 
         let host = hidecore_platform::detect();
         let engine = Engine::new(VzBackend::new(&config, &paths, &guest, host.memory)?);
@@ -137,6 +138,21 @@ mod run {
                 io::Error::other("not in the app bundle: say where the guest is with --guest")
             })?;
         Ok(guest)
+    }
+
+    /// Under launchd there is no terminal: the log goes to a file, which
+    /// `hidecore logs` shows.
+    fn log_to_file(path: &Path) -> io::Result<()> {
+        if rustix::termios::isatty(std::io::stderr()) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(path.parent().expect("the logs' folder"))?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        rustix::stdio::dup2_stderr(&file)?;
+        Ok(())
     }
 
     /// Makes a folder only the user can enter.

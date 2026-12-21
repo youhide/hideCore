@@ -127,8 +127,15 @@ Results and numbers: `docs/spikes/`.
 - `F_FULLFSYNC` on the data disk made every container start 1.5 s slower:
   the data disk uses `fsync` (ADR 0012).
 - `hidecored --guest guest/out/x86_64` (signed through
-  `scripts/run-signed.sh`) serves `~/.hidecore/run/docker.sock`; point
-  `DOCKER_HOST` at it. `SPIKE_RUN="cmd args"` runs a command in the spike's
+  `scripts/run-signed.sh`) serves `~/.hidecore/run/docker.sock`, with the
+  terminal's permissions. `scripts/bundle.sh guest/out/x86_64` builds
+  `target/release/hideCore.app`, whose `Contents/MacOS/hidecore start` runs
+  the daemon as the app's launch agent and creates the `hidecore` Docker
+  context.
+- A launch agent loaded with `launchctl` cannot read an external disk, not
+  even its own binary there: macOS asks for that permission in an app's
+  name, and such an agent has none. Through `SMAppService` the app is
+  responsible (ADR 0013). `SPIKE_RUN="cmd args"` runs a command in the spike's
   guest.
 
 ## Not verified yet

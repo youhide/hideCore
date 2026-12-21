@@ -1,0 +1,346 @@
+//! `hidecore`: the command line, a thin client of `hidecored`'s control API.
+//!
+//! ```text
+//! hidecore start      the daemon as the app's launch agent, and the VM
+//! hidecore stop       both, until the next `start`
+//! hidecore status
+//! hidecore logs [-f] [--vm]
+//! hidecore config     edit config.toml
+//! hidecore delete     every container, image and volume, and the VM
+//! ```
+
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod client;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod context;
+
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(version, about = "Docker and Linux machines, light and fast")]
+struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Starts hideCore, and again at every login.
+    Start,
+    /// Stops the VM and the daemon, until `hidecore start`.
+    Stop,
+    /// Whether hideCore runs, and what runs in it.
+    Status,
+    /// The daemon's log, or the VM's console.
+    Logs {
+        /// Keep printing what comes.
+        #[arg(short, long)]
+        follow: bool,
+        /// The VM's console instead of the daemon's log.
+        #[arg(long)]
+        vm: bool,
+    },
+    /// Opens `config.toml` in your editor and checks it afterwards.
+    Config,
+    /// Deletes hideCore's data: every container, image and volume, and the
+    /// VM's disk. The configuration stays.
+    Delete {
+        /// Do not ask first.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+    #[cfg(target_os = "macos")]
+    {
+        match macos::run(args.command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("hidecore: {error}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = args;
+        eprintln!("hidecore: runs on macOS for now: Linux comes in M7, Windows in M8");
+        ExitCode::FAILURE
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::fs;
+    use std::io::{self, BufRead, Read, Seek, Write};
+    use std::path::{Path, PathBuf};
+
+    use hidecore_platform::macos::agent::{self, AgentStatus};
+    use std::time::{Duration, Instant};
+
+    use hidecore_core::config::Config;
+    use hidecore_core::model::{EngineState, EnvironmentKind};
+    use hidecore_core::paths::Paths;
+    use hidecore_core::protocol::{ClientMessage, ServerMessage};
+
+    use crate::client::Client;
+    use crate::{Command, context};
+
+    pub fn run(command: Command) -> io::Result<()> {
+        let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
+        let home = paths
+            .data_dir
+            .parent()
+            .expect("the data folder is in the home folder")
+            .to_path_buf();
+        match command {
+            Command::Start => start(&paths, &home),
+            Command::Stop => stop(&paths),
+            Command::Status => status(&paths, &home),
+            Command::Logs { follow, vm } => logs(&paths, follow, vm),
+            Command::Config => config(&paths),
+            Command::Delete { yes } => delete(&paths, &home, yes),
+        }
+    }
+
+    fn daemon_log(paths: &Paths) -> PathBuf {
+        paths.data_dir.join("logs").join("hidecored.log")
+    }
+
+    fn start(paths: &Paths, home: &Path) -> io::Result<()> {
+        let begun = Instant::now();
+        if !in_bundle()? {
+            return Err(io::Error::other(
+                "not in hideCore.app: run the app's own hidecore \
+                 (scripts/bundle.sh builds one), or run hidecored yourself",
+            ));
+        }
+        match agent::status() {
+            AgentStatus::RequiresApproval => return Err(needs_approval()),
+            AgentStatus::Enabled => {}
+            // Before its first registration an agent reads as not found.
+            AgentStatus::NotRegistered | AgentStatus::NotFound => {
+                agent::register().map_err(io::Error::other)?;
+            }
+        }
+        if agent::status() == AgentStatus::RequiresApproval {
+            return Err(needs_approval());
+        }
+        // The first start after a new build waits for macOS to check it.
+        let mut client = Client::wait(&paths.control_socket, Duration::from_secs(30))?;
+        client.ask(&ClientMessage::Start)?;
+        let docker_config = context::docker_config(home);
+        context::install(&docker_config, &paths.docker_socket)?;
+        println!(
+            "hideCore is running ({:.1} s).",
+            begun.elapsed().as_secs_f64()
+        );
+        if !context::is_current(&docker_config) {
+            println!("Docker uses it after: docker context use {}", context::NAME);
+        }
+        Ok(())
+    }
+
+    /// Whether this `hidecore` is the one in hideCore.app, next to the
+    /// agent's file.
+    fn in_bundle() -> io::Result<bool> {
+        let exe = std::env::current_exe()?.canonicalize()?;
+        Ok(exe.parent().and_then(Path::parent).is_some_and(|contents| {
+            contents
+                .join("Library/LaunchAgents")
+                .join(agent::AGENT_PLIST)
+                .is_file()
+        }))
+    }
+
+    /// The user turned hideCore off in Login Items, or has yet to allow it.
+    fn needs_approval() -> io::Error {
+        agent::open_login_items();
+        io::Error::other(
+            "allow hideCore in System Settings, General, Login Items, then run `hidecore start` again",
+        )
+    }
+
+    fn stop(paths: &Paths) -> io::Result<()> {
+        if agent::status() == AgentStatus::Enabled {
+            agent::unregister().map_err(io::Error::other)?;
+            // launchd only signals it: the daemon powers the VM off first.
+            let deadline = Instant::now() + Duration::from_secs(40);
+            while Client::connect(&paths.control_socket)?.is_some() {
+                if Instant::now() >= deadline {
+                    return Err(io::Error::other("the daemon is still stopping"));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            println!("hideCore stopped.");
+        } else if let Some(mut client) = Client::connect(&paths.control_socket)? {
+            // A daemon started by hand: stop its VM, leave it to its owner.
+            client.ask(&ClientMessage::Stop)?;
+            println!("The VM stopped; the hidecored started by hand still runs.");
+        } else {
+            println!("hideCore is not running.");
+        }
+        Ok(())
+    }
+
+    fn status(paths: &Paths, home: &Path) -> io::Result<()> {
+        let Some(mut client) = Client::connect(&paths.control_socket)? else {
+            if agent::status() == AgentStatus::Enabled {
+                println!("hideCore is starting, or failing to: see `hidecore logs`.");
+            } else {
+                println!("hideCore is stopped.");
+            }
+            return Ok(());
+        };
+        let ServerMessage::Status(status) = client.ask(&ClientMessage::Status)? else {
+            return Err(io::Error::other("the daemon answered something else"));
+        };
+        let state = match status.state {
+            EngineState::Stopped => "running; the VM starts when Docker is used",
+            EngineState::Starting => "running; the VM is starting",
+            EngineState::Running => "running",
+            EngineState::Frozen => "running; the VM is paused until it is used",
+            EngineState::Stopping => "running; the VM is stopping",
+        };
+        println!("hideCore is {state}.");
+        for environment in &status.environments {
+            let kind = match &environment.kind {
+                EnvironmentKind::Docker => "Docker".to_owned(),
+                EnvironmentKind::Machine { distro } => format!("machine ({distro})"),
+            };
+            println!(
+                "  {}: {kind}, {}",
+                environment.name,
+                if environment.running {
+                    "running"
+                } else {
+                    "stopped"
+                }
+            );
+        }
+        let docker_config = context::docker_config(home);
+        println!("Docker socket: {}", paths.docker_socket.display());
+        println!(
+            "Docker context: {}{}",
+            context::NAME,
+            if context::is_current(&docker_config) {
+                " (in use)"
+            } else {
+                " (not in use: docker context use hidecore)"
+            }
+        );
+        Ok(())
+    }
+
+    fn logs(paths: &Paths, follow: bool, vm: bool) -> io::Result<()> {
+        let path = if vm {
+            paths.data_dir.join("logs").join("console.log")
+        } else {
+            daemon_log(paths)
+        };
+        let mut file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                println!("No log yet: {} does not exist.", path.display());
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let mut out = io::stdout().lock();
+        io::copy(&mut file, &mut out)?;
+        out.flush()?;
+        if !follow {
+            return Ok(());
+        }
+        loop {
+            std::thread::sleep(Duration::from_millis(200));
+            // A new boot starts the console log over.
+            let length = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+            if length < file.stream_position()? {
+                file.rewind()?;
+            }
+            let mut buffer = Vec::new();
+            file.read_to_end(&mut buffer)?;
+            out.write_all(&buffer)?;
+            out.flush()?;
+        }
+    }
+
+    fn config(paths: &Paths) -> io::Result<()> {
+        let file = &paths.config_file;
+        if !file.exists() {
+            fs::create_dir_all(file.parent().expect("the configuration's folder"))?;
+            fs::write(
+                file,
+                "# hideCore's configuration. Every setting has a default, so this file\n\
+                 # holds only what you change: see docs/ARCHITECTURE.md for the settings.\n",
+            )?;
+        }
+        let editor = std::env::var("VISUAL")
+            .or_else(|_| std::env::var("EDITOR"))
+            .ok()
+            .filter(|editor| !editor.trim().is_empty());
+        let status = match editor {
+            // Through the shell, since editors are often set as `code --wait`.
+            Some(editor) => std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!("{editor} \"$1\""))
+                .arg("sh")
+                .arg(file)
+                .status()?,
+            None => std::process::Command::new("open")
+                .args(["-W", "-t"])
+                .arg(file)
+                .status()?,
+        };
+        if !status.success() {
+            return Err(io::Error::other("the editor failed"));
+        }
+        match Config::load(file) {
+            Ok(_) => {
+                println!("{} is valid.", file.display());
+                println!("It applies at the next start: hidecore stop && hidecore start");
+                Ok(())
+            }
+            Err(error) => Err(io::Error::other(error.to_string())),
+        }
+    }
+
+    fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
+        if !yes {
+            print!(
+                "This deletes every container, image and volume in hideCore, in {}.\n\
+                 Type `delete` to go on: ",
+                paths.data_dir.display()
+            );
+            io::stdout().flush()?;
+            let mut answer = String::new();
+            io::stdin().lock().read_line(&mut answer)?;
+            if answer.trim() != "delete" {
+                println!("Nothing deleted.");
+                return Ok(());
+            }
+        }
+        if agent::status() == AgentStatus::Enabled {
+            agent::unregister().map_err(io::Error::other)?;
+        }
+        if Client::connect(&paths.control_socket)?.is_some() {
+            return Err(io::Error::other(
+                "a hidecored started by hand still runs: stop it first",
+            ));
+        }
+        context::remove(&context::docker_config(home))?;
+        match fs::remove_dir_all(&paths.data_dir) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        println!("hideCore's data is gone. `hidecore start` begins anew.");
+        Ok(())
+    }
+}
