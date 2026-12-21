@@ -24,7 +24,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 4;
+pub const GUEST_PROTOCOL_VERSION: u32 = 5;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -83,6 +83,12 @@ pub enum HostMessage {
     },
     /// The kernel's log since boot, as far as its buffer reaches.
     KernelLog,
+    /// Files the Mac changed, created, removed or renamed, by the paths the
+    /// containers mount them at: the agent makes the guest's kernel report
+    /// each one to the watchers in containers (ADR 0015).
+    FileChanges {
+        paths: Vec<String>,
+    },
     /// Turns the connection into a feed: the agent sends
     /// [`AgentMessage::Containers`] at once and again whenever the running
     /// containers or their published ports change, until the connection
@@ -117,10 +123,12 @@ pub enum AgentMessage {
         stdout: String,
         stderr: String,
     },
-    /// How many containers run, and every port they publish, sorted.
+    /// How many containers run, every port they publish, and every host
+    /// folder or file they mount (within the shares), sorted.
     Containers {
         running: u32,
         ports: Vec<PublishedPort>,
+        mounts: Vec<String>,
     },
     /// The request was carried out.
     Done,
@@ -456,6 +464,7 @@ mod tests {
     fn ports_on_the_wire() {
         let ports = AgentMessage::Containers {
             running: 1,
+            mounts: vec!["/Users/someone/project".into()],
             ports: vec![PublishedPort {
                 port: 8080,
                 protocol: Protocol::Tcp,
@@ -465,7 +474,7 @@ mod tests {
         let json = serde_json::to_string(&ports).expect("serializes");
         assert_eq!(
             json,
-            r#"{"type":"containers","running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}]}"#
+            r#"{"type":"containers","running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"]}"#
         );
         assert_eq!(
             serde_json::from_str::<AgentMessage>(&json).expect("parses"),

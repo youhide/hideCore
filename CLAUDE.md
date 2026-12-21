@@ -142,6 +142,11 @@ Results and numbers: `docs/spikes/`.
   (`macos::rosetta()`).
 - `driver_async_probe=virtio-pci` names the guest's disks in any order (the
   data disk became `vda`): the disks are probed one after the other.
+- FSEvents flags add up over a file's recent history: a `chmod` is reported
+  as a modification too. Compare what the file is like, not the flags
+  (`files.rs`).
+- `inotifywait -r` adds new folders only on `IN_CREATE`: it never follows a
+  folder created on the Mac. Test hot reload with chokidar.
 - launchd runs a registered agent only with the signature it registered:
   after a new build or an update it fails with `EX_CONFIG` (`needs LWCR
   update` in `launchctl print`). `hidecore start` registers it again when
@@ -152,7 +157,6 @@ Results and numbers: `docs/spikes/`.
 
 - Anything on Apple silicon: boot, the balloon, saving and restoring,
   Rosetta. The M5 only runs finished builds; it is never used for spikes.
-- How to make Mac file changes visible to inotify in the guest.
 - NAT networking with corporate VPNs.
 
 ## Next

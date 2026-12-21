@@ -14,7 +14,7 @@ use bollard::Docker;
 use bollard::models::PortBinding;
 use bollard::query_parameters::{EventsOptions, ListContainersOptions};
 use futures_util::StreamExt;
-use hidecore_core::guest::{Exposure, Protocol, PublishedPort};
+use hidecore_core::guest::{BootConfig, Exposure, Protocol, PublishedPort};
 use tokio::sync::watch;
 
 use crate::environment;
@@ -24,6 +24,9 @@ use crate::environment;
 pub struct Running {
     pub containers: u32,
     pub ports: Vec<PublishedPort>,
+    /// The host folders and files the containers bind-mount, within the
+    /// shares: the Mac watches them for changes (ADR 0015).
+    pub mounts: Vec<String>,
 }
 
 /// Starts watching; the receiver always holds what runs now.
@@ -37,8 +40,14 @@ pub fn watch() -> watch::Receiver<Running> {
 /// whenever the engine restarts.
 async fn follow(running: watch::Sender<Running>) {
     let socket = environment::docker_socket();
+    let shares: Vec<String> = std::fs::read_to_string("/proc/cmdline")
+        .map(|cmdline| BootConfig::from_kernel_args(&cmdline).shares)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|share| share.path)
+        .collect();
     loop {
-        if let Err(error) = follow_engine(&socket.to_string_lossy(), &running).await {
+        if let Err(error) = follow_engine(&socket.to_string_lossy(), &shares, &running).await {
             // The engine is starting or restarting: nothing runs until it is
             // back.
             running.send_if_modified(|current| {
@@ -56,7 +65,11 @@ async fn follow(running: watch::Sender<Running>) {
 
 /// One engine's life: the ports now, then again after every container event.
 /// Returns an empty error while the engine is not up yet.
-async fn follow_engine(socket: &str, running: &watch::Sender<Running>) -> Result<(), String> {
+async fn follow_engine(
+    socket: &str,
+    shares: &[String],
+    running: &watch::Sender<Running>,
+) -> Result<(), String> {
     if !std::path::Path::new(socket).exists() {
         return Err(String::new());
     }
@@ -74,32 +87,45 @@ async fn follow_engine(socket: &str, running: &watch::Sender<Running>) -> Result
     };
     // Subscribe first, then read: a change between the two is not missed.
     let mut events = docker.events(Some(options));
-    refresh(&docker, running).await?;
+    refresh(&docker, shares, running).await?;
     while let Some(event) = events.next().await {
         let event = event.map_err(|error| error.to_string())?;
         if matches!(
             event.action.as_deref(),
             Some("start" | "die" | "stop" | "kill" | "pause" | "unpause" | "destroy")
         ) {
-            refresh(&docker, running).await?;
+            refresh(&docker, shares, running).await?;
         }
     }
     Err("Docker's event stream ended".into())
 }
 
-async fn refresh(docker: &Docker, running: &watch::Sender<Running>) -> Result<(), String> {
+async fn refresh(
+    docker: &Docker,
+    shares: &[String],
+    running: &watch::Sender<Running>,
+) -> Result<(), String> {
     let containers = docker
         .list_containers(Some(ListContainersOptions::default()))
         .await
         .map_err(|error| error.to_string())?;
     let count = u32::try_from(containers.len()).unwrap_or(u32::MAX);
     let mut found = BTreeSet::new();
+    let mut mounts = BTreeSet::new();
     for summary in containers {
         let Some(id) = summary.id else { continue };
         // A container may be gone between the list and its inspection.
         let Ok(container) = docker.inspect_container(&id, None).await else {
             continue;
         };
+        for mount in container.mounts.unwrap_or_default() {
+            if mount.typ.as_deref() == Some("bind")
+                && let Some(source) = mount.source
+                && within(&source, shares)
+            {
+                mounts.insert(source);
+            }
+        }
         let asked = container
             .host_config
             .and_then(|config| config.port_bindings);
@@ -113,6 +139,7 @@ async fn refresh(docker: &Docker, running: &watch::Sender<Running>) -> Result<()
     let found = Running {
         containers: count,
         ports: found.into_iter().collect(),
+        mounts: mounts.into_iter().collect(),
     };
     running.send_if_modified(|current| {
         if *current == found {
@@ -125,6 +152,17 @@ async fn refresh(docker: &Docker, running: &watch::Sender<Running>) -> Result<()
         true
     });
     Ok(())
+}
+
+/// Whether `path` is one of the shares or inside one.
+fn within(path: &str, shares: &[String]) -> bool {
+    shares.iter().any(|share| {
+        let share = share.trim_end_matches('/');
+        path == share
+            || path
+                .strip_prefix(share)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
 }
 
 type PortMap = HashMap<String, Option<Vec<PortBinding>>>;
@@ -204,6 +242,15 @@ fn describe(ports: &[PublishedPort]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mounts_within_the_shares() {
+        let shares = ["/Users".to_owned(), "/tmp/".to_owned()];
+        assert!(within("/Users/someone/project", &shares));
+        assert!(within("/tmp", &shares));
+        assert!(!within("/Users2/x", &shares));
+        assert!(!within("/var/run/docker.sock", &shares));
+    }
 
     fn binding(ip: &str, port: &str) -> PortBinding {
         PortBinding {

@@ -23,7 +23,7 @@ use tokio::sync::watch;
 use tokio_vsock::{VMADDR_CID_ANY, VsockAddr, VsockListener, VsockStream};
 
 use crate::reaper::{Service, reaper, supervise};
-use crate::{binfmt, environment, init, network, ports};
+use crate::{binfmt, environment, events, init, network, ports};
 
 /// What the agent keeps between requests.
 #[derive(Default)]
@@ -320,6 +320,7 @@ async fn feed(
         let message = AgentMessage::Containers {
             running: current.containers,
             ports: current.ports,
+            mounts: current.mounts,
         };
         let frame = encode(&message).map_err(std::io::Error::other)?;
         AsyncWriteExt::write_all(&mut stream, &frame).await?;
@@ -354,6 +355,10 @@ fn handle(message: HostMessage, agent: &Agent) -> std::io::Result<AgentMessage> 
                 kernel: uname().release().to_string_lossy().into_owned(),
                 uptime_ms: uptime_ms()?,
             }
+        }
+        HostMessage::FileChanges { paths } => {
+            events::raise(&paths)?;
+            AgentMessage::Done
         }
         HostMessage::Ping => AgentMessage::Pong,
         HostMessage::MemInfo => {

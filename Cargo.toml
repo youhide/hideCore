@@ -21,6 +21,7 @@ dispatch2 = "0.3"
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = "0.3"
 objc2-service-management = { version = "0.3", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
+notify = "9.0.1"
 objc2-virtualization = "0.3"
 rustix = "1"
 serde = { version = "1", features = ["derive"] }

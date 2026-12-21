@@ -1,0 +1,78 @@
+# 0015. File events reach containers through the guest's own kernel
+
+- **Status:** Accepted
+- **Date:** 2026-12-21
+
+## Context
+
+Hot reload depends on file watchers in containers (Node's `fs.watch` and
+chokidar, Vite, webpack, nodemon, Rust's `notify`, Python's watchdog, Go's
+fsnotify) seeing the edits made on the Mac. They use inotify, which reports
+what goes through the guest's own kernel. An edit on the Mac reaches the
+guest through virtio-fs as new content on the next read, but no inotify event
+is ever raised for it: Linux has no call to raise one by hand, and the
+virtio-fs server in Virtualization.framework does not notify the guest.
+
+A change must therefore be made to go through the guest's kernel. Every
+operation on a virtio-fs file also reaches the Mac, so it must change nothing
+there that matters, never race an edit, and not come back as a new event in a
+loop. The candidates on the guest's side:
+
+- rewriting a file, truncating it to its size, or setting its times: each
+  can lose or undo an edit made on the Mac at the same moment;
+- opening for writing and closing: raises only `IN_CLOSE_WRITE`, which
+  libuv (Node) does not watch;
+- `chmod` to the mode the file already has: raises `IN_ATTRIB`, which every
+  watcher above asks for, changes nothing on the Mac but the file's change
+  time, and cannot undo an edit;
+- a kernel module or patch: no modules in the guest, and a patch to carry
+  forever.
+
+## Decision
+
+1. **What is watched:** the guest's feed (`AgentMessage::Containers`) lists
+   the host folders and files the running containers bind-mount, within the
+   shares. The daemon watches exactly those on the Mac, with FSEvents through
+   the `notify` crate (CC0, also inotify on Linux and the Windows API, for M7
+   and M8), and nothing else: the rest of the home stays out.
+2. **Batches:** the daemon gathers the changed paths for 20 ms, maps them
+   back to the paths the containers mounted (`/tmp/x` rather than
+   `/private/tmp/x`, a symlinked folder rather than its target), and sends
+   them to the agent (`HostMessage::FileChanges`). A change counts as use: it
+   resumes a frozen VM, and never boots a stopped one.
+3. **Raising the event:** the agent resolves each path inside the docker
+   environment, from its root (`/proc/<pid>/root` with `openat2` and
+   `RESOLVE_IN_ROOT`), so it reaches the same mount and inode as the
+   container's bind mount, whatever symlinks the path crosses. It then sets
+   the file's mode to the mode it has: the guest's kernel raises `IN_ATTRIB`
+   for the file and for its folder's watchers. A path that no longer exists
+   (removed, or the old name of a rename) raises it on its folder instead,
+   which makes watchers read the folder again.
+4. **No loops:** the `chmod` changes the file's change time on the Mac, and
+   FSEvents reports it back. Its flags do not tell that echo from an edit:
+   they add up over a file's recent history. The daemon therefore keeps what
+   each path was like when it was sent (modification time, size, inode, mode)
+   and drops an event that finds it the same.
+
+## Consequences
+
+Measured on the Intel Mac, with Node's `fs.watch`, chokidar and
+`inotifywait` in containers:
+
+- An edit reaches the watcher about 40 ms after it is made on the Mac, 20 ms
+  of it the gathering; about 50 ms when it finds the VM frozen. Paths through
+  a symlink, in `/tmp`, single mounted files and saves by rename all work.
+- Hot reload works with no polling to turn on. chokidar reports edits, new
+  and removed files and folders, and renames as they are.
+- A watcher sees `IN_ATTRIB` where a native edit raises `IN_MODIFY`. **A
+  removal has no event of its own:** the folder gets `IN_ATTRIB`, which
+  chokidar answers by reading it again, while a bare `fs.watch`, or a tool
+  waiting for `IN_DELETE` or `IN_CREATE`, sees nothing. Raising those would
+  mean creating and deleting files on the Mac behind the user's back.
+- A file a container writes raises its own events in the guest, and then one
+  `IN_ATTRIB` when the Mac's report of the write comes back: one extra event,
+  never a loop.
+- Files the user cannot `chmod` on the Mac (owned by someone else) raise it
+  on their folder.
+- Each changed file costs about 1 ms: 5000 files changed at once all
+  arrived, the last one 3.5 s after the last write.

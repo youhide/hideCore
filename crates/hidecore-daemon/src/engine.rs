@@ -59,6 +59,8 @@ pub struct Engine<B: Backend> {
     used: std::sync::Mutex<Instant>,
     /// Containers running in the guest, as its feed last said.
     containers: AtomicU32,
+    /// The host folders and files those containers mount (ADR 0015).
+    mounts: watch::Sender<Vec<String>>,
 }
 
 impl<B: Backend> Engine<B> {
@@ -70,6 +72,7 @@ impl<B: Backend> Engine<B> {
             active: AtomicUsize::new(0),
             used: std::sync::Mutex::new(Instant::now()),
             containers: AtomicU32::new(0),
+            mounts: watch::Sender::new(Vec::new()),
         })
     }
 
@@ -114,8 +117,12 @@ impl<B: Backend> Engine<B> {
                     "the VM answers, {} ms after start",
                     begin.elapsed().as_millis()
                 );
+                // The guest booted on its hardware clock, whole seconds.
+                if let Err(error) = set_clock(&machine).await {
+                    log!("the guest's clock: {error}");
+                }
                 self.state.send_replace(EngineState::Running);
-                self.containers.store(0, Ordering::SeqCst);
+                self.forget_containers();
                 self.touch();
                 *slot = Some(machine.clone());
                 Ok(machine)
@@ -177,6 +184,22 @@ impl<B: Backend> Engine<B> {
         }
     }
 
+    /// A connection to `port` in the guest if the machine is up, resuming it
+    /// if it is frozen, but never starting it.
+    pub async fn connect_up(&self, port: u32) -> io::Result<Option<UnixStream>> {
+        let machine = {
+            let slot = self.machine.lock().await;
+            let Some(machine) = slot.as_ref().cloned() else {
+                return Ok(None);
+            };
+            if *self.state.borrow() == EngineState::Frozen {
+                self.resume(&machine).await?;
+            }
+            machine
+        };
+        connect(&machine, port).await.map(Some)
+    }
+
     /// A connection to `port` in the guest, starting the machine if needed.
     pub async fn connect(&self, port: u32) -> io::Result<UnixStream> {
         let machine = self.machine().await?;
@@ -193,10 +216,24 @@ impl<B: Backend> Engine<B> {
     }
 
     /// What the guest's feed says runs: a change counts as use.
-    pub fn note_containers(&self, running: u32) {
+    pub fn note_containers(&self, running: u32, mounts: Vec<String>) {
         if self.containers.swap(running, Ordering::SeqCst) != running {
             self.touch();
         }
+        self.mounts.send_if_modified(|current| {
+            let changed = *current != mounts;
+            *current = mounts;
+            changed
+        });
+    }
+
+    fn forget_containers(&self) {
+        self.note_containers(0, Vec::new());
+    }
+
+    /// Follows the host folders and files the containers mount.
+    pub fn mounts(&self) -> watch::Receiver<Vec<String>> {
+        self.mounts.subscribe()
     }
 
     fn touch(&self) {
@@ -344,6 +381,7 @@ impl<B: Backend> Engine<B> {
             blocking(move || machine.kill()).await?;
         }
         self.state.send_replace(EngineState::Stopped);
+        self.forget_containers();
         log!("the VM is stopped");
         Ok(())
     }
@@ -562,14 +600,14 @@ pub(crate) mod tests {
         let engine = Engine::new(backend.clone());
         tokio::spawn(engine.clone().watch_idle(idle(FreezePolicy::NoContainers)));
         engine.machine().await.expect("boots");
-        engine.note_containers(1);
+        engine.note_containers(1, Vec::new());
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Running);
 
         let engine = Engine::new(backend.clone());
         tokio::spawn(engine.clone().watch_idle(idle(FreezePolicy::NoTraffic)));
         let machine = engine.machine().await.expect("boots");
-        engine.note_containers(1);
+        engine.note_containers(1, Vec::new());
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Frozen);
         assert!(machine.paused.load(Ordering::SeqCst));

@@ -202,10 +202,10 @@ seconds and megabytes, not a new VM.
   paths. Other paths are shared only when the user adds them.
 - **File events:** VirtioFS does not tell the guest about changes made on the
   Mac, so file watchers (Vite, Next.js, nodemon, cargo-watch) would never fire.
-  The daemon watches the shared paths that running containers mount and sends
-  the changes to the agent, which makes them visible to the guest's inotify.
-  How (re-touching attributes, or another mechanism) is decided by measurement
-  in M3.
+  The daemon watches the folders that running containers mount and sends the
+  changes to the agent, which sets each file's mode to the one it has: the
+  guest's kernel then raises the event
+  ([ADR 0015](adr/0015-file-events-reach-containers.md)).
 - **Hybrid storage** (opt-in per project): heavy, generated folders
   (`node_modules`, `target`, `.venv`, configurable) stay on a guest-local
   volume instead of the share, at native speed. The proxy adds the volume

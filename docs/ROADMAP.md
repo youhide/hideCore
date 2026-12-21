@@ -93,7 +93,8 @@ Prove the hard parts before building on them.
       asked (`idle.freeze = "no-traffic"`), pauses with containers that get
       no traffic; the next connection boots or resumes it (1 ms on Intel).
 - [ ] Memory reclamation through the balloon, with its measured limits documented.
-- [ ] File events from the Mac reach watchers in containers (hot reload works).
+- [x] File events from the Mac reach watchers in containers, in about 40 ms:
+      hot reload works ([ADR 0015](adr/0015-file-events-reach-containers.md)).
 - [ ] Hybrid storage, opt-in per project, for `node_modules`, `target`, `.venv`.
 - [ ] `hidecore migrate --from orbstack | docker-desktop`: images and volumes.
 - [ ] Optional takeover of `/var/run/docker.sock`, through the helper, and back.

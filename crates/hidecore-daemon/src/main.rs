@@ -26,6 +26,9 @@ mod docker;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod engine;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod files;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(unix)]
@@ -86,7 +89,7 @@ mod run {
 
     use crate::engine::Engine;
     use crate::macos::VzBackend;
-    use crate::{Args, control, docker, ports};
+    use crate::{Args, control, docker, files, ports};
 
     pub async fn run(args: Args) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -112,6 +115,7 @@ mod run {
         tokio::spawn(docker::serve(docker_socket, engine.clone()));
         tokio::spawn(control::serve(control_socket, engine.clone()));
         tokio::spawn(ports::forward(engine.clone()));
+        tokio::spawn(files::forward(engine.clone()));
         tokio::spawn(engine.clone().watch_idle(config.idle.clone()));
 
         let mut term = signal(SignalKind::terminate())?;

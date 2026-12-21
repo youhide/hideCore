@@ -65,8 +65,12 @@ async fn follow<B: Backend>(engine: &Arc<Engine<B>>, listeners: &mut Listeners) 
     agent.send(&HostMessage::Subscribe).await?;
     loop {
         match agent.next().await {
-            Ok(AgentMessage::Containers { running, ports }) => {
-                engine.note_containers(running);
+            Ok(AgentMessage::Containers {
+                running,
+                ports,
+                mounts,
+            }) => {
+                engine.note_containers(running, mounts);
                 listeners.update(engine, &ports);
             }
             Ok(other) => return Err(io::Error::other(format!("unexpected {other:?}"))),

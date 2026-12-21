@@ -67,6 +67,24 @@ pub fn docker_socket() -> PathBuf {
     Path::new(STATE).join("docker/run/docker.sock")
 }
 
+/// The root of a running environment, with its mounts: its launcher's root.
+pub fn root(name: &str) -> io::Result<rustix::fd::OwnedFd> {
+    let procs = fs::read_to_string(
+        Path::new(CGROUPS)
+            .join(name)
+            .join("supervisor/cgroup.procs"),
+    )?;
+    let pid = procs
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| io::Error::other(format!("the {name} environment is not running")))?;
+    Ok(open(
+        format!("/proc/{pid}/root"),
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?)
+}
+
 /// Prepares the VM for environments: their cgroup, with every controller.
 pub fn prepare() -> io::Result<()> {
     fs::create_dir_all(CGROUPS)?;
