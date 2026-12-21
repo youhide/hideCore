@@ -1,7 +1,7 @@
 # hideCore: notes for Claude
 
-A Docker and Linux-machine platform in Rust, for macOS, Linux and Windows: the
-free, open-source, cross-platform answer to OrbStack. Read
+A Docker and Linux-machine platform in Rust, for macOS, Linux and Windows:
+free, open source, native and fast. Read
 `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/BENCHMARKS.md` and the ADRs in
 `docs/adr/` before changing anything large.
 
@@ -13,11 +13,14 @@ free, open-source, cross-platform answer to OrbStack. Read
 - Commit as the owner (the identity already configured in git).
 - Everything in the repository is in English: code, docs, commit messages.
   Talk to the owner in Brazilian Portuguese.
+- The repository is public: describe hideCore's features on their own
+  terms. Name another product only where the feature needs it (coexisting,
+  migrating, benchmarks), never as the model or the bar.
 - Use the latest version of every dependency and action: check with
   `cargo search` or the action's tags before adding one.
 - Decide what comes next yourself and keep going; do not hand the owner a
   menu of options.
-- The bar is "replaces OrbStack on the owner's M5". Performance claims need
+- The bar is "the only engine the owner needs on their M5". Performance claims need
   numbers from `docs/BENCHMARKS.md`.
 
 ## Sibling project

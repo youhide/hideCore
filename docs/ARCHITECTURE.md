@@ -10,7 +10,8 @@ has to survive a spike, it says so.
 
 A fast, light, native app that runs Docker containers and Linux machines on
 macOS, Linux and Windows, from the command line or a native window. Free and
-open source. The bar is "OrbStack-quality, on every platform".
+open source. The bar is the best engine on each platform, in speed, memory
+and polish.
 
 ## Core principles
 
@@ -275,9 +276,8 @@ smarter is built.
 - `hidecore-daemon` and `hidecore-guest`: protocol tests against fakes of the
   other side, plus integration tests that boot a real guest. Those run on the
   development Macs: hosted macOS runners cannot run Virtualization.framework.
-- **Acceptance:** the owner's real projects (the ones that run on OrbStack
-  today) must work unchanged. That suite decides when a release can replace
-  OrbStack.
+- **Acceptance:** the owner's real projects must work unchanged. That suite
+  decides when a release is ready for daily use.
 - `hidecore-ui`: as little logic as possible; whatever can be tested without a
   window belongs in another crate.
 

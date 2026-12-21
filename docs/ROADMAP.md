@@ -4,13 +4,13 @@ Every milestone ends with something that works and can be used or measured.
 Order matters more than dates.
 
 What gets in is decided by one question: **does it get hideCore closer to
-replacing OrbStack on the owner's Mac, and then to doing the same on Linux and
+being the only engine the owner needs on their Mac, and then on Linux and
 Windows?** The goals are free, native, fast and cross-platform.
 
 The machines that decide "done":
 
-- **Apple silicon (M5):** the reference. It runs OrbStack today; hideCore
-  replaces it when the [acceptance suite](#acceptance) passes there.
+- **Apple silicon (M5):** the reference. hideCore becomes its only engine
+  when the [acceptance suite](#acceptance) passes there.
 - **Intel MacBook Pro 2018 (macOS 15):** the development machine, and the
   check that Intel keeps working ([ADR 0009](adr/0009-apple-silicon-first.md)).
 
@@ -79,7 +79,7 @@ Prove the hard parts before building on them.
 - [ ] `hidecore` CLI: `start`, `stop`, `status`, `logs`, `config`, `delete`.
 - [ ] Bundled `docker` CLI, Compose and buildx plugins, for Macs without them.
 
-## M3: v0.1, replaces OrbStack for Docker on the Mac
+## M3: v0.1, Docker on the Mac, ready for daily use
 
 - [ ] Idle freeze: the VM pauses when unused and wakes on the next connection.
 - [ ] Memory reclamation through the balloon, with its measured limits documented.
@@ -120,13 +120,34 @@ Prove the hard parts before building on them.
 
 GPUI, with hideTerm's visual identity ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)).
 
+The design starts from hideTerm's settings window and grows it into an
+app: the same
+sidebar (sections with an icon, the chosen one filled with the accent), the
+same rows and cards, colors from the same `Colors` ratios, and on top of
+that what a dashboard needs: a toolbar with search and the section's
+actions, tables that sort and filter, a detail pane, and live numbers.
+
+The sidebar, grouped:
+
+- **Docker:** Projects, Containers, Images, Volumes, Networks, Builds.
+- **Kubernetes** (when k3s lands, see the backlog): Pods, Services.
+- **Linux:** Machines.
+- **General:** Activity (what each container and machine costs, live),
+  Commands (the CLI and Docker context, copyable), Devices (once USB
+  passthrough lands, see the backlog), Settings.
+
 - [ ] Projects first: a Compose project as one item, with its services,
       merged logs, domains and actions.
-- [ ] Containers, images, volumes, networks and machines.
+- [ ] Containers, images, volumes, networks, builds and machines: search,
+      sort, start, stop, restart, delete, and a detail pane (ports with a
+      link to `localhost`, mounts, environment, labels, inspect).
 - [ ] Live logs, stats, and the real cost of each container.
+- [ ] Volumes and images browsable as files, opening in Finder.
 - [ ] Shells open in hideTerm when it is installed, with the container's name
       and color; in the default terminal otherwise.
 - [ ] Settings window writing `config.toml` without losing its comments.
+- [ ] Onboarding: the first start explains the Docker context and offers to
+      move existing Docker Desktop or OrbStack data.
 
 ## M7: Linux host
 
@@ -152,6 +173,8 @@ Planned before any code, each with an ADR:
 - Snapshots and cloning of environments and machines.
 - Remote engines over SSH.
 - MicroVM isolation for untrusted workloads.
+- USB devices attached to the guest (a keyboard, a serial adapter, a
+  camera), shown in the app's Devices section.
 - Youki as an alternative OCI runtime.
 - KVM virtual machines on Linux hosts.
 - Linux GUI apps from machines, shown on the host.
@@ -166,10 +189,10 @@ Planned before any code, each with an ADR:
 
 ## Acceptance
 
-hideCore replaces OrbStack on a machine when, on that machine:
+hideCore is ready to be a machine's only engine when, on that machine:
 
 1. Every project the owner runs today starts with the same commands and works
    the same way (the list lives in `bench/acceptance/`).
 2. Hot reload works in those projects.
 3. No benchmark in the [method](BENCHMARKS.md) is meaningfully worse than
-   OrbStack's, or the regression is understood, documented and accepted.
+   the best engine measured on that machine, or the regression is understood, documented and accepted.
