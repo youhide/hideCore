@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>hideCore: Docker containers and Linux machines, natively</title>
+  <meta name="description" content="A native home for Docker containers and Linux machines, written in Rust. The real Docker Engine, asleep when nobody uses it. Free, open source and in early development.">
+  <meta name="theme-color" content="#16171f">
+  <meta property="og:title" content="hideCore">
+  <meta property="og:description" content="Run everything. Natively. Docker containers and Linux machines, written in Rust, free and open source.">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="#top"><img src="icon.svg" alt="" width="30" height="30">hideCore</a>
+    <nav>
+      <a href="#features">Works today</a>
+      <a href="#next">Coming</a>
+      <a href="#platforms">Platforms</a>
+      <a href="https://github.com/youhide/hideCore/tree/main/docs">Docs</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span><span class="stars" data-stars hidden></span>
+    </a>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <a class="pill" href="https://github.com/youhide/hideCore/blob/main/docs/ROADMAP.md">
+        <span class="dot"></span><span>In early development · no release yet</span><span class="arrow">→</span>
+      </a>
+      <h1>Run everything.<br><span class="grad">Natively.</span></h1>
+      <p class="lede">Docker containers today, Linux machines on the way. The real Docker Engine in a small Linux VM that sleeps when nobody uses it. Written in Rust, free and open source.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/youhide/hideCore">Follow it on GitHub</a>
+        <a class="btn ghost" href="https://github.com/youhide/hideCore/blob/main/docs/ROADMAP.md">Read the roadmap</a>
+      </div>
+      <p class="fine">Free · MIT or Apache-2.0 · macOS first, then Linux and Windows</p>
+
+      <div class="showcase" data-tilt>
+        <div class="window term">
+          <div class="titlebar"><i></i><i></i><i></i><span>~/Git/shop</span></div>
+<pre><code><span class="p">$</span> hidecore start
+<span class="p">$</span> docker context use hidecore
+<span class="p">$</span> docker compose up --detach
+<span class="p">$</span> hidecore status
+<span class="o">hideCore is running.
+  docker: Docker, running
+Docker socket: /Users/ana/.hidecore/run/docker.sock
+Docker context: hidecore (in use)</span></code></pre>
+        </div>
+        <div class="glow" aria-hidden="true"></div>
+      </div>
+    </section>
+
+    <section class="stats reveal">
+      <div><strong>Docker</strong><span>the real engine, not a look-alike</span></div>
+      <div><strong>Rust</strong><span>from the daemon to the guest's init</span></div>
+      <div><strong>1</strong><span>small VM, stopped when unused</span></div>
+      <div><strong>0</strong><span>accounts, cloud services or telemetry</span></div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="head reveal">
+        <p class="kicker">Works today</p>
+        <h2>Your Docker, unchanged.<br><span class="muted">Everything around it, rethought.</span></h2>
+        <p class="sub">All of this runs now, built from source, on the Intel Mac hideCore is developed on. Apple silicon gets its first build with the desktop app.</p>
+      </div>
+
+      <div class="bento">
+        <article class="card reveal">
+          <div class="copy">
+            <h3>The tools you already use</h3>
+            <p>Docker's own engine answers, so <code>docker</code>, Compose and buildx work as they are. On a Mac without them, hideCore brings its own.</p>
+          </div>
+          <div class="term">
+            <div class="titlebar"><i></i><i></i><i></i><span>zsh</span></div>
+<pre><code><span class="p">$</span> docker run -d -p 8080:80 nginx
+<span class="p">$</span> docker compose up
+<span class="p">$</span> docker buildx build --platform linux/arm64 .</code></pre>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Asleep until you need it</h3>
+            <p>With no container running, the VM stops and gives its memory back. The next <code>docker</code> command starts it again. With idle containers, it can pause instead.</p>
+          </div>
+          <div class="term">
+            <div class="titlebar"><i></i><i></i><i></i><span>config.toml</span></div>
+<pre><code><span class="h">[idle]</span>
+<span class="k">after</span> = <span class="s">"5m"</span>
+<span class="c"># Pause with containers that get no traffic</span>
+<span class="k">freeze</span> = <span class="s">"no-traffic"</span></code></pre>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Save on the Mac, reload in the container</h3>
+            <p>Edits reach file watchers inside containers, so hot reload works with no polling to turn on.</p>
+          </div>
+          <div class="term">
+            <div class="titlebar"><i></i><i></i><i></i><span>zsh</span></div>
+<pre><code><span class="p">$</span> docker run -v "$PWD:/app" -w /app \
+    -p 5173:5173 node npm run dev -- --host</code></pre>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Dependencies where they are fast</h3>
+            <p>Keep <code>node_modules</code>, <code>target</code> or <code>.venv</code> on the VM's own disk while the code stays shared. Only for the projects you choose.</p>
+          </div>
+          <div class="term">
+            <div class="titlebar"><i></i><i></i><i></i><span>config.toml</span></div>
+<pre><code><span class="h">[hybrid.projects]</span>
+<span class="s">"~/Git/shop"</span> = [<span class="s">"node_modules"</span>]
+<span class="s">"~/Git/api"</span> = [<span class="s">"target"</span>]</code></pre>
+          </div>
+        </article>
+      </div>
+
+      <ul class="grid-list reveal">
+        <li><b>Published ports</b>, TCP and UDP, answer on the Mac's <code>localhost</code>.</li>
+        <li><b>Bind mounts</b> from your home, other disks and the temporary folders.</li>
+        <li><b>Other architectures</b> run too: arm64 images on an Intel Mac, through QEMU's user emulator.</li>
+        <li><b>Lives next to other engines</b>, on its own Docker context. Nothing is taken over.</li>
+        <li><b>Space comes back</b>: files deleted in the VM shrink its disk on the Mac.</li>
+        <li><b>Runs as you</b>, never as root, and starts at login.</li>
+      </ul>
+    </section>
+
+    <section id="next" class="section">
+      <div class="head reveal">
+        <p class="kicker">Coming</p>
+        <h2>Not there yet.<br><span class="muted">Here is the order.</span></h2>
+        <p class="sub">None of this can be used today. The <a href="https://github.com/youhide/hideCore/blob/main/docs/ROADMAP.md">roadmap</a> says what is done, what is next and what is not planned.</p>
+      </div>
+      <ol class="next">
+        <li class="reveal"><span class="tag now">Next</span><h3>A first release</h3><p>A signed, notarized app that updates itself, with a menu-bar item and a Homebrew cask. And a command that brings your images and volumes from OrbStack or Docker Desktop.</p></li>
+        <li class="reveal"><span class="tag">v0.2</span><h3>The desktop app</h3><p>Projects first: each Compose project with its services, logs, ports and what it costs. A native window, drawn on the GPU.</p></li>
+        <li class="reveal"><span class="tag">v0.2</span><h3>Apple silicon</h3><p>The first build on an M5, with amd64 images through Rosetta. It is the machine that decides when hideCore is ready.</p></li>
+        <li class="reveal"><span class="tag">v0.3</span><h3>Names, not ports</h3><p>A local domain for each container and project, with HTTPS, and containers reachable by IP.</p></li>
+        <li class="reveal"><span class="tag">v0.4</span><h3>Linux machines</h3><p>Ubuntu, Debian, Fedora, Arch or Alpine, with systemd, your user and your files, for when a container is not enough.</p></li>
+        <li class="reveal"><span class="tag">Later</span><h3>Linux and Windows</h3><p>The same app and the same commands: on the native kernel on Linux, and on WSL2 on Windows.</p></li>
+      </ol>
+    </section>
+
+    <section class="section split reveal">
+      <div>
+        <p class="kicker">Built right</p>
+        <h2>Measured, not claimed.</h2>
+        <p class="sub">There are no speed figures on this page, because the benchmarks have not been run yet. The method is already public: same machine, ten runs or more, the spread as well as the median, and the scenarios hideCore loses.</p>
+        <a class="link" href="https://github.com/youhide/hideCore/blob/main/docs/BENCHMARKS.md">Read the method →</a><br>
+        <a class="link" href="https://github.com/youhide/hideCore/blob/main/docs/ARCHITECTURE.md">Read the architecture →</a>
+      </div>
+      <div class="term" aria-label="Configuration example">
+            <div class="titlebar"><i></i><i></i><i></i><span>~/.config/hidecore/config.toml</span></div>
+<pre><code><span class="c"># Every setting has a default</span>
+<span class="h">[vm]</span>
+<span class="k">cpus</span> = <span class="n">6</span>
+<span class="k">memory</span> = <span class="s">"8 GiB"</span>
+<span class="k">disk</span> = <span class="s">"256 GiB"</span>
+
+<span class="c"># The folders containers may mount</span>
+<span class="h">[shares]</span>
+<span class="k">paths</span> = [<span class="s">"~/Git"</span>, <span class="s">"/tmp"</span>]</code></pre>
+          </div>
+    </section>
+
+    <section id="platforms" class="section">
+      <div class="head reveal">
+        <p class="kicker">Platforms</p>
+        <h2>Native on each one.</h2>
+        <p class="sub">No QEMU virtual machines, no Electron. Each system's own way of running Linux.</p>
+      </div>
+      <div class="platforms">
+        <article class="platform reveal"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.37 12.6c-.02-2.24 1.83-3.32 1.91-3.37-1.04-1.52-2.66-1.73-3.24-1.75-1.38-.14-2.69.81-3.39.81-.7 0-1.78-.79-2.92-.77-1.5.02-2.89.87-3.66 2.22-1.56 2.71-.4 6.72 1.12 8.92.74 1.07 1.63 2.28 2.8 2.24 1.12-.05 1.55-.73 2.9-.73 1.36 0 1.74.73 2.92.7 1.21-.02 1.97-1.09 2.71-2.17.85-1.25 1.2-2.45 1.22-2.52-.03-.01-2.34-.9-2.37-3.58zM14.14 6.03c.62-.75 1.04-1.79.92-2.83-.89.04-1.97.59-2.61 1.34-.57.66-1.07 1.72-.94 2.74 1 .08 2.01-.5 2.63-1.25z"/></svg><h3>macOS</h3><p>Apple's Virtualization.framework, on macOS 13 or later.</p><span class="tag now">In development</span></article>
+        <article class="platform reveal"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c-2.2 0-3.6 1.9-3.6 4.6 0 1.4.4 2.3.2 3.3-.3 1.4-2.6 3.3-3.3 5.6-.5 1.7.1 2.6.6 2.9-.3.6-.4 1.4.4 1.8 1 .5 2.4-.2 3.3.3.9.6 1.6.6 2.4.6s1.6 0 2.4-.6c.9-.5 2.3.2 3.3-.3.8-.4.7-1.2.4-1.8.5-.3 1.1-1.2.6-2.9-.7-2.3-3-4.2-3.3-5.6-.2-1 .2-1.9.2-3.3C15.6 3.9 14.2 2 12 2zm-1.4 4c.4 0 .7.5.7 1.1s-.3 1-.7 1-.7-.4-.7-1 .3-1.1.7-1.1zm2.8 0c.4 0 .7.5.7 1.1s-.3 1-.7 1-.7-.4-.7-1 .3-1.1.7-1.1zM12 9c.9 0 2 .5 2 .9s-1.1 1.1-2 1.1-2-.7-2-1.1.1-.9 2-.9z"/></svg><h3>Linux</h3><p>Your own kernel, with no VM in between.</p><span class="tag">After macOS</span></article>
+        <article class="platform reveal"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.1l7.4-1v7.1H3V5.1zm8.3-1.1L21 2.6v8.6h-9.7V4zM3 12.1h7.4v7.1L3 18.2v-6.1zm8.3 0H21v8.6l-9.7-1.4v-7.2z"/></svg><h3>Windows</h3><p>WSL2, on Windows 10 and 11.</p><span class="tag">After Linux</span></article>
+      </div>
+    </section>
+
+    <section class="section source reveal">
+      <p class="kicker">Open source</p>
+      <h2>Come and watch it grow.</h2>
+      <p class="sub">There is nothing to download yet. The code, the decisions behind it and every experiment, failed ones included, are on GitHub. Watch the repository to know about the first release.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/youhide/hideCore">hideCore on GitHub</a>
+        <a class="btn ghost" href="https://github.com/youhide/hideCore#building">Build it from source</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="brand"><img src="icon.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">Youri Theodora Kopoulos Kirchner Mattar</a>, next to <a href="https://github.com/youhide/hideTerm">hideTerm</a>. MIT or Apache-2.0.</p>
+    <nav>
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/youhide/hideCore/blob/main/docs/ROADMAP.md">Roadmap</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+  </footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>
