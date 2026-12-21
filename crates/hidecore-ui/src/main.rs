@@ -1,0 +1,120 @@
+//! The hideCore app.
+
+// Opened from Explorer, it needs no console window behind it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod chrome;
+mod commands;
+mod icons;
+mod text_field;
+mod theme;
+mod widgets;
+mod window;
+
+use std::sync::{Arc, OnceLock};
+
+use gpui::{App, KeyBinding, Menu, MenuItem, actions};
+use gpui_platform::application;
+use image::RgbaImage;
+
+const APP_ID: &str = "io.github.youhide.hidecore";
+
+/// The system's own font for code.
+const MONOSPACE: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(target_os = "windows") {
+    "Consolas"
+} else {
+    "DejaVu Sans Mono"
+};
+
+actions!(
+    hidecore,
+    [
+        CloseWindow,
+        FocusNext,
+        FocusPrevious,
+        Hide,
+        HideOthers,
+        Quit,
+        Search,
+        ShowAll,
+    ]
+);
+
+/// A shortcut with Command on macOS, and with Control elsewhere.
+macro_rules! command {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
+fn main() {
+    env_logger::init();
+    application()
+        .with_assets(icons::Assets)
+        .run(|cx: &mut App| {
+            cx.bind_keys([
+                KeyBinding::new("tab", FocusNext, None),
+                KeyBinding::new("shift-tab", FocusPrevious, None),
+                KeyBinding::new(command!("f"), Search, None),
+                KeyBinding::new(command!("w"), CloseWindow, None),
+                KeyBinding::new(command!("q"), Quit, None),
+            ]);
+            #[cfg(target_os = "macos")]
+            cx.bind_keys([
+                KeyBinding::new("cmd-h", Hide, None),
+                KeyBinding::new("alt-cmd-h", HideOthers, None),
+            ]);
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.on_action(|_: &Hide, cx| cx.hide());
+            cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+            cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+            cx.set_menus([
+                Menu::new("hideCore").items([
+                    #[cfg(target_os = "macos")]
+                    MenuItem::action("Hide hideCore", Hide),
+                    #[cfg(target_os = "macos")]
+                    MenuItem::action("Hide Others", HideOthers),
+                    #[cfg(target_os = "macos")]
+                    MenuItem::action("Show All", ShowAll),
+                    #[cfg(target_os = "macos")]
+                    MenuItem::separator(),
+                    MenuItem::action("Quit hideCore", Quit),
+                ]),
+                Menu::new("Edit").items([MenuItem::action("Search", Search)]),
+                Menu::new("Window").items([MenuItem::action("Close", CloseWindow)]),
+            ]);
+            window::open(cx);
+            cx.activate(true);
+        });
+}
+
+/// The icon X11 shows in title bars and task switchers. The other systems
+/// take it from the application's bundle or executable.
+fn window_icon() -> Option<Arc<RgbaImage>> {
+    static ICON: OnceLock<Option<Arc<RgbaImage>>> = OnceLock::new();
+    ICON.get_or_init(|| {
+        let png = include_bytes!("../../../assets/icons/hidecore.png");
+        image::load_from_memory_with_format(png, image::ImageFormat::Png)
+            .inspect_err(|error| log::warn!("could not decode the icon: {error}"))
+            .ok()
+            .map(|icon| Arc::new(icon.into_rgba8()))
+    })
+    .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_icon_decodes() {
+        assert_eq!(
+            super::window_icon().expect("an icon").dimensions(),
+            (256, 256)
+        );
+    }
+}

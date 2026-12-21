@@ -19,6 +19,15 @@ block2 = "0.6"
 bollard = { version = "0.22", default-features = false, features = ["pipe"] }
 clap = { version = "4", features = ["derive"] }
 dispatch2 = "0.3"
+env_logger = "0.11"
+# GPUI is pre-1.0 and breaks its API between releases: pinned to the exact
+# version hideTerm uses, and upgraded together with it (ADR 0002).
+gpui = "=0.3.0"
+# The X11 and Wayland backends are opt-in, and macOS draws no text without
+# `font-kit`.
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+log = "0.4"
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = "0.3"
 objc2-service-management = { version = "0.3", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }

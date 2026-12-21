@@ -1,0 +1,23 @@
+[package]
+name = "hidecore-ui"
+description = "The hideCore app: its window, on GPUI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hidecore-ui"
+path = "src/main.rs"
+
+[dependencies]
+env_logger.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+hidecore-core.workspace = true
+image.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true
