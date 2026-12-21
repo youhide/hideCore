@@ -24,10 +24,10 @@ macro_rules! log {
 type Held = Arc<Mutex<Vec<Vec<u8>>>>;
 
 pub fn main() -> ExitCode {
-    if getpid().is_init() {
-        if let Err(error) = init() {
-            log!("init failed: {error}");
-        }
+    if getpid().is_init()
+        && let Err(error) = init()
+    {
+        log!("init failed: {error}");
     }
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()

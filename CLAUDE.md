@@ -41,9 +41,11 @@ from anywhere, and nothing from OrbStack.
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+scripts/check-linux.sh
 ```
 
-CI runs the same on Linux and Windows only. Do not add a macOS job: a macOS
+`scripts/check-linux.sh` runs clippy and the tests for Linux in a container:
+the guest agent is Linux-only, so the Mac's own clippy never sees it. CI runs the same on Linux and Windows only. Do not add a macOS job: a macOS
 runner costs ten times a Linux one, and hosted macOS runners cannot run
 Virtualization.framework anyway. macOS is checked on the Macs before pushing.
 `unsafe_code` is denied in the workspace; only
@@ -70,18 +72,36 @@ updates itself from GitHub's latest release, as hideTerm does.
 
 ## Facts learned the hard way
 
-(Nothing yet. Add what the spikes teach, as hideTerm's `CLAUDE.md` does.)
+Results and numbers: `docs/spikes/`.
+
+- Every binary that creates a VM must be signed with the virtualization
+  entitlement, or `start` fails. `.cargo/config.toml` makes
+  `scripts/run-signed.sh` the runner, so `cargo run` and `cargo test` sign
+  ad hoc before running.
+- Virtualization.framework objects live on the dispatch queue that created
+  them; every call goes through that queue (`OnQueue` in `macos/vm.rs`).
+- On Intel, the traditional memory balloon inflates inside the guest but
+  returns nothing to macOS: the VM process keeps every page the guest ever
+  touched until the VM stops.
+- ext4 mounted with `discard` on a sparse raw image does shrink the image on
+  APFS: deleting a file in the guest gives the space back at once.
+- Pausing takes 8–20 ms and resuming about 1 ms; the guest's clock must be
+  set after a resume.
+- The guest kernel takes about 26 minutes to build from scratch in OrbStack
+  on the Intel Mac; the Guest workflow caches it by its configuration.
+- serde_json cannot put a `u128` in an internally tagged enum.
 
 ## Not verified yet
 
-- Whether discards inside the guest shrink the data disk on the Mac.
-- How much memory the balloon really returns to macOS, and how fast.
-- How long resuming a paused VM takes.
+- Anything on Apple silicon (the M5): boot, the balloon, Rosetta.
+- What returns memory to macOS: saving the VM's state and stopping it when
+  idle, and how long restoring takes.
 - How to make Mac file changes visible to inotify in the guest.
 - NAT networking with corporate VPNs.
 
 ## Next
 
 See `docs/ROADMAP.md`. M0 lacks only the baseline numbers, which the owner
-takes on both Macs (`bench/README.md`). Then the M1 spike: boot a Linux VM
-with Virtualization.framework from Rust.
+takes on both Macs (`bench/README.md`). M1 works on Intel; left: run the spike
+on the M5, and try saving and restoring the VM's state as the way to give
+memory back.

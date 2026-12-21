@@ -34,15 +34,18 @@ Prove the hard parts before building on them.
 
 - [ ] Boot a Linux kernel and initramfs with Virtualization.framework from
       Rust, on Intel and on Apple silicon, signed with the virtualization
-      entitlement.
-- [ ] `hidecore-guest` as PID 1 answers over vsock.
-- [ ] VirtioFS share mounted at the same path in the guest.
-- [ ] Pause and resume the VM; measure how long resuming takes.
-- [ ] Memory balloon: measure how much memory comes back to macOS, and how fast.
-- [ ] Check whether discards on the data disk shrink the file on the Mac.
+      entitlement. *Intel done (2.4 s to the agent); Apple silicon next.*
+- [x] `hidecore-guest` as PID 1 answers over vsock.
+- [x] VirtioFS share mounted at the same path in the guest.
+- [x] Pause and resume the VM; measure how long resuming takes (about 1 ms).
+- [x] Memory balloon: measure how much memory comes back to macOS, and how fast.
+      *None, on Intel: see [the spike](spikes/m1-hello-vm.md).*
+- [ ] Find what does return memory to macOS: the balloon on Apple silicon,
+      or saving the VM's state and stopping it when idle (macOS 14+).
+- [x] Check whether discards on the data disk shrink the file on the Mac (they do).
 - [ ] `guest/`: kernel and root filesystem built reproducibly for arm64 and
       x86_64 in CI.
-- [ ] Record what was learned (an ADR where a decision changed).
+- [x] Record what was learned: [docs/spikes/m1-hello-vm.md](spikes/m1-hello-vm.md).
 
 ## M2: Docker works
 

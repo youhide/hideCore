@@ -236,12 +236,14 @@ mod spike {
             sleep(Duration::from_secs(3));
             let info = agent.meminfo()?;
             let host = footprint(pid).unwrap_or(0);
+            let resident = rss(pid).unwrap_or(0);
             eprintln!(
-                "memory, {name}: host footprint {} MiB, guest available {} MiB",
+                "memory, {name}: host footprint {} MiB, resident {} MiB, guest available {} MiB",
                 host / MIB,
+                resident / MIB,
                 info.available / MIB
             );
-            steps.push(json!({ "step": name, "host_footprint_mib": host / MIB, "guest_total_mib": info.total / MIB, "guest_available_mib": info.available / MIB }));
+            steps.push(json!({ "step": name, "host_footprint_mib": host / MIB, "host_resident_mib": resident / MIB, "guest_total_mib": info.total / MIB, "guest_available_mib": info.available / MIB }));
             Ok(())
         };
         step("booted", &mut agent)?;
@@ -254,6 +256,8 @@ mod spike {
         step("balloon target 1024 MiB", &mut agent)?;
         vm.set_memory_target(512 * MIB)?;
         step("balloon target 512 MiB", &mut agent)?;
+        sleep(Duration::from_secs(20));
+        step("balloon target 512 MiB, 20 s later", &mut agent)?;
         vm.set_memory_target(MEMORY)?;
         step("balloon released", &mut agent)?;
         report.insert("memory".into(), Value::Array(steps));
@@ -314,6 +318,20 @@ mod spike {
             .output()
             .ok()?;
         String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+    }
+
+    /// Resident memory, from `ps` (KiB).
+    fn rss(pid: u32) -> Option<u64> {
+        let output = Command::new("ps")
+            .args(["-o", "rss=", "-p"])
+            .arg(pid.to_string())
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .map(|kib| kib * 1024)
     }
 
     fn footprint(pid: u32) -> Option<u64> {
