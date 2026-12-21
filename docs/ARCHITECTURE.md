@@ -15,7 +15,7 @@ commit. Major decisions, and the reasons for them, live in the
 | Shares at the same paths, and hybrid folders | Copying hybrid folders back to the Mac |
 | Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | Domains, container IPs and local HTTPS, and the privileged helper they need (M5) |
 | | What each container costs, and memory given back while the VM runs |
-| | Signed guest images, checked before they boot |
+| | The daemon's own check of the guest image before it boots |
 | | Linux (M7) and Windows (M8) as hosts |
 
 Everything built so far was run on an Intel Mac; the first run on Apple
@@ -183,8 +183,8 @@ network:
 `guest/` holds what builds the guest image: the kernel configuration (virtio
 fs, vsock, balloon, network, `binfmt_misc`, the cgroup and namespace features
 Docker needs), a minimal root filesystem, and the scripts that build both for
-arm64 and x86_64 in CI. Still a design: signing the images, and the daemon
-checking them before it boots them.
+arm64 and x86_64 in CI. The guest image relies on the app's code signature,
+which covers the whole bundle; the daemon has no check of its own.
 
 `hidecore-guest` is the guest's init (PID 1), so boot does not wait on a
 general-purpose init system. It mounts the filesystems, brings up the network,
@@ -287,8 +287,9 @@ smarter is built.
   of privileged tasks (the `/var/run/docker.sock` link when the user asks for
   it, the resolver file, routes) and takes no free-form commands.
 - The guest sees only the paths the user shared.
-- Still a design, with the first release: guest images and releases are signed
-  and verified, and downloads are checked against published checksums.
+- Still a design, with the first release: releases are signed, and downloads
+  are checked against published checksums. The app's signature covers the
+  guest image in its bundle.
 - Linux machines and containers share the guest kernel: they are isolated from
   each other like containers, not like VMs. Untrusted workloads need a
   separate VM (microVM isolation is in the backlog).
