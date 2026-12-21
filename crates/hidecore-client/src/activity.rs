@@ -1,0 +1,286 @@
+//! What the running containers use together and one by one, looked at from
+//! time to time while somebody wants to see it.
+//!
+//! Docker can push a sample a second for each container, over a connection
+//! each. Here one thread asks for all of them in turn, less often, and works
+//! out the rates between two looks.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::docker::Engine;
+use crate::model::array;
+use crate::time::Time;
+
+/// Between two looks.
+pub const EVERY: Duration = Duration::from_secs(2);
+/// Between the first two, so that the numbers do not take long to come.
+pub(crate) const FIRST: Duration = Duration::from_millis(500);
+/// An answer takes milliseconds, unless the VM froze meanwhile.
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What a container used between two looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Load {
+    /// 1.0 is one processor, all of it.
+    pub cpus: f64,
+    /// Bytes, without the page cache it could give back.
+    pub memory: u64,
+    /// Bytes a second, from and to its networks.
+    pub received: f64,
+    pub sent: f64,
+    /// Bytes a second, from and to the disk.
+    pub read: f64,
+    pub written: f64,
+}
+
+/// One look.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sample {
+    /// By container ID. One that just started comes with the next look.
+    pub loads: BTreeMap<String, Load>,
+    /// What the VM has: processors, and bytes of memory.
+    pub processors: u64,
+    pub memory: u64,
+}
+
+impl Sample {
+    /// What the containers use together.
+    pub fn total(&self) -> Load {
+        let mut total = Load::default();
+        for load in self.loads.values() {
+            total.cpus += load.cpus;
+            total.memory += load.memory;
+            total.received += load.received;
+            total.sent += load.sent;
+            total.read += load.read;
+            total.written += load.written;
+        }
+        total
+    }
+}
+
+/// What Docker counts since a container started.
+#[derive(Clone, Copy, Debug)]
+struct Counters {
+    at: Time,
+    /// Nanoseconds of processor time.
+    cpu: u64,
+    memory: u64,
+    received: u64,
+    sent: u64,
+    read: u64,
+    written: u64,
+}
+
+impl Counters {
+    /// `None` for a container that does not run.
+    fn read(value: &Value) -> Option<Self> {
+        let sum = |values: &mut dyn Iterator<Item = &Value>| -> u64 {
+            values.filter_map(Value::as_u64).sum()
+        };
+        let networks = |what: &str| {
+            let networks = value["networks"].as_object().into_iter().flatten();
+            sum(&mut networks.map(|(_, network)| &network[what]))
+        };
+        let disk = |what: &str| {
+            let entries = array(&value["blkio_stats"]["io_service_bytes_recursive"]).iter();
+            let entries = entries.filter(|entry| {
+                entry["op"]
+                    .as_str()
+                    .is_some_and(|op| op.eq_ignore_ascii_case(what))
+            });
+            sum(&mut entries.map(|entry| &entry["value"]))
+        };
+        let memory = &value["memory_stats"];
+        let cache = memory["stats"]["inactive_file"].as_u64().unwrap_or(0);
+        Some(Self {
+            at: Time::parse(value["read"].as_str()?)?,
+            cpu: value["cpu_stats"]["cpu_usage"]["total_usage"].as_u64()?,
+            memory: memory["usage"].as_u64()?.saturating_sub(cache),
+            received: networks("rx_bytes"),
+            sent: networks("tx_bytes"),
+            read: disk("read"),
+            written: disk("write"),
+        })
+    }
+
+    /// `None` when the counting began again in between, with a restart.
+    fn since(&self, before: &Self) -> Option<Load> {
+        let nanos = |time: Time| i128::from(time.secs) * 1_000_000_000 + i128::from(time.nanos);
+        let elapsed = nanos(self.at) - nanos(before.at);
+        if elapsed <= 0 {
+            return None;
+        }
+        let seconds = elapsed as f64 / 1e9;
+        let rate = |now: u64, before: u64| Some(now.checked_sub(before)? as f64 / seconds);
+        Some(Load {
+            cpus: rate(self.cpu, before.cpu)? / 1e9,
+            memory: self.memory,
+            received: rate(self.received, before.received)?,
+            sent: rate(self.sent, before.sent)?,
+            read: rate(self.read, before.read)?,
+            written: rate(self.written, before.written)?,
+        })
+    }
+}
+
+/// Looks at one engine, again and again.
+pub(crate) struct Looker {
+    engine: Engine,
+    processors: u64,
+    memory: u64,
+    before: BTreeMap<String, Counters>,
+}
+
+impl Looker {
+    pub fn connect(engine: Engine) -> io::Result<Self> {
+        let info = engine.get_within("/info", &[], TIMEOUT)?;
+        Ok(Self {
+            engine,
+            processors: info["NCPU"].as_u64().unwrap_or(1),
+            memory: info["MemTotal"].as_u64().unwrap_or(0),
+            before: BTreeMap::new(),
+        })
+    }
+
+    /// What these containers used since the last look.
+    pub fn look(&mut self, containers: &[String]) -> io::Result<Sample> {
+        let mut sample = Sample {
+            loads: BTreeMap::new(),
+            processors: self.processors,
+            memory: self.memory,
+        };
+        let mut counters = BTreeMap::new();
+        for id in containers {
+            let path = format!("/containers/{id}/stats");
+            let query = [("stream", "0"), ("one-shot", "1")];
+            let value = match self.engine.get_within(&path, &query, TIMEOUT) {
+                Ok(value) => value,
+                // Gone since the list was read.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            let Some(now) = Counters::read(&value) else {
+                continue;
+            };
+            let before = self.before.get(id);
+            if let Some(load) = before.and_then(|before| now.since(before)) {
+                sample.loads.insert(id.clone(), load);
+            }
+            counters.insert(id.clone(), now);
+        }
+        self.before = counters;
+        Ok(sample)
+    }
+}
+
+/// Goes on looking until it is dropped.
+pub struct Looking(pub(crate) Arc<Stop>);
+
+#[derive(Default)]
+pub(crate) struct Stop {
+    stopped: Mutex<bool>,
+    told: Condvar,
+}
+
+impl Stop {
+    /// Waits, and says whether to stop.
+    pub fn wait(&self, time: Duration) -> bool {
+        let stopped = self.stopped.lock().expect("never poisoned");
+        let (stopped, _) = self
+            .told
+            .wait_timeout_while(stopped, time, |stopped| !*stopped)
+            .expect("never poisoned");
+        *stopped
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        *self.0.stopped.lock().expect("never poisoned") = true;
+        self.0.told.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn counters(second: u32, cpu: u64, received: u64, written: u64) -> Counters {
+        Counters::read(&json!({
+            "read": format!("2026-12-21T10:00:{second:02}.5Z"),
+            "cpu_stats": { "cpu_usage": { "total_usage": cpu } },
+            "memory_stats": { "usage": 700, "stats": { "inactive_file": 200 } },
+            "networks": {
+                "eth0": { "rx_bytes": received, "tx_bytes": 10 },
+                "eth1": { "rx_bytes": 5, "tx_bytes": 20 },
+            },
+            "blkio_stats": { "io_service_bytes_recursive": [
+                { "major": 254, "minor": 0, "op": "read", "value": 4096 },
+                { "major": 254, "minor": 0, "op": "write", "value": written },
+                { "major": 253, "minor": 0, "op": "Write", "value": 1 },
+            ] },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn rates_between_two_looks() {
+        let (first, second) = (
+            counters(1, 0, 100, 0),
+            counters(3, 3_000_000_000, 1100, 500),
+        );
+        assert_eq!((first.sent, first.received, first.written), (30, 105, 1));
+        let load = second.since(&first).unwrap();
+        assert_eq!(
+            load,
+            Load {
+                cpus: 1.5,
+                memory: 500,
+                received: 500.,
+                sent: 0.,
+                read: 0.,
+                written: 250.,
+            }
+        );
+        // It restarted, or Docker answered from the same moment.
+        assert_eq!(first.since(&second), None);
+        assert_eq!(first.since(&first), None);
+    }
+
+    #[test]
+    fn what_does_not_run_or_does_not_count() {
+        let stopped = json!({ "read": "0001-01-01T00:00:00Z", "cpu_stats": {} });
+        assert!(Counters::read(&stopped).is_none());
+        // Without a network, and before the first byte from the disk.
+        let bare = Counters::read(&json!({
+            "read": "2026-12-21T10:00:01Z",
+            "cpu_stats": { "cpu_usage": { "total_usage": 1 } },
+            "memory_stats": { "usage": 700 },
+            "blkio_stats": { "io_service_bytes_recursive": null },
+        }))
+        .unwrap();
+        assert_eq!((bare.received, bare.read, bare.memory), (0, 0, 700));
+    }
+
+    #[test]
+    fn a_total_of_all() {
+        let load = Load {
+            cpus: 0.5,
+            memory: 10,
+            ..Load::default()
+        };
+        let sample = Sample {
+            loads: [("a".to_owned(), load), ("b".to_owned(), load)].into(),
+            ..Sample::default()
+        };
+        assert_eq!((sample.total().cpus, sample.total().memory), (1., 20));
+    }
+}

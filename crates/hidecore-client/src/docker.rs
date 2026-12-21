@@ -60,6 +60,17 @@ impl Engine {
         parse(self.stream("GET", path, query, Payload::Nothing)?)
     }
 
+    /// [`Self::get`], given up when the engine is silent for `timeout`.
+    pub fn get_within(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        timeout: Duration,
+    ) -> io::Result<Value> {
+        let target = self.target(path, query);
+        parse(self.exchange("GET", &target, Payload::Nothing, Some(timeout))?)
+    }
+
     /// [`Self::get`], with `None` for what does not exist.
     pub fn find(&self, path: &str) -> io::Result<Option<Value>> {
         match self.get(path, &[]) {

@@ -149,7 +149,8 @@ The sidebar, grouped:
       *Containers, images, volumes and networks are there, seen on Linux
       only; builds and machines are not.*
 - [ ] Live logs, stats, and the real cost of each container. *Logs and Docker's
-      own numbers are there; the real cost is not.*
+      own numbers are there, for each container and for all together in
+      Activity; what the VM itself costs the Mac is not.*
 - [ ] Volumes and images browsable as files, opening in Finder.
 - [ ] Shells open in hideTerm when it is installed, with the container's name
       and color; in the default terminal otherwise.

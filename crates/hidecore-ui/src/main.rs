@@ -3,6 +3,7 @@
 // Opened from Explorer, it needs no console window behind it.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod activity;
 mod chrome;
 mod commands;
 mod container;

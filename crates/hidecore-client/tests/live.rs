@@ -417,3 +417,50 @@ fn a_project_that_waits() {
         "shop-migrate-1: not started, because shop-db-1 is unhealthy"
     );
 }
+
+#[test]
+#[ignore = "starts a Docker engine"]
+fn what_all_of_them_use() {
+    let docker = Daemon::start(&[]);
+    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    let daemon = FakeDaemon::start(&docker, EngineState::Running);
+    let window = Window::open(&daemon);
+    let busy = run(&docker, &["--cpus", "0.5"], "while true; do :; done");
+    let idle = run(&docker, &[], "sleep 1000");
+    window.until("both", |now| {
+        let mut states = now.containers.iter().map(|container| container.state);
+        now.containers.len() == 2 && states.all(|state| state == ContainerState::Running)
+    });
+
+    let (tell, told) = mpsc::channel();
+    let looking = window.live.activity(move |sample| {
+        let _ = tell.send(sample);
+    });
+    let next = || told.recv_timeout(Duration::from_secs(10)).unwrap();
+    let first = next();
+    let second = next();
+    assert_eq!(first.loads.len(), 2, "{first:?}");
+    let cpus = second.loads[&busy].cpus;
+    assert!((0.3..0.7).contains(&cpus), "{cpus} of the 0.5 it may");
+    assert!(second.loads[&idle].cpus < 0.05);
+    assert!(second.loads[&idle].memory > 0 && second.memory > 1 << 28);
+    assert!(second.processors > 0);
+    assert_eq!(daemon.uses(), 0, "looking does not count as use");
+
+    // One more and one less, as they come and go.
+    docker.docker(&["rm", "--force", &idle]);
+    while next().loads.contains_key(&idle) {}
+
+    // A frozen VM is left alone.
+    daemon.set(EngineState::Frozen);
+    window.until("the freeze", |now| now.engine == Some(EngineState::Frozen));
+    std::thread::sleep(Duration::from_millis(200));
+    while told.try_recv().is_ok() {}
+    assert!(told.recv_timeout(Duration::from_secs(3)).is_err());
+    daemon.set(EngineState::Running);
+    next();
+
+    drop(looking);
+    while told.recv_timeout(Duration::from_secs(5)).is_ok() {}
+    assert_eq!(told.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+}

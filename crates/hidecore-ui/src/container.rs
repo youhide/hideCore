@@ -311,7 +311,7 @@ impl Render for ContainerPane {
         };
         let usage = self
             .usage
-            .map(|usage| format!("{:.1}% CPU · {}", usage.cpus * 100., Size(usage.memory)));
+            .map(|usage| format!("{} CPU · {}", show::percent(usage.cpus), Size(usage.memory)));
         let usage = usage.unwrap_or_default();
         div()
             .size_full()

@@ -34,6 +34,10 @@ it was open. An idle hideCore must cost nothing
    are read. The stream opens before the first lists, so nothing falls in
    between. Only while no daemon answers does the app try again by itself,
    every three seconds at most.
+   What the containers use has no events: the Activity section asks for it
+   every two seconds, one container after the other on one thread, and only
+   while the section shows, the window is visible and the VM runs. Docker's
+   own stream would take a connection and a sample a second for each.
 5. **Blocking code on threads,** no asynchronous runtime: a thread for the
    daemon, two for Docker, one for each log or action. The app hears of news
    through one callback and takes a whole snapshot.

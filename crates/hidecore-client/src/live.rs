@@ -23,6 +23,7 @@ use hidecore_core::paths::Paths;
 use hidecore_core::protocol::ClientMessage;
 use serde_json::{Value, json};
 
+use crate::activity::{self, Looker, Looking, Sample, Stop};
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
 use crate::logs::{Lines, LogLine};
@@ -240,6 +241,62 @@ impl Live {
             let _ = follow();
         });
         Watching { _stop: watching }
+    }
+
+    /// Looks at what all the running containers use, every
+    /// [`EVERY`](activity::EVERY), until the [`Looking`] is dropped. It looks
+    /// away while the VM does not run, and `on` hears nothing then.
+    pub fn activity(&self, mut on: impl FnMut(Sample) + Send + 'static) -> Looking {
+        let stop = Arc::new(Stop::default());
+        let (shared, told) = (self.shared.clone(), stop.clone());
+        spawn("activity", move || {
+            let mut looker: Option<Looker> = None;
+            loop {
+                let running: Option<Vec<_>> = {
+                    let state = shared.state();
+                    if state.closed {
+                        return;
+                    }
+                    let now = &state.snapshot;
+                    (now.engine == Some(EngineState::Running) && now.loaded).then(|| {
+                        let up = now.containers.iter().filter(|one| one.state.is_up());
+                        up.map(|container| container.id.clone()).collect()
+                    })
+                };
+                let mut pause = activity::EVERY;
+                match running {
+                    None => looker = None,
+                    Some(running) => {
+                        let mut look = || -> io::Result<()> {
+                            let looker = match &mut looker {
+                                Some(looker) => looker,
+                                // The first look only has what to compare to.
+                                None => {
+                                    pause = activity::FIRST;
+                                    let engine = Engine::connect(&shared.sockets.watch)?;
+                                    let new = looker.insert(Looker::connect(engine)?);
+                                    if !running.is_empty() {
+                                        return new.look(&running).map(drop);
+                                    }
+                                    new
+                                }
+                            };
+                            on(looker.look(&running)?);
+                            Ok(())
+                        };
+                        // The VM froze or stopped, which its state says.
+                        if look().is_err() {
+                            looker = None;
+                            pause = activity::EVERY;
+                        }
+                    }
+                }
+                if told.wait(pause) {
+                    return;
+                }
+            }
+        });
+        Looking(stop)
     }
 }
 

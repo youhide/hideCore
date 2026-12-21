@@ -29,6 +29,20 @@ impl fmt::Display for Size {
     }
 }
 
+/// Processor time as Docker writes it: 100% is one processor, all of it.
+pub fn percent(cpus: f64) -> String {
+    format!("{:.1}%", cpus * 100.)
+}
+
+/// Bytes a second. Empty for none, so that what moves stands out.
+pub fn rate(bytes: f64) -> String {
+    if bytes < 1. {
+        String::new()
+    } else {
+        format!("{}/s", Size(bytes as u64))
+    }
+}
+
 /// How long ago something was, in its largest unit: `3 minutes ago`.
 pub fn ago(then: i64, now: i64) -> String {
     const UNITS: [(i64, &str); 6] = [

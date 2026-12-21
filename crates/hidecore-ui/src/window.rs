@@ -8,6 +8,7 @@ use gpui::{
     WindowDecorations, WindowOptions, div, point, prelude::*, px, size,
 };
 
+use crate::activity::Activity;
 use crate::commands::Commands;
 use crate::containers::Containers;
 use crate::engine;
@@ -36,6 +37,7 @@ pub enum Section {
     Images,
     Volumes,
     Networks,
+    Activity,
     Commands,
     Settings,
 }
@@ -53,7 +55,7 @@ impl Section {
                 Self::Networks,
             ],
         ),
-        ("General", &[Self::Commands, Self::Settings]),
+        ("General", &[Self::Activity, Self::Commands, Self::Settings]),
     ];
 
     fn title(self) -> &'static str {
@@ -63,6 +65,7 @@ impl Section {
             Self::Images => "Images",
             Self::Volumes => "Volumes",
             Self::Networks => "Networks",
+            Self::Activity => "Activity",
             Self::Commands => "Commands",
             Self::Settings => "Settings",
         }
@@ -75,6 +78,7 @@ impl Section {
             Self::Images => Icon::Images,
             Self::Volumes => Icon::Volume,
             Self::Networks => Icon::Network,
+            Self::Activity => Icon::Activity,
             Self::Commands => Icon::Terminal,
             Self::Settings => Icon::Settings,
         }
@@ -87,6 +91,7 @@ impl Section {
             Self::Images => "Search images",
             Self::Volumes => "Search volumes",
             Self::Networks => "Search networks",
+            Self::Activity => "Search containers",
             Self::Commands => "Search commands",
             Self::Settings => "Search settings",
         }
@@ -106,6 +111,7 @@ pub struct MainWindow {
     images: Entity<List<Images>>,
     volumes: Entity<List<Volumes>>,
     networks: Entity<List<Networks>>,
+    activity: Entity<Activity>,
     commands: Entity<Commands>,
     settings: Entity<Settings>,
     _subscriptions: Vec<Subscription>,
@@ -154,6 +160,7 @@ impl MainWindow {
         let images = cx.new(|cx| List::new(store.clone(), cx));
         let volumes = cx.new(|cx| List::new(store.clone(), cx));
         let networks = cx.new(|cx| List::new(store.clone(), cx));
+        let activity = cx.new(|cx| Activity::new(store.clone(), window, cx));
         let commands = cx.new(|_| Commands::new());
         let settings = cx.new(|cx| Settings::new(&store, window, cx));
         // The app is this one window: closing it quits. It is never removed
@@ -182,6 +189,7 @@ impl MainWindow {
                 }),
                 cx.subscribe_in(&search, window, Self::search_changed),
                 cx.subscribe_in(&projects, window, Self::show_container),
+                cx.subscribe_in(&activity, window, Self::show_container),
                 // The foot of the sidebar tells the engine's state.
                 cx.observe(&store, |_, _, cx| cx.notify()),
             ],
@@ -192,6 +200,7 @@ impl MainWindow {
             images,
             volumes,
             networks,
+            activity,
             commands,
             settings,
         }
@@ -234,6 +243,7 @@ impl MainWindow {
                     Section::Images => filter!(images),
                     Section::Volumes => filter!(volumes),
                     Section::Networks => filter!(networks),
+                    Section::Activity => filter!(activity),
                     Section::Commands => filter!(commands),
                     Section::Settings => filter!(settings),
                 }
@@ -257,6 +267,10 @@ impl MainWindow {
             self.sidebar.dismiss();
             self.sidebar_changed(cx);
         }
+        // It measures only while it shows.
+        self.activity.update(cx, |activity, cx| {
+            activity.set_open(section == Section::Activity, cx);
+        });
         match section {
             Section::Volumes => self.volumes.update(cx, |volumes, cx| volumes.opened(cx)),
             Section::Settings => self.settings.update(cx, |settings, cx| settings.read(cx)),
@@ -266,9 +280,9 @@ impl MainWindow {
     }
 
     /// Another section asked for a container.
-    fn show_container(
+    fn show_container<V: 'static>(
         &mut self,
-        _: &Entity<List<Projects>>,
+        _: &Entity<V>,
         ListEvent::ShowContainer(id): &ListEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -433,6 +447,7 @@ impl MainWindow {
             Section::Images => list!(images),
             Section::Volumes => list!(volumes),
             Section::Networks => list!(networks),
+            Section::Activity => (self.activity.clone().into(), None),
             Section::Commands => (self.commands.clone().into(), None),
             Section::Settings => (self.settings.clone().into(), None),
         }
