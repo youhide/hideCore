@@ -64,6 +64,31 @@ programs leave behind, and then looked closer:
 - **Memory comes back by stopping the VM**, not by the balloon:
   [ADR 0010](../adr/0010-memory-comes-back-by-stopping.md). That makes a fast
   cold boot a requirement.
-- **Boot has room:** 2.4 s with a generic `defconfig`. A trimmed kernel (only
-  the drivers Virtualization.framework exposes) and a look at the second
-  before the kernel's clock starts should bring it well under a second.
+- **Boot:** see below.
+
+## Boot time
+
+The first numbers (2.4 s) were taken while the kernel was building on the same
+Mac. Booting with the Mac idle, and then old and new kernels in turns while
+other builds ran (so both saw the same load), from `start()` to the agent's
+hello:
+
+| Kernel | Hello (6 runs) | Guest clock at hello |
+|---|---|---|
+| `defconfig` + fragment, gzip | 1073–1213 ms | 410–500 ms |
+| …without `DEBUG_WX`, LZ4 | 803–930 ms | 270–360 ms |
+
+`DEBUG_WX` checked the page tables twice at every boot (~107 ms); LZ4
+decompresses faster than gzip, at the price of a 20 MB kernel instead of
+15 MB. The agent's new `KernelLog` message reads the kernel's log over vsock,
+which showed where the rest goes:
+
+- ~150 ms before `start()` returns (Virtualization.framework's own setup);
+- ~93 ms bringing up the CPUs, ~61 ms routing PCI interrupts through ACPI,
+  ~12 ms in the jitter entropy self-test;
+- the rest is the kernel's decompression and firmware, before its clock
+  starts.
+
+`tsc=reliable` and `no_timer_check` changed nothing; `pci=noacpi` does not
+boot. What is left in the kernel needs a configuration built up from nothing
+for Virtualization.framework's devices, instead of trimming `defconfig`.

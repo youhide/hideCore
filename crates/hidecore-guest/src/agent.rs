@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hidecore_core::guest::{
-    AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, MemInfo,
+    AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, KernelRecord, MemInfo,
 };
 use hidecore_core::protocol::{FrameDecoder, encode};
 use rustix::mount::{MountFlags, mount};
@@ -241,11 +241,44 @@ fn handle(message: HostMessage, held: &Held) -> std::io::Result<AgentMessage> {
             rustix::fs::sync();
             AgentMessage::Done
         }
+        HostMessage::KernelLog => AgentMessage::KernelLog {
+            records: kernel_log()?,
+        },
         HostMessage::PowerOff => {
             rustix::fs::sync();
             AgentMessage::Done
         }
     })
+}
+
+/// Reads the kernel's log buffer from `/dev/kmsg`, one record per read,
+/// without waiting for new ones.
+fn kernel_log() -> std::io::Result<Vec<KernelRecord>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut kmsg = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+        .open("/dev/kmsg")?;
+    let mut records = Vec::new();
+    let mut buffer = vec![0u8; 8192];
+    loop {
+        match kmsg.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                if let Some(record) = KernelRecord::parse(&String::from_utf8_lossy(&buffer[..read]))
+                {
+                    records.push(record);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+            // The oldest records were overwritten while reading: go on.
+            Err(error) if error.raw_os_error() == Some(rustix::io::Errno::PIPE.raw_os_error()) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(records)
 }
 
 fn uptime_ms() -> std::io::Result<u64> {

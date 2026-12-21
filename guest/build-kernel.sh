@@ -28,11 +28,14 @@ build=/build/kernel-$arch
 mkdir -p "$build"
 cd "$src"
 make -s O="$build" ARCH=$karch CROSS_COMPILE=$cross defconfig
-scripts/kconfig/merge_config.sh -m -O "$build" "$build/.config" "$here/kernel/hidecore.config" >/dev/null
+# The common fragment, then the architecture's own, if it has one.
+fragments="$here/kernel/hidecore.config"
+[ -f "$here/kernel/hidecore-$arch.config" ] && fragments="$fragments $here/kernel/hidecore-$arch.config"
+scripts/kconfig/merge_config.sh -m -O "$build" "$build/.config" $fragments >/dev/null
 make -s O="$build" ARCH=$karch CROSS_COMPILE=$cross olddefconfig
-# Every line of the fragment must have survived: a dropped option means a
-# missing dependency.
-grep -E '^CONFIG_' "$here/kernel/hidecore.config" | while read -r line; do
+# Every option of the fragments, set or unset, must have survived: a changed
+# one means a missing dependency or a default that won.
+cat $fragments | grep -E '^(CONFIG_|# CONFIG_.* is not set$)' | while read -r line; do
   grep -qx "$line" "$build/.config" || { echo "kernel config lost: $line" >&2; exit 1; }
 done
 make -s O="$build" ARCH=$karch CROSS_COMPILE=$cross -j"$(nproc)" "$(basename $image)"

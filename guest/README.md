@@ -7,6 +7,7 @@ is `hidecore-guest`, the agent that serves the host over vsock.
 |---|---|
 | `kernel/version` | The kernel release (an LTS) |
 | `kernel/hidecore.config` | Options merged over the architecture's `defconfig` |
+| `kernel/hidecore-<arch>.config` | Options for one architecture, merged after it |
 | `Dockerfile` | The build environment: compilers, cross toolchain, Rust with musl |
 | `build-kernel.sh` | Downloads and verifies the kernel, configures it, checks every option survived, builds it |
 | `build-initramfs.sh` | Builds the agent statically and packs it as `/init`; makes an empty ext4 data disk |

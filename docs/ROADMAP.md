@@ -43,9 +43,10 @@ Prove the hard parts before building on them.
       *None, on Intel: see [the spike](spikes/m1-hello-vm.md).*
 - [x] Decide how memory goes back to macOS: by stopping the VM
       ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)).
-- [ ] Cold boot under a second: a kernel trimmed to the devices
-      Virtualization.framework exposes, and a look at the time before the
-      kernel's clock starts.
+- [x] Cold boot under a second to the agent: 0.8–0.9 s on the Intel Mac
+      (no `DEBUG_WX`, an LZ4 kernel).
+- [ ] A minimal kernel configuration, built up for Virtualization.framework's
+      devices rather than trimmed from `defconfig`.
 - [x] Check whether discards on the data disk shrink the file on the Mac (they do).
 - [ ] `guest/`: kernel and root filesystem built reproducibly for arm64 and
       x86_64 in CI.
@@ -58,6 +59,8 @@ Prove the hard parts before building on them.
 - [ ] `hidecored`: the per-user daemon, as a launch agent, with the control API.
 - [ ] The Docker socket proxy, with wake-on-connect, and the `hidecore` Docker
       context ([ADR 0007](adr/0007-coexist-with-other-engines.md)).
+- [ ] From a powered-off VM, `docker version` answers within a second
+      ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)).
 - [ ] `docker run`, `docker compose`, `docker buildx` (BuildKit) work unchanged.
 - [ ] Published ports reach `localhost` on the Mac.
 - [ ] Bind mounts of anything under the shared home, at the same paths.

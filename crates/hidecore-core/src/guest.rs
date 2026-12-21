@@ -56,6 +56,8 @@ pub enum HostMessage {
     Remove {
         path: String,
     },
+    /// The kernel's log since boot, as far as its buffer reaches.
+    KernelLog,
     PowerOff,
 }
 
@@ -71,6 +73,9 @@ pub enum AgentMessage {
     },
     Pong,
     MemInfo(MemInfo),
+    KernelLog {
+        records: Vec<KernelRecord>,
+    },
     /// The request was carried out.
     Done,
     Error {
@@ -114,6 +119,46 @@ impl MemInfo {
     }
 }
 
+/// One line of the kernel's log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KernelRecord {
+    /// Syslog level: 0 is an emergency, 7 debugging.
+    pub level: u8,
+    /// Microseconds since the kernel started.
+    pub micros: u64,
+    pub message: String,
+}
+
+impl KernelRecord {
+    /// Parses one record of `/dev/kmsg`: `prio,seq,micros,flags;message`,
+    /// then optional continuation lines (` KEY=value`), which are left out.
+    pub fn parse(record: &str) -> Option<Self> {
+        let (header, rest) = record.split_once(';')?;
+        let mut fields = header.split(',');
+        let priority: u32 = fields.next()?.parse().ok()?;
+        let _sequence = fields.next()?;
+        let micros = fields.next()?.parse().ok()?;
+        let message = rest.lines().next().unwrap_or_default().to_owned();
+        Some(Self {
+            level: (priority & 7) as u8,
+            micros,
+            message,
+        })
+    }
+}
+
+impl std::fmt::Display for KernelRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "[{:5}.{:06}] {}",
+            self.micros / 1_000_000,
+            self.micros % 1_000_000,
+            self.message
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +189,7 @@ mod tests {
                 secs: 1_766_300_000,
                 nanos: 123_456_789,
             },
+            HostMessage::KernelLog,
             HostMessage::PowerOff,
         ];
         let mut decoder = FrameDecoder::new();
@@ -161,5 +207,23 @@ mod tests {
             json.starts_with(r#"{"type":"mem_info","total":0"#),
             "{json}"
         );
+    }
+
+    #[test]
+    fn parses_kernel_records() {
+        let record = KernelRecord::parse(
+            "6,339,5140900,-;NET: Registered PF_PACKET protocol family\n SUBSYSTEM=net\n",
+        )
+        .expect("a valid record");
+        assert_eq!(record.level, 6);
+        assert_eq!(record.micros, 5_140_900);
+        assert_eq!(record.message, "NET: Registered PF_PACKET protocol family");
+        assert_eq!(
+            record.to_string(),
+            "[    5.140900] NET: Registered PF_PACKET protocol family"
+        );
+        // Facility 3 (daemon), level 4.
+        assert_eq!(KernelRecord::parse("28,1,0,-;x").map(|r| r.level), Some(4));
+        assert_eq!(KernelRecord::parse("no header"), None);
     }
 }

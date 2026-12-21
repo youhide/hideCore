@@ -7,7 +7,8 @@
 //!
 //! The folder holds `kernel`, `initramfs` and `disk.img` from `guest/`. Name
 //! sections after it to run only those (the boot always runs): `vsock`,
-//! `virtiofs`, `pause`, `balloon`, `pressure`, `disk`, `save`.
+//! `virtiofs`, `pause`, `balloon`, `pressure`, `disk`, `save`. `SPIKE_KERNEL_ARGS`
+//! adds to the kernel's command line.
 //! Prints a JSON report; the guest's console goes to `<work>/console.log`.
 
 #[cfg(not(target_os = "macos"))]
@@ -112,7 +113,11 @@ mod spike {
         let spec = VmSpec {
             kernel: guest.join("kernel"),
             initramfs: guest.join("initramfs"),
-            command_line: "console=hvc0 loglevel=4".into(),
+            // SPIKE_KERNEL_ARGS adds to the command line, to look into the boot.
+            command_line: format!(
+                "console=hvc0 loglevel=4 {}",
+                std::env::var("SPIKE_KERNEL_ARGS").unwrap_or_default()
+            ),
             cpus: 2,
             memory: MEMORY,
             console_log: work.join("console.log"),
@@ -163,6 +168,12 @@ mod spike {
             "boot".into(),
             json!({ "start_returned_ms": started_ms, "agent_hello_ms": boot_ms, "guest_uptime_ms": uptime_ms, "kernel": kernel }),
         );
+
+        // The kernel's own account of the boot.
+        if let AgentMessage::KernelLog { records } = agent.ask(&HostMessage::KernelLog)? {
+            let text: String = records.iter().map(|r| format!("{r}\n")).collect();
+            std::fs::write(work.join("kernel.log"), text).map_err(|e| e.to_string())?;
+        }
 
         // Round trips over vsock.
         if wants("vsock") {
