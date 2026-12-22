@@ -162,8 +162,9 @@ The sidebar, grouped:
 - [ ] Shells open in hideTerm when it is installed, with the container's name
       and color; in the default terminal otherwise. *The default terminal
       works, or another chosen in Settings. hideTerm opens them from 0.1.18 on:
-      on macOS hideCore finds it by itself, not tried together yet; Linux and
-      Windows come next (`hideterm -e`).*
+      on macOS hideCore finds it by itself, not tried together yet; on Linux
+      and Windows it does where the version can be read, tried only on Linux,
+      with a stand-in.*
 - [x] Settings writing `config.toml` without losing its comments. *Changes
       apply when the daemon starts again, and the window says so.*
 - [x] Onboarding: at the first start, one page shows how the start goes, offers
