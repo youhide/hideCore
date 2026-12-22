@@ -779,6 +779,9 @@ impl Settings {
 
     /// What Linux machines see of this computer, and whether they sleep.
     fn machines(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        if !crate::machines::AVAILABLE {
+            return Vec::new();
+        }
         const TEXT: &str = "The folders Linux machines see, at the same paths, unless one has \
                             its own. In one they can write to, a program in a machine can \
                             change what runs on this computer, such as your shell's settings.";
@@ -865,9 +868,13 @@ impl Settings {
     }
 
     fn hybrid(&mut self, config: &Config, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
-        const TEXT: &str = "Generated folders of a project, such as node_modules or target, that \
-                            containers keep on the VM's disk, at its speed. On this machine \
-                            they look empty.";
+        const TEXT: &str = if cfg!(target_os = "linux") {
+            "Generated folders of a project, such as node_modules or target, that containers keep \
+             in hideCore's data, and not in the project. On this computer they look empty."
+        } else {
+            "Generated folders of a project, such as node_modules or target, that containers keep \
+             on the VM's disk, at its speed. On this machine they look empty."
+        };
         let projects = &config.hybrid.projects;
         let words: Vec<_> = ["Fast folders", "hybrid", TEXT]
             .into_iter()
