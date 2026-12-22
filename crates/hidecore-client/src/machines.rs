@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use hidecore_core::machine::{
-    MAX_PIECE, Machine, NewMachine, Piece, Pieces, Progress, Session, Share, check_name, find,
+    DISTROS, MAX_PIECE, Machine, NewMachine, Piece, Pieces, Progress, Session, Share, check_name,
+    find,
 };
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
@@ -33,9 +34,11 @@ pub fn new(
     check_name(name).map_err(io::Error::other)?;
     let (distro, release) = match distro {
         Some(asked) => find(asked).map_err(io::Error::other)?,
-        None => find(name)
-            .or_else(|_| find("ubuntu"))
-            .map_err(io::Error::other)?,
+        // One called as a distribution is of that one, or of none.
+        None if DISTROS.iter().any(|distro| distro.id == name) => {
+            find(name).map_err(io::Error::other)?
+        }
+        None => find("ubuntu").map_err(io::Error::other)?,
     };
     let user = home.file_name().unwrap_or_default().to_string_lossy();
     Ok(NewMachine {
@@ -214,6 +217,11 @@ mod tests {
         let machine = made("work", Some("ubuntu:24.04")).unwrap();
         assert_eq!((&*machine.name, &*machine.release), ("work", "24.04"));
         assert_eq!(made("work", None).unwrap().distro, "ubuntu");
+        let alpine = made("alpine", None).unwrap();
+        assert_eq!((&*alpine.distro, &*alpine.release), ("alpine", "3.25"));
+        // Never another in its place, where there are none of it.
+        let arch = made("arch", None);
+        assert!(arch.is_ok_and(|arch| arch.distro == "arch") || cfg!(target_arch = "aarch64"));
         assert!(made("Work", None).is_err());
         assert!(made("work", Some("beos")).is_err());
     }

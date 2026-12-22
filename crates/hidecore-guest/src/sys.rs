@@ -82,6 +82,9 @@ pub fn map_owners(mount: BorrowedFd, users: BorrowedFd) -> io::Result<()> {
     }
 }
 
+/// The one that asks busybox's init.
+pub const POWER_OFF: Signal = Signal::USR2;
+
 /// The signal that asks systemd, as PID 1, to shut down: `SIGRTMIN+3`, by the
 /// numbers glibc has, whatever our own libc keeps for itself.
 pub const HALT: Signal = {

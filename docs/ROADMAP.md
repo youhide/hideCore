@@ -203,7 +203,9 @@ How they work is decided in
 - [x] `hidecore machine create ubuntu`, `hidecore shell ubuntu`: on the Intel
       Mac a machine starts in 0.4 s and stops in 0.2 s, with systemd, a user with
       the Mac user's name and the Mac's folders.
-- [ ] Images for Ubuntu, Debian, Fedora, Arch and Alpine.
+- [ ] Ubuntu, Debian, Fedora, Arch and Alpine. *All five made, started, entered
+      and stopped on the guest's kernel in QEMU. Missing: a Mac, and Arch on
+      Apple silicon, which is another project's (ADR 0023, 2).*
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands runnable from inside.
 - [ ] Machines reachable by name (`ubuntu.hidecore.localhost`), and SSH through

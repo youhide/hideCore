@@ -70,14 +70,25 @@ impl Files {
     }
 }
 
-/// The user's home and shell, as `passwd` has them now.
-pub fn home_and_shell(passwd: &str) -> Option<(&str, &str)> {
+/// The machine's user, as its `passwd` has it now.
+#[derive(Debug, PartialEq, Eq)]
+pub struct User<'a> {
+    pub name: &'a str,
+    pub home: &'a str,
+    pub shell: &'a str,
+}
+
+pub fn user_in(passwd: &str) -> Option<User<'_>> {
     let number = USER.to_string();
     let line = passwd
         .lines()
         .find(|line| field(line, 2) == Some(&number))?;
     let shell = field(line, 6).filter(|shell| !shell.is_empty());
-    Some((field(line, 5)?, shell.unwrap_or("/bin/sh")))
+    Some(User {
+        name: field(line, 0)?,
+        home: field(line, 5)?,
+        shell: shell.unwrap_or("/bin/sh"),
+    })
 }
 
 fn field(line: &str, index: usize) -> Option<&str> {
@@ -107,11 +118,13 @@ mod tests {
         assert!(!after.shadow.contains("ubuntu") && after.shadow.contains("ana:*:"));
         // Once more changes nothing.
         assert_eq!(after.with_user("ana", "/bin/bash"), after);
-        assert_eq!(
-            home_and_shell(&after.passwd),
-            Some(("/home/ana", "/bin/bash"))
-        );
-        assert_eq!(home_and_shell("root:x:0:0::/root:/bin/sh"), None);
+        let user = User {
+            name: "ana",
+            home: "/home/ana",
+            shell: "/bin/bash",
+        };
+        assert_eq!(user_in(&after.passwd), Some(user));
+        assert_eq!(user_in("root:x:0:0::/root:/bin/sh"), None);
     }
 
     #[test]

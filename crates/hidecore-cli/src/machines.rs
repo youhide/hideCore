@@ -8,7 +8,7 @@ use clap::Subcommand;
 use hidecore_client::control::Client;
 use hidecore_client::machines::{self, Running};
 use hidecore_client::show;
-use hidecore_core::machine::{DISTROS, Piece, Progress, Session, Size, Terminal};
+use hidecore_core::machine::{DISTROS, Machine, Piece, Progress, Session, Size, Terminal};
 use hidecore_core::paths::Paths;
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
 use signal_hook::consts::SIGWINCH;
@@ -20,7 +20,8 @@ pub enum MachineCommand {
     Create {
         /// Its name, which is also its host name.
         name: String,
-        /// ubuntu, or one of its releases: ubuntu:24.04.
+        /// ubuntu, debian, fedora, arch or alpine, or a release of one, as
+        /// ubuntu:24.04. Without it, what the name says, or Ubuntu.
         #[arg(long)]
         distro: Option<String>,
         /// A folder it sees at the same path, instead of those in the
@@ -86,24 +87,24 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 println!("No machines yet: hidecore machine create ubuntu makes one.");
                 return Ok(());
             }
-            let names = machines.iter().map(|machine| machine.name.len());
-            let width = names.max().unwrap_or(0).max(4);
-            println!("{:width$}  {:14}  STATE", "NAME", "SYSTEM");
+            let system = |machine: &Machine| {
+                let distro = DISTROS.iter().find(|distro| distro.id == machine.distro);
+                let title = distro.map_or(&*machine.distro, |distro| distro.title);
+                format!("{title} {}", machine.release)
+            };
+            let widest = |title: &str, lengths: &mut dyn Iterator<Item = usize>| {
+                lengths.max().unwrap_or(0).max(title.len())
+            };
+            let name = widest("NAME", &mut machines.iter().map(|one| one.name.len()));
+            let kind = widest("SYSTEM", &mut machines.iter().map(|one| system(one).len()));
+            println!("{:name$}  {:kind$}  STATE", "NAME", "SYSTEM");
             for machine in &machines {
-                let title = DISTROS
-                    .iter()
-                    .find(|distro| distro.id == machine.distro)
-                    .map_or(&*machine.distro, |distro| distro.title);
-                println!(
-                    "{:width$}  {:14}  {}",
-                    machine.name,
-                    format!("{title} {}", machine.release),
-                    if machine.running {
-                        "running"
-                    } else {
-                        "stopped"
-                    }
-                );
+                let state = if machine.running {
+                    "running"
+                } else {
+                    "stopped"
+                };
+                println!("{:name$}  {:kind$}  {state}", machine.name, system(machine));
             }
         }
         MachineCommand::Start { name } => machines::start(&mut client, &name)?,

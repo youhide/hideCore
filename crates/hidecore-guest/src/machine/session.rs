@@ -7,20 +7,22 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use hidecore_core::machine::{MAX_PIECE, Piece, Pieces, Session, Size, Terminal};
 use hidecore_guest::root::Root;
-use hidecore_guest::users::{USER, home_and_shell};
+use hidecore_guest::users::{USER, User, user_in};
 use rustix::fs::{Gid, Mode, OFlags, Uid, fchmod, fchown};
 use rustix::pty::{OpenptFlags, ioctl_tiocgptpeer, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 
 use super::Machines;
-use super::launch::id_outside;
-use crate::init::AGENT;
+use super::launch::{Beside, id_outside};
+use super::system::Init;
+use crate::environment::{kill_cgroup, remove_cgroup};
 use crate::reaper::{Exit, reaper};
 
 /// The group of terminals, the same number in every distribution.
@@ -28,9 +30,10 @@ const TTY: u32 = 5;
 
 /// A session that began.
 pub struct Begun {
-    /// Runs a program as the machine's root.
-    enter: [String; 2],
-    unit: String,
+    /// What runs in the machine for it.
+    beside: Beside,
+    /// The unit of systemd's that the program is.
+    unit: Option<String>,
     exit: mpsc::Receiver<Exit>,
     /// Where its input goes.
     input: Option<File>,
@@ -45,62 +48,33 @@ impl Machines {
     /// Starts what `session` asks for in a machine that runs.
     pub fn session(&self, session: &Session) -> io::Result<Begun> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let (init, number) = self.running(&session.machine)?;
-        let root = Root::at(&PathBuf::from(format!("/proc/{init}/root")))?;
+        let (pid, number, init) = self.running(&session.machine)?;
+        let root = Root::at(&PathBuf::from(format!("/proc/{pid}/root")))?;
         let passwd = root.read("/etc/passwd")?;
-        let (home, shell) = home_and_shell(&passwd)
+        let user = user_in(&passwd)
             .ok_or_else(|| io::Error::other(format!("{} has no user {USER}", session.machine)))?;
         let folder = session
             .folder
             .as_deref()
             .filter(|folder| folder.starts_with('/') && root.is_folder(folder))
-            .unwrap_or(home);
+            .unwrap_or(user.home);
+        let id = format!("session-{}", NEXT.fetch_add(1, Ordering::Relaxed));
 
-        let unit = format!(
-            "hidecore-session-{}.service",
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        let mut run: Vec<String> = [
-            "systemd-run",
-            "--quiet",
-            // What the user wrote, dollar signs and all.
-            "--expand-environment=no",
-            "--wait",
-            "--collect",
-            "--service-type=exec",
-            "--description=hidecore shell",
-            "--property=PAMName=login",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        run.push(format!("--unit={unit}"));
-        run.push(format!("--uid={USER}"));
-        run.push(format!("--working-directory={folder}"));
-
-        let user = id_outside(number, USER);
         let give = |file: &OwnedFd, group: u32| {
-            let group = id_outside(number, group);
+            let (user, group) = (id_outside(number, USER), id_outside(number, group));
             fchown(file, Some(Uid::from_raw(user)), Some(Gid::from_raw(group)))
         };
         let mut streams = None;
         let mut terminal = None;
-        if let Some(Terminal { kind, size }) = &session.terminal {
+        let mut path = None;
+        if let Some(Terminal { size, .. }) = &session.terminal {
             let (master, slave, name) = open_terminal(&root, *size, |slave| {
                 give(slave, TTY)?;
                 Ok(fchmod(slave, Mode::from_raw_mode(0o620))?)
             })?;
-            for property in ["StandardInput", "StandardOutput", "StandardError"] {
-                run.push(format!("--property={property}=tty"));
-            }
-            run.push(format!("--property=TTYPath={name}"));
-            let fits = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
-            if !kind.is_empty() && kind.chars().all(fits) {
-                run.push(format!("--setenv=TERM={kind}"));
-            }
-            run.push("--setenv=COLORTERM=truecolor".to_owned());
+            path = Some(name);
             terminal = Some((master, slave));
         } else {
-            run.push("--pipe".to_owned());
             let pipes = [io::pipe()?, io::pipe()?, io::pipe()?]
                 .map(|(reader, writer)| (OwnedFd::from(reader), OwnedFd::from(writer)));
             // A program may open its `/dev/stdin` again.
@@ -110,22 +84,39 @@ impl Machines {
             }
             streams = Some(pipes);
         }
-        run.push("--".to_owned());
-        run.push(shell.to_owned());
-        run.push("-l".to_owned());
-        if !session.command.is_empty() {
-            // Through the user's shell, for the PATH a login has.
-            run.extend(["-c", "exec \"$@\"", shell].map(str::to_owned));
-            run.extend(session.command.iter().cloned());
-        }
 
-        let enter = [session.machine.clone(), init.to_string()];
-        let mut command = Command::new(AGENT);
-        command.arg("machine-enter").args(&enter).args(&run);
+        let kind = session.terminal.as_ref().map(|terminal| &*terminal.kind);
+        let kind = kind.map(|kind| {
+            let fits = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
+            match kind {
+                kind if !kind.is_empty() && kind.chars().all(fits) => kind,
+                _ => "linux",
+            }
+        });
+        let unit = (init == Init::Systemd).then(|| format!("hidecore-{id}.service"));
+        let run = match &unit {
+            Some(unit) => by_systemd(unit, &user, folder, kind, path.as_deref(), &session.command),
+            None => by_su(&user, folder, kind, &session.command),
+        };
+        let beside = Beside {
+            machine: session.machine.clone(),
+            pid,
+            group: id,
+            // systemd opens it by its name, for a session of its own.
+            terminal: unit.is_none() && terminal.is_some(),
+        };
+        let mut command = beside.command(&run);
         let begun = if let Some((master, slave)) = terminal {
-            command.stdin(Stdio::null());
+            if beside.terminal {
+                command
+                    .stdin(slave.try_clone()?)
+                    .stdout(slave.try_clone()?)
+                    .stderr(slave.try_clone()?);
+            } else {
+                command.stdin(Stdio::null());
+            }
             Begun {
-                enter,
+                beside,
                 unit,
                 exit: reaper().spawn(&mut command)?.exit,
                 input: Some(master.try_clone()?),
@@ -137,10 +128,8 @@ impl Machines {
             let [input, output, errors] = streams.expect("one or the other");
             command.stdin(input.0).stdout(output.1).stderr(errors.1);
             let exit = reaper().spawn(&mut command)?.exit;
-            // It keeps the ends it was given until then.
-            drop(command);
             Begun {
-                enter,
+                beside,
                 unit,
                 exit,
                 input: Some(input.1.into()),
@@ -149,8 +138,75 @@ impl Machines {
                 terminal: None,
             }
         };
+        // It keeps the ends it was given until then.
+        drop(command);
         Ok(begun)
     }
+}
+
+/// A unit of the machine's own systemd, which logs the user in with PAM.
+fn by_systemd(
+    unit: &str,
+    user: &User<'_>,
+    folder: &str,
+    kind: Option<&str>,
+    terminal: Option<&str>,
+    program: &[String],
+) -> Vec<String> {
+    let mut run: Vec<String> = [
+        "systemd-run",
+        "--quiet",
+        "--wait",
+        "--collect",
+        "--service-type=exec",
+        "--description=hidecore shell",
+        "--property=PAMName=login",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    run.push(format!("--unit={unit}"));
+    run.push(format!("--uid={USER}"));
+    run.push(format!("--working-directory={folder}"));
+    match terminal {
+        Some(terminal) => {
+            for property in ["StandardInput", "StandardOutput", "StandardError"] {
+                run.push(format!("--property={property}=tty"));
+            }
+            run.push(format!("--property=TTYPath={terminal}"));
+            run.push(format!("--setenv=TERM={}", kind.unwrap_or("linux")));
+            run.push("--setenv=COLORTERM=truecolor".to_owned());
+        }
+        None => run.push("--pipe".to_owned()),
+    }
+    run.extend(["--", user.shell, "-l"].map(str::to_owned));
+    if !program.is_empty() {
+        // Through the user's shell, for the PATH a login has.
+        run.extend(["-c", "exec \"$$@\"", user.shell].map(str::to_owned));
+        // systemd puts variables in the place of `$NAME`, and has an option
+        // against it only since version 254.
+        run.extend(program.iter().map(|word| word.replace('$', "$$")));
+    }
+    run
+}
+
+/// A login where there is no systemd.
+fn by_su(user: &User<'_>, folder: &str, kind: Option<&str>, program: &[String]) -> Vec<String> {
+    let kind = format!("TERM={}", kind.unwrap_or("dumb"));
+    // `su -l` starts the shell as a login's, but one that is given a command
+    // reads the user's profile only if it is told to again.
+    const SHELL: &str = "cd \"$1\"; exec \"$SHELL\" -l";
+    const PROGRAM: &str = "folder=$1; shift; cd \"$folder\"; \
+                           exec \"$SHELL\" -l -c 'exec \"$@\"' \"$SHELL\" \"$@\"";
+    let script = if program.is_empty() { SHELL } else { PROGRAM };
+    // What follows the name is the shell's, also when it looks like an option of
+    // `su`'s own.
+    let run = [
+        "env", &kind, "su", "-l", "--", user.name, "-c", script, "sh", folder,
+    ];
+    run.into_iter()
+        .map(str::to_owned)
+        .chain(program.iter().cloned())
+        .collect()
 }
 
 /// A new terminal of the machine's own: our end of it, the program's, and the
@@ -205,7 +261,7 @@ impl Begun {
         let input = self.input.take();
         let over = AtomicBool::new(false);
         let over = &over;
-        let (enter, unit) = (self.enter, self.unit);
+        let (beside, unit) = (&self.beside, self.unit);
         let terminal = self.terminal.is_some();
         let slave = self.terminal;
         std::thread::scope(|scope| {
@@ -216,19 +272,19 @@ impl Begun {
             let hearing = client.try_clone()?;
             scope.spawn(move || {
                 hear(hearing, input, terminal);
-                if !over.load(Ordering::SeqCst) {
-                    // The client left in the middle: so does the program.
-                    let mut command = Command::new(AGENT);
-                    command
-                        .arg("machine-enter")
-                        .args(&enter)
-                        .args(["systemctl", "stop", "--no-block", &unit])
-                        .stdin(Stdio::null())
-                        .stderr(Stdio::null());
-                    let _ = reaper().spawn(&mut command);
+                // The client left in the middle: so does the program. It may be
+                // only starting, so it is told until it is over.
+                while !over.load(Ordering::SeqCst) {
+                    end(beside, unit.as_deref());
+                    std::thread::sleep(Duration::from_millis(200));
                 }
             });
             let exit = self.exit.recv();
+            // What it left running in the background has the terminal, too.
+            end(beside, None);
+            if let Err(error) = remove_cgroup(&beside.cgroup()) {
+                log!("{}: after a session: {error}", beside.machine);
+            }
             drop(slave);
             // All it said, before that it ended.
             let _ = output.join();
@@ -239,6 +295,32 @@ impl Begun {
             client.shutdown(std::net::Shutdown::Both)
         })
     }
+}
+
+/// Ends what a session started, as far as it is there yet.
+fn end(beside: &Beside, unit: Option<&str>) {
+    // Without a unit it is all in its cgroup.
+    let Some(unit) = unit else {
+        match kill_cgroup(&beside.cgroup()) {
+            // It is not there yet, or not any more.
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                log!("{}: ending a session: {error}", beside.machine);
+            }
+            _ => {}
+        }
+        return;
+    };
+    let beside = Beside {
+        group: format!("{}-end", beside.group),
+        terminal: false,
+        ..beside.clone()
+    };
+    let mut command = beside.command(&["systemctl", "stop", unit]);
+    command.stdin(Stdio::null()).stderr(Stdio::null());
+    if let Ok(stopping) = reaper().spawn(&mut command) {
+        let _ = stopping.exit.recv();
+    }
+    let _ = remove_cgroup(&beside.cgroup());
 }
 
 /// Gives the program what the client sends, until either is gone.

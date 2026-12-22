@@ -11,14 +11,9 @@ use hidecore_guest::users::{Files, USER};
 
 use super::user_of;
 
-/// What Ubuntu's image leaves out and a computer has. The rest is one
-/// `apt install` away.
-const UBUNTU: &str = "systemd systemd-sysv dbus dbus-user-session libpam-systemd sudo \
-     openssh-server ca-certificates curl iproute2 iputils-ping less nano procps tzdata \
-     bash-completion";
-
-/// Units that a machine has no use for, or that fail in one.
-const MASKED: [&str; 9] = [
+/// Units that a machine has no use for, or that fail in one. Those that a
+/// distribution does not have do no harm.
+const MASKED: [&str; 11] = [
     // The VM's kernel has no modules.
     "systemd-modules-load.service",
     // Asks on a console that nobody reads.
@@ -32,26 +27,38 @@ const MASKED: [&str; 9] = [
     // Nothing listens: hideCore starts it for each connection.
     "ssh.service",
     "ssh.socket",
+    "sshd.service",
+    "sshd.socket",
 ];
 
-/// The script that installs an init, run as the machine's root.
-pub fn script(distro: &str) -> String {
-    debug_assert_eq!(distro, "ubuntu");
-    // The image leaves out manuals and keeps no downloads, as is right for a
-    // container. `policy-rc.d` keeps services from starting, which is right
-    // only for now.
-    format!(
-        "set -e\n\
-         export DEBIAN_FRONTEND=noninteractive HOME=/root\n\
-         rm -f /etc/dpkg/dpkg.cfg.d/excludes\n\
-         rm -f /etc/apt/apt.conf.d/docker-clean /etc/apt/apt.conf.d/docker-no-languages\n\
-         printf '#!/bin/sh\\nexit 101\\n' > /usr/sbin/policy-rc.d\n\
-         chmod 755 /usr/sbin/policy-rc.d\n\
-         apt-get update --quiet\n\
-         apt-get install --quiet --yes --no-install-recommends {UBUNTU}\n\
-         apt-get clean\n\
-         rm -f /usr/sbin/policy-rc.d\n"
-    )
+/// What a distribution's machines have as PID 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Init {
+    Systemd,
+    /// Busybox's, which starts OpenRC.
+    OpenRc,
+}
+
+impl Init {
+    pub fn of(distro: &str) -> Self {
+        match distro {
+            "alpine" => Self::OpenRc,
+            _ => Self::Systemd,
+        }
+    }
+}
+
+/// The script that installs an init and what else a container image leaves out
+/// and a computer has, run as the machine's root. The rest is one command of
+/// the package manager away.
+pub fn script(distro: &str) -> &'static str {
+    match distro {
+        "ubuntu" | "debian" => include_str!("setup/debian.sh"),
+        "fedora" => include_str!("setup/fedora.sh"),
+        "arch" => include_str!("setup/arch.sh"),
+        "alpine" => include_str!("setup/alpine.sh"),
+        other => unreachable!("{other} is not among DISTROS"),
+    }
 }
 
 /// A machine ID, as systemd has them.
@@ -79,8 +86,14 @@ pub fn before(root: &Path, name: &str) -> io::Result<()> {
 pub fn after(path: &Path, new: &NewMachine, id: &str) -> io::Result<()> {
     let root = Root::at(path)?;
     root.write("/etc/machine-id", &format!("{id}\n"), 0o444)?;
-    for unit in MASKED {
-        root.link("/dev/null", &format!("/etc/systemd/system/{unit}"))?;
+    if Init::of(&new.distro) == Init::Systemd {
+        for unit in MASKED {
+            root.link("/dev/null", &format!("/etc/systemd/system/{unit}"))?;
+        }
+        // Debian and Ubuntu read the second one.
+        for file in ["/etc/locale.conf", "/etc/default/locale"] {
+            root.write(file, "LANG=C.UTF-8\n", 0o644)?;
+        }
     }
     if let Some(zone) = &new.zone {
         let zone = format!("/usr/share/zoneinfo/{zone}");
@@ -88,7 +101,6 @@ pub fn after(path: &Path, new: &NewMachine, id: &str) -> io::Result<()> {
             root.link(&zone, "/etc/localtime")?;
         }
     }
-    root.write("/etc/default/locale", "LANG=C.UTF-8\n", 0o644)?;
 
     let user = user_of(new);
     let before = Files {
@@ -113,7 +125,7 @@ pub fn after(path: &Path, new: &NewMachine, id: &str) -> io::Result<()> {
     )?;
     let home = format!("/home/{user}");
     root.folder(&home)?;
-    for name in [".bashrc", ".profile", ".bash_logout"] {
+    for name in [".bashrc", ".profile", ".bash_profile", ".bash_logout"] {
         if let Ok(text) = root.read(&format!("/etc/skel/{name}")) {
             let file = format!("{home}/{name}");
             root.write(&file, &text, 0o644)?;
@@ -121,4 +133,18 @@ pub fn after(path: &Path, new: &NewMachine, id: &str) -> io::Result<()> {
         }
     }
     root.give(&home, USER, 0o750)
+}
+
+#[cfg(test)]
+mod tests {
+    use hidecore_core::machine::DISTROS;
+
+    use super::*;
+
+    #[test]
+    fn every_distribution_has_a_script() {
+        for distro in &DISTROS {
+            assert!(script(distro.id).contains("set -e\n"), "{}", distro.id);
+        }
+    }
 }

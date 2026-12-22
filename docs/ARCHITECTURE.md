@@ -218,15 +218,17 @@ Each environment is an isolated system container with its own root filesystem,
 namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
 
 - **docker** (always present): runs `dockerd` and `containerd`.
-- **Linux machines** ([ADR 0023](adr/0023-linux-machines.md)): Ubuntu so far,
-  with systemd, a user with the Mac user's name, and the Mac's files at the same
-  paths. Each is a folder on the data disk, `/mnt/data/machines/NAME`, with the
+- **Linux machines** ([ADR 0023](adr/0023-linux-machines.md)): Ubuntu, Debian,
+  Fedora and Arch with systemd, and Alpine with OpenRC, each with a user of the
+  Mac user's name and the Mac's files at the same paths. Each is a folder on the data disk, `/mnt/data/machines/NAME`, with the
   distribution's files and a `machine.json`. Three processes of the agent's
   binary run one (`machine/launch.rs`): *outside* has the VM's rights and gives
   the machine its user IDs, cgroup, files and network interface; *inside* is
   root only in the machine's user namespace and builds what it sees; *init*
   becomes its `/sbin/init`. A shell is a unit of the machine's own systemd, so
-  it is a login like any other (`machine/session.rs`).
+  it is a login like any other (`machine/session.rs`); in Alpine it is `su -l`.
+  What a container image lacks to be a system is installed by the scripts in
+  `machine/setup/`.
 
 Environments share the kernel, the memory and the data disk, so a new one costs
 seconds and megabytes, not a new VM.

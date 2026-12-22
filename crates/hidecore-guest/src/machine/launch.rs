@@ -25,7 +25,9 @@ use rustix::mount::{
     MountFlags, MountPropagationFlags, MoveMountFlags, OpenTreeFlags, UnmountFlags,
     mount_bind_recursive, mount_change, mount_remount, move_mount, open_tree, unmount,
 };
-use rustix::process::{Pid, PidfdFlags, Signal, chroot, pidfd_open, pivot_root};
+use rustix::process::{
+    Pid, PidfdFlags, Signal, chroot, ioctl_tiocsctty, pidfd_open, pivot_root, setsid,
+};
 use rustix::thread::{ThreadNameSpaceType, UnshareFlags, move_into_thread_name_spaces};
 use serde::{Deserialize, Serialize};
 
@@ -467,18 +469,52 @@ pub fn init(args: &[String]) -> io::Result<u8> {
 
 // In a machine that runs
 
-/// `machine-enter NAME PID PROGRAM ARGS…`: runs a program as the machine's
-/// root, beside what its init started, and ends with its exit code.
+/// A program of ours in a machine that runs, beside what its init started.
+#[derive(Clone, Debug)]
+pub struct Beside {
+    pub machine: String,
+    /// The machine's PID 1.
+    pub pid: i32,
+    /// A cgroup of its own among the machine's helpers.
+    pub group: String,
+    /// Whether its input is a terminal that it is to be at.
+    pub terminal: bool,
+}
+
+impl Beside {
+    pub fn cgroup(&self) -> PathBuf {
+        let helpers = Path::new(CGROUPS).join(&self.machine).join(HELPERS);
+        helpers.join(&self.group)
+    }
+
+    /// Runs a program as the machine's root, and ends with its exit code.
+    pub fn command(&self, program: &[impl AsRef<std::ffi::OsStr>]) -> Command {
+        let mut command = Command::new(AGENT);
+        command
+            .args(["machine-enter", &self.pid.to_string()])
+            .arg(self.cgroup())
+            .arg(if self.terminal { "terminal" } else { "streams" })
+            .args(program);
+        command
+    }
+}
+
+/// `machine-enter PID CGROUP terminal|streams PROGRAM ARGS…`: see [`Beside`].
 pub fn enter(args: &[String]) -> io::Result<u8> {
-    let [name, pid, program, args @ ..] = args else {
+    let [pid, cgroup, input, program, args @ ..] = args else {
         return Err(io::Error::other("what, and where?"));
     };
     let pid = pid.parse().ok().and_then(Pid::from_raw);
     let pid = pid.ok_or_else(|| io::Error::other("no such process"))?;
     let init = pidfd_open(pid, PidfdFlags::empty())?;
     // Counted as the machine's, and gone with it.
-    let helpers = Path::new(CGROUPS).join(name).join(HELPERS);
-    fs::write(helpers.join("cgroup.procs"), "0")?;
+    fs::create_dir_all(cgroup)?;
+    fs::write(Path::new(cgroup).join("cgroup.procs"), "0")?;
+    if input == "terminal" {
+        // Ctrl-C reaches what is at it, and closing it ends that.
+        setsid()?;
+        ioctl_tiocsctty(rustix::stdio::stdin())?;
+    }
     move_into_thread_name_spaces(
         init.as_fd(),
         ThreadNameSpaceType::USER

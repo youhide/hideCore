@@ -24,6 +24,7 @@ use crate::environment;
 use crate::init::{AGENT, DATA};
 use crate::reaper::{reaper, signal};
 use launch::{AGAIN, Launch, id_outside};
+use system::Init;
 
 pub mod launch;
 mod net;
@@ -253,7 +254,7 @@ impl Machines {
             });
             let id = system::new_id()?;
             system::before(&root, &new.name)?;
-            let script = system::script(distro.id);
+            let script = system::script(distro.id).to_owned();
             self.run_script(&new.name, number, &root, script, gone)?;
             system::after(&root, new, &id)?;
             let settings = Settings {
@@ -397,7 +398,7 @@ impl Machines {
             this.ended_by_itself(&machine, &stopping, again.then_some(shares));
         });
 
-        if let Err(error) = wait_until_up(&notify, &running.ended) {
+        if let Err(error) = wait_until_up(&notify, &shared.join("ready"), &running.ended) {
             let said = fs::read_to_string(shared.join("console")).unwrap_or_default();
             let said: Vec<_> = said.lines().rev().take(10).collect();
             let said: Vec<_> = said.into_iter().rev().collect();
@@ -463,7 +464,11 @@ impl Machines {
         };
         let name = &kept.settings.name;
         running.stopping.store(true, Ordering::SeqCst);
-        signal(running.init, crate::sys::HALT);
+        let halt = match Init::of(&kept.settings.distro) {
+            Init::Systemd => crate::sys::HALT,
+            Init::OpenRc => crate::sys::POWER_OFF,
+        };
+        signal(running.init, halt);
         if !running.ended.within(grace) {
             log!("machine {name}: did not shut down in {grace:?}: ending it");
         }
@@ -508,14 +513,15 @@ impl Machines {
         Ok(())
     }
 
-    /// The PID 1 of a machine that runs, and its number.
-    fn running(&self, name: &str) -> io::Result<(i32, u32)> {
+    /// The PID 1 of a machine that runs, its number, and what that PID 1 is.
+    fn running(&self, name: &str) -> io::Result<(i32, u32, Init)> {
         let kept = self.get(name)?;
         let run = kept.run.lock().expect("never poisoned");
         let running = run
             .as_ref()
             .ok_or_else(|| io::Error::other(format!("{name} does not run")))?;
-        Ok((running.init, kept.settings.number))
+        let init = Init::of(&kept.settings.distro);
+        Ok((running.init, kept.settings.number, init))
     }
 }
 
@@ -588,10 +594,12 @@ fn prepare(launch: &Launch) -> io::Result<PathBuf> {
     clear(&launch.name)?;
     let state = Path::new(STATE).join(&launch.name);
     fs::create_dir_all(state.join("shared"))?;
-    let console = state.join("shared/console");
-    fs::write(&console, "")?;
     let root = id_outside(launch.number, 0);
-    std::os::unix::fs::chown(&console, Some(root), Some(root))?;
+    for name in ["console", "ready"] {
+        let file = state.join("shared").join(name);
+        fs::write(&file, "")?;
+        std::os::unix::fs::chown(&file, Some(root), Some(root))?;
+    }
     let file = state.join("launch.json");
     fs::write(&file, serde_json::to_vec(launch).map_err(io::Error::other)?)?;
     Ok(file)
@@ -619,8 +627,9 @@ fn clear(name: &str) -> io::Result<()> {
 }
 
 /// Waits for the machine's init to say that all it starts by itself has
-/// started.
-fn wait_until_up(notify: &UnixDatagram, ended: &Ended) -> io::Result<()> {
+/// started: systemd to the socket, and what comes last in Alpine's `inittab` in
+/// the file.
+fn wait_until_up(notify: &UnixDatagram, ready: &Path, ended: &Ended) -> io::Result<()> {
     notify.set_read_timeout(Some(Duration::from_millis(100)))?;
     let deadline = Instant::now() + UP;
     let mut message = [0; 4096];
@@ -638,6 +647,9 @@ fn wait_until_up(notify: &UnixDatagram, ended: &Ended) -> io::Result<()> {
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) => {}
             Err(error) => return Err(error),
+        }
+        if fs::metadata(ready).is_ok_and(|ready| ready.len() > 0) {
+            return Ok(());
         }
         if ended.within(Duration::ZERO) {
             return Err(io::Error::other("its system ended"));

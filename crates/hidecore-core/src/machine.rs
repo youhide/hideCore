@@ -14,19 +14,74 @@ pub struct Distro {
     pub releases: &'static [&'static str],
     /// The repositories that have its images, in the order they are tried.
     pub repositories: &'static [&'static str],
+    /// The processors it has images for, as Rust calls them.
+    pub processors: &'static [&'static str],
 }
 
-/// The others come with their own ways to start (ADR 0023, 3).
-pub const DISTROS: [Distro; 1] = [Distro {
-    id: "ubuntu",
-    title: "Ubuntu",
-    releases: &["26.04", "24.04"],
-    // Docker Hub limits how much an address may pull.
-    repositories: &[
-        "docker.io/library/ubuntu",
-        "public.ecr.aws/docker/library/ubuntu",
-    ],
-}];
+impl Distro {
+    /// Whether there are machines of it on this computer.
+    pub fn is_here(&self) -> bool {
+        self.processors.contains(&std::env::consts::ARCH)
+    }
+}
+
+const BOTH: &[&str] = &["x86_64", "aarch64"];
+
+pub const DISTROS: [Distro; 5] = [
+    Distro {
+        id: "ubuntu",
+        title: "Ubuntu",
+        releases: &["26.04", "24.04"],
+        // Docker Hub limits how much an address may pull.
+        repositories: &[
+            "docker.io/library/ubuntu",
+            "public.ecr.aws/docker/library/ubuntu",
+        ],
+        processors: BOTH,
+    },
+    Distro {
+        id: "debian",
+        title: "Debian",
+        releases: &["13", "12"],
+        repositories: &[
+            "docker.io/library/debian",
+            "public.ecr.aws/docker/library/debian",
+        ],
+        processors: BOTH,
+    },
+    Distro {
+        id: "fedora",
+        title: "Fedora",
+        releases: &["45", "44"],
+        repositories: &[
+            "registry.fedoraproject.org/fedora",
+            "docker.io/library/fedora",
+        ],
+        processors: BOTH,
+    },
+    Distro {
+        id: "arch",
+        title: "Arch Linux",
+        // It has no releases: this is what its images are called. It has none
+        // for arm64: Arch Linux ARM is another project (ADR 0023, 2).
+        releases: &["latest"],
+        repositories: &[
+            "docker.io/archlinux/archlinux",
+            "quay.io/archlinux/archlinux",
+        ],
+        processors: &["x86_64"],
+    },
+    Distro {
+        id: "alpine",
+        title: "Alpine",
+        releases: &["3.25", "3.24"],
+        repositories: &[
+            "docker.io/library/alpine",
+            "public.ecr.aws/docker/library/alpine",
+        ],
+        processors: BOTH,
+    },
+];
 
 /// Finds what `ubuntu` or `ubuntu:24.04` asks for.
 pub fn find(asked: &str) -> Result<(&'static Distro, &'static str), String> {
@@ -41,6 +96,12 @@ pub fn find(asked: &str) -> Result<(&'static Distro, &'static str), String> {
             let ids: Vec<_> = DISTROS.iter().map(|distro| distro.id).collect();
             format!("no distribution called {id}: there is {}", ids.join(", "))
         })?;
+    if !distro.is_here() {
+        return Err(format!(
+            "{} has no images for this computer's processor",
+            distro.title
+        ));
+    }
     let Some(release) = release else {
         return Ok((distro, distro.releases[0]));
     };

@@ -124,7 +124,8 @@ machines' files, `/proc/sysrq-trigger`, kernel settings, module loading, BPF.
 - **Releases** are a short list in hideCore: the supported ones of each
   distribution, the newest long-term one by default. A new release needs a new
   hideCore, or `--image`, which takes any reference of the same distribution.
-- **Arch on Apple silicon.** Arch itself is x86_64 only. Arch Linux ARM is
+- **Arch on Apple silicon** is not there yet: `hidecore machine create arch` says
+  so. Arch itself is x86_64 only. Arch Linux ARM is
   another project: one tarball of 829 MB, last made in August 2026, over
   plain HTTP, [signed](https://archlinuxarm.org/about/downloads) with the
   [key of its packages](https://archlinuxarm.org/about/package-signing). We
@@ -454,8 +455,20 @@ Create, start, stop, delete and shell for Ubuntu, on the guest's kernel in QEMU
   writable, or reach the agent. Vsock has no namespaces: what keeps the agent out
   of reach is a kernel without its loopback (`CONFIG_VSOCKETS_LOOPBACK`), which
   must stay so.
-- `systemd-run` expands `$` in what it is given: it is told not to, which needs
-  systemd 254. Debian 12 has an older one.
+- `systemd-run` expands `$` in what it is given, and has an option against it only
+  since version 254. Debian 12 has an older one, so every `$` is doubled.
+
+Then the other four, the same way:
+
+- Debian 13 and 12, Fedora 45, Arch and Alpine 3.25 are made, started, stopped
+  and entered. Those with systemd reach `running` with no unit failed.
+- **Alpine** says that its start is over by a last line in `inittab`, which writes
+  to a file the agent looks at. It is stopped by the signal busybox's init takes
+  for `poweroff`. A shell in it is `su -l` with a terminal and a cgroup of its own,
+  which ends what the session leaves when the client goes. OpenRC is told that it
+  is in a container by the only word it knows for one like ours, `rc_sys="lxc"`.
+- A distribution's hard links are many: Arch has more folders with some than a
+  process may have open files.
 
 ## What the Mac showed
 
