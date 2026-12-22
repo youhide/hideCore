@@ -1,0 +1,83 @@
+# When something fails
+
+Begin with this. It says whether hideCore runs, what is wrong with a port or a certificate, and which engine
+your Docker commands use:
+
+```bash
+hidecore status
+```
+
+## Docker says it cannot connect
+
+- **Is it hideCore that Docker asks?** `docker context ls` marks the engine in use. Choose hideCore with
+  `docker context use hidecore`.
+- **Is `DOCKER_HOST` set?** Then Docker ignores the context. `unset DOCKER_HOST`, and take it out of your
+  shell's settings.
+- **Does hideCore run?** `hidecore start` starts it, or says why it cannot.
+
+## My containers or images are gone
+
+You are probably looking at another engine. Each has its own. See `docker context ls`, and
+[how to run both](moving.md#run-both).
+
+## hideCore does not start
+
+- **On a Mac it asks to be allowed.** In System Settings, General, Login Items, allow hideCore. Then start it
+  again.
+- **A mistake in the settings.** `hidecore config` opens the file and says what is wrong with it.
+- **On Linux, a problem with namespaces or IDs.** See [what Linux needs](install.md#what-linux-needs). On
+  Ubuntu an AppImage needs the password it asks for once.
+- **Something else.** `hidecore logs` has the reason, near the end. `hidecore logs --vm` has what Linux and
+  Docker said.
+
+## A container hangs when it starts
+
+On a Mac, look for a question from macOS on the screen: it asks before hideCore reads a folder on another
+disk, or in Documents, Desktop or Downloads. The container waits for the answer. macOS shows one such
+question at a time, so one from another app can be in front.
+
+If you said no, allow it in System Settings, Privacy & Security, Files and Folders.
+
+## A container says "exec format error"
+
+Its image is for another processor. See [images for another processor](processors.md).
+
+## A mounted folder is empty, or not found
+
+- The folder may not be [shared](files.md#which-folders-can-be-mounted). Add it in Settings.
+- It may be a [fast folder](files.md#fast-folders): containers have their own copy.
+
+## A port does not answer
+
+- `hidecore status` says if another program has it, or if Linux keeps it from you.
+- Does the server in the container listen on `127.0.0.1`? Then nothing outside the container reaches it. Tell
+  it to listen on `0.0.0.0`.
+
+## A name does not open
+
+- On Linux the address ends in `:7080`. The app shows the right one.
+- Safari finds the names from macOS 26 on. Use another browser before that.
+- A page of hideCore's that lists ports means that it cannot tell which one has the pages.
+  [Say which](ports.md#say-which-port-has-the-pages).
+- `http://hidecore.localhost` lists the names there are now.
+
+## The browser does not reload when I save
+
+The watcher in the container has to look at the mounted folder, and not at a copy in the image. Check with
+`docker inspect` or in the app, under **Mounts**, that your folder is there.
+
+## My containers stopped on Linux when I logged out
+
+hideCore ends with your session. `loginctl enable-linger` keeps it.
+
+## It takes too much memory
+
+`hidecore status --memory` and **Activity** say who holds it. On a Mac, memory that containers have used goes
+back when hideCore sleeps: stop the containers you do not need. A [limit](settings.md#processors-memory-and-disk)
+helps, too.
+
+## Tell us
+
+If none of this helps, [open an issue](https://github.com/youhide/hideCore/issues) with what you did, what
+happened, your system's version and the last lines of `hidecore logs`. Read them first, and take out what is
+private.

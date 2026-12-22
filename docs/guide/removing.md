@@ -1,0 +1,59 @@
+# Remove hideCore
+
+First decide about your containers, images, volumes and machines. Removing the program leaves them in
+`~/.hidecore`, and a hideCore that you install later finds them again.
+
+## Delete the data
+
+Only if you do not want it any more. This cannot be undone:
+
+```bash
+hidecore delete
+```
+
+It says what goes, and asks you to type `delete`. Do it before you remove the program. Your settings stay in
+`~/.config/hidecore`.
+
+## Remove the program
+
+**On a Mac, with Homebrew:**
+
+```bash
+brew uninstall --cask hidecore
+```
+
+**On a Mac, from the download:** run this, then move hideCore to the Trash.
+
+```bash
+/Applications/hideCore.app/Contents/MacOS/hidecore leave
+```
+
+**On Debian and Ubuntu:**
+
+```bash
+sudo apt remove hidecore
+```
+
+**On Fedora:**
+
+```bash
+sudo dnf remove hidecore
+```
+
+**With an AppImage:** run this, then delete the file.
+
+```bash
+~/.hidecore/bin/hidecore leave
+```
+
+## What goes and what stays
+
+| | |
+| --- | --- |
+| hideCore's Docker context, and its links to Compose and buildx | Go. Docker commands use the default engine again |
+| Containers, images, volumes and machines, in `~/.hidecore` | Stay, unless you ran `hidecore delete` |
+| Settings, in `~/.config/hidecore` | Stay. Delete the folder if you like |
+| The line for `ssh` in `~/.ssh/config`, if you added it | Stays. It does no harm. You can delete it |
+| With an AppImage on Ubuntu, a file in `/etc/apparmor.d` | Stays: `hidecore-` and your user ID |
+
+Other Docker engines and what is in them are never touched.

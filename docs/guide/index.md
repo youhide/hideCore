@@ -1,0 +1,67 @@
+# First steps
+
+hideCore runs Docker containers on your computer, and Linux machines on a Mac. It has an app to see and
+run them, a command line, and the real Docker Engine: `docker`, Compose and buildx work as you know them.
+
+![The hideCore window, with a Compose project open beside the list](../../site/assets/projects.webp)
+
+## Open it
+
+[Install hideCore](install.md), then open it. The first page says how far the start is, and which
+engine your Docker commands use. The first start takes a little longer: it makes the place that images
+and volumes are kept in.
+
+From then on hideCore starts when you log in. You can close the window or quit the app: containers go on.
+
+## Send Docker commands to hideCore
+
+hideCore does not touch the engine you may already have. It adds a Docker context of its own, `hidecore`.
+On the first page press **Switch to hideCore**, or run:
+
+```bash
+docker context use hidecore
+```
+
+For one command only:
+
+```bash
+docker --context hidecore ps
+```
+
+No `docker` command on this computer? hideCore brings one, with Compose and buildx. It is in
+`~/.hidecore/bin`, and the first page says so. Add that folder to your `PATH`, and open a new terminal.
+
+## Run a container
+
+```bash
+docker run -d --name hello nginx
+```
+
+It shows in the app under **Containers**. Its page is at `http://hello.hidecore.localhost`, without
+publishing a port. On Linux the address ends in `:7080`. [Ports and names](ports.md) has the rest.
+
+## Run a project
+
+In a folder with a `compose.yaml`:
+
+```bash
+docker compose up -d
+```
+
+The project is under **Projects**, with its services, their addresses and their output together. See
+[Containers and projects](containers.md).
+
+## When nothing runs
+
+After five minutes without use and without a running container, hideCore goes to sleep and gives its
+memory back. The next `docker` command wakes it up by itself. You need to do nothing, and can
+[change when it sleeps](settings.md#when-nothing-uses-it).
+
+An open window does not keep it awake. While it sleeps, the app shows what it last saw.
+
+## Where to go next
+
+- You have images and volumes in another engine: [bring them over](moving.md).
+- Your project is slow to install or build: [fast folders](files.md#fast-folders).
+- You need a whole Linux system, and not a container: [Linux machines](machines.md), on a Mac.
+- Something does not work: [when something fails](troubleshooting.md).

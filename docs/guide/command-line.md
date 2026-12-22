@@ -1,0 +1,55 @@
+# The command line
+
+Containers are for `docker`. `hidecore` is for hideCore itself.
+
+After a download on a Mac, the command [is inside the app](install.md#the-command-line-from-the-download).
+From an AppImage it is `~/.hidecore/bin/hidecore`.
+
+## Start, stop and look
+
+| Command | What it does |
+| --- | --- |
+| `hidecore start` | Starts hideCore, now and at every login |
+| `hidecore stop` | Stops it and everything in it, until the next `start` |
+| `hidecore status` | Whether it runs, what runs in it, and which engine Docker commands use |
+| `hidecore status --memory` | The same, and where the memory goes |
+| `hidecore logs` | What hideCore wrote down. `--follow` goes on printing |
+| `hidecore logs --vm` | What Linux and Docker wrote down |
+| `hidecore config` | Opens [config.toml](settings.md#the-configuration-file) and checks it |
+
+## Bring images and volumes
+
+| Command | What it does |
+| --- | --- |
+| `hidecore migrate --from ENGINE` | [Copies them](moving.md#copy-in-a-terminal) from another engine |
+| `… --dry-run` | Says what would be copied |
+| `… --anonymous-volumes` | Also the volumes that Docker named by itself |
+
+## Linux machines
+
+On a Mac. [Linux machines](machines.md) explains them.
+
+| Command | What it does |
+| --- | --- |
+| `hidecore machine create NAME` | Makes one. `--distro`, `--share`, `--no-share`, `--no-ports` and `--keep-running` choose |
+| `hidecore machine list` | Those there are, their ports, and who uses them |
+| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running` or `mac-commands` |
+| `hidecore machine start NAME` | Starts it |
+| `hidecore machine stop NAME` | Turns it off |
+| `hidecore machine delete NAME` | Deletes it and everything in it, after asking |
+| `hidecore shell NAME` | A shell in it |
+| `hidecore shell NAME COMMAND` | One program in it. It ends as that program does, so scripts can use it |
+| `hidecore ssh setup` | Lets `ssh` reach machines as `NAME.hidecore` |
+
+## Remove
+
+| Command | What it does |
+| --- | --- |
+| `hidecore delete` | Deletes every container, image, volume and machine, after asking. The settings stay |
+| `hidecore leave` | Before you remove the program: stops it and takes its context out of Docker |
+
+[Removing hideCore](removing.md) says when to use which.
+
+## Help
+
+`hidecore help`, and `--help` after any command.

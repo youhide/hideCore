@@ -1,0 +1,128 @@
+# Settings
+
+Settings are in the app, and all of them in one file, `~/.config/hidecore/config.toml`. The app changes
+that file and keeps your comments.
+
+![The settings](../../site/assets/settings.webp)
+
+**When they apply:** those of the app and of updates at once. The others when hideCore starts again, which
+stops what runs in it. The app says so, with this command to copy:
+
+```bash
+hidecore stop && hidecore start
+```
+
+## Processors, memory and disk
+
+| | On a Mac | On Linux |
+| --- | --- | --- |
+| Processors | all | all |
+| Memory | at most half of the Mac's | no limit |
+| Disk | may grow to 256 GiB | your own disk |
+
+They are limits, not reservations: what is not used is not taken.
+
+```toml
+[vm]
+cpus = 4
+memory = "8 GiB"
+disk = "512 GiB"
+```
+
+On Linux `cpus` and `memory` limit everything in hideCore together, and `disk` means nothing. A disk that is
+already larger stays as it is.
+
+`rosetta = false` in the same group turns [Rosetta](processors.md#on-apple-silicon) off.
+
+## When nothing uses it
+
+| In the app | `freeze` | What it does |
+| --- | --- | --- |
+| Stop when empty | `"no-containers"` | Stops when no container runs, and gives the memory back. This is the default |
+| Pause too | `"no-traffic"` | Also pauses containers that nothing talks to: no processor, their memory kept |
+| Keep running | `"never"` | Never stops |
+
+```toml
+[idle]
+freeze = "no-containers"
+after = "5m"
+```
+
+`after` is how long it waits. The next use of Docker wakes it either way. With **Pause too**, jobs inside
+containers that run by the clock stand still while it is paused.
+
+## Names and HTTPS
+
+```toml
+[domains]
+enabled = true
+port = 7080
+```
+
+Without `port`, it is 80, or 7080 if that cannot be had. See [names](ports.md#names) and
+[local HTTPS](https.md).
+
+## Shared folders
+
+The folders that containers may mount. Your list takes the place of the default:
+
+```toml
+[shares]
+paths = ["~", "/Volumes/Work"]
+```
+
+See [which folders can be mounted](files.md#which-folders-can-be-mounted).
+
+## Linux machines
+
+On a Mac: the folders that machines see, with `:ro` for only reading, and whether machines sleep.
+
+```toml
+[machines]
+shares = ["~/Git", "~/Documents:ro"]
+sleep = true
+```
+
+A [machine](machines.md) can have a choice of its own for both.
+
+## Fast folders
+
+```toml
+[hybrid.projects]
+"~/Git/shop" = ["node_modules"]
+```
+
+See [fast folders](files.md#fast-folders).
+
+## The app
+
+```toml
+[app]
+terminal = "iTerm"
+menu_bar = true
+```
+
+- `terminal` is where shells open: an app's name on a Mac, a program's on Linux. Without it, the system's
+  choice.
+- `menu_bar` keeps the app in the menu bar, or in the tray, when its window is closed. With `false`,
+  closing the window quits the app. Containers go on either way.
+
+## Updates
+
+```toml
+[updates]
+check = true
+```
+
+With `false`, hideCore looks only when you press **Check Now**.
+
+## The configuration file
+
+```bash
+hidecore config
+```
+
+opens it in your editor, and checks it when you close it. A setting that is not in the file has its default,
+so the file has only what you changed.
+
+A mistake in it keeps hideCore from starting, and the app and `hidecore config` say on which line it is.
