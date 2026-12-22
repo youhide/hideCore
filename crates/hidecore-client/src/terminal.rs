@@ -6,6 +6,7 @@
 //! that, at the end of the `PATH`: whatever else the user installs comes first. It
 //! is written once. Who takes it out does not get it back.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,12 @@ const PATIENCE: Duration = Duration::from_secs(5);
 struct Done {
     /// The file that has the line, or had it.
     file: Option<PathBuf>,
+    /// There was no such file before.
+    made: bool,
+    /// Its last line had no end before.
+    unended: bool,
+    /// The folders that were made for it, the innermost first.
+    folders: Vec<PathBuf>,
 }
 
 fn done_file(data_dir: &Path) -> PathBuf {
@@ -59,29 +66,44 @@ pub enum Found {
 /// folder.
 pub fn offer(data_dir: &Path, home: &Path, commands: &[&str]) -> io::Result<Found> {
     let shell = std::env::var_os("SHELL").map(PathBuf::from);
-    let Some(shell) = shell.filter(|shell| shell.is_absolute()) else {
-        return Ok(Found::No);
-    };
-    offer_to(&shell, data_dir, home, commands)
+    let shell = shell.filter(|shell| shell.is_absolute());
+    let path = without(std::env::var_os("PATH").as_deref(), &folder(data_dir));
+    offer_to(shell.as_deref(), &path, data_dir, home, commands)
 }
 
-fn offer_to(shell: &Path, data_dir: &Path, home: &Path, commands: &[&str]) -> io::Result<Found> {
+/// `path` without hideCore's folder: the terminal that asks may have it from a line
+/// that is gone.
+fn without(path: Option<&OsStr>, folder: &Path) -> std::ffi::OsString {
+    let folders = std::env::split_paths(path.unwrap_or_default());
+    std::env::join_paths(folders.filter(|one| one != folder)).unwrap_or_default()
+}
+
+fn offer_to(
+    shell: Option<&Path>,
+    path: &OsStr,
+    data_dir: &Path,
+    home: &Path,
+    commands: &[&str],
+) -> io::Result<Found> {
     let before = done(data_dir);
     if let Some(done) = &before
         && done.file.as_deref().is_some_and(has_line)
     {
         return Ok(Found::Ours { new: false });
     }
-    if finds(shell, commands) {
+    let startup = shell.and_then(|shell| Startup::of(shell, home));
+    let found = match shell.filter(|_| startup.is_some()) {
+        Some(shell) => finds(shell, path, commands),
+        // Another kind of shell may not know how to be asked.
+        None => are_on(path, commands),
+    };
+    if found {
         return Ok(Found::Already);
     }
-    let Some(startup) = Startup::of(shell, home).filter(|_| before.is_none()) else {
+    let Some(startup) = startup.filter(|_| before.is_none()) else {
         return Ok(Found::No);
     };
-    startup.add(&folder(data_dir), home)?;
-    let done = Done {
-        file: Some(startup.file),
-    };
+    let done = startup.add(&folder(data_dir), home)?;
     let text = serde_json::to_string(&done).map_err(io::Error::other)?;
     crate::config::save(&done_file(data_dir), &text)?;
     Ok(Found::Ours { new: true })
@@ -94,40 +116,69 @@ pub fn is_on(data_dir: &Path) -> bool {
         .is_some_and(|file| has_line(&file))
 }
 
-/// Takes the line out again, and nothing else. A next start writes it anew, unless
-/// the user had taken it out.
+/// Takes the line out again, and leaves the file as it was. A next start writes it
+/// anew, unless the user had taken it out.
 pub fn withdraw(data_dir: &Path) -> io::Result<()> {
-    let Some(file) = done(data_dir).and_then(|done| done.file) else {
+    let Some(done) = done(data_dir) else {
         return Ok(());
     };
-    let text = match fs::read_to_string(&file) {
+    let Some(file) = &done.file else {
+        return Ok(());
+    };
+    let text = match fs::read(file) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    if !text.contains(MARK) {
+    let Some((mut left, rest)) = around_line(&text) else {
         return Ok(());
+    };
+    // The end that the last line got for ours to follow, unless the user has written
+    // more since.
+    if done.unended && rest.is_empty() {
+        left = left.strip_suffix(b"\n").unwrap_or(left);
     }
-    let left: String = text
-        .split_inclusive('\n')
-        .filter(|line| !line.contains(MARK))
-        .collect();
-    if left.is_empty() {
-        fs::remove_file(&file)?;
+    if done.made && left.is_empty() && rest.is_empty() {
+        fs::remove_file(file)?;
+        for folder in &done.folders {
+            // Not one that has something by now.
+            let _ = fs::remove_dir(folder);
+        }
     } else {
         // In its place: it may be a link into the folder of the user's own settings.
-        fs::write(&file, left)?;
+        fs::write(file, [left, rest].concat())?;
     }
     fs::remove_file(done_file(data_dir))
 }
 
 fn has_line(file: &Path) -> bool {
-    fs::read_to_string(file).is_ok_and(|text| text.contains(MARK))
+    fs::read(file).is_ok_and(|text| around_line(&text).is_some())
+}
+
+/// What is before hideCore's line and after it. The user's own lines need not be
+/// UTF-8.
+fn around_line(text: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mark = MARK.as_bytes();
+    let at = text.windows(mark.len()).position(|part| part == mark)?;
+    let start = text[..at].iter().rposition(|byte| *byte == b'\n');
+    let end = text[at..].iter().position(|byte| *byte == b'\n');
+    Some((
+        &text[..start.map_or(0, |start| start + 1)],
+        &text[end.map_or(text.len(), |end| at + end + 1)..],
+    ))
+}
+
+/// Whether each of `commands` is in a folder of `path`.
+fn are_on(path: &OsStr, commands: &[&str]) -> bool {
+    let folders: Vec<_> = std::env::split_paths(path).collect();
+    commands
+        .iter()
+        .all(|command| folders.iter().any(|one| one.join(command).is_file()))
 }
 
 /// Whether a new terminal finds all of `commands` by itself. The app, opened from the
 /// desktop, does not know the terminal's `PATH`, so the user's shell says it.
-fn finds(shell: &Path, commands: &[&str]) -> bool {
+fn finds(shell: &Path, path: &OsStr, commands: &[&str]) -> bool {
     let ask: Vec<_> = commands
         .iter()
         .map(|command| format!("command -v {command}"))
@@ -138,6 +189,7 @@ fn finds(shell: &Path, commands: &[&str]) -> bool {
             "-c",
             &format!("{} >/dev/null", ask.join(" >/dev/null && ")),
         ])
+        .env("PATH", path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -186,13 +238,19 @@ impl Startup {
                 (there.unwrap_or(&files[0]).clone(), false)
             }
             "bash" => (home.join(".bashrc"), false),
-            "fish" => (home.join(".config/fish/conf.d/hidecore.fish"), true),
+            "fish" => {
+                let folder = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+                let folder = folder.filter(|folder| folder.is_absolute());
+                let folder = folder.unwrap_or_else(|| home.join(".config"));
+                (folder.join("fish/conf.d/hidecore.fish"), true)
+            }
             _ => return None,
         };
         Some(Self { file, fish })
     }
 
-    fn add(&self, bin: &Path, home: &Path) -> io::Result<()> {
+    /// Returns what it takes to have the file again as it was.
+    fn add(&self, bin: &Path, home: &Path) -> io::Result<Done> {
         // From the home folder on, as such files are often shared by computers.
         let bin = match bin.strip_prefix(home) {
             Ok(inside) => format!("$HOME/{}", inside.display()),
@@ -203,20 +261,28 @@ impl Startup {
         } else {
             format!("export PATH=\"$PATH:{bin}\" {MARK}\n")
         };
-        if let Some(folder) = self.file.parent() {
-            fs::create_dir_all(folder)?;
-        }
+        let folder = self.file.parent().expect("the file is in a folder");
+        let missing = folder.ancestors().take_while(|folder| !folder.exists());
+        let folders = missing.map(Path::to_owned).collect();
+        fs::create_dir_all(folder)?;
         let before = match fs::read(&self.file) {
-            Ok(before) => before,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Ok(before) => Some(before),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.file)?;
-        let unended = before.last().is_some_and(|last| *last != b'\n');
-        file.write_all(format!("{}{line}", if unended { "\n" } else { "" }).as_bytes())
+        let last = before.as_deref().and_then(<[u8]>::last);
+        let unended = last.is_some_and(|last| *last != b'\n');
+        file.write_all(format!("{}{line}", if unended { "\n" } else { "" }).as_bytes())?;
+        Ok(Done {
+            file: Some(self.file.clone()),
+            made: before.is_none(),
+            unended,
+            folders,
+        })
     }
 }
 
@@ -239,6 +305,52 @@ mod tests {
         shell
     }
 
+    fn offer(shell: &Path, data: &Path, home: &Path, command: &str) -> Found {
+        let path = OsStr::new("/nowhere");
+        offer_to(Some(shell), path, data, home, &[command]).unwrap()
+    }
+
+    #[test]
+    fn the_file_is_again_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let (home, data) = (root.path().join("home"), root.path().join("home/.hidecore"));
+        fs::create_dir_all(&home).unwrap();
+        let bash = shell(root.path(), "bash");
+        let startup = Startup::of(&bash, &home).unwrap().file;
+        let as_they_were: [&[u8]; 5] = [
+            b"",
+            b"\n",
+            b"umask 022\n",
+            b"umask 022",
+            // Latin-1, and the ends of lines as Windows has them.
+            b"# caf\xe9\r\nalias a=b\r\n",
+        ];
+        for before in as_they_were {
+            fs::write(&startup, before).unwrap();
+            assert_eq!(
+                offer(&bash, &data, &home, "docker"),
+                Found::Ours { new: true }
+            );
+            withdraw(&data).unwrap();
+            assert_eq!(fs::read(&startup).unwrap(), before);
+        }
+        // What the user wrote after the line stays, and begins a line.
+        fs::write(&startup, "one").unwrap();
+        offer(&bash, &data, &home, "docker");
+        let mut file = fs::OpenOptions::new().append(true).open(&startup).unwrap();
+        file.write_all(b"two").unwrap();
+        withdraw(&data).unwrap();
+        assert_eq!(fs::read_to_string(&startup).unwrap(), "one\ntwo");
+    }
+
+    #[test]
+    fn a_terminal_from_before_does_not_count() {
+        let ours = Path::new("/home/ana/.hidecore/bin");
+        let path = OsStr::new("/usr/bin:/home/ana/.hidecore/bin:/bin");
+        assert_eq!(without(Some(path), ours), "/usr/bin:/bin");
+        assert_eq!(without(None, ours), "");
+    }
+
     #[test]
     fn the_line_is_written_once_and_taken_back() {
         let root = tempfile::tempdir().unwrap();
@@ -251,7 +363,7 @@ mod tests {
         fs::write(&own, "alias ll='ls -l'").unwrap();
         symlink(&own, &startup).unwrap();
 
-        let offer = || offer_to(&bash, &data, &home, &["docker"]).unwrap();
+        let offer = || offer(&bash, &data, &home, "docker");
         assert_eq!(offer(), Found::Ours { new: true });
         assert_eq!(offer(), Found::Ours { new: false });
         assert!(is_on(&data));
@@ -278,7 +390,7 @@ mod tests {
 
         withdraw(&data).unwrap();
         withdraw(&data).unwrap();
-        assert_eq!(fs::read_to_string(&own).unwrap(), "alias ll='ls -l'\n");
+        assert_eq!(fs::read_to_string(&own).unwrap(), "alias ll='ls -l'");
         assert!(startup.is_symlink());
         // Back again; then the user takes it out, and it stays out.
         assert_eq!(offer(), Found::Ours { new: true });
@@ -295,18 +407,20 @@ mod tests {
         let (home, data) = (root.path().join("home"), root.path().join("home/.hidecore"));
         fs::create_dir_all(&home).unwrap();
         let bash = shell(root.path(), "bash");
-        let found = offer_to(&bash, &data, &home, &["cd"]).unwrap();
-        assert_eq!(found, Found::Already);
+        assert_eq!(offer(&bash, &data, &home, "cd"), Found::Already);
         let other = shell(root.path(), "nu");
-        let found = offer_to(&other, &data, &home, &["docker"]).unwrap();
-        assert_eq!(found, Found::No);
+        assert_eq!(offer(&other, &data, &home, "docker"), Found::No);
+        // It is asked nothing: what is on the `PATH` here counts.
+        let path = root.path().as_os_str();
+        let found = offer_to(Some(&other), path, &data, &home, &["bash"]).unwrap();
+        assert_eq!(found, Found::Already);
         assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
-        // A file that hideCore made goes with the line.
+        // A file that hideCore made goes with the line, and so do its folders.
+        fs::create_dir(home.join(".config")).unwrap();
         let fish = shell(root.path(), "fish");
-        let found = offer_to(&fish, &data, &home, &["docker"]).unwrap();
+        let found = offer(&fish, &data, &home, "docker");
         assert_eq!(found, Found::Ours { new: true });
         withdraw(&data).unwrap();
-        let folder = home.join(".config/fish/conf.d");
-        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(home.join(".config")).unwrap().count(), 0);
     }
 }

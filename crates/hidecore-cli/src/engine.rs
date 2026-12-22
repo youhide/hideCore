@@ -102,6 +102,12 @@ fn start(paths: &Paths, home: &Path) -> io::Result<()> {
     if !context::is_current(&docker_config) {
         println!("Docker uses it after: docker context use {}", context::NAME);
     }
+    if let Some(name) = context::overruled() {
+        println!(
+            "{name} is set in this terminal, and Docker goes by that first. To use hideCore, take \
+             it out of your shell's settings and open a new terminal."
+        );
+    }
     Ok(())
 }
 
