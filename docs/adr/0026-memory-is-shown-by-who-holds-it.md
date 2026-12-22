@@ -71,8 +71,21 @@ keeps it from sleeping.
   between; a part below nothing is shown as nothing.
 - Network and disk are counted for containers only.
 
-## To check on a Mac
+## On a Mac
 
-That the footprint follows the same steps with Virtualization.framework, and how much
-of "Not in use" is the process's own: right after the VM starts, almost all of it is.
-On Apple silicon also after the balloon was asked for memory.
+Tried on the Intel Mac, ten seconds after each step. The total is the footprint that
+macOS shows for the VM's process.
+
+| Step | Total | Containers | Copies of files | Not in use |
+| --- | ---: | ---: | ---: | ---: |
+| The VM just started | 536 MB | 0 | 197 MB | 192 MB |
+| A container with 700 MB in `/dev/shm` | 1.3 GB | 702 MB | 208 MB | 236 MB |
+| It stopped | 1.3 GB | 0 | 208 MB | 951 MB |
+| Another wrote and read a 1 GB file, and ended | 1.6 GB | 0 | 209 MB | 1.3 GB |
+| One that runs has read a 500 MB file twice | 1.6 GB | 3 MB | 722 MB | 709 MB |
+
+`docker stats` says 493 MiB of that last container. An Ubuntu machine that does nothing
+holds 9 MB. The total was never below what Linux uses, and about 190 MB of "Not in
+use" are there from the start.
+
+Still to do on Apple silicon: the same, and after the balloon was asked for memory.

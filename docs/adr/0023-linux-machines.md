@@ -699,9 +699,9 @@ Point 7, tried in QEMU with a Linux host in the Mac's place:
 - Tried on the Intel Mac: the user and never root, exit codes, words, pipes, 50 MB
   through one, a terminal with its size and Ctrl-C, zsh as the login shell, the same
   folder, and an address in the browser. What runs ends when it is no longer allowed,
-  when its window is closed and when the machine stops. Not tried yet: fish, a
-  command-line tool's own sign-in, a folder that macOS asks about, and the switch in
-  the app.
+  when its window is closed and when the machine stops. The switch in the app does
+  what it says. Not tried yet: fish, a command-line tool's own sign-in, and a folder
+  that macOS asks about.
 
 ## What the owner chose
 
