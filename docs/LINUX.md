@@ -46,13 +46,15 @@ before any of this, deletes those. If the AppImage asked for a password, its App
 | --- | --- |
 | Linux 5.11 or later, with version 2 of the kernel's cgroups | Every current distribution has them. |
 | glibc 2.35 or later | Debian 12, Ubuntu 22.04 and Fedora 36 have it. Tried are Debian 12 and 13, Ubuntu 26.04 and Fedora 45. |
+| For the window: `libxcb.so.1`, `libxkbcommon-x11.so.0` and `libvulkan.so.1` | The packages ask for them. An AppImage that misses one of the first two says so, on the screen too. |
 | systemd, for the user | hideCore is a service of the user's: `hidecore.service`. |
 | `newuidmap` and `newgidmap` | The packages ask for them. For an AppImage: the package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora. |
 | IDs in `/etc/subuid` and `/etc/subgid` | Most systems give a new user 65,536 of each. |
 | For images of another processor: Linux 6.7 or later, or the package `qemu-user-static` | From 6.7 on the box has emulators of its own. Before, those of the computer count in it. |
 
 On Ubuntu, AppArmor keeps programs it does not know from making namespaces. The `.deb` brings a
-profile for hideCore. With an AppImage the first start asks for a password to add one.
+profile for hideCore. With an AppImage the first start asks for a password to add one, or, where there is no `pkexec`, prints
+it with what to do as root.
 
 ## Building it
 
