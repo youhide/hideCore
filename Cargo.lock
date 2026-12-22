@@ -2922,6 +2922,7 @@ name = "hidecore-daemon"
 version = "0.0.1"
 dependencies = [
  "clap",
+ "flate2",
  "hidecore-core",
  "hidecore-platform",
  "hidecore-session",
@@ -2937,6 +2938,7 @@ dependencies = [
  "serde_json",
  "socket2",
  "ssh-key",
+ "tar",
  "tempfile",
  "tokio",
  "tokio-rustls",

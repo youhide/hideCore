@@ -1,0 +1,273 @@
+//! The commands about the engine as a whole: starting it, stopping it, how it is.
+
+use std::fs;
+use std::io::{self, BufRead, Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use hidecore_client::control::Client;
+use hidecore_core::config::Config;
+use hidecore_core::data;
+use hidecore_core::model::{EngineState, EnvironmentKind, Https};
+use hidecore_core::paths::Paths;
+use hidecore_core::protocol::{ClientMessage, ServerMessage};
+
+use hidecore_client::activity;
+use hidecore_client::context;
+use hidecore_client::migrate::{Side, find_source};
+use hidecore_client::show::Size;
+
+use crate::{Command, migrate, service, tools};
+
+pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
+    match command {
+        Command::Start => start(paths, home),
+        Command::Stop => stop(paths),
+        Command::Status { memory } => status(paths, home, memory),
+        Command::Logs { follow, vm } => logs(paths, follow, vm),
+        Command::Config => config(paths),
+        Command::Delete { yes } => delete(paths, home, yes),
+        Command::Migrate {
+            from,
+            dry_run,
+            anonymous_volumes,
+        } => {
+            let (name, socket) = find_source(&from, &context::docker_config(home), home)?;
+            let source = Side::connect(&name, &socket)?;
+            let target = Side::connect("hideCore", &paths.docker_socket)?;
+            migrate::run(&source, &target, dry_run, anonymous_volumes)
+        }
+        Command::Machine(_)
+        | Command::Shell { .. }
+        | Command::Ssh(_)
+        | Command::SshProxy { .. } => unreachable!("run before"),
+    }
+}
+
+fn daemon_log(paths: &Paths) -> PathBuf {
+    paths.data_dir.join("logs").join("hidecored.log")
+}
+
+fn start(paths: &Paths, home: &Path) -> io::Result<()> {
+    let begun = Instant::now();
+    let app = service::app()?;
+    // The daemon would say so only in its log.
+    data::check(&paths.data_dir)?;
+    // A daemon that answers as this version is left running.
+    if !Client::is_current(&paths.control_socket) {
+        service::start(paths, &app)?;
+    }
+    let mut client = Client::wait(&paths.control_socket, Duration::from_secs(30))?;
+    client.ask(&ClientMessage::Start)?;
+    let docker_config = context::docker_config(home);
+    context::install(&docker_config, &paths.docker_socket)?;
+    let bundled = app.join(service::TOOLS);
+    // A build for development may have none.
+    let offered = if bundled.is_dir() {
+        let path = std::env::var_os("PATH");
+        tools::offer(&bundled, &docker_config, &paths.data_dir, path.as_deref())?
+    } else {
+        tools::Offered::default()
+    };
+    println!(
+        "hideCore is running ({:.1} s).",
+        begun.elapsed().as_secs_f64()
+    );
+    for plugin in &offered.plugins {
+        println!(
+            "`docker {}` now comes with hideCore.",
+            &plugin["docker-".len()..]
+        );
+    }
+    if let Some(bin) = &offered.add_to_path {
+        println!(
+            "No docker command on this {}: add {} to your PATH for hideCore's.",
+            service::COMPUTER,
+            bin.display()
+        );
+    }
+    if !context::is_current(&docker_config) {
+        println!("Docker uses it after: docker context use {}", context::NAME);
+    }
+    Ok(())
+}
+
+fn stop(paths: &Paths) -> io::Result<()> {
+    if service::stop(paths)? {
+        println!("hideCore stopped.");
+    } else {
+        println!("hideCore is not running.");
+    }
+    Ok(())
+}
+
+fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
+    let Some(mut client) = Client::connect(&paths.control_socket)? else {
+        if service::is_on() {
+            println!("hideCore is starting, or failing to: see `hidecore logs`.");
+        } else {
+            println!("hideCore is stopped.");
+        }
+        return Ok(());
+    };
+    let ServerMessage::Status(status) = client.ask(&ClientMessage::Status)? else {
+        return Err(io::Error::other("the daemon answered something else"));
+    };
+    let state = match status.state {
+        EngineState::Stopped => "starts when Docker is used",
+        EngineState::Starting => "is starting",
+        EngineState::Running => "",
+        EngineState::Frozen => "is paused until it is used",
+        EngineState::Stopping => "is stopping",
+    };
+    if state.is_empty() {
+        println!("hideCore is running.");
+    } else {
+        println!("hideCore is running; the {} {state}.", service::HOST);
+    }
+    if let Some(vm) = status.vm {
+        println!("The {} takes {} of memory.", service::HOST, Size(vm.memory));
+    }
+    if memory
+        && let ServerMessage::Costs(costs) = client.ask(&ClientMessage::Costs)?
+        && let Some(inside) = &costs.inside
+    {
+        for (part, bytes) in activity::parts(inside, costs.vm.map(|vm| vm.memory)) {
+            let (size, about) = (Size(bytes).to_string(), part.about());
+            println!("  {:16}{size:>8}  {about}", part.name());
+        }
+    }
+    match &status.https {
+        Some(Https::On { port }) => {
+            println!("The names answer over HTTPS too, on port {port}.");
+        }
+        Some(Https::Failed { why }) => println!("The names do not answer over HTTPS: {why}"),
+        None => {}
+    }
+    for environment in &status.environments {
+        let kind = match &environment.kind {
+            EnvironmentKind::Docker => "Docker".to_owned(),
+            EnvironmentKind::Machine { distro } => format!("machine ({distro})"),
+        };
+        println!(
+            "  {}: {kind}, {}",
+            environment.name,
+            if environment.running {
+                "running"
+            } else {
+                "stopped"
+            }
+        );
+    }
+    let docker_config = context::docker_config(home);
+    println!("Docker socket: {}", paths.docker_socket.display());
+    println!(
+        "Docker context: {}{}",
+        context::NAME,
+        if context::is_current(&docker_config) {
+            " (in use)"
+        } else {
+            " (not in use: docker context use hidecore)"
+        }
+    );
+    Ok(())
+}
+
+fn logs(paths: &Paths, follow: bool, vm: bool) -> io::Result<()> {
+    let path = if vm {
+        paths.data_dir.join("logs").join("console.log")
+    } else {
+        daemon_log(paths)
+    };
+    let mut file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            println!("No log yet: {} does not exist.", path.display());
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut out = io::stdout().lock();
+    let written = io::copy(&mut file, &mut out).and_then(|_| out.flush());
+    written.unwrap_or_else(|error| crate::end_unread(&error));
+    if !follow {
+        return Ok(());
+    }
+    loop {
+        std::thread::sleep(Duration::from_millis(200));
+        // A new boot starts the console log over.
+        let length = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        if length < file.stream_position()? {
+            file.rewind()?;
+        }
+        let mut buffer = Vec::new();
+        file.read_to_end(&mut buffer)?;
+        let written = out.write_all(&buffer).and_then(|()| out.flush());
+        written.unwrap_or_else(|error| crate::end_unread(&error));
+    }
+}
+
+fn config(paths: &Paths) -> io::Result<()> {
+    let file = &paths.config_file;
+    if !file.exists() {
+        fs::create_dir_all(file.parent().expect("the configuration's folder"))?;
+        fs::write(
+            file,
+            "# hideCore's configuration. Every setting has a default, so this file\n\
+             # holds only what you change: see docs/ARCHITECTURE.md for the settings.\n",
+        )?;
+    }
+    let editor = std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .ok()
+        .filter(|editor| !editor.trim().is_empty());
+    let status = match editor {
+        // Through the shell, since editors are often set as `code --wait`.
+        Some(editor) => std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("{editor} \"$1\""))
+            .arg("sh")
+            .arg(file)
+            .status()?,
+        None => service::editor().arg(file).status()?,
+    };
+    if !status.success() {
+        return Err(io::Error::other("the editor failed"));
+    }
+    match Config::load(file) {
+        Ok(_) => {
+            println!("{} is valid.", file.display());
+            println!("It applies at the next start: hidecore stop && hidecore start");
+            Ok(())
+        }
+        Err(error) => Err(io::Error::other(error.to_string())),
+    }
+}
+
+fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
+    if !yes {
+        print!(
+            "This deletes every container, image and volume in hideCore, in {}.\n\
+             Type `delete` to go on: ",
+            paths.data_dir.display()
+        );
+        io::stdout().flush()?;
+        let mut answer = String::new();
+        io::stdin().lock().read_line(&mut answer)?;
+        if answer.trim() != "delete" {
+            println!("Nothing deleted.");
+            return Ok(());
+        }
+    }
+    service::stop(paths)?;
+    let docker_config = context::docker_config(home);
+    // Docker fails on a context that is gone.
+    if context::current(&docker_config).as_deref() == Some(context::NAME) {
+        context::switch_to(&docker_config, None)?;
+    }
+    context::remove(&docker_config)?;
+    tools::withdraw(&docker_config, &paths.data_dir)?;
+    service::remove_data(&paths.data_dir)?;
+    println!("hideCore's data is gone. `hidecore start` begins anew.");
+    Ok(())
+}

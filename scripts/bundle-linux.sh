@@ -1,0 +1,42 @@
+#!/bin/sh
+# Builds hideCore's folder for Linux: the programs in bin/ and the guest in
+# guest/ (ADR 0028). For development; packages come later (M7).
+# Usage: scripts/bundle-linux.sh GUEST_DIR [OUT_DIR]
+#   GUEST_DIR  has base.img (guest/README.md)
+#   OUT_DIR    target/hideCore unless given
+# PROFILE=debug makes a debug build. `pasta` is taken from the computer when
+# the guest folder has none: the package `passt` has it.
+set -eu
+cd "$(dirname "$0")/.."
+guest=${1:?which guest folder?}
+target=${CARGO_TARGET_DIR:-target}
+out=${2:-$target/hideCore}
+profile=${PROFILE:-release}
+release=
+[ "$profile" = release ] && release=--release
+command -v fsck.erofs >/dev/null || {
+  echo "fsck.erofs is missing: install erofs-utils" >&2
+  exit 1
+}
+
+musl=$(uname -m)-unknown-linux-musl
+# shellcheck disable=SC2086 # Nothing, or one word.
+cargo build --locked $release -p hidecore-cli -p hidecore-daemon -p hidecore-ui
+# shellcheck disable=SC2086
+cargo build --locked $release -p hidecore-guest --target "$musl"
+
+rm -rf "$out"
+mkdir -p "$out/bin" "$out/guest"
+cp "$target/$profile/hidecore" "$target/$profile/hidecored" "$target/$profile/hidecore-ui" "$out/bin/"
+cp "$target/$musl/$profile/hidecore-guest" "$out/guest/"
+if [ -f "$guest/pasta" ]; then
+  cp "$guest/pasta" "$out/guest/"
+fi
+
+# The box's base system: the VM's, unpacked, with this build's agent.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fsck.erofs --extract="$work/base" "$guest/base.img" >/dev/null
+cp "$out/guest/hidecore-guest" "$work/base/sbin/hidecore-guest"
+tar -C "$work/base" --sort=name --owner=0 --group=0 --numeric-owner -czf "$out/guest/base.tar.gz" .
+echo "$out: run $out/bin/hidecore start"

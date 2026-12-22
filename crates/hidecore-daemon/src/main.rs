@@ -12,45 +12,37 @@ macro_rules! log {
     ($($arg:tt)*) => { eprintln!("hidecored: {}", format_args!($($arg)*)) };
 }
 
-// The engine, the proxy and the control API are the same on every Unix; only
-// macOS has a backend until Linux's (M7).
+// The engine, the proxy and the control API are the same on both; each has a
+// backend of its own.
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod agent;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod commands;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod control;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod docker;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod engine;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod files;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod host;
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod host;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod https;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod limits;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod machines;
-#[cfg(target_os = "macos")]
-mod macos;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod ports;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod ssh;
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod web;
 
 use std::path::PathBuf;
@@ -61,8 +53,8 @@ use clap::Parser;
 #[derive(Parser)]
 #[command(name = "hidecored", version, about = "hideCore's per-user daemon")]
 struct Args {
-    /// The guest image: a folder with `kernel` and `base.img`. Defaults to
-    /// the app bundle's.
+    /// The guest image: a folder with `kernel` and `base.img`; on Linux with
+    /// `hidecore-guest` and `base.tar.gz`. Defaults to the app's own.
     #[arg(long)]
     guest: Option<PathBuf>,
 }
@@ -75,7 +67,7 @@ fn main() -> ExitCode {
         return ExitCode::from(126);
     }
     let args = Args::parse();
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     {
         let runtime = match tokio::runtime::Runtime::new() {
             Ok(runtime) => runtime,
@@ -92,15 +84,15 @@ fn main() -> ExitCode {
             }
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     {
         let _ = args;
-        log!("the daemon runs on macOS for now: Linux comes in M7, Windows in M8");
+        log!("the daemon runs on macOS and Linux for now: Windows comes in M8");
         ExitCode::FAILURE
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod run {
     use std::io;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -118,8 +110,8 @@ mod run {
 
     use crate::commands::Commands;
     use crate::engine::Engine;
+    use crate::host::Host;
     use crate::machines::ForMachines;
-    use crate::macos::VzBackend;
     use crate::ssh::Ssh;
     use crate::{Args, commands, control, docker, files, https, limits, machines, ports, ssh, web};
 
@@ -143,7 +135,7 @@ mod run {
         }
 
         let host = hidecore_platform::detect();
-        let engine = Engine::new(VzBackend::new(&config, &paths, &guest, host.memory)?);
+        let engine = Engine::new(Host::new(&config, &paths, &guest, host.memory)?);
         let _ = engine.config.set(text);
         let commands = Commands::load(paths.data_dir.join("commands.json"));
         let _ = engine.commands.set(commands);
@@ -204,7 +196,11 @@ mod run {
             });
         }
         tokio::spawn(ports::forward(engine.clone(), web, for_machines));
-        tokio::spawn(files::forward(engine.clone()));
+        // On Linux the containers mount the folders themselves, whose events the
+        // kernel raises.
+        if cfg!(target_os = "macos") {
+            tokio::spawn(files::forward(engine.clone()));
+        }
         tokio::spawn(engine.clone().watch_idle(config.idle.clone()));
         tokio::spawn(machines::watch_idle(
             engine.clone(),
@@ -228,20 +224,23 @@ mod run {
     }
 
     /// This processor's in `Contents/Resources/guest` of the app bundle the
-    /// daemon runs from: a release has one for each.
+    /// daemon runs from: a release has one for each. On Linux it is `guest` in
+    /// the app's folder.
     fn bundled_guest() -> io::Result<PathBuf> {
         let exe = std::env::current_exe()?;
         let guest = exe
             .parent()
             .and_then(Path::parent)
-            .map(|contents| {
-                contents
-                    .join("Resources/guest")
-                    .join(std::env::consts::ARCH)
+            .map(|app| {
+                if cfg!(target_os = "macos") {
+                    app.join("Resources/guest").join(std::env::consts::ARCH)
+                } else {
+                    app.join("guest")
+                }
             })
             .filter(|guest| guest.is_dir())
             .ok_or_else(|| {
-                io::Error::other("not in the app bundle: say where the guest is with --guest")
+                io::Error::other("not in the app: say where the guest is with --guest")
             })?;
         Ok(guest)
     }

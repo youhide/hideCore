@@ -1,0 +1,13 @@
+# Lets hideCore's box make its namespaces (ADR 0028) where AppArmor keeps that
+# from programs it does not know, as Ubuntu does from 23.10 on. It confines
+# nothing: hideCore runs as the user, with what the user may do.
+abi <abi/4.0>,
+include <tunables/global>
+
+@{hidecore} = /usr/lib/hidecore
+
+profile hidecore @{hidecore}/guest/hidecore-guest flags=(unconfined) {
+  userns,
+
+  include if exists <local/hidecore>
+}

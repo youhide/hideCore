@@ -11,6 +11,7 @@ use std::path::{Component, Path};
 use std::str::FromStr;
 use std::time::Duration;
 
+use crate::paths::Paths;
 use serde::{Deserialize, Deserializer};
 
 /// The whole configuration file.
@@ -144,7 +145,8 @@ pub enum FreezePolicy {
 /// On macOS the default is where projects and the files tools hand to
 /// containers live: every home (`/Users`), other disks (`/Volumes`), and
 /// the temporary folders (`/tmp` and `$TMPDIR` under `/var/folders`, both in
-/// `/private`).
+/// `/private`). On Linux it is the user's home, `/tmp` and where other disks
+/// are mounted.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SharesConfig {
@@ -157,6 +159,10 @@ impl Default for SharesConfig {
         Self {
             paths: if cfg!(target_os = "macos") {
                 ["/Users", "/Volumes", "/private", "/tmp", "/var/folders"]
+                    .map(String::from)
+                    .to_vec()
+            } else if cfg!(target_os = "linux") {
+                ["~", "/tmp", "/mnt", "/media", "/run/media"]
                     .map(String::from)
                     .to_vec()
             } else {
@@ -249,6 +255,24 @@ pub enum ConfigError {
 }
 
 impl Config {
+    /// The hybrid folders at the paths the guest finds them: symlinks followed,
+    /// and in the letter case they have. `missing` hears of the projects that
+    /// are no folders.
+    pub fn hybrid_folders(&self, paths: &Paths, missing: impl Fn(&str)) -> Vec<String> {
+        let mut found = Vec::new();
+        for (project, folders) in &self.hybrid.projects {
+            match paths.expand(project).canonicalize() {
+                Ok(project) if project.is_dir() => found.extend(
+                    folders
+                        .iter()
+                        .map(|folder| project.join(folder).to_string_lossy().into_owned()),
+                ),
+                _ => missing(project),
+            }
+        }
+        found
+    }
+
     /// Parses a configuration file's text.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(text)
@@ -422,6 +446,9 @@ mod tests {
                 config.shares.paths,
                 ["/Users", "/Volumes", "/private", "/tmp", "/var/folders"]
             );
+        } else if cfg!(target_os = "linux") {
+            let paths = ["~", "/tmp", "/mnt", "/media", "/run/media"];
+            assert_eq!(config.shares.paths, paths);
         } else {
             assert_eq!(config.shares.paths, ["~"]);
         }

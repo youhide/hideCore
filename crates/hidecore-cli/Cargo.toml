@@ -18,12 +18,12 @@ clap.workspace = true
 hidecore-client.workspace = true
 hidecore-core.workspace = true
 hidecore-session.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 hidecore-platform.workspace = true
-serde_json.workspace = true
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+[target.'cfg(unix)'.dev-dependencies]
 tempfile.workspace = true
 
 [lints]

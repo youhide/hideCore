@@ -18,16 +18,19 @@ use hidecore_platform::macos::{
 
 use crate::engine::{Backend, Machine};
 
+/// What a machine is called in the log.
+pub const HOST: &str = "VM";
+
 /// The longest command line the guest's kernel reads (`COMMAND_LINE_SIZE`, the
 /// same on x86_64 and arm64).
 const COMMAND_LINE_MAX: usize = 2048;
 
-pub struct VzBackend {
+pub struct Host {
     spec: VmSpec,
     data_disk: PathBuf,
 }
 
-impl VzBackend {
+impl Host {
     /// The VM for `config`, booting the guest image in `guest` (its `kernel`
     /// and `base.img`) with the data disk in the data folder, made if new.
     pub fn new(config: &Config, paths: &Paths, guest: &Path, host_memory: u64) -> io::Result<Self> {
@@ -87,7 +90,9 @@ impl VzBackend {
                 Rosetta::NotSupported => false,
             };
 
-        boot.hybrid = hybrid_folders(config, paths);
+        boot.hybrid = config.hybrid_folders(paths, |project| {
+            log!("hybrid folders of {project}: not a folder, left out");
+        });
 
         let command_line = format!(
             "console=hvc0 loglevel=4 root=/dev/vda rootfstype=erofs ro {}",
@@ -142,23 +147,6 @@ impl VzBackend {
             data_disk: data,
         })
     }
-}
-
-/// The hybrid folders at the paths the guest finds them: symlinks followed,
-/// and in the letter case they have.
-fn hybrid_folders(config: &Config, paths: &Paths) -> Vec<String> {
-    let mut found = Vec::new();
-    for (project, folders) in &config.hybrid.projects {
-        match paths.expand(project).canonicalize() {
-            Ok(project) if project.is_dir() => found.extend(
-                folders
-                    .iter()
-                    .map(|folder| project.join(folder).to_string_lossy().into_owned()),
-            ),
-            _ => log!("hybrid folders of {project}: not a folder, left out"),
-        }
-    }
-    found
 }
 
 /// Makes the data disk as an empty sparse file: it takes only what the guest
@@ -216,7 +204,7 @@ fn fits(
     Ok(())
 }
 
-impl Backend for VzBackend {
+impl Backend for Host {
     type Machine = VzMachine;
 
     fn boot(&self) -> io::Result<VzMachine> {

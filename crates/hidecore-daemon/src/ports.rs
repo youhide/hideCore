@@ -298,6 +298,16 @@ fn open<B: Backend>(way: &Way, engine: &Arc<Engine<B>>, say: bool) -> Vec<JoinHa
         };
         match task {
             Ok(task) => tasks.push(task),
+            Err(error)
+                if say
+                    && cfg!(target_os = "linux")
+                    && error.kind() == io::ErrorKind::PermissionDenied =>
+            {
+                log!(
+                    "cannot listen on {address}: this computer keeps the low ports from its \
+                     users (net.ipv4.ip_unprivileged_port_start)"
+                );
+            }
             Err(error) if say => log!("cannot listen on {address}: {error}"),
             Err(_) => {}
         }

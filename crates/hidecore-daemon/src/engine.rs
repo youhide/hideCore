@@ -24,6 +24,7 @@ use tokio::sync::{Mutex, RwLock, watch};
 use crate::agent::Agent;
 use crate::commands::Commands;
 use crate::files::Mounts;
+use crate::host::HOST;
 
 /// Makes machines. Each boot gets a new one.
 pub trait Backend: Send + Sync + 'static {
@@ -199,7 +200,7 @@ impl<B: Backend> Engine<B> {
             {
                 return Ok(machine);
             }
-            log!("the VM stopped on its own");
+            log!("the {HOST} stopped on its own");
             *slot = None;
         }
         self.state.send_replace(EngineState::Starting);
@@ -208,7 +209,7 @@ impl<B: Backend> Engine<B> {
         match booted {
             Ok(machine) => {
                 log!(
-                    "the VM answers, {} ms after start",
+                    "the {HOST} answers, {} ms after start",
                     begin.elapsed().as_millis()
                 );
                 // The guest booted on its hardware clock, whole seconds.
@@ -473,7 +474,7 @@ impl<B: Backend> Engine<B> {
             return Ok(());
         }
         log!(
-            "nothing used the VM for {} s and nothing runs in it: stopping it",
+            "nothing used the {HOST} for {} s and nothing runs in it: stopping it",
             after.as_secs()
         );
         self.stop_locked(&mut slot).await
@@ -493,7 +494,7 @@ impl<B: Backend> Engine<B> {
         blocking(move || machine.pause()).await?;
         self.state.send_replace(EngineState::Frozen);
         log!(
-            "nothing reached the containers for {} s: the VM is frozen",
+            "nothing reached the containers for {} s: the {HOST} is frozen",
             after.as_secs()
         );
         Ok(())
@@ -512,7 +513,10 @@ impl<B: Backend> Engine<B> {
         if let Err(error) = set_clock(machine).await {
             log!("the guest's clock: {error}");
         }
-        log!("the VM is resumed, in {} ms", begin.elapsed().as_millis());
+        log!(
+            "the {HOST} is resumed, in {} ms",
+            begin.elapsed().as_millis()
+        );
         Ok(())
     }
 
@@ -564,7 +568,7 @@ impl<B: Backend> Engine<B> {
         }
         self.state.send_replace(EngineState::Stopped);
         self.forget_containers();
-        log!("the VM is stopped");
+        log!("the {HOST} is stopped");
         Ok(())
     }
 }

@@ -19,12 +19,17 @@ const PLUGINS: [&str; 2] = ["docker-compose", "docker-buildx"];
 
 /// Where Docker looks for plugins besides the user's folder and the
 /// folders its configuration adds.
-const SYSTEM_PLUGIN_DIRS: [&str; 4] = [
-    "/usr/local/lib/docker/cli-plugins",
-    "/usr/local/libexec/docker/cli-plugins",
-    "/usr/lib/docker/cli-plugins",
-    "/usr/libexec/docker/cli-plugins",
-];
+const SYSTEM_PLUGIN_DIRS: &[&str] = if cfg!(test) {
+    // What the computer has is not the tests'.
+    &[]
+} else {
+    &[
+        "/usr/local/lib/docker/cli-plugins",
+        "/usr/local/libexec/docker/cli-plugins",
+        "/usr/lib/docker/cli-plugins",
+        "/usr/libexec/docker/cli-plugins",
+    ]
+};
 
 /// What was done, for the user.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -115,12 +120,14 @@ fn plugin_dirs(docker_config: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// A link into a hideCore.app, even one that moved away.
+/// A link into a hideCore.app or, on Linux, a folder of hideCore's, even one
+/// that moved away.
 fn is_ours(link: &Path) -> bool {
     fs::read_link(link).is_ok_and(|target| {
-        target
-            .components()
-            .any(|part| part.as_os_str() == "hideCore.app")
+        target.components().any(|part| {
+            let part = part.as_os_str();
+            part == "hideCore.app" || part.eq_ignore_ascii_case("hidecore")
+        })
     })
 }
 
