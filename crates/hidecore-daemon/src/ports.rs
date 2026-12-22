@@ -5,6 +5,11 @@
 //! runs. A port is heard on `127.0.0.1` and `::1`, or on every interface
 //! when the container asked for an address.
 //!
+//! macOS keeps the ports below 1024 of `127.0.0.1` for root, but not those of
+//! every address together. A private one is heard there, on a socket that is
+//! held to the loopback interface, and what was not sent to a loopback
+//! address is turned away.
+//!
 //! UDP has no connections: each client address on the Mac gets its own
 //! stream to the guest, which carries its datagrams both ways and closes
 //! after [`UDP_IDLE`] without any.
@@ -105,9 +110,9 @@ impl Listeners {
             for address in addresses(port) {
                 let task = match port.protocol {
                     Protocol::Tcp => listen(address)
-                        .map(|listener| tokio::spawn(accept(listener, port.port, engine.clone()))),
+                        .map(|listener| tokio::spawn(accept(listener, *port, engine.clone()))),
                     Protocol::Udp => bind_udp(address)
-                        .map(|socket| tokio::spawn(receive(socket, port.port, engine.clone()))),
+                        .map(|socket| tokio::spawn(receive(socket, *port, engine.clone()))),
                 };
                 match task {
                     Ok(task) => tasks.push(task),
@@ -132,23 +137,49 @@ fn addresses(port: &PublishedPort) -> [SocketAddr; 2] {
     }
 }
 
-/// A listener on one address. IPv6 sockets take only IPv6, so the IPv4 one
+/// A socket on one address. IPv6 sockets take only IPv6, so the IPv4 one
 /// beside them can bind the same port.
-fn listen(address: SocketAddr) -> io::Result<TcpListener> {
-    let socket = Socket::new(Domain::for_address(address), Type::STREAM, None)?;
+fn bind(address: SocketAddr, kind: Type) -> io::Result<Socket> {
+    let socket = Socket::new(Domain::for_address(address), kind, None)?;
     if address.is_ipv6() {
         socket.set_only_v6(true)?;
     }
-    socket.set_reuse_address(true)?;
+    if kind == Type::STREAM {
+        socket.set_reuse_address(true)?;
+    }
     socket.set_nonblocking(true)?;
+    #[cfg(target_os = "macos")]
+    if address.ip().is_loopback() && address.port() < 1024 {
+        let loopback = nix::net::if_::if_nametoindex("lo0")?;
+        let loopback = std::num::NonZeroU32::new(loopback);
+        let everywhere: std::net::IpAddr = if address.is_ipv4() {
+            socket.bind_device_by_index_v4(loopback)?;
+            Ipv4Addr::UNSPECIFIED.into()
+        } else {
+            socket.bind_device_by_index_v6(loopback)?;
+            Ipv6Addr::UNSPECIFIED.into()
+        };
+        socket.bind(&SocketAddr::from((everywhere, address.port())).into())?;
+        return Ok(socket);
+    }
     socket.bind(&address.into())?;
+    Ok(socket)
+}
+
+pub(crate) fn listen(address: SocketAddr) -> io::Result<TcpListener> {
+    let socket = bind(address, Type::STREAM)?;
     socket.listen(1024)?;
     TcpListener::from_std(socket.into())
 }
 
-async fn accept<B: Backend>(listener: TcpListener, port: u16, engine: Arc<Engine<B>>) {
+async fn accept<B: Backend>(
+    listener: TcpListener,
+    PublishedPort { port, exposure, .. }: PublishedPort,
+    engine: Arc<Engine<B>>,
+) {
     loop {
         match listener.accept().await {
+            Ok((client, _)) if exposure == Exposure::Loopback && !came_to_loopback(&client) => {}
             Ok((client, _)) => {
                 let engine = engine.clone();
                 tokio::spawn(async move {
@@ -163,6 +194,13 @@ async fn accept<B: Backend>(listener: TcpListener, port: u16, engine: Arc<Engine
             }
         }
     }
+}
+
+/// Whether the client called a loopback address, not another of the Mac's.
+pub(crate) fn came_to_loopback(client: &TcpStream) -> bool {
+    client
+        .local_addr()
+        .is_ok_and(|address| address.ip().is_loopback())
 }
 
 async fn carry<B: Backend>(
@@ -191,20 +229,18 @@ async fn carry<B: Backend>(
 }
 
 fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
-    let socket = Socket::new(Domain::for_address(address), Type::DGRAM, None)?;
-    if address.is_ipv6() {
-        socket.set_only_v6(true)?;
-    }
-    socket.set_nonblocking(true)?;
-    socket.bind(&address.into())?;
-    UdpSocket::from_std(socket.into())
+    UdpSocket::from_std(bind(address, Type::DGRAM)?.into())
 }
 
 type Flows = Arc<Mutex<HashMap<SocketAddr, mpsc::Sender<Vec<u8>>>>>;
 
 /// Datagrams from the Mac's clients on one address, each client to its own
 /// stream.
-async fn receive<B: Backend>(socket: UdpSocket, port: u16, engine: Arc<Engine<B>>) {
+async fn receive<B: Backend>(
+    socket: UdpSocket,
+    PublishedPort { port, exposure, .. }: PublishedPort,
+    engine: Arc<Engine<B>>,
+) {
     let socket = Arc::new(socket);
     let flows: Flows = Arc::default();
     let mut datagram = vec![0; MAX_DATAGRAM];
@@ -217,6 +253,10 @@ async fn receive<B: Backend>(socket: UdpSocket, port: u16, engine: Arc<Engine<B>
                 continue;
             }
         };
+        // Only from a loopback address does anyone reach one.
+        if exposure == Exposure::Loopback && !client.ip().is_loopback() {
+            continue;
+        }
         let existing = flows.lock().expect("never poisoned").get(&client).cloned();
         let sender = match existing {
             Some(sender) if !sender.is_closed() => sender,
@@ -291,5 +331,42 @@ async fn flow<B: Backend>(
     tokio::select! {
         result = replies => result,
         result = requests => result,
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    /// Low ports are the point, so this wants two that nobody uses here.
+    #[tokio::test]
+    async fn a_low_port_is_heard_on_the_loopback_only() {
+        for address in ["127.0.0.1:1021", "[::1]:1021"] {
+            let address: SocketAddr = address.parse().unwrap();
+            let listener = listen(address).unwrap();
+            let _client = TcpStream::connect(address).await.unwrap();
+            assert!(came_to_loopback(&listener.accept().await.unwrap().0));
+
+            let socket = bind_udp(address).unwrap();
+            let client = UdpSocket::bind((address.ip(), 0)).await.unwrap();
+            client.send_to(b"hello", address).await.unwrap();
+            let mut datagram = [0; 8];
+            let (len, from) = socket.recv_from(&mut datagram).await.unwrap();
+            assert_eq!((len, from.ip()), (5, address.ip()));
+            // The answer comes from the address that was asked.
+            socket.send_to(b"hello", from).await.unwrap();
+            assert_eq!(client.recv_from(&mut datagram).await.unwrap(), (5, address));
+        }
+
+        // The Mac's own address in its network, if it is in one. No packet
+        // leaves: connecting a UDP socket only chooses a route.
+        let probe = UdpSocket::bind("0.0.0.0:0").await.unwrap();
+        if probe.connect("192.0.2.1:9").await.is_ok() {
+            let outside = SocketAddr::new(probe.local_addr().unwrap().ip(), 1022);
+            let listener = listen("127.0.0.1:1022".parse().unwrap()).unwrap();
+            if let Ok(_client) = TcpStream::connect(outside).await {
+                assert!(!came_to_loopback(&listener.accept().await.unwrap().0));
+            }
+        }
     }
 }

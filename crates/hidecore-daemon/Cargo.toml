@@ -22,6 +22,7 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-mu
 # The only backend so far (Linux's comes in M7).
 [target.'cfg(target_os = "macos")'.dependencies]
 hidecore-platform.workspace = true
+nix = { workspace = true, features = ["net"] }
 rustix = { workspace = true, features = ["stdio", "termios"] }
 
 [dev-dependencies]

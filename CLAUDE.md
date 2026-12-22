@@ -151,6 +151,9 @@ Results and numbers: `docs/spikes/`.
   (`files.rs`).
 - `inotifywait -r` adds new folders only on `IN_CREATE`: it never follows a
   folder created on the Mac. Test hot reload with chokidar.
+- macOS refuses a user's program the ports below 1024 on `127.0.0.1` and
+  `::1`, but not on every address together. A private low port is bound there,
+  held to `lo0`, and what came to another address is dropped (`ports.rs`).
 - launchd runs a registered agent only with the signature it registered:
   after a new build or an update it fails with `EX_CONFIG` (`needs LWCR
   update` in `launchctl print`). `hidecore start` registers it again when
