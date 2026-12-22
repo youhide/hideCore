@@ -229,9 +229,9 @@ How they work is decided in
 
 ## M7: Linux host
 
-- [ ] The Linux backend: a hideCore-owned `dockerd` (rootless where possible)
-      or an existing one.
-- [ ] Linux machines as system containers on the host.
+- [ ] The Linux backend: a hideCore-owned `dockerd` without root, in a box of
+      namespaces that takes the VM's place (ADR 0028).
+- [ ] Linux machines as system containers in the same box.
 - [ ] The app and the CLI work the same as on macOS.
 - [ ] Packages: AppImage, `.deb`, `.rpm`.
 

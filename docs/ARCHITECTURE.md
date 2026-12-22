@@ -321,10 +321,12 @@ seconds and megabytes, not a new VM.
 
 ## Linux host (M7, a design)
 
-The kernel is already Linux, so there is no VM. The backend manages a
-hideCore-owned `dockerd` (rootless where possible) or uses one that already
-runs; Linux machines run as system containers on the host. Optional KVM VMs are
-in the backlog.
+The kernel is already Linux, so there is no VM. A box of the user's own
+namespaces takes its place ([ADR 0028](adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)):
+the guest's base image and agent run in it without root, with a Docker of
+hideCore's own beside any other, and the daemon reaches the agent on Unix
+sockets. Linux machines will run in the same box. Optional KVM VMs are in the
+backlog.
 
 ## Windows host (M8, a design)
 
