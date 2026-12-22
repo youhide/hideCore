@@ -2,7 +2,7 @@
 
 Docker without a VM and without root: it runs in a box of the user's own namespaces
 ([ADR 0028](adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)). Linux machines
-come later ([M7](ROADMAP.md)).
+run in the same box ([ADR 0030](adr/0030-on-linux-a-machine-has-ids-of-its-own.md)).
 
 ## Installing it
 
@@ -56,6 +56,26 @@ On Ubuntu, AppArmor keeps programs it does not know from making namespaces. The 
 profile for hideCore. With an AppImage the first start asks for a password to add one, or, where there is no `pkexec`, prints
 it with what to do as root.
 
+## Machines
+
+`hidecore machine create ubuntu`, or the + in the app's Machines. Each machine has 65,536 user
+IDs of its own, which are nobody's on the computer. The first one asks for a password, to have
+4,194,304 of them set aside in `/etc/subuid` and `/etc/subgid`: 64 machines' worth. It asks this
+once. The engine then starts again, which stops the containers that run. Where nobody can ask,
+hideCore shows the command, and after it
+
+```bash
+hidecore machine allow
+```
+
+does the rest.
+
+- **A machine that is given a folder has you in it.** Its user is then you on the computer too.
+  Without that it could not write there as you. What breaks out of such a machine can do what
+  you can. By default machines get the home folder: `--no-share`, or Settings, says otherwise.
+- **Its own home is `/home/NAME.machine`,** since the computer's `/home/NAME` may be there too.
+- The IDs stay set aside when hideCore goes. `/etc/subuid` and `/etc/subgid` have a line each.
+
 ## Building it
 
 The guest comes from the Guest workflow, and everything else is built in a container:
@@ -104,3 +124,6 @@ scripts/bundle-linux.sh guest/out/x86_64 ~/hideCore
 
 `scripts/check-box.sh` tries on a running hideCore what
 [SECURITY.md](SECURITY.md#on-linux) promises, and 3,000 connections at once.
+`scripts/check-machine.sh` does it for machines: it makes two, gives a program their user IDs
+and none of their other walls, and sees what it can reach. `crates/hidecore-guest/tests/escape.rs`
+tries the same without a running hideCore, as root.

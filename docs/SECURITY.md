@@ -90,10 +90,17 @@ holds there with the box in the VM's place, but for this:
   other programs that keep one in the home or in `/tmp`. That is as with every Docker on Linux.
 - **What listens only on the computer's loopback stays out of reach.** `pasta`, which carries the
   box's network, would open it by default, at the gateway's address. hideCore turns that off.
+- **A machine has user IDs of its own,** which are nobody's on the computer
+  ([ADR 0030](adr/0030-on-linux-a-machine-has-ids-of-its-own.md)). What breaks out of one
+  reaches only what everybody may: nothing of the user's, of a container's or of another
+  machine's that is not open to all.
+- **Unless it was given a folder.** Then its user is the user of the computer, and what breaks out
+  has the user's files, those of a container's root, and those that the users of other machines
+  with folders have. A machine for programs that you do not trust gets `--no-share`.
 - **Ports below 1024** are not a user's to listen on, so nothing of hideCore's is there.
 
 `scripts/check-box.sh` tries the first, the third in part, and the fifth of these on a running
-hideCore.
+hideCore, and `scripts/check-machine.sh` the two about machines.
 
 ## Files that the agent reads
 

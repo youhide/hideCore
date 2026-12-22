@@ -1,11 +1,14 @@
 //! The machines' network (ADR 0023, 5): a bridge in the VM, an address on it
 //! for each, and the way out behind the VM's own address.
 
+use std::fs::{self, File};
 use std::io;
 use std::net::Ipv4Addr;
+use std::os::fd::AsFd;
 use std::process::Command;
 use std::sync::Mutex;
 
+use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 use serde::{Deserialize, Serialize};
 
 use crate::reaper::reaper;
@@ -101,6 +104,19 @@ pub fn interface(number: u32, pid: u32) -> io::Result<()> {
         "link", "add", &ours, "type", "veth", "peer", "name", "eth0", "netns", &pid,
     ])?;
     alone(&["link", "set", &ours, "master", BRIDGE, "up"])
+}
+
+/// Lets everybody in the machine whose PID 1 `pid` is use `ping`, as distributions
+/// mean to: their own way names groups that no machine has. `last` is the last group
+/// there is here, since the machine's are not all together.
+pub fn allow_ping(pid: u32, last: u32) -> io::Result<()> {
+    let network = File::open(format!("/proc/{pid}/ns/net"))?;
+    // What is in /proc/sys/net depends on the thread that asks.
+    let there = std::thread::spawn(move || {
+        move_into_link_name_space(network.as_fd(), Some(LinkNameSpaceType::Network))?;
+        fs::write("/proc/sys/net/ipv4/ping_group_range", format!("0 {last}"))
+    });
+    there.join().expect("does not panic")
 }
 
 impl Address {

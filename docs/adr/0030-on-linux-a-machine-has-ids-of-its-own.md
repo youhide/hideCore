@@ -1,6 +1,6 @@
 # 0030. On Linux a machine has IDs of its own, and the user's only with a folder
 
-- **Status:** Accepted, with the password asked for once. Not built yet.
+- **Status:** Accepted, with the password asked for once. Built, and tried on Ubuntu 26.04 only.
 - **Date:** 2026-12-22
 
 ## Context
@@ -65,9 +65,16 @@ hideCore's launcher.
 5. **That is said where folders are given,** in the app and by `hidecore machine
    create`: a machine for programs one does not trust gets none.
 6. **There is no second way without the range.** Without it, no machines.
-7. **A machine's files are written from inside its own IDs,** when it is made and
-   when it is imported. An export is read there too, so the archive has the
-   distribution's IDs and fits a Mac.
+7. **A machine's files belong to its own IDs on the disk.** The agent, which has
+   all IDs of the box, gives each file its owner as it copies or unpacks it, and
+   its set-user bits and capabilities after that. An export has to translate them
+   back, so that the archive has the distribution's IDs and fits a Mac.
+8. **The files of a machine's user follow whom that user is.** Given its first
+   folder, or none any more, a machine has them change owner before it starts
+   next. One that was interrupted is done again.
+9. **The machine's own home is `/home/NAME.machine`.** The user's home on the
+   computer is at `/home/NAME`, where the machine sees it if it is given it, and one
+   home for two systems is what ADR 0023 rules out.
 
 *Considered:*
 
@@ -84,6 +91,21 @@ hideCore's launcher.
   each lookup, and those are the folders people build in. Not measured, since the
   fast way is closed. It can come later, as a choice for one folder, without
   changing the rest.
+
+## How it is kept
+
+- `crates/hidecore-guest/tests/escape.rs` makes a box and machines in it with the
+  maps and the namespaces that the launcher uses, from the same functions, and
+  hands each machine the box's root folder and a process of the box. With a third
+  machine that has the box's IDs, as hideCore makes none, it sees first that the
+  attack works. CI runs it as root at every change.
+- `scripts/check-machine.sh` does it to two machines of a hideCore that runs: a
+  process with a machine's IDs and every right they give, before the computer's own
+  files and processes.
+
+What they found with hideCore's launcher, on Ubuntu 26.04 (kernel 7.0), is the
+table above: the second column for a machine without folders, the third for one
+with.
 
 ## Consequences
 

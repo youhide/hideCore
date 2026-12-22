@@ -236,7 +236,10 @@ How they work is decided in
 - [x] The Linux backend: a hideCore-owned `dockerd` without root, in a box of
       namespaces that takes the VM's place (ADR 0028). *Tried in QEMU on
       Ubuntu 26.04 and Fedora 45; no real computer yet.*
-- [ ] Linux machines as system containers in the same box.
+- [ ] Linux machines as system containers in the same box, each with user IDs of
+      its own, which the first one asks for (ADR 0030). *Works on Ubuntu 26.04 in QEMU
+      with Ubuntu, Debian, Fedora and Alpine; Arch, and Fedora as the host, are
+      still to be tried.*
 - [ ] The app and the CLI work the same as on macOS.
 - [x] The menu bar's item in the tray, with the same menu. *Tried with Ubuntu
       26.04's GNOME, KDE Plasma 6.6 and, without a tray, Fedora 45's GNOME, on

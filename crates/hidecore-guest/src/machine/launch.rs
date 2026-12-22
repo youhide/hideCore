@@ -32,9 +32,9 @@ use rustix::thread::{ThreadNameSpaceType, UnshareFlags, move_into_thread_name_sp
 use serde::{Deserialize, Serialize};
 
 use super::gifts::{Gift, Table};
-use super::net::{Address, interface};
+use super::net::{Address, allow_ping, interface};
 use super::{CGROUPS, HELPERS, PATH, STATE, asks, ssh};
-use crate::init::{AGENT, HOST, NETWORK, mount_fs};
+use crate::init::{AGENT, HOST, NETWORK, boxed, mount_fs};
 use crate::sys;
 use hidecore_guest::ids::{self, Ids};
 
@@ -151,6 +151,10 @@ pub fn outside(args: &[String]) -> io::Result<u8> {
         // controllers down only if no other process is left there.
         fs::write(cgroup.join(HELPERS).join("cgroup.procs"), pid.to_string())?;
         interface(launch.number, pid)?;
+        // The rest works without.
+        if let Err(error) = ids::last(boxed()).and_then(|last| allow_ping(pid, last)) {
+            log!("machine {}: ping: {error}", launch.name);
+        }
         writeln!(to, "namespaces")?;
         hear("init ")
     })();

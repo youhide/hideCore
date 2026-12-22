@@ -126,6 +126,14 @@ pub fn room(boxed: bool) -> io::Result<u32> {
     Ok(read("/proc/self/uid_map")?.min(read("/proc/self/gid_map")?))
 }
 
+/// The last ID there is here, for a kernel that counts groups with a sign.
+pub fn last(boxed: bool) -> io::Result<u32> {
+    if !boxed {
+        return Ok(i32::MAX as u32);
+    }
+    Ok(subids::MACHINE * (room(boxed)? + 1) - 1)
+}
+
 /// The same from the box's own map.
 fn room_in(map: &str) -> u32 {
     let mut lines = map.lines().map(|line| {
