@@ -1,11 +1,11 @@
 name: Website
 
-# Publishes site/ to the gh-pages branch, for GitHub Pages to serve, whenever it
-# changes.
+# Publishes site/ and the guide in docs/guide/ to the gh-pages branch, for GitHub
+# Pages to serve, whenever they change.
 on:
   push:
     branches: [main]
-    paths: ["site/**"]
+    paths: ["site/**", "docs/guide/**", "scripts/build-docs.py", "scripts/docs-*"]
   workflow_dispatch:
 
 permissions:
@@ -21,9 +21,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Push it to gh-pages
+      - name: Build the guide, and check every link
         run: |
           cp -r site _site
+          python3 -m venv .venv
+          .venv/bin/pip install -q --require-hashes -r scripts/docs-requirements.txt
+          .venv/bin/python scripts/build-docs.py _site
+      - name: Push it to gh-pages
+        run: |
           touch _site/.nojekyll
           cd _site
           git init -q -b gh-pages

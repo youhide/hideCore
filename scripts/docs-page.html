@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}} · hideCore guide</title>
+  <meta name="description" content="{{about}}">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="{{title}} · hideCore guide">
+  <meta property="og:description" content="{{about}}">
+  <meta property="og:type" content="article">
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#platforms">Platforms</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="{{sponsor}}">Sponsor</a>
+    </nav>
+    <a class="gh" href="{{github}}">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide">{{sidebar}}</nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+{{content}}
+      </article>
+      <nav class="pager" aria-label="Previous and next page">{{pager}}</nav>
+      <p class="edit"><a href="{{github}}/blob/main/docs/guide/{{page}}.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Free and open source, MIT or Apache-2.0.</p>
+    <nav aria-label="Elsewhere">
+      <a href="{{github}}">GitHub</a>
+      <a href="{{sponsor}}">Sponsor</a>
+      <a href="{{github}}/issues">Issues</a>
+    </nav>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>
