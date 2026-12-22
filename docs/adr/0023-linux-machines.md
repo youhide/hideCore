@@ -500,8 +500,12 @@ Added last, and tried in QEMU with the arm64 guest that CI built:
 - A good signature stays good for ever, so whoever is on the way of plain HTTP
   could hand out an old archive. One signed before the archive of August 2026 is
   refused. A new archive needs no new hideCore.
-- Nothing is unpacked before the whole of it is checked. A download that breaks
-  goes on where it was, if the server still has the same file.
+- Nothing is unpacked before the whole of it is checked. More than 2 GB is not
+  taken at all: how long it is says the server, before anything is checked.
+- A download that breaks, or whose server says nothing for 30 s, goes on where it
+  was, if the server still has the same file. The mirror is asked for the rest and
+  for the signature, not the address that led to it: another mirror may have
+  another archive.
 - The archive is a computer's system: 1.4 GB of its 2.1 GB are a kernel, its
   modules and firmware. They are not unpacked, and their packages are removed so
   that no update brings them back. Its root has a password that everybody knows,
