@@ -29,7 +29,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 9;
+pub const GUEST_PROTOCOL_VERSION: u32 = 10;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -51,6 +51,13 @@ pub enum StreamTarget {
     Container { id: String, port: u16 },
     /// The files of a volume or an image, in the frames of [`crate::files`].
     Files { place: Place },
+    /// A port a machine listens on, from inside its network. UDP is carried as
+    /// for [`Self::UdpPort`].
+    MachinePort {
+        machine: String,
+        port: u16,
+        protocol: Protocol,
+    },
     /// Makes a machine. The agent answers with [`crate::machine::Progress`]
     /// frames until it is there or failed. If the host leaves, it is given up.
     NewMachine { machine: NewMachine },
@@ -102,8 +109,8 @@ pub enum HostMessage {
     /// The kernel's log since boot, as far as its buffer reaches.
     KernelLog,
     /// Files the Mac changed, created, removed or renamed, by the paths the
-    /// containers mount them at: the agent makes the guest's kernel report
-    /// each one to the watchers in containers (ADR 0015).
+    /// containers mount them at, or the machines have them: the agent makes
+    /// the guest's kernel report each one to those who watch (ADR 0015).
     FileChanges {
         paths: Vec<String>,
     },
@@ -155,14 +162,18 @@ pub enum AgentMessage {
         stdout: String,
         stderr: String,
     },
-    /// What there is, for [`HostMessage::Subscribe`]: how many containers run, every port they publish, every host folder or
-    /// file they mount (within the shares), sorted, and the containers.
+    /// What there is, for [`HostMessage::Subscribe`]: how many containers run,
+    /// every port they publish, every host folder or file they mount (within
+    /// the shares) or a machine watches, sorted, and the containers.
     Containers {
         running: u32,
         ports: Vec<PublishedPort>,
         mounts: Vec<String>,
         /// The containers that run, for their names (ADR 0021).
         sites: Vec<Site>,
+        /// The host's folders that programs in machines watch: each with what
+        /// is in it, but not with what is below that.
+        folders: Vec<String>,
         /// Every machine, whether it runs or not.
         machines: Vec<Machine>,
     },
@@ -512,6 +523,7 @@ mod tests {
             running: 1,
             mounts: vec!["/Users/someone/project".into()],
             sites: Vec::new(),
+            folders: Vec::new(),
             machines: Vec::new(),
             ports: vec![PublishedPort {
                 port: 8080,
@@ -522,7 +534,7 @@ mod tests {
         let json = serde_json::to_string(&ports).expect("serializes");
         assert_eq!(
             json,
-            r#"{"type":"containers","running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"machines":[]}"#
+            r#"{"type":"containers","running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"folders":[],"machines":[]}"#
         );
         assert_eq!(
             serde_json::from_str::<AgentMessage>(&json).expect("parses"),

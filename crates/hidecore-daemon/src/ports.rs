@@ -10,11 +10,15 @@
 //! held to the loopback interface, and what was not sent to a loopback
 //! address is turned away.
 //!
+//! A port a machine listens on comes to `127.0.0.1` and `::1` in the same way
+//! (ADR 0023, 5), unless something on the Mac has the number: a container
+//! publishes one because it was asked to, a machine only happens to use it.
+//!
 //! UDP has no connections: each client address on the Mac gets its own
 //! stream to the guest, which carries its datagrams both ways and closes
 //! after [`UDP_IDLE`] without any.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -24,6 +28,7 @@ use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, Exposure, HostMessage, MAX_DATAGRAM, Protocol, PublishedPort,
     STREAM_PORT, StreamTarget, datagram_header,
 };
+use hidecore_core::machine::Machine;
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::encode;
 use socket2::{Domain, Socket, Type};
@@ -35,8 +40,12 @@ use tokio::task::JoinHandle;
 /// How long a UDP client may be quiet before its stream closes.
 const UDP_IDLE: Duration = Duration::from_secs(120);
 
+/// How often a port is tried again that something else had.
+const AGAIN: Duration = Duration::from_secs(5);
+
 use crate::agent::Agent;
 use crate::engine::{Backend, Engine};
+use crate::files::Mounts;
 use crate::web::Web;
 
 /// Keeps the Mac's listeners in step with the guest's published ports, for
@@ -45,6 +54,7 @@ pub async fn forward<B: Backend>(engine: Arc<Engine<B>>, web: Option<Arc<Web>>) 
     let mut state = engine.state();
     let mut listeners = Listeners {
         open: HashMap::new(),
+        failed: HashSet::new(),
         web,
     };
     loop {
@@ -52,7 +62,7 @@ pub async fn forward<B: Backend>(engine: Arc<Engine<B>>, web: Option<Arc<Web>>) 
             if let Err(error) = follow(&engine, &mut listeners).await {
                 log!("published ports: {error}");
             }
-            listeners.update(&engine, &[]);
+            listeners.update(&engine, &[], &mut []);
             if let Some(web) = &listeners.web {
                 web.silent();
             }
@@ -78,17 +88,31 @@ async fn follow<B: Backend>(engine: &Arc<Engine<B>>, listeners: &mut Listeners) 
     if let Some(web) = &listeners.web {
         web.hearing();
     }
+    let (mut ports, mut machines) = (Vec::new(), Vec::new());
     loop {
-        match agent.next().await {
+        // The wait for the feed is never dropped halfway through a message.
+        let next = agent.next();
+        tokio::pin!(next);
+        let message = loop {
+            tokio::select! {
+                message = &mut next => break message,
+                () = tokio::time::sleep(AGAIN), if !listeners.failed.is_empty() => {
+                    listeners.update(engine, &ports, &mut machines);
+                    engine.note_machines(machines.clone());
+                }
+            }
+        };
+        match message {
             Ok(AgentMessage::Containers {
                 running,
-                ports,
-                mounts,
+                ports: published,
+                mounts: mounted,
                 sites,
-                machines,
+                folders,
+                machines: all,
             }) => {
-                engine.note_containers(running, mounts);
-                engine.note_machines(machines);
+                (ports, machines) = (published, all);
+                engine.note_containers(running, Mounts { mounted, folders });
                 // While it stops, its containers do too: the last picture
                 // before that says what comes back.
                 if let Some(web) = &listeners.web
@@ -96,7 +120,8 @@ async fn follow<B: Backend>(engine: &Arc<Engine<B>>, listeners: &mut Listeners) 
                 {
                     web.update(sites);
                 }
-                listeners.update(engine, &ports);
+                listeners.update(engine, &ports, &mut machines);
+                engine.note_machines(machines.clone());
             }
             Ok(other) => return Err(io::Error::other(format!("unexpected {other:?}"))),
             // The guest powered off.
@@ -106,14 +131,46 @@ async fn follow<B: Backend>(engine: &Arc<Engine<B>>, listeners: &mut Listeners) 
     }
 }
 
+/// A port on the Mac and where in the guest it leads.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Way {
+    port: PublishedPort,
+    /// The machine that listens on it. Without one, a container publishes it.
+    machine: Option<String>,
+}
+
+impl Way {
+    fn target(&self) -> StreamTarget {
+        let PublishedPort { port, protocol, .. } = self.port;
+        match (&self.machine, protocol) {
+            (Some(machine), _) => StreamTarget::MachinePort {
+                machine: machine.clone(),
+                port,
+                protocol,
+            },
+            (None, Protocol::Tcp) => StreamTarget::Port { port },
+            (None, Protocol::Udp) => StreamTarget::UdpPort { port },
+        }
+    }
+}
+
 struct Listeners {
     /// It has a port of its own, and hands over what is not for it.
     web: Option<Arc<Web>>,
-    open: HashMap<PublishedPort, Vec<JoinHandle<()>>>,
+    open: HashMap<Way, Vec<JoinHandle<()>>>,
+    /// Those that could not be opened, to try again and to say so once.
+    failed: HashSet<Way>,
 }
 
 impl Listeners {
-    fn update<B: Backend>(&mut self, engine: &Arc<Engine<B>>, ports: &[PublishedPort]) {
+    /// Listens on what is published and on what the machines listen on, and on
+    /// nothing else. Marks the machines' ports that others have.
+    fn update<B: Backend>(
+        &mut self,
+        engine: &Arc<Engine<B>>,
+        ports: &[PublishedPort],
+        machines: &mut [Machine],
+    ) {
         let shared = self.web.as_ref().map(|web| web.port);
         let is_shared =
             |port: &PublishedPort| port.protocol == Protocol::Tcp && Some(port.port) == shared;
@@ -121,8 +178,30 @@ impl Listeners {
             let published = ports.iter().filter(|port| is_shared(port));
             web.publish(published.map(|port| port.exposure).max());
         }
-        self.open.retain(|port, tasks| {
-            let keep = ports.contains(port);
+        // What was asked for goes first.
+        let published = ports.iter().filter(|port| !is_shared(port));
+        let mut wanted: Vec<Way> = published
+            .map(|port| Way {
+                port: *port,
+                machine: None,
+            })
+            .collect();
+        for machine in &*machines {
+            wanted.extend(machine.ports.iter().map(|port| Way {
+                port: PublishedPort {
+                    port: port.port,
+                    protocol: port.protocol,
+                    exposure: Exposure::Loopback,
+                },
+                machine: Some(machine.name.clone()),
+            }));
+        }
+        self.failed.retain(|way| wanted.contains(way));
+        self.open.retain(|way, tasks| {
+            // A container's port takes it from a machine.
+            let keep = wanted.contains(way)
+                && (way.machine.is_none()
+                    || !ports.iter().any(|port| same_number(port, &way.port)));
             if !keep {
                 for task in tasks.iter() {
                     task.abort();
@@ -130,26 +209,99 @@ impl Listeners {
             }
             keep
         });
-        for port in ports {
-            if self.open.contains_key(port) || is_shared(port) {
+        for way in &wanted {
+            if self.open.contains_key(way) {
                 continue;
             }
-            let mut tasks = Vec::new();
-            for address in addresses(port) {
-                let task = match port.protocol {
-                    Protocol::Tcp => listen(address)
-                        .map(|listener| tokio::spawn(accept(listener, *port, engine.clone()))),
-                    Protocol::Udp => bind_udp(address)
-                        .map(|socket| tokio::spawn(receive(socket, *port, engine.clone()))),
-                };
-                match task {
-                    Ok(task) => tasks.push(task),
-                    Err(error) => log!("cannot listen on {address}: {error}"),
+            let ours = self
+                .open
+                .keys()
+                .any(|other| same_number(&other.port, &way.port));
+            // The names have it (ADR 0021).
+            let names = way.machine.is_some() && is_shared(&way.port);
+            let again = self.failed.contains(way);
+            if way.machine.is_some() && (ours || names || !is_free(way.port, again)) {
+                if self.failed.insert(way.clone()) {
+                    log!("port {} of a machine: something else has it", way.port.port);
                 }
+                continue;
             }
-            self.open.insert(*port, tasks);
+            let tasks = open(way, engine, !again);
+            if tasks.is_empty() {
+                self.failed.insert(way.clone());
+            } else {
+                self.failed.remove(way);
+                self.open.insert(way.clone(), tasks);
+            }
+        }
+        for machine in machines {
+            for port in &mut machine.ports {
+                port.taken = !self.open.keys().any(|way| {
+                    way.machine.as_ref() == Some(&machine.name)
+                        && (way.port.port, way.port.protocol) == (port.port, port.protocol)
+                });
+            }
         }
     }
+}
+
+fn same_number(one: &PublishedPort, other: &PublishedPort) -> bool {
+    (one.port, one.protocol) == (other.port, other.protocol)
+}
+
+/// Listens on the Mac for one port, as far as it can.
+fn open<B: Backend>(way: &Way, engine: &Arc<Engine<B>>, say: bool) -> Vec<JoinHandle<()>> {
+    let mut tasks = Vec::new();
+    for address in addresses(&way.port) {
+        let task = match way.port.protocol {
+            Protocol::Tcp => listen(address)
+                .map(|listener| tokio::spawn(accept(listener, way.clone(), engine.clone()))),
+            Protocol::Udp => bind_udp(address)
+                .map(|socket| tokio::spawn(receive(socket, way.clone(), engine.clone()))),
+        };
+        match task {
+            Ok(task) => tasks.push(task),
+            Err(error) if say => log!("cannot listen on {address}: {error}"),
+            Err(_) => {}
+        }
+    }
+    tasks
+}
+
+/// Whether nothing on this computer has a port. Of two sockets that listen, one
+/// on every address and one on the loopback, macOS lets both be, and gives the
+/// connections to the second: so it has to be asked before.
+fn is_free(port: PublishedPort, again: bool) -> bool {
+    let kind = match port.protocol {
+        Protocol::Tcp => Type::STREAM,
+        Protocol::Udp => Type::DGRAM,
+    };
+    let unused = |address: SocketAddr| {
+        let socket = Socket::new(Domain::for_address(address), kind, None)?;
+        if address.is_ipv6() {
+            socket.set_only_v6(true)?;
+        }
+        socket.bind(&address.into())
+    };
+    // A computer without IPv6 has other errors, and nothing there either.
+    let unused = |address| {
+        let bound: io::Result<()> = unused(address);
+        !bound.is_err_and(|error| error.kind() == io::ErrorKind::AddrInUse)
+    };
+    let everywhere = PublishedPort {
+        exposure: Exposure::Everywhere,
+        ..port
+    };
+    if addresses(&everywhere).into_iter().all(unused) {
+        return true;
+    }
+    // Connections that ended a moment ago count as use there. What nobody
+    // answers on is free. Whoever has it is asked only once.
+    !again
+        && port.protocol == Protocol::Tcp
+        && !addresses(&port).iter().any(|address| {
+            std::net::TcpStream::connect_timeout(address, Duration::from_millis(200)).is_ok()
+        })
 }
 
 fn addresses(port: &PublishedPort) -> [SocketAddr; 2] {
@@ -200,18 +352,15 @@ pub(crate) fn listen(address: SocketAddr) -> io::Result<TcpListener> {
     TcpListener::from_std(socket.into())
 }
 
-async fn accept<B: Backend>(
-    listener: TcpListener,
-    PublishedPort { port, exposure, .. }: PublishedPort,
-    engine: Arc<Engine<B>>,
-) {
+async fn accept<B: Backend>(listener: TcpListener, way: Way, engine: Arc<Engine<B>>) {
+    let PublishedPort { port, exposure, .. } = way.port;
     loop {
         match listener.accept().await {
             Ok((client, _)) if exposure == Exposure::Loopback && !came_to_loopback(&client) => {}
             Ok((client, _)) => {
-                let engine = engine.clone();
+                let (engine, way) = (engine.clone(), way.clone());
                 tokio::spawn(async move {
-                    if let Err(error) = carry(client, Vec::new(), port, &engine).await {
+                    if let Err(error) = carry_to(client, Vec::new(), way.target(), &engine).await {
                         log!("port {port}: {error}");
                     }
                 });
@@ -239,11 +388,20 @@ pub async fn carry<B: Backend>(
     port: u16,
     engine: &Arc<Engine<B>>,
 ) -> io::Result<()> {
+    carry_to(client, early, StreamTarget::Port { port }, engine).await
+}
+
+async fn carry_to<B: Backend>(
+    client: TcpStream,
+    early: Vec<u8>,
+    target: StreamTarget,
+    engine: &Arc<Engine<B>>,
+) -> io::Result<()> {
     let _activity = engine.activity();
     client.set_nodelay(true)?;
     let mut guest = engine.connect(STREAM_PORT).await?;
     guest
-        .write_all(&encode(&StreamTarget::Port { port }).map_err(io::Error::other)?)
+        .write_all(&encode(&target).map_err(io::Error::other)?)
         .await?;
     finished(hidecore_stream::relay(with_early(early, client), guest).await)
 }
@@ -280,11 +438,8 @@ type Flows = Arc<Mutex<HashMap<SocketAddr, mpsc::Sender<Vec<u8>>>>>;
 
 /// Datagrams from the Mac's clients on one address, each client to its own
 /// stream.
-async fn receive<B: Backend>(
-    socket: UdpSocket,
-    PublishedPort { port, exposure, .. }: PublishedPort,
-    engine: Arc<Engine<B>>,
-) {
+async fn receive<B: Backend>(socket: UdpSocket, way: Way, engine: Arc<Engine<B>>) {
+    let PublishedPort { port, exposure, .. } = way.port;
     let socket = Arc::new(socket);
     let flows: Flows = Arc::default();
     let mut datagram = vec![0; MAX_DATAGRAM];
@@ -313,8 +468,9 @@ async fn receive<B: Backend>(
                     .expect("never poisoned")
                     .insert(client, sender.clone());
                 let (socket, flows, engine) = (socket.clone(), flows.clone(), engine.clone());
+                let target = way.target();
                 tokio::spawn(async move {
-                    if let Err(error) = flow(receiver, &socket, client, port, &engine).await {
+                    if let Err(error) = flow(receiver, &socket, client, target, &engine).await {
                         log!("UDP port {port}, {client}: {error}");
                     }
                     flows.lock().expect("never poisoned").remove(&client);
@@ -332,13 +488,13 @@ async fn flow<B: Backend>(
     mut outgoing: mpsc::Receiver<Vec<u8>>,
     socket: &UdpSocket,
     client: SocketAddr,
-    port: u16,
+    target: StreamTarget,
     engine: &Arc<Engine<B>>,
 ) -> io::Result<()> {
     let _activity = engine.activity();
     let mut guest = engine.connect(STREAM_PORT).await?;
     guest
-        .write_all(&encode(&StreamTarget::UdpPort { port }).map_err(io::Error::other)?)
+        .write_all(&encode(&target).map_err(io::Error::other)?)
         .await?;
     let (mut reader, mut writer) = guest.split();
     let last_reply = Mutex::new(Instant::now());

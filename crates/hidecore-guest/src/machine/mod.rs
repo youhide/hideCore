@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use hidecore_core::machine::{Machine, NewMachine, Progress, Share, check_name, find};
 use hidecore_guest::images::Images;
 use hidecore_guest::{copy, users};
+use look::{Seen, Watched};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -27,6 +28,7 @@ use launch::{AGAIN, Launch, id_outside};
 use system::Init;
 
 pub mod launch;
+pub mod look;
 mod net;
 pub mod session;
 mod system;
@@ -66,6 +68,20 @@ struct Settings {
     number: u32,
     /// Its own list of the host's folders.
     shares: Option<Vec<Share>>,
+    /// Whether the ports it listens on are on the host, too.
+    #[serde(default = "yes")]
+    ports: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The machines, and what the host has to know of those that run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct All {
+    pub machines: Vec<Machine>,
+    pub watched: Watched,
 }
 
 struct Kept {
@@ -74,6 +90,8 @@ struct Kept {
     run: Mutex<Option<Running>>,
     /// Whether it runs, for who does not want to wait.
     up: AtomicBool,
+    /// What it did at the last look.
+    seen: Mutex<Seen>,
 }
 
 struct Running {
@@ -107,7 +125,7 @@ pub struct Machines {
     kept: Mutex<BTreeMap<String, Arc<Kept>>>,
     /// The names that are being made, so that two do not make the same.
     making: Mutex<Vec<(String, u32)>>,
-    changed: watch::Sender<Vec<Machine>>,
+    changed: watch::Sender<All>,
 }
 
 impl Default for Machines {
@@ -115,7 +133,7 @@ impl Default for Machines {
         Self {
             kept: Mutex::default(),
             making: Mutex::default(),
-            changed: watch::Sender::new(Vec::new()),
+            changed: watch::Sender::new(All::default()),
         }
     }
 }
@@ -172,19 +190,34 @@ impl Machines {
     }
 
     /// Every machine, now and whenever one changes.
-    pub fn watch(&self) -> watch::Receiver<Vec<Machine>> {
+    pub fn watch(&self) -> watch::Receiver<All> {
         self.changed.subscribe()
     }
 
     fn tell(&self) {
         let kept = self.kept.lock().expect("never poisoned");
-        let machines = kept.values().map(|one| Machine {
-            name: one.settings.name.clone(),
-            distro: one.settings.distro.clone(),
-            release: one.settings.release.clone(),
-            running: one.up.load(Ordering::SeqCst),
+        let mut all = All::default();
+        for one in kept.values() {
+            let running = one.up.load(Ordering::SeqCst);
+            let mut seen = one.seen.lock().expect("never poisoned");
+            if !running {
+                *seen = Seen::default();
+            }
+            all.watched.folders.extend(seen.watched.folders.clone());
+            all.watched.files.extend(seen.watched.files.clone());
+            all.machines.push(Machine {
+                name: one.settings.name.clone(),
+                distro: one.settings.distro.clone(),
+                release: one.settings.release.clone(),
+                running,
+                ports: seen.ports.clone(),
+            });
+        }
+        self.changed.send_if_modified(|current| {
+            let new = *current != all;
+            *current = all;
+            new
         });
-        self.changed.send_replace(machines.collect());
     }
 
     fn get(&self, name: &str) -> io::Result<Arc<Kept>> {
@@ -265,6 +298,7 @@ impl Machines {
                 id,
                 number,
                 shares: new.shares.clone(),
+                ports: new.ports,
             };
             let text = serde_json::to_vec_pretty(&settings).map_err(io::Error::other)?;
             fs::write(place.join("machine.json"), text)?;
@@ -469,7 +503,11 @@ impl Machines {
             Init::OpenRc => crate::sys::POWER_OFF,
         };
         signal(running.init, halt);
-        if !running.ended.within(grace) {
+        let down = match Init::of(&kept.settings.distro) {
+            Init::Systemd => running.ended.within(grace),
+            Init::OpenRc => within_openrc(name, &running.ended, grace),
+        };
+        if !down {
             log!("machine {name}: did not shut down in {grace:?}: ending it");
         }
         kept.up.store(false, Ordering::SeqCst);
@@ -529,6 +567,7 @@ fn keep(kept: &mut BTreeMap<String, Arc<Kept>>, settings: Settings) {
     let machine = Kept {
         run: Mutex::default(),
         up: AtomicBool::new(false),
+        seen: Mutex::default(),
         settings,
     };
     kept.insert(machine.settings.name.clone(), Arc::new(machine));
@@ -595,7 +634,7 @@ fn prepare(launch: &Launch) -> io::Result<PathBuf> {
     let state = Path::new(STATE).join(&launch.name);
     fs::create_dir_all(state.join("shared"))?;
     let root = id_outside(launch.number, 0);
-    for name in ["console", "ready"] {
+    for name in ["console", "ready", "down"] {
         let file = state.join("shared").join(name);
         fs::write(&file, "")?;
         std::os::unix::fs::chown(&file, Some(root), Some(root))?;
@@ -613,6 +652,26 @@ fn launcher(file: &Path) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped());
     command
+}
+
+/// Waits until a machine with OpenRC has shut down. Busybox's init sleeps for a
+/// second before it kills what is left, and for one more in case someone reads
+/// its last words on a serial line: once the services are down and nothing but
+/// it is left, there is nothing to wait for.
+fn within_openrc(name: &str, ended: &Ended, grace: Duration) -> bool {
+    let down = Path::new(STATE).join(name).join("shared/down");
+    let cgroup = Path::new(CGROUPS).join(name);
+    let deadline = Instant::now() + grace;
+    while Instant::now() < deadline {
+        if ended.within(Duration::from_millis(20)) {
+            return true;
+        }
+        let services_down = fs::metadata(&down).is_ok_and(|down| down.len() > 0);
+        if services_down && !look::has_programs(&cgroup) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Ends whatever is left of a machine's run.

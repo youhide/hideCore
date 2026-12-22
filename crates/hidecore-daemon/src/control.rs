@@ -264,6 +264,7 @@ mod tests {
         assert_eq!(engine.status().state, EngineState::Stopped);
 
         let machine = NewMachine {
+            ports: true,
             name: "ubuntu".into(),
             distro: "ubuntu".into(),
             release: "26.04".into(),

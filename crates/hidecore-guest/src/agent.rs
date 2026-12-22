@@ -14,9 +14,9 @@ use std::time::Duration;
 use hidecore_core::files::{FileReply, Place, write_message};
 use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, KernelRecord, MAX_DATAGRAM,
-    MemInfo, STREAM_PORT, StreamTarget, datagram_header,
+    MemInfo, Protocol, STREAM_PORT, StreamTarget, datagram_header,
 };
-use hidecore_core::machine::{Machine, NewMachine, Progress, Session};
+use hidecore_core::machine::{NewMachine, Progress, Session};
 use hidecore_core::protocol::{FrameDecoder, encode};
 use hidecore_guest::{containers, files};
 use rustix::process::getpid;
@@ -26,7 +26,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener, VsockStream};
 
-use crate::machine::{DOWN_WITH_THE_VM, Machines};
+use crate::machine::{All, DOWN_WITH_THE_VM, Machines};
 use crate::reaper::{Service, reaper, supervise};
 use crate::{binfmt, environment, events, init, network, ports};
 
@@ -151,6 +151,7 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
     let requests = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, AGENT_PORT))?;
     let streams = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, STREAM_PORT))?;
     log!("listening on vsock ports {AGENT_PORT} and {STREAM_PORT}");
+    tokio::spawn(agent.machines.clone().look());
     let running = ports::watch();
     let machines = agent.machines.clone();
     tokio::spawn(async move {
@@ -238,7 +239,36 @@ async fn forward(mut stream: VsockStream, machines: Arc<Machines>) -> std::io::R
                 hidecore_stream::relay(container, early_first(early, stream)).await?;
             }
         }
-        StreamTarget::UdpPort { port } => relay_udp(stream, early, port).await?,
+        StreamTarget::UdpPort { port } => {
+            let udp = tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await?;
+            udp.connect(("127.0.0.1", port)).await?;
+            relay_udp(stream, early, udp).await?;
+        }
+        StreamTarget::MachinePort {
+            machine,
+            port,
+            protocol,
+        } => match protocol {
+            Protocol::Tcp => {
+                let reach = move || machines.reach_tcp(&machine, port);
+                let tcp = tokio::task::spawn_blocking(reach)
+                    .await
+                    .map_err(std::io::Error::other)??;
+                tcp.set_nonblocking(true)?;
+                let tcp = tokio::net::TcpStream::from_std(tcp)?;
+                tcp.set_nodelay(true)?;
+                hidecore_stream::relay(tcp, early_first(early, stream)).await?;
+            }
+            Protocol::Udp => {
+                let reach = move || machines.reach_udp(&machine, port);
+                let udp = tokio::task::spawn_blocking(reach)
+                    .await
+                    .map_err(std::io::Error::other)??;
+                udp.set_nonblocking(true)?;
+                let udp = tokio::net::UdpSocket::from_std(udp)?;
+                relay_udp(stream, early, udp).await?;
+            }
+        },
         StreamTarget::Files { place } => {
             let (ours, theirs) = tokio::net::UnixStream::pair()?;
             let reading = tokio::spawn(read_files(place, theirs));
@@ -376,9 +406,11 @@ fn early_first(
 
 /// One Mac client's datagrams to and from a UDP port, until the host
 /// closes the stream (it does when the client has been quiet a while).
-async fn relay_udp(stream: VsockStream, early: Vec<u8>, port: u16) -> std::io::Result<()> {
-    let udp = tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await?;
-    udp.connect(("127.0.0.1", port)).await?;
+async fn relay_udp(
+    stream: VsockStream,
+    early: Vec<u8>,
+    udp: tokio::net::UdpSocket,
+) -> std::io::Result<()> {
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = std::io::Cursor::new(early).chain(reader);
     let to_port = async {
@@ -505,7 +537,7 @@ async fn connection(
 async fn feed(
     mut stream: VsockStream,
     mut running: watch::Receiver<ports::Running>,
-    mut machines: watch::Receiver<Vec<Machine>>,
+    mut machines: watch::Receiver<All>,
 ) -> std::io::Result<()> {
     loop {
         let current = running.borrow_and_update().clone();
@@ -513,9 +545,10 @@ async fn feed(
         let message = AgentMessage::Containers {
             running: current.containers,
             ports: current.ports,
-            mounts: current.mounts,
+            mounts: (current.mounts.into_iter().chain(all.watched.files)).collect(),
             sites: current.sites,
-            machines: all,
+            folders: all.watched.folders.into_iter().collect(),
+            machines: all.machines,
         };
         let frame = encode(&message).map_err(std::io::Error::other)?;
         AsyncWriteExt::write_all(&mut stream, &frame).await?;

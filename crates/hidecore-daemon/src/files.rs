@@ -1,8 +1,10 @@
-//! File events (ADR 0015): the Mac's changes to what the containers mount
-//! reach the watchers inside them.
+//! File events (ADR 0015): the Mac's changes to what the containers mount and
+//! the machines watch reach the watchers inside them.
 //!
-//! The guest's feed says which host folders and files the containers mount;
-//! they are watched here, and nothing else. Changes are gathered for
+//! The guest's feed says which host folders and files the containers mount,
+//! and which folders programs in machines watch (ADR 0023, 4): a machine has
+//! the whole home, which is too much to follow. They are watched here, and
+//! nothing else. Changes are gathered for
 //! [`GATHER`], mapped back to the paths the containers mounted, and sent to
 //! the agent, which makes the guest's kernel raise an event for each.
 
@@ -28,6 +30,23 @@ const GATHER: Duration = Duration::from_millis(20);
 const ECHO: Duration = Duration::from_secs(60);
 /// The most paths sent in one request.
 const BATCH: usize = 1000;
+
+/// What is to be followed, by the host's paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mounts {
+    /// Files, and folders with all that is below them.
+    pub mounted: Vec<String>,
+    /// Folders with what is in them, but not with what is below that.
+    pub folders: Vec<String>,
+}
+
+/// What of it is there, by where it really is.
+#[derive(Debug, Default)]
+struct Followed {
+    mounts: Vec<Mount>,
+    /// The folders by themselves, with the paths they are asked by.
+    folders: HashMap<PathBuf, BTreeSet<String>>,
+}
 
 /// A host path a container mounts, and where the Mac really has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,7 +76,7 @@ pub async fn forward<B: Backend>(engine: Arc<Engine<B>>) {
         }
     };
     let mut wanted = engine.mounts();
-    let mut mounts: Vec<Mount> = Vec::new();
+    let mut followed = Followed::default();
     let mut sent: HashMap<PathBuf, Sent> = HashMap::new();
     loop {
         tokio::select! {
@@ -65,8 +84,8 @@ pub async fn forward<B: Backend>(engine: Arc<Engine<B>>) {
                 if changed.is_err() {
                     return;
                 }
-                let sources = wanted.borrow_and_update().clone();
-                rewatch(&mut watcher, &mut mounts, &sources);
+                let wanted = wanted.borrow_and_update().clone();
+                rewatch(&mut watcher, &mut followed, &wanted);
             }
             Some(first) = events.recv() => {
                 let mut batch = vec![first];
@@ -75,8 +94,9 @@ pub async fn forward<B: Backend>(engine: Arc<Engine<B>>) {
                     batch.push(event);
                 }
                 sent.retain(|_, sent| sent.at.elapsed() < ECHO);
-                let changed = real_changes(&batch, &mut sent, stamp);
-                let paths = map_back(&changed, &mounts);
+                let asked = |path: &Path| !followed.asked(path).is_empty();
+                let changed = real_changes(&batch, &mut sent, asked, stamp);
+                let paths = map_back(&changed, &followed);
                 if paths.is_empty() {
                     continue;
                 }
@@ -88,9 +108,10 @@ pub async fn forward<B: Backend>(engine: Arc<Engine<B>>) {
     }
 }
 
-/// Watches what is mounted now, and stops watching the rest.
-fn rewatch(watcher: &mut impl Watcher, mounts: &mut Vec<Mount>, sources: &[String]) {
-    let now: Vec<Mount> = sources
+/// Watches what is wanted now, and stops watching the rest.
+fn rewatch(watcher: &mut impl Watcher, followed: &mut Followed, wanted: &Mounts) {
+    let mounts = wanted
+        .mounted
         .iter()
         .filter_map(|source| {
             let real = Path::new(source).canonicalize().ok()?;
@@ -102,7 +123,16 @@ fn rewatch(watcher: &mut impl Watcher, mounts: &mut Vec<Mount>, sources: &[Strin
             })
         })
         .collect();
-    let (before, after) = (watches(mounts), watches(&now));
+    let mut now = Followed {
+        mounts,
+        folders: HashMap::new(),
+    };
+    for source in &wanted.folders {
+        if let Ok(real) = Path::new(source).canonicalize() {
+            now.folders.entry(real).or_default().insert(source.clone());
+        }
+    }
+    let (before, after) = (watches(followed), watches(&now));
     for (path, recursive) in &before {
         if after.get(path) != Some(recursive) {
             let _ = watcher.unwatch(path);
@@ -121,15 +151,18 @@ fn rewatch(watcher: &mut impl Watcher, mounts: &mut Vec<Mount>, sources: &[Strin
             log!("cannot watch {}: {error}", path.display());
         }
     }
-    *mounts = now;
+    *followed = now;
 }
 
 /// The folders to watch, and whether with everything below: a mounted folder
 /// itself, a mounted file through its folder. One path is watched once, so a
 /// file mounted along with its folder must not narrow the folder's watch.
-fn watches(mounts: &[Mount]) -> BTreeMap<PathBuf, bool> {
+///
+/// A program that watches a project watches each of its folders. They become
+/// one watch at the top: every one of FSEvents' own begins them all anew.
+fn watches(followed: &Followed) -> BTreeMap<PathBuf, bool> {
     let mut watches = BTreeMap::new();
-    for mount in mounts {
+    for mount in &followed.mounts {
         let path = if mount.file {
             mount.real.parent().unwrap_or(&mount.real)
         } else {
@@ -137,7 +170,24 @@ fn watches(mounts: &[Mount]) -> BTreeMap<PathBuf, bool> {
         };
         *watches.entry(path.to_owned()).or_insert(false) |= !mount.file;
     }
-    watches
+    for folder in followed.folders.keys() {
+        watches.entry(folder.clone()).or_insert(false);
+    }
+    // In order, so what holds others comes right before them.
+    let mut tops: BTreeMap<PathBuf, bool> = BTreeMap::new();
+    let mut top: Option<PathBuf> = None;
+    for (path, recursive) in watches {
+        match &top {
+            Some(top) if path.starts_with(top) => {
+                tops.insert(top.clone(), true);
+            }
+            _ => {
+                top = Some(path.clone());
+                tops.insert(path, recursive);
+            }
+        }
+    }
+    tops
 }
 
 /// What a path is like on the Mac: what an edit, a `chmod`, a `touch`, a
@@ -173,6 +223,7 @@ struct Sent {
 fn real_changes(
     events: &[Event],
     sent: &mut HashMap<PathBuf, Sent>,
+    asked: impl Fn(&Path) -> bool,
     stamp: impl Fn(&Path) -> Option<Stamp>,
 ) -> BTreeSet<PathBuf> {
     let mut paths = BTreeSet::new();
@@ -181,7 +232,8 @@ fn real_changes(
             continue;
         }
         for path in &event.paths {
-            if paths.contains(path) {
+            // A watch is wider than what is asked for.
+            if paths.contains(path) || !asked(path) {
                 continue;
             }
             let now = stamp(path);
@@ -201,21 +253,42 @@ fn real_changes(
     paths
 }
 
-/// The changed paths as the containers mounted them.
-fn map_back(changed: &BTreeSet<PathBuf>, mounts: &[Mount]) -> Vec<String> {
-    let mut paths = BTreeSet::new();
-    for path in changed {
-        for mount in mounts {
+impl Followed {
+    /// A path of the Mac's as the containers mounted it, and as the machines
+    /// have it; none if nobody follows it.
+    fn asked(&self, path: &Path) -> BTreeSet<String> {
+        let mut paths = BTreeSet::new();
+        if let Some(sources) = self.folders.get(path) {
+            paths.extend(sources.iter().cloned());
+        }
+        let below = |source: &str, rest: &Path| {
+            let inside = Path::new(source).join(rest);
+            inside.to_string_lossy().into_owned()
+        };
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+            && let Some(sources) = self.folders.get(parent)
+        {
+            paths.extend(sources.iter().map(|source| below(source, name.as_ref())));
+        }
+        for mount in &self.mounts {
             if mount.file {
                 if *path == mount.real {
                     paths.insert(mount.source.clone());
                 }
             } else if let Ok(rest) = path.strip_prefix(&mount.real) {
-                let inside = Path::new(&mount.source).join(rest);
-                paths.insert(inside.to_string_lossy().into_owned());
+                paths.insert(below(&mount.source, rest));
             }
         }
+        paths
     }
+}
+
+/// The changed paths as those who follow them know them.
+fn map_back(changed: &BTreeSet<PathBuf>, followed: &Followed) -> Vec<String> {
+    let paths: BTreeSet<_> = changed
+        .iter()
+        .flat_map(|path| followed.asked(path))
+        .collect();
     paths.into_iter().collect()
 }
 
@@ -267,14 +340,14 @@ mod tests {
         };
         let edit = [event(EventKind::Modify(ModifyKind::Any), "/p/a.js")];
         let mut sent = HashMap::new();
-        assert_eq!(real_changes(&edit, &mut sent, stamp).len(), 1);
+        assert_eq!(real_changes(&edit, &mut sent, |_| true, stamp).len(), 1);
         // The echo of the guest's chmod: the same stamp, whatever the flags.
-        assert!(real_changes(&edit, &mut sent, stamp).is_empty());
+        assert!(real_changes(&edit, &mut sent, |_| true, stamp).is_empty());
         modified.set(2);
-        assert_eq!(real_changes(&edit, &mut sent, stamp).len(), 1);
+        assert_eq!(real_changes(&edit, &mut sent, |_| true, stamp).len(), 1);
         let removed = [event(EventKind::Remove(RemoveKind::File), "/p/gone.js")];
-        assert_eq!(real_changes(&removed, &mut sent, stamp).len(), 1);
-        assert!(real_changes(&removed, &mut sent, stamp).is_empty());
+        assert_eq!(real_changes(&removed, &mut sent, |_| true, stamp).len(), 1);
+        assert!(real_changes(&removed, &mut sent, |_| true, stamp).is_empty());
     }
 
     #[test]
@@ -286,6 +359,13 @@ mod tests {
         };
         let folder = mount("/p", false);
         let file = mount("/p/one.conf", true);
+        let watches = |mounts: &[Mount]| {
+            let mounts = mounts.to_vec();
+            watches(&Followed {
+                mounts,
+                ..Followed::default()
+            })
+        };
         for mounts in [[folder.clone(), file.clone()], [file.clone(), folder]] {
             assert_eq!(watches(&mounts), BTreeMap::from([("/p".into(), true)]));
         }
@@ -293,8 +373,36 @@ mod tests {
     }
 
     #[test]
+    fn the_folders_a_machine_watches() {
+        let folders = ["/h", "/h/app", "/h/app/src", "/x/app-2", "/x/app"];
+        let followed = Followed {
+            mounts: Vec::new(),
+            folders: folders
+                .iter()
+                .map(|&path| (path.into(), BTreeSet::from([path.to_owned()])))
+                .collect(),
+        };
+        // One for all that is below another.
+        assert_eq!(
+            watches(&followed),
+            BTreeMap::from([
+                ("/h".into(), true),
+                ("/x/app".into(), false),
+                ("/x/app-2".into(), false)
+            ])
+        );
+        let asked = |path: &str| followed.asked(Path::new(path)).into_iter().next();
+        assert_eq!(asked("/h/app/src/a.js").as_deref(), Some("/h/app/src/a.js"));
+        assert_eq!(asked("/h/app").as_deref(), Some("/h/app"));
+        assert_eq!(asked("/h/.zshrc").as_deref(), Some("/h/.zshrc"));
+        // Below a folder that nobody watches.
+        assert_eq!(asked("/h/app/node_modules/x/index.js"), None);
+        assert_eq!(asked("/h/Library/x"), None);
+    }
+
+    #[test]
     fn maps_back_to_the_mounted_paths() {
-        let mounts = [
+        let mounts = vec![
             Mount {
                 source: "/tmp/project".into(),
                 real: "/private/tmp/project".into(),
@@ -306,6 +414,10 @@ mod tests {
                 file: true,
             },
         ];
+        let followed = Followed {
+            mounts,
+            ..Followed::default()
+        };
         let changed = BTreeSet::from([
             PathBuf::from("/private/tmp/project/src/index.js"),
             PathBuf::from("/Users/someone/.npmrc"),
@@ -313,7 +425,7 @@ mod tests {
             PathBuf::from("/private/tmp/projectile/x"),
         ]);
         assert_eq!(
-            map_back(&changed, &mounts),
+            map_back(&changed, &followed),
             ["/Users/someone/.npmrc", "/tmp/project/src/index.js"]
         );
     }

@@ -42,6 +42,7 @@ pub fn new(
     };
     let user = home.file_name().unwrap_or_default().to_string_lossy();
     Ok(NewMachine {
+        ports: true,
         name: name.to_owned(),
         distro: distro.id.to_owned(),
         release: release.to_owned(),

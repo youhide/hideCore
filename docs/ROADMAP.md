@@ -206,6 +206,9 @@ How they work is decided in
 - [x] Ubuntu, Debian, Fedora, Arch and Alpine: on the Intel Mac each is made in
       7 s (Alpine) to 31 s (Fedora), its packages included, and has a shell, the
       user, the Mac's folders and the network.
+- [ ] The ports a machine listens on, on the Mac's `localhost`, and the Mac's
+      changes for what a program in a machine watches. *Works in QEMU; not yet
+      tried on a Mac.*
 - [ ] Arch on Apple silicon, which is another project's (ADR 0023, 2).
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands runnable from inside.

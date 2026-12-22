@@ -561,6 +561,7 @@ mod tests {
     impl Guest {
         fn feed(&self) {
             let message = AgentMessage::Containers {
+                folders: Vec::new(),
                 running: 1,
                 ports: self.ports.lock().unwrap().clone(),
                 mounts: Vec::new(),

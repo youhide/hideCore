@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::guest::Protocol;
+
 /// A distribution hideCore makes machines of.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Distro {
@@ -176,6 +178,17 @@ pub struct NewMachine {
     /// Its own list of the host's folders. `None`: it follows the setting,
     /// also when that changes.
     pub shares: Option<Vec<Share>>,
+    /// Whether the ports it listens on are on the host's `localhost`, too.
+    pub ports: bool,
+}
+
+/// A port a machine listens on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Port {
+    pub port: u16,
+    pub protocol: Protocol,
+    /// Something else has the number on the host, so it leads elsewhere there.
+    pub taken: bool,
 }
 
 /// A machine, as clients see it.
@@ -185,6 +198,8 @@ pub struct Machine {
     pub distro: String,
     pub release: String,
     pub running: bool,
+    /// What it listens on, while it runs.
+    pub ports: Vec<Port>,
 }
 
 /// How a long request goes, until [`Self::Done`] or [`Self::Failed`].

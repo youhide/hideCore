@@ -4,7 +4,7 @@
 #![allow(unsafe_code)]
 
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 
 use rustix::process::Signal;
 use rustix::thread::UnshareFlags;
@@ -80,6 +80,44 @@ pub fn map_owners(mount: BorrowedFd, users: BorrowedFd) -> io::Result<()> {
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+/// Opens a file by the handle the kernel has of it, to look at and no more
+/// (`O_PATH`). `mount` is any open folder of the same file system.
+pub fn open_handle(mount: BorrowedFd, kind: i32, handle: &[u8]) -> io::Result<OwnedFd> {
+    /// The kernel's `file_handle`, with room for the longest.
+    #[repr(C)]
+    struct Handle {
+        len: u32,
+        kind: i32,
+        bytes: [u8; libc::MAX_HANDLE_SZ as usize],
+    }
+    let mut whole = Handle {
+        len: handle.len() as u32,
+        kind,
+        bytes: [0; libc::MAX_HANDLE_SZ as usize],
+    };
+    whole
+        .bytes
+        .get_mut(..handle.len())
+        .ok_or(io::ErrorKind::InvalidInput)?
+        .copy_from_slice(handle);
+    // SAFETY: `Handle` begins as `file_handle` does and holds the `len` bytes it
+    // says; it outlives the call, which only reads it. The descriptor is
+    // borrowed, so it is open.
+    let file = unsafe {
+        libc::syscall(
+            libc::SYS_open_by_handle_at,
+            mount.as_raw_fd(),
+            &raw const whole,
+            libc::O_PATH | libc::O_CLOEXEC,
+        )
+    };
+    if file < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the kernel has just made it, and nobody else has it.
+    Ok(unsafe { OwnedFd::from_raw_fd(file as i32) })
 }
 
 /// The one that asks busybox's init.

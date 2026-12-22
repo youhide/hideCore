@@ -20,6 +20,7 @@ use tokio::net::UnixStream;
 use tokio::sync::{Mutex, watch};
 
 use crate::agent::Agent;
+use crate::files::Mounts;
 
 /// Makes machines. Each boot gets a new one.
 pub trait Backend: Send + Sync + 'static {
@@ -63,7 +64,7 @@ pub struct Engine<B: Backend> {
     /// Containers running in the guest, as its feed last said.
     containers: AtomicU32,
     /// The host folders and files those containers mount (ADR 0015).
-    mounts: watch::Sender<Vec<String>>,
+    mounts: watch::Sender<Mounts>,
     /// The Linux machines, as the feed last said (ADR 0023).
     machines: watch::Sender<Vec<machine::Machine>>,
     /// The port the names of containers are on (ADR 0021).
@@ -81,7 +82,7 @@ impl<B: Backend> Engine<B> {
             active: AtomicUsize::new(0),
             used: std::sync::Mutex::new(Instant::now()),
             containers: AtomicU32::new(0),
-            mounts: watch::Sender::new(Vec::new()),
+            mounts: watch::Sender::new(Mounts::default()),
             machines: watch::Sender::new(Vec::new()),
             domains: OnceLock::new(),
             config: OnceLock::new(),
@@ -261,7 +262,7 @@ impl<B: Backend> Engine<B> {
     }
 
     /// What the guest's feed says runs: a change counts as use.
-    pub fn note_containers(&self, running: u32, mounts: Vec<String>) {
+    pub fn note_containers(&self, running: u32, mounts: Mounts) {
         if self.containers.swap(running, Ordering::SeqCst) != running {
             self.touch();
         }
@@ -291,10 +292,11 @@ impl<B: Backend> Engine<B> {
 
     /// Nothing runs in a VM that is not there. The machines still are.
     fn forget_containers(&self) {
-        self.note_containers(0, Vec::new());
+        self.note_containers(0, Mounts::default());
         let mut machines = self.machines.borrow().clone();
         for machine in &mut machines {
             machine.running = false;
+            machine.ports.clear();
         }
         self.note_machines(machines);
     }
@@ -306,8 +308,9 @@ impl<B: Backend> Engine<B> {
         machines + self.containers.load(Ordering::SeqCst) as usize
     }
 
-    /// Follows the host folders and files the containers mount.
-    pub fn mounts(&self) -> watch::Receiver<Vec<String>> {
+    /// Follows the host folders and files the containers mount and the
+    /// machines watch.
+    pub fn mounts(&self) -> watch::Receiver<Mounts> {
         self.mounts.subscribe()
     }
 
@@ -700,7 +703,7 @@ pub(crate) mod tests {
         let engine = Engine::new(backend.clone());
         tokio::spawn(engine.clone().watch_idle(idle(FreezePolicy::NoContainers)));
         engine.machine().await.expect("boots");
-        engine.note_containers(1, Vec::new());
+        engine.note_containers(1, Mounts::default());
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Running);
         // And so does a Linux machine.
@@ -709,9 +712,10 @@ pub(crate) mod tests {
             distro: "ubuntu".into(),
             release: "26.04".into(),
             running,
+            ports: Vec::new(),
         };
         engine.note_machines(vec![machine(true)]);
-        engine.note_containers(0, Vec::new());
+        engine.note_containers(0, Mounts::default());
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Running);
         engine.stop().await.expect("stops");
@@ -721,7 +725,7 @@ pub(crate) mod tests {
         let engine = Engine::new(backend.clone());
         tokio::spawn(engine.clone().watch_idle(idle(FreezePolicy::NoTraffic)));
         let machine = engine.machine().await.expect("boots");
-        engine.note_containers(1, Vec::new());
+        engine.note_containers(1, Mounts::default());
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Frozen);
         assert!(machine.paused.load(Ordering::SeqCst));

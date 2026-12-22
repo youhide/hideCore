@@ -229,7 +229,8 @@ namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
   becomes its `/sbin/init`. A shell is a unit of the machine's own systemd, so
   it is a login like any other (`machine/session.rs`); in Alpine it is `su -l`.
   What a container image lacks to be a system is installed by the scripts in
-  `machine/setup/`.
+  `machine/setup/`. `machine/look.rs` finds out what the Mac has to know: the
+  ports a machine listens on, and which of the Mac's folders it watches.
 
 Environments share the kernel, the memory and the data disk, so a new one costs
 seconds and megabytes, not a new VM.
