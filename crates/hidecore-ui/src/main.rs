@@ -16,10 +16,12 @@ mod engine;
 mod files;
 mod icons;
 mod images;
+#[cfg(target_os = "linux")]
+mod instance;
 mod list;
 mod machine;
 mod machines;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod menu_bar;
 mod networks;
 mod new_machine;
@@ -28,6 +30,7 @@ mod projects;
 mod prompt;
 mod remembered;
 mod settings;
+mod shown;
 mod sidebar;
 mod store;
 mod table;
@@ -87,14 +90,24 @@ macro_rules! command {
 
 fn main() {
     env_logger::init();
+    // An app by itself is somebody's work on it, beside the one they use.
+    #[cfg(target_os = "linux")]
+    let instance = match daemon::command().map(|_| instance::find()) {
+        Some(Ok(instance::Found::Another)) => return,
+        Some(Ok(instance::Found::Nobody(instance))) => Some(instance),
+        Some(Err(error)) => {
+            log::warn!("cannot tell whether hideCore is open already: {error}");
+            None
+        }
+        None => None,
+    };
     let application = application().with_assets(icons::Assets);
+    // Without its window it may be in the tray.
+    #[cfg(target_os = "linux")]
+    let application = application.with_quit_mode(gpui::QuitMode::Explicit);
     // Opened again, from the Finder or the Dock, while its window is away.
     #[cfg(target_os = "macos")]
-    application.on_reopen(|cx| {
-        if let Some(window) = cx.windows().first() {
-            menu_bar::show_window(*window, cx);
-        }
-    });
+    application.on_reopen(menu_bar::show_window);
     application.run(|cx: &mut App| {
         cx.bind_keys([
             KeyBinding::new("tab", FocusNext, None),
@@ -118,7 +131,11 @@ fn main() {
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
         prompt::init(cx);
         remembered::init(cx);
-        window::open(cx);
+        window::open(None, cx);
+        #[cfg(target_os = "linux")]
+        if let Some(instance) = instance {
+            instance.listen(cx);
+        }
         cx.activate(true);
     });
 }

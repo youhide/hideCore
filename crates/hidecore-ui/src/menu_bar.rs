@@ -1,25 +1,37 @@
-//! The item in macOS's menu bar. It stays while the window is away: closing
-//! the window only hides the app, and takes it out of the Dock, so that what
+//! The item in macOS's menu bar, and in the tray of a Linux desktop that has one. It
+//! stays while the window is away: closing the window only hides the app, so that what
 //! goes on in it, such as a copy, goes on.
+//!
+//! What its menu holds and what a click does is here. How a system shows it is in
+//! `system`: an `Item`, and how the app is put away there and comes back.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+#[cfg_attr(target_os = "macos", path = "menu_bar/macos.rs")]
+#[cfg_attr(target_os = "linux", path = "menu_bar/linux.rs")]
+mod system;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui::{ActivationPolicy, AnyWindowHandle, App, Context, Entity, PromptLevel, Task};
+use gpui::{App, AppContext, Context, Entity, PromptLevel, Task};
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::shell::Place;
 use hidecore_client::show;
 use hidecore_core::machine::Machine;
 use hidecore_core::model::EngineState;
-use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::daemon::{self, Start};
 use crate::settings::Settings;
 use crate::store::Store;
-use crate::{OpenSettings, engine};
+use crate::{OpenSettings, engine, shown};
+
+pub use system::{put_away, show_window};
+
+/// What the system's item tells.
+enum Told {
+    Clicked(Command),
+    /// Whether anybody shows it: on Linux a tray comes and goes.
+    #[cfg_attr(target_os = "macos", expect(dead_code))]
+    Shows(bool),
+}
 
 /// What a click asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,106 +160,84 @@ fn machine(machine: &Machine, snapshot: &Snapshot) -> Entry {
     Entry::Submenu(name.clone(), entries)
 }
 
-/// The system's items for `entries`, and what each means, by its ID. An ID
-/// tells its command: a menu that is open while a newer one takes its place
-/// never means something else.
-fn build(
-    entries: &[Entry],
-    commands: &mut HashMap<String, Command>,
-) -> tray_icon::menu::Result<Vec<Box<dyn IsMenuItem>>> {
-    let mut items: Vec<Box<dyn IsMenuItem>> = Vec::new();
-    for entry in entries {
-        items.push(match entry {
-            Entry::Text(text) => Box::new(MenuItem::new(plain(text), false, None)),
-            Entry::Item(title, command) => {
-                let id = format!("{command:?}");
-                commands.insert(id.clone(), command.clone());
-                Box::new(MenuItem::with_id(id, plain(title), true, None))
-            }
-            Entry::Submenu(title, entries) => {
-                let submenu = Submenu::new(plain(title), true);
-                for item in build(entries, commands)? {
-                    submenu.append(&*item)?;
-                }
-                Box::new(submenu)
-            }
-            Entry::Separator => Box::new(PredefinedMenuItem::separator()),
-        });
-    }
-    Ok(items)
-}
-
-/// A title without a shortcut's mark, which `&` is.
-fn plain(title: &str) -> String {
-    title.replace('&', "&&")
-}
-
 pub struct MenuBar {
     store: Entity<Store>,
-    window: AnyWindowHandle,
     /// With what its menu holds.
-    item: Option<(TrayIcon, Vec<Entry>)>,
-    commands: HashMap<String, Command>,
-    _clicks: Task<()>,
+    item: Option<(system::Item, Vec<Entry>)>,
+    /// Whether the user can see it.
+    shows: bool,
+    tell: mpsc::UnboundedSender<Told>,
+    _told: Task<()>,
 }
 
 impl MenuBar {
     /// It shows once `settings` say so.
-    pub fn new(
-        store: Entity<Store>,
-        settings: &Entity<Settings>,
-        window: AnyWindowHandle,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(store: Entity<Store>, settings: &Entity<Settings>, cx: &mut Context<Self>) -> Self {
         // The system calls in the middle of anything: the click waits its turn.
-        let (tell, mut clicks) = mpsc::unbounded();
-        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            let _ = tell.unbounded_send(event.id.0);
-        })));
-        let clicks = cx.spawn(async move |this, cx| {
-            while let Some(id) = clicks.next().await {
-                if this.update(cx, |this, cx| this.clicked(&id, cx)).is_err() {
+        let (tell, mut told) = mpsc::unbounded();
+        let told = cx.spawn(async move |this, cx| {
+            while let Some(told) = told.next().await {
+                let heard = this.update(cx, |this, cx| match told {
+                    Told::Clicked(command) => this.clicked(command, cx),
+                    Told::Shows(shows) => this.now_shows(shows, cx),
+                });
+                if heard.is_err() {
                     return;
                 }
             }
         });
         cx.observe(&store, |this, _, cx| this.refresh(cx)).detach();
         cx.observe(settings, |this, settings, cx| {
-            if let Some(shown) = settings.read(cx).menu_bar() {
-                this.set_shown(shown, cx);
+            if let Some(wanted) = settings.read(cx).menu_bar() {
+                this.set_wanted(wanted, cx);
             }
         })
         .detach();
         Self {
             store,
-            window,
             item: None,
-            commands: HashMap::new(),
-            _clicks: clicks,
+            shows: false,
+            tell,
+            _told: told,
         }
     }
 
     /// Whether the app can be found again without its window.
     pub fn shows(&self) -> bool {
-        self.item.is_some()
+        self.shows
     }
 
-    fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
-        if shown == self.shows() {
+    fn set_wanted(&mut self, wanted: bool, cx: &mut Context<Self>) {
+        if wanted == self.item.is_some() {
             return;
         }
         self.item = None;
-        if shown {
-            match tray() {
-                Ok(tray) => self.item = Some((tray, Vec::new())),
+        if wanted {
+            match system::Item::new(self.tell.clone(), cx) {
+                Ok(item) => {
+                    // Elsewhere it says so once somebody shows it.
+                    self.shows = cfg!(target_os = "macos");
+                    self.item = Some((item, Vec::new()));
+                }
                 Err(error) => log::error!("no item in the menu bar: {error}"),
             }
             self.refresh(cx);
+        } else {
+            self.now_shows(false, cx);
+        }
+    }
+
+    fn now_shows(&mut self, shows: bool, cx: &mut Context<Self>) {
+        // Word of one that the settings took away meanwhile.
+        self.shows = shows && self.item.is_some();
+        if !self.shows && shown::window(cx).is_none() {
+            // Nobody could find the app again.
+            show_window(cx);
         }
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some((tray, shown)) = &mut self.item else {
+        let Some((item, shown)) = &mut self.item else {
             return;
         };
         let store = self.store.read(cx);
@@ -255,29 +245,18 @@ impl MenuBar {
         if entries == *shown {
             return;
         }
-        let mut commands = HashMap::new();
-        let menu = Menu::new();
-        let built = build(&entries, &mut commands)
-            .and_then(|items| items.iter().try_for_each(|item| menu.append(&**item)));
-        if let Err(error) = built {
-            log::error!("the menu bar's menu: {error}");
-            return;
+        match item.set(&entries) {
+            Ok(()) => *shown = entries,
+            Err(error) => log::error!("the menu bar's menu: {error}"),
         }
-        tray.set_menu(Some(Box::new(menu)));
-        *shown = entries;
-        self.commands = commands;
     }
 
-    fn clicked(&mut self, id: &str, cx: &mut Context<Self>) {
-        // One of a menu that is gone, for something that is gone too.
-        let Some(command) = self.commands.get(id).cloned() else {
-            return;
-        };
+    fn clicked(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
-            Command::Open => show_window(self.window, cx),
+            Command::Open => show_window(cx),
             Command::Settings => {
-                show_window(self.window, cx);
-                let _ = self.window.update(cx, |_, window, cx| {
+                show_window(cx);
+                shown::in_window(cx, |window, cx| {
                     window.dispatch_action(Box::new(OpenSettings), cx);
                 });
             }
@@ -298,53 +277,33 @@ impl MenuBar {
     /// Does it, and brings the window to say what went wrong.
     fn act(&self, action: Action, cx: &mut Context<Self>) {
         let done = self.store.read(cx).act(action);
-        let window = self.window;
         cx.spawn(async move |_, cx| {
             let Err(error) = done.await else { return };
-            let answer = cx.update(|cx| {
-                show_window(window, cx);
-                window.update(cx, |_, window, cx| {
-                    let detail = error.to_string();
-                    let title = "hideCore could not do that";
-                    window.prompt(PromptLevel::Critical, title, Some(&detail), &["OK"], cx)
-                })
-            });
-            if let Ok(answer) = answer {
-                let _ = answer.await;
-            }
+            cx.update(|cx| tell_of(&error.to_string(), cx));
         })
         .detach();
     }
 }
 
-fn tray() -> Result<TrayIcon, Box<dyn std::error::Error>> {
-    let png = include_bytes!("../../../assets/icons/menu-bar.png");
-    let icon = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgba8();
-    let (width, height) = icon.dimensions();
-    let tray = TrayIconBuilder::new()
-        // In the color that the bar has now.
-        .with_icon_templated(Icon::from_rgba(icon.into_raw(), width, height)?)
-        .with_tooltip("hideCore")
-        .build()?;
-    Ok(tray)
-}
-
-/// Takes the app off the screen and out of the Dock. Its window stays as it
-/// is, to come back at once.
-pub fn put_away(cx: &mut App) {
-    cx.hide();
-    cx.set_activation_policy(ActivationPolicy::Accessory);
-}
-
-pub fn show_window(window: AnyWindowHandle, cx: &mut App) {
-    cx.set_activation_policy(ActivationPolicy::Regular);
-    cx.activate(true);
-    let _ = window.update(cx, |_, window, _| window.activate_window());
+/// Brings the window, to say what went wrong.
+fn tell_of(error: &str, cx: &mut App) {
+    show_window(cx);
+    let detail = error.to_owned();
+    shown::in_window(cx, move |window, cx| {
+        let title = "hideCore could not do that";
+        let answer = window.prompt(PromptLevel::Critical, title, Some(&detail), &["OK"], cx);
+        cx.background_spawn(async move {
+            let _ = answer.await;
+        })
+        .detach();
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use hidecore_client::model::{Container, ContainerState, Labels};
+
+    use std::sync::Arc;
 
     use super::*;
 

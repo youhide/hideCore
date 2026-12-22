@@ -78,6 +78,11 @@ scripts/bundle-linux.sh guest/out/x86_64 ~/hideCore
 
 ## What is different from the Mac
 
+- The app's menu is in the tray, where the desktop has one: KDE does, Ubuntu's GNOME too, and
+  other GNOMEs with the extension AppIndicator. There closing the window leaves the app in the
+  tray, and opening hideCore again brings the window back. Without a tray, closing the window
+  quits the app. If the tray goes while the window is away, the window comes back by itself.
+  Containers run on either way.
 - Containers see the home folder, `/tmp`, `/mnt`, `/media` and `/run/media`. `[shares]` in
   `config.toml` says otherwise.
 - `[vm]` limits the engine as a whole: `memory` and `cpus` are the most that everything in it

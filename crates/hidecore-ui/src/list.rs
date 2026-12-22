@@ -18,6 +18,7 @@ use hidecore_client::show::Mood;
 use crate::engine;
 use crate::icons::Icon;
 use crate::pane::{Pane, PaneEvent};
+use crate::shown;
 use crate::store::Store;
 use crate::table::{self, Width};
 use crate::theme::Colors;
@@ -138,6 +139,7 @@ pub trait Kind: Sized + 'static {
     }
 }
 
+#[derive(Clone)]
 pub enum ListEvent {
     /// A container to show in its own section.
     ShowContainer(String),
@@ -270,7 +272,7 @@ impl<K: Kind> List<K> {
             None => {
                 let store = self.store.clone();
                 let pane = cx.new(|cx| K::Pane::new(store, id.clone(), cx));
-                let events = cx.subscribe_in(&pane, window, Self::pane_asked);
+                let events = shown::subscribe(&pane, cx, Self::pane_asked);
                 self.pane = Some((pane, events));
             }
         }

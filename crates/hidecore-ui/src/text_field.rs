@@ -10,8 +10,10 @@ use gpui::{
 };
 
 use crate::icons::{Icon, icon};
+use crate::shown;
 use crate::theme::Colors;
 
+#[derive(Clone)]
 pub enum TextFieldEvent {
     /// The text changed.
     Edited,
@@ -43,11 +45,14 @@ impl TextField {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle().tab_stop(true);
-        let blur = cx.on_blur(&focus_handle, window, |this: &mut Self, _, cx| {
-            if this.edited {
-                this.edited = false;
-                cx.emit(TextFieldEvent::Confirmed);
-            }
+        let focus = focus_handle.clone();
+        let blur = shown::each(window, cx, move |window, cx| {
+            cx.on_blur(&focus, window, |this: &mut Self, _, cx| {
+                if this.edited {
+                    this.edited = false;
+                    cx.emit(TextFieldEvent::Confirmed);
+                }
+            })
         });
         Self {
             text: text.to_owned(),

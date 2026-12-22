@@ -235,6 +235,9 @@ How they work is decided in
       Ubuntu 26.04 and Fedora 45; no real computer yet.*
 - [ ] Linux machines as system containers in the same box.
 - [ ] The app and the CLI work the same as on macOS.
+- [x] The menu bar's item in the tray, with the same menu. *Tried with Ubuntu
+      26.04's GNOME, KDE Plasma 6.6 and, without a tray, Fedora 45's GNOME, on
+      Wayland in containers, and on X11 with Ubuntu's.*
 - [x] Packages: `.deb`, `.rpm` and AppImage, for both processors, built when a
       version is tagged (ADR 0029). *x86_64 tried in QEMU:
       installed, used and removed on fresh Ubuntu 26.04 and Debian 13 (`.deb`,
