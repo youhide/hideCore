@@ -23,10 +23,10 @@ start, light when idle, free and open source. Written in Rust, as a sibling of
 
 > [!NOTE]
 > hideCore is in early development and has no release yet. Built from source,
-> it runs Docker containers on an Intel Mac today, from the command line:
-> `docker`, Compose and buildx, published ports, bind mounts with hot reload,
-> and images for other architectures. The desktop app, Linux machines and the
-> first build on Apple silicon are still to come: the
+> it runs on an Intel Mac today: Docker containers, with Compose, buildx,
+> published ports, bind mounts with hot reload and images for other
+> architectures; Linux machines, from the command line; and the desktop app.
+> The first build on Apple silicon is still to come: the
 > [roadmap](docs/ROADMAP.md) says what is done and what is next.
 
 ## Why hideCore
@@ -55,8 +55,8 @@ connection wakes it.
 
 ### 🐳 Compatible
 The real Docker Engine runs inside, so the `docker` CLI, Compose, buildx,
-IDEs and Testcontainers work unchanged. Linux machines are planned, for when
-a container is not enough.
+IDEs and Testcontainers work unchanged. When a container is not enough,
+`hidecore machine create ubuntu` makes a Linux machine.
 
 </td>
 <td width="50%" valign="top">
@@ -74,16 +74,19 @@ No account, no cloud, no telemetry.
 
 - **Fast dependencies.** In the projects you choose, `node_modules`, `target`
   and `.venv` live on the VM's own disk while the code stays shared.
+- **Linux machines.** Ubuntu, Debian, Fedora, Arch or Alpine, with their own
+  init system, your user and your files at the same paths. They share the VM
+  with Docker.
 - **Plays well with others.** Runs next to OrbStack, Docker Desktop or Colima,
   on its own Docker context. `hidecore migrate` copies their images and
   volumes.
+- **Projects first.** The app groups containers by Compose project, with their
+  services, merged logs and domains.
+- **A shell in one click.** The app opens a shell in any container, in your
+  terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-Planned, with the desktop app:
-
-- **Projects first.** Containers grouped by Compose project, with their ports,
-  logs and real memory cost at a glance.
-- **hideTerm inside.** Open a shell in any container or machine from the app,
-  in [hideTerm](https://github.com/youhide/hideTerm).
+Planned: Linux machines in the app, HTTPS for the local domains, and what each
+container really costs the Mac in memory.
 
 ## Platforms
 

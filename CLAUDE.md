@@ -193,6 +193,8 @@ Results and numbers: `docs/spikes/`.
 See `docs/ROADMAP.md`. M0 lacks only the baseline numbers, which the owner
 takes on both Macs (`bench/README.md`). M1 and M2 are done: Docker, the
 launch agent, the context, ports, bind mounts, the CLI and other
-architectures. M3 is next, then the desktop app (M4): the M5 runs hideCore
-only once it is a complete app (menus, dashboard, updates), so the cold
-start within a second (2.1–2.5 s on Intel) and Rosetta are checked there.
+architectures. The desktop app (M4) is built but for the machines in it, and
+Linux machines (M6) run on the Intel Mac. The first signed release is what
+comes next: the M5 runs hideCore only once it is a complete app (menus,
+dashboard, updates), so the cold start within a second (2.1–2.5 s on Intel)
+and Rosetta are checked there.
