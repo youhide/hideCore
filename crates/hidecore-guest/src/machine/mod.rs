@@ -10,11 +10,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
-use hidecore_core::machine::{Machine, NewMachine, Progress, Share, check_name, find};
+use hidecore_core::machine::{
+    Choices, Machine, NewMachine, Progress, Rest, Share, check_name, find,
+};
 use hidecore_guest::images::Images;
 use hidecore_guest::{copy, users};
 use look::{Seen, Watched};
@@ -66,15 +68,33 @@ struct Settings {
     /// Which range of user IDs and which address it has, not the same as any
     /// other machine's.
     number: u32,
-    /// Its own list of the host's folders.
-    shares: Option<Vec<Share>>,
-    /// Whether the ports it listens on are on the host, too.
-    #[serde(default = "yes")]
-    ports: bool,
 }
 
-fn yes() -> bool {
-    true
+/// What changes later, in the same file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Later {
+    #[serde(flatten)]
+    choices: Choices,
+    #[serde(default)]
+    rest: Rest,
+}
+
+#[derive(Serialize, Deserialize)]
+struct File {
+    #[serde(flatten)]
+    settings: Settings,
+    #[serde(flatten)]
+    later: Later,
+}
+
+impl File {
+    /// Writes it to a machine's folder, whole or not at all.
+    fn write(&self, folder: &Path) -> io::Result<()> {
+        let new = folder.join("machine.json.new");
+        let text = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        fs::write(&new, text)?;
+        fs::rename(&new, folder.join("machine.json"))
+    }
 }
 
 /// The machines, and what the host has to know of those that run.
@@ -86,12 +106,42 @@ pub struct All {
 
 struct Kept {
     settings: Settings,
+    later: Mutex<Later>,
     /// Held while it starts or stops, so that one waits for the other.
     run: Mutex<Option<Running>>,
     /// Whether it runs, for who does not want to wait.
     up: AtomicBool,
     /// What it did at the last look.
     seen: Mutex<Seen>,
+    /// How many sessions are open in it.
+    sessions: AtomicU32,
+}
+
+impl Kept {
+    /// Changes what may change, and writes it down.
+    fn change(&self, change: impl FnOnce(&mut Later)) -> io::Result<()> {
+        let mut later = self.later.lock().expect("never poisoned");
+        let mut new = later.clone();
+        change(&mut new);
+        if new == *later {
+            return Ok(());
+        }
+        let file = File {
+            settings: self.settings.clone(),
+            later: new.clone(),
+        };
+        file.write(&folder().join(&self.settings.name))?;
+        *later = new;
+        Ok(())
+    }
+
+    /// The same for how it is while it does not run, which is no reason to
+    /// fail.
+    fn now(&self, rest: Rest) {
+        if let Err(error) = self.change(|later| later.rest = rest) {
+            log!("machine {}: {error}", self.settings.name);
+        }
+    }
 }
 
 struct Running {
@@ -175,10 +225,10 @@ impl Machines {
                 left.push(path);
                 continue;
             }
-            let settings = fs::read(path.join("machine.json"))
+            let file = fs::read(path.join("machine.json"))
                 .and_then(|text| serde_json::from_slice(&text).map_err(io::Error::other));
-            match settings {
-                Ok(settings) => keep(&mut kept, settings),
+            match file {
+                Ok(file) => keep(&mut kept, file),
                 // Its files stay for who can do something with them.
                 Err(error) => log!("machine in {}: {error}", path.display()),
             }
@@ -203,6 +253,7 @@ impl Machines {
             if !running {
                 *seen = Seen::default();
             }
+            let later = one.later.lock().expect("never poisoned");
             all.watched.folders.extend(seen.watched.folders.clone());
             all.watched.files.extend(seen.watched.files.clone());
             all.machines.push(Machine {
@@ -211,6 +262,10 @@ impl Machines {
                 release: one.settings.release.clone(),
                 running,
                 ports: seen.ports.clone(),
+                shells: one.sessions.load(Ordering::SeqCst),
+                left: seen.left.clone(),
+                rest: later.rest,
+                choices: later.choices.clone(),
             });
         }
         self.changed.send_if_modified(|current| {
@@ -241,8 +296,8 @@ impl Machines {
         let mut making = self.making.lock().expect("never poisoned");
         making.retain(|(name, _)| *name != new.name);
         drop(making);
-        let settings = made?;
-        keep(&mut self.kept.lock().expect("never poisoned"), settings);
+        let file = made?;
+        keep(&mut self.kept.lock().expect("never poisoned"), file);
         self.tell();
         Ok(())
     }
@@ -274,7 +329,7 @@ impl Machines {
         number: u32,
         tell: &mut dyn FnMut(Progress),
         gone: &Arc<AtomicBool>,
-    ) -> io::Result<Settings> {
+    ) -> io::Result<File> {
         // Not a name a machine can have, until it is whole.
         let place = folder().join(format!(".new-{}", new.name));
         remove(&place);
@@ -297,17 +352,19 @@ impl Machines {
                 image,
                 id,
                 number,
-                shares: new.shares.clone(),
-                ports: new.ports,
             };
-            let text = serde_json::to_vec_pretty(&settings).map_err(io::Error::other)?;
-            fs::write(place.join("machine.json"), text)?;
+            let later = Later {
+                choices: new.choices.clone(),
+                rest: Rest::Off,
+            };
+            let file = File { settings, later };
+            file.write(&place)?;
             rustix::fs::sync();
             if gone.load(Ordering::SeqCst) {
                 return Err(io::Error::other("given up"));
             }
             fs::rename(&place, folder().join(&new.name))?;
-            Ok(settings)
+            Ok(file)
         })();
         if made.is_err() {
             remove(&place);
@@ -382,6 +439,7 @@ impl Machines {
         }
         let begin = Instant::now();
         *run = Some(self.start_locked(&kept, shares)?);
+        kept.now(Rest::WithTheVm);
         kept.up.store(true, Ordering::SeqCst);
         drop(run);
         log!("machine {name}: up in {} ms", begin.elapsed().as_millis());
@@ -392,11 +450,18 @@ impl Machines {
     fn start_locked(self: &Arc<Self>, kept: &Arc<Kept>, shares: Vec<Share>) -> io::Result<Running> {
         let settings = &kept.settings;
         let name = &settings.name;
+        let own = kept
+            .later
+            .lock()
+            .expect("never poisoned")
+            .choices
+            .shares
+            .clone();
         let launch = Launch {
             name: name.clone(),
             number: settings.number,
             root: folder().join(name).join("root"),
-            shares: settings.shares.clone().unwrap_or_else(|| shares.clone()),
+            shares: own.unwrap_or_else(|| shares.clone()),
             address: net::Address::new(net::bridge()?, settings.number),
             system: Some(settings.id.clone()),
             script: String::new(),
@@ -475,6 +540,9 @@ impl Machines {
             Some(Err(error)) => log!("machine {name}: {error}"),
             None => log!("machine {name}: turned off from inside"),
         }
+        if run.is_none() {
+            kept.now(Rest::Off);
+        }
         kept.up.store(run.is_some(), Ordering::SeqCst);
         drop(run);
         self.tell();
@@ -484,7 +552,31 @@ impl Machines {
     pub fn stop(&self, name: &str) -> io::Result<()> {
         let kept = self.get(name)?;
         let mut run = kept.run.lock().expect("never poisoned");
+        kept.now(Rest::Off);
         self.stop_locked(&kept, &mut run, DOWN)
+    }
+
+    /// Shuts down a machine that nobody uses, as it was a moment ago.
+    pub fn put_to_sleep(&self, name: &str) -> io::Result<()> {
+        let kept = self.get(name)?;
+        let mut run = kept.run.lock().expect("never poisoned");
+        if run.is_none() {
+            return Ok(());
+        }
+        if kept.sessions.load(Ordering::SeqCst) > 0 {
+            return Err(io::Error::other(format!("a shell is open in {name}")));
+        }
+        kept.now(Rest::Asleep);
+        self.stop_locked(&kept, &mut run, DOWN)
+    }
+
+    /// Changes what was chosen for a machine.
+    pub fn choose(&self, name: &str, choices: Choices) -> io::Result<()> {
+        let kept = self.get(name)?;
+        kept.change(|later| later.choices = choices)?;
+        kept.seen.lock().expect("never poisoned").look_again();
+        self.tell();
+        Ok(())
     }
 
     fn stop_locked(
@@ -563,11 +655,13 @@ impl Machines {
     }
 }
 
-fn keep(kept: &mut BTreeMap<String, Arc<Kept>>, settings: Settings) {
+fn keep(kept: &mut BTreeMap<String, Arc<Kept>>, File { settings, later }: File) {
     let machine = Kept {
         run: Mutex::default(),
         up: AtomicBool::new(false),
         seen: Mutex::default(),
+        sessions: AtomicU32::new(0),
+        later: Mutex::new(later),
         settings,
     };
     kept.insert(machine.settings.name.clone(), Arc::new(machine));

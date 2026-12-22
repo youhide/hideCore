@@ -175,11 +175,45 @@ pub struct NewMachine {
     pub user: String,
     /// The host's time zone, such as `America/Sao_Paulo`.
     pub zone: Option<String>,
+    #[serde(flatten)]
+    pub choices: Choices,
+}
+
+/// What the user chooses for a machine, when it is made and later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choices {
     /// Its own list of the host's folders. `None`: it follows the setting,
     /// also when that changes.
     pub shares: Option<Vec<Share>>,
     /// Whether the ports it listens on are on the host's `localhost`, too.
     pub ports: bool,
+    /// `true`: it starts with the VM and never goes to sleep. `false`: it goes
+    /// to sleep when nobody uses it. `None`: it does as the setting says.
+    pub keep_running: Option<bool>,
+}
+
+impl Default for Choices {
+    fn default() -> Self {
+        Self {
+            shares: None,
+            ports: true,
+            keep_running: None,
+        }
+    }
+}
+
+/// How a machine is while it does not run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rest {
+    /// The user turned it off, from inside or from outside.
+    #[default]
+    Off,
+    /// Nobody used it. The next shell starts it.
+    Asleep,
+    /// It ran when the VM stopped.
+    WithTheVm,
 }
 
 /// A port a machine listens on.
@@ -199,7 +233,74 @@ pub struct Machine {
     pub release: String,
     pub running: bool,
     /// What it listens on, while it runs.
+    #[serde(default)]
     pub ports: Vec<Port>,
+    /// How many shells are open in it.
+    #[serde(default)]
+    pub shells: u32,
+    /// The programs that shells left running, by their names.
+    #[serde(default)]
+    pub left: Vec<String>,
+    /// How it is while it does not run.
+    #[serde(default)]
+    pub rest: Rest,
+    #[serde(default)]
+    pub choices: Choices,
+}
+
+/// Why a machine that runs does not go to sleep.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InUse {
+    Shells(u32),
+    /// Something that a shell left running.
+    Left(String),
+    Port(Port),
+    /// It was chosen so.
+    Kept,
+}
+
+impl Machine {
+    /// As it is after the VM stopped.
+    pub fn without_the_vm(&mut self) {
+        self.running = false;
+        self.ports.clear();
+        self.shells = 0;
+        self.left.clear();
+    }
+
+    /// Why it does not go to sleep, if it does not. `sleep` is whether machines
+    /// do when nobody uses them, for those without a choice of their own.
+    pub fn in_use(&self, sleep: bool) -> Option<InUse> {
+        if self.shells > 0 {
+            return Some(InUse::Shells(self.shells));
+        }
+        // `tmux` says more than the shells in it.
+        const SHELLS: [&str; 6] = ["ash", "bash", "dash", "fish", "sh", "zsh"];
+        let says = |name: &&String| !SHELLS.contains(&name.as_str());
+        if let Some(name) = self.left.iter().find(says).or(self.left.first()) {
+            return Some(InUse::Left(name.clone()));
+        }
+        // One that something else has on the host is of no use there.
+        if let Some(port) = self.ports.iter().find(|port| !port.taken) {
+            return Some(InUse::Port(*port));
+        }
+        self.choices
+            .keep_running
+            .unwrap_or(!sleep)
+            .then_some(InUse::Kept)
+    }
+}
+
+impl std::fmt::Display for InUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Shells(1) => write!(f, "a shell"),
+            Self::Shells(shells) => write!(f, "{shells} shells"),
+            Self::Left(name) => write!(f, "{name}"),
+            Self::Port(port) => write!(f, "port {}", port.port),
+            Self::Kept => write!(f, "kept running"),
+        }
+    }
 }
 
 /// How a long request goes, until [`Self::Done`] or [`Self::Failed`].

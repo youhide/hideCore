@@ -721,7 +721,7 @@ mod tests {
             });
             let web = start(&engine, Some(0)).expect("listens");
             let port = web.port;
-            tokio::spawn(ports::forward(engine.clone(), Some(web)));
+            tokio::spawn(ports::forward(engine.clone(), Some(web), Arc::new([])));
             Self {
                 guest,
                 engine,

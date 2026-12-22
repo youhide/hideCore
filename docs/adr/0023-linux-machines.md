@@ -515,6 +515,28 @@ Added after the first step, and tried in QEMU:
 - Only what is directly in a watched folder is passed on: `node_modules`, which
   watchers leave out, costs nothing in the machine.
 
+## Sleeping machines
+
+Point 8, tried in QEMU:
+
+- **What a shell left running** is, with systemd, whatever is in the user's part of
+  the machine's cgroups but for the user's own systemd and its message bus: those
+  end by themselves ten seconds after the last session. In Alpine it is what is
+  left in the cgroup of a session.
+- So a session ends with its program, and not with what that left behind: `tmux`
+  and a server in the background stay. A client that goes away without a word
+  ends what was at its terminal, as closing any terminal does.
+- **The daemon decides,** since it has the setting and knows which ports reach the
+  Mac. A machine that goes to sleep is no use of the VM: with the last one it stops
+  at once, not after the same time again.
+- **What a machine has chosen** is in its `machine.json`: its folders, its ports, and
+  `keep_running`, which is yes, no, or as `machines.sleep` in `config.toml` says.
+  `hidecore machine set` changes them.
+- A machine that ran when the VM stopped, one that sleeps and one that was turned
+  off are told apart: of those to be kept running, only the last does not start
+  with the VM.
+- Not there yet: SSH, and names, whose page is to say that a machine sleeps.
+
 ## What the owner chose
 
 On 2026-12-22, as proposed, and with the folders as a setting besides.

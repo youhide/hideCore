@@ -606,7 +606,15 @@ fn handle(message: HostMessage, agent: &Agent) -> std::io::Result<AgentMessage> 
             agent.machines.start(&name, shares)?;
             AgentMessage::Done
         }
-        HostMessage::StopMachine { name } => {
+        HostMessage::SetMachine { name, choices } => {
+            agent.machines.choose(&name, choices)?;
+            AgentMessage::Done
+        }
+        HostMessage::StopMachine { name, asleep: true } => {
+            agent.machines.put_to_sleep(&name)?;
+            AgentMessage::Done
+        }
+        HostMessage::StopMachine { name, .. } => {
             agent.machines.stop(&name)?;
             AgentMessage::Done
         }

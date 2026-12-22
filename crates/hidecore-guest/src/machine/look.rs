@@ -57,12 +57,21 @@ pub struct Seen {
     used: Option<u64>,
     pub ports: Vec<Port>,
     pub watched: Watched,
+    /// The programs that shells left running.
+    pub left: Vec<String>,
     /// When to look for watches again.
     next: Option<Instant>,
     /// Where what is watched was: the kernel may have forgotten since.
     places: BTreeMap<Watch, (String, bool)>,
     /// Whether that was put off.
     waiting: bool,
+}
+
+impl Seen {
+    /// Looks the next time, also if the machine did nothing.
+    pub fn look_again(&mut self) {
+        self.used = None;
+    }
 }
 
 /// A socket that waits for others.
@@ -183,11 +192,22 @@ fn look_at(kept: &Kept, shares: &[Shared]) -> io::Result<bool> {
     }
     seen.used = used;
     let mut new = false;
-    if kept.settings.ports {
-        let ports = ports(&listeners(running.init)?);
-        new |= seen.ports != ports;
-        seen.ports = ports;
-    }
+    let wanted = kept.later.lock().expect("never poisoned").choices.ports;
+    let ports = if wanted {
+        ports(&listeners(running.init)?)
+    } else {
+        Vec::new()
+    };
+    new |= seen.ports != ports;
+    seen.ports = ports;
+    // What runs from an open shell is that shell's.
+    let left = if kept.sessions.load(Ordering::SeqCst) > 0 {
+        Vec::new()
+    } else {
+        left(&cgroup)
+    };
+    new |= seen.left != left;
+    seen.left = left;
     let begin = Instant::now();
     seen.waiting = seen.next.is_some_and(|next| begin < next);
     if !seen.waiting && !shares.is_empty() {
@@ -424,6 +444,46 @@ fn place(watch: &Watch, share: &Shared) -> io::Result<(String, bool)> {
         .ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
+/// The names of the programs that sessions left running: what is in one of
+/// logind's, what the user's own systemd runs, and what is in the cgroup of one
+/// of ours where there is no systemd.
+fn left(cgroup: &Path) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    let mut add = |pid: &str| {
+        let name = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        // Of systemd's login itself.
+        if !name.is_empty() && name.trim() != "(sd-pam)" {
+            names.insert(name.trim().to_owned());
+        }
+    };
+    let helpers = fs::read_dir(cgroup.join(super::HELPERS));
+    for session in helpers.into_iter().flatten().flatten() {
+        // Goes away once it is empty, and not before.
+        if rustix::fs::rmdir(session.path()).is_err() {
+            each_process(&session.path(), &mut add);
+        }
+    }
+    each_of_the_user(&cgroup.join("user.slice"), &mut add);
+    names.into_iter().collect()
+}
+
+/// Every process of a user's, but for the user's systemd itself and the message
+/// bus that comes with it.
+fn each_of_the_user(cgroup: &Path, with: &mut dyn FnMut(&str)) {
+    let processes = fs::read_to_string(cgroup.join("cgroup.procs")).unwrap_or_default();
+    processes.lines().for_each(&mut *with);
+    for entry in fs::read_dir(cgroup).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && name != "init.scope"
+            && !name.starts_with("dbus")
+        {
+            each_of_the_user(&entry.path(), with);
+        }
+    }
+}
+
 /// Whether anything but its init runs in a machine.
 pub fn has_programs(cgroup: &Path) -> bool {
     let mut any = false;
@@ -443,7 +503,7 @@ fn is_program(status: &str) -> bool {
 }
 
 /// Calls `with` for every process in a cgroup and those below it.
-fn each_process(cgroup: &Path, with: &mut dyn FnMut(&str)) {
+pub fn each_process(cgroup: &Path, with: &mut dyn FnMut(&str)) {
     let processes = fs::read_to_string(cgroup.join("cgroup.procs")).unwrap_or_default();
     processes.lines().for_each(&mut *with);
     for entry in fs::read_dir(cgroup).into_iter().flatten().flatten() {
