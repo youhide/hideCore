@@ -70,7 +70,11 @@ next to Docker's own, and anything on a Mac.
 
 **What root in it can do.** Everything in the machine. Not in the VM: it could
 not mount the data disk, write the kernel's settings or see other processes.
-To the Mac's files that it was given, it does what the user could do.
+
+**What it can do to the Mac's files that it was given** is what the user could
+do, and not only root: every process in the machine can, whatever its user. A
+service that runs as `nobody` reads a 0600 key in the user's home. On a share,
+file modes separate nobody. The app says so where the folders are set.
 
 **What this is not.** A machine is no place for hostile code. A hole in the
 kernel leads to the VM, and with it to Docker's data and every folder shared
@@ -215,16 +219,27 @@ which the emulated processor could not say.
   too much to watch, so only folders are followed that a process in the machine
   has a watch on.
 
-*To check in the VM, before any code:* what Apple's server makes of all this.
-It [works as the user who runs the VM and ignores changes of
-owner](https://developer.apple.com/documentation/virtualization/vzvirtiofilesystemdevice),
-and developers [report](https://developer.apple.com/forums/thread/779419) that
-a file seems to belong to whoever asks. An ID-mapped mount of the share itself
-needs [the server's consent](https://lwn.net/Articles/988657/), which Apple's
-is not known to give; the plan above does not need one, since the share is
-bound as it is and the machine's map has the Mac's IDs in it. Then: who owns
-files made by the user, by root and by a service; Git's ownership check; and
-how the watches of a process can be listed.
+**What Apple's file sharing does with owners**, seen on the Intel Mac with macOS
+15.7 before any code was written, with containers under `/Users` as callers:
+
+- A file belongs to whoever asks. Linux keeps the answer, so the next caller
+  sees the one before as the owner.
+- User 1048576 creates, reads and appends as any other does. On the Mac all of
+  it belongs to the user. A file nobody may write to there is refused to
+  everyone, root included.
+- `chmod` and `chown` go by the owner Linux kept, and so fail for the user after
+  root has looked. `git init` failed that way in half of the tries.
+
+So the guest's kernel gets a small patch: on our shares the owner always is
+whoever asks, and the Mac alone decides what is allowed. The machine's user, its
+root and its services each see themselves as the owner. ID-mapped mounts of the
+share, which need [the server's consent](https://lwn.net/Articles/988657/), are
+not needed.
+
+A unit that must stay out of the home needs `ProtectHome=` or
+`InaccessiblePaths=`. File modes do not do it.
+
+*To check in the VM:* how the watches of a process can be listed.
 
 ### 5. The network
 

@@ -198,8 +198,7 @@ The sidebar, grouped:
 ## M6: v0.4, Linux machines
 
 How they work is decided in
-[ADR 0023](adr/0023-linux-machines.md). Before any code, it wants to know how
-Apple's file sharing treats a file's owner.
+[ADR 0023](adr/0023-linux-machines.md).
 
 - [ ] `hidecore machine create ubuntu`, `hidecore shell ubuntu`.
 - [ ] Images for Ubuntu, Debian, Fedora, Arch and Alpine.
