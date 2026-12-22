@@ -41,6 +41,8 @@ mod hybrid;
 #[cfg(target_os = "linux")]
 mod init;
 #[cfg(target_os = "linux")]
+mod limits;
+#[cfg(target_os = "linux")]
 mod machine;
 #[cfg(target_os = "linux")]
 mod network;
@@ -70,6 +72,9 @@ fn main() -> std::process::ExitCode {
         .and_then(|tool| machine::tools::run(tool, &args))
     {
         return code;
+    }
+    if matches!(args.first(), Some(role) if role != "agent") {
+        limits::of_programs();
     }
     match args.first().map(String::as_str) {
         Some("agent") => agent::main(),

@@ -29,7 +29,7 @@ use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener, Vso
 
 use crate::machine::{All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
-use crate::{binfmt, costs, environment, events, init, network, ports, replaced};
+use crate::{binfmt, costs, environment, events, init, limits, network, ports, replaced};
 
 /// What the agent keeps between requests.
 #[derive(Default)]
@@ -42,6 +42,7 @@ struct Agent {
 }
 
 pub fn main() -> ExitCode {
+    limits::of_the_agent();
     let agent = Arc::new(Agent::default());
     if getpid().is_init() {
         start_system(&agent);
@@ -149,8 +150,8 @@ fn halt() -> ExitCode {
 }
 
 async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
-    let requests = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, AGENT_PORT))?;
-    let streams = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, STREAM_PORT))?;
+    let requests = listen(AGENT_PORT)?;
+    let streams = listen(STREAM_PORT)?;
     log!("listening on vsock ports {AGENT_PORT} and {STREAM_PORT}");
     tokio::spawn(agent.machines.clone().look());
     let running = ports::watch();
@@ -167,12 +168,18 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
                         }
                     });
                 }
-                Err(error) => log!("streams: {error}"),
+                Err(error) => refused("streams", &error).await,
             }
         }
     });
     loop {
-        let (stream, peer) = requests.accept().await?;
+        let (stream, peer) = match requests.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                refused("requests", &error).await;
+                continue;
+            }
+        };
         if !is_host(peer) {
             log!("connection from {peer:?}: refused");
             continue;
@@ -185,6 +192,24 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
             }
         });
     }
+}
+
+/// A connection could not be taken, for want of files or memory. It is still there: the
+/// next look a moment later, when others may have ended. Never the agent's end, which is
+/// the VM's.
+async fn refused(what: &str, error: &std::io::Error) {
+    log!("{what}: {error}");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
+/// Listens on `port` for the host. What comes while the queue is full is refused, not kept
+/// waiting as over TCP, and the library's queue of 128 is short for a browser or a load
+/// test at a published port. Listening again makes it longer.
+fn listen(port: u32) -> std::io::Result<VsockListener> {
+    const QUEUE: i32 = 4096;
+    let listener = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, port))?;
+    rustix::net::listen(&listener, QUEUE)?;
+    Ok(listener)
 }
 
 /// Vsock has no namespaces, so a container or a machine could ask too. The

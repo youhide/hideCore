@@ -164,6 +164,9 @@ Results and numbers: `docs/spikes/`.
   VM: Virtualization.framework stops emptying the shared queue. Streams go
   through `hidecore-stream` (ADR 0019); anything new on vsock must always be
   read at once.
+- vsock refuses what comes while a listener's queue is full, where TCP would keep
+  it waiting, and the crate's queue is 128: the agent listens with 4,096
+  (`agent.rs`). A burst of 3,000 connections to a port gets through.
 - FSEvents flags add up over a file's recent history: a `chmod` is reported
   as a modification too. Compare what the file is like, not the flags
   (`files.rs`).

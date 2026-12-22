@@ -19,7 +19,8 @@ Mac's place unless it says otherwise.
 folder is the user's alone (0700), and each socket too (0600).
 
 - They cannot be reached from the VM through a shared folder: a socket is of the kernel that
-  made it. One in a shared folder of a machine refused the machine's user and root.
+  made it. One in a shared folder of a machine refused the machine's user and root, and on
+  the Mac, through Apple's file server, one refused a container.
 - **`-v /var/run/docker.sock:/var/run/docker.sock` gives a container all of the user's
   folders,** as with every Docker.
 - `~/.hidecore` is covered in the machines. A container that is given the whole home folder
@@ -84,6 +85,9 @@ before the exchange. None is put in place unless the user says so.
 1. **The daemon could run out of files.** launchd gives a program 256, and it never asked for
    more: with that limit the Docker socket stopped answering at the 118th connection.
    It now allows itself 10,240, and a machine gets at most 256 ports on the Mac.
+   The agent in the VM came next: it had the kernel's 1024, and at some 500 connections to a
+   published port it took no more, or powered the VM off. It has 524,288 now, and waits when
+   there is nothing left. Containers and machines may ask for as many, where they had 4096.
 2. **An image could take a project's name.** With the labels of a project in it, `docker run`
    alone moved `shop.hidecore.localhost` to the new container, with the browser's cookies for
    that name, and the app took the container for one of the project: removing the project
@@ -104,5 +108,5 @@ before the exchange. None is put in place unless the user says so.
 
 ## Not tried
 
-The daemon's limit as launchd really sets it, and Apple's file server with a socket in a shared
-folder: both on a Mac. No one from outside the project has looked at any of this.
+The daemon's limit as launchd really sets it, on a Mac: only a signed release has the launch
+agent. No one from outside the project has looked at any of this.
