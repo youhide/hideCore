@@ -17,7 +17,7 @@ use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::machine;
 use hidecore_core::model::{EngineState, Environment, EnvironmentKind, Status, VmUsage};
 use tokio::net::UnixStream;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::agent::Agent;
 use crate::files::Mounts;
@@ -45,6 +45,16 @@ pub trait Machine: Send + Sync + 'static {
     fn usage(&self) -> Option<VmUsage>;
 }
 
+/// Whether what changed in the machines is somebody's use of them.
+fn is_use(before: &[machine::Machine], now: &[machine::Machine]) -> bool {
+    before.len() != now.len()
+        || before.iter().zip(now).any(|(before, now)| {
+            let same = (&before.name, before.running, before.shells)
+                == (&now.name, now.running, now.shells);
+            !same && (now.running || now.rest != machine::Rest::Asleep)
+        })
+}
+
 /// How long the agent has to answer after the machine starts.
 const AGENT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the guest has to power off before it is killed: Docker's own
@@ -67,6 +77,9 @@ pub struct Engine<B: Backend> {
     mounts: watch::Sender<Mounts>,
     /// The Linux machines, as the feed last said (ADR 0023).
     machines: watch::Sender<Vec<machine::Machine>>,
+    /// Held to write while a machine is put to sleep, and to read while a
+    /// session begins in one.
+    pub(crate) sleep: RwLock<()>,
     /// The port the names of containers are on (ADR 0021).
     pub domains: OnceLock<u16>,
     /// The text of `config.toml` the daemon started with.
@@ -84,6 +97,7 @@ impl<B: Backend> Engine<B> {
             containers: AtomicU32::new(0),
             mounts: watch::Sender::new(Mounts::default()),
             machines: watch::Sender::new(Vec::new()),
+            sleep: RwLock::default(),
             domains: OnceLock::new(),
             config: OnceLock::new(),
         })
@@ -273,14 +287,18 @@ impl<B: Backend> Engine<B> {
         });
     }
 
-    /// The machines the guest has: one that starts or stops counts as use.
+    /// The machines the guest has: one that starts or stops counts as use, and
+    /// so does a shell in one. One that goes to sleep does not: it was not used
+    /// for long enough, and the VM need not wait as long again.
     pub fn note_machines(&self, machines: Vec<machine::Machine>) {
-        let changed = self.machines.send_if_modified(|current| {
+        let mut used = false;
+        self.machines.send_if_modified(|current| {
             let changed = *current != machines;
+            used = changed && is_use(current, &machines);
             *current = machines;
             changed
         });
-        if changed {
+        if used {
             self.touch();
         }
     }
@@ -295,8 +313,7 @@ impl<B: Backend> Engine<B> {
         self.note_containers(0, Mounts::default());
         let mut machines = self.machines.borrow().clone();
         for machine in &mut machines {
-            machine.running = false;
-            machine.ports.clear();
+            machine.without_the_vm();
         }
         self.note_machines(machines);
     }
@@ -713,6 +730,10 @@ pub(crate) mod tests {
             release: "26.04".into(),
             running,
             ports: Vec::new(),
+            shells: 0,
+            left: Vec::new(),
+            rest: machine::Rest::default(),
+            choices: machine::Choices::default(),
         };
         engine.note_machines(vec![machine(true)]);
         engine.note_containers(0, Mounts::default());

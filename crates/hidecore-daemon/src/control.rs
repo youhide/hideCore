@@ -103,7 +103,15 @@ async fn session<B: Backend>(
                     result(machines::ask(engine, HostMessage::StartMachine { name, shares }).await)
                 }
                 ClientMessage::StopMachine { name } => {
-                    result(machines::ask(engine, HostMessage::StopMachine { name }).await)
+                    let stop = HostMessage::StopMachine {
+                        name,
+                        asleep: false,
+                    };
+                    result(machines::ask(engine, stop).await)
+                }
+                ClientMessage::SetMachine { name, choices } => {
+                    let set = HostMessage::SetMachine { name, choices };
+                    result(machines::ask(engine, set).await)
                 }
                 ClientMessage::DeleteMachine { name } => {
                     result(machines::ask(engine, HostMessage::DeleteMachine { name }).await)
@@ -216,7 +224,7 @@ fn result(outcome: io::Result<()>) -> ServerMessage {
 
 #[cfg(test)]
 mod tests {
-    use hidecore_core::machine::{NewMachine, Progress, Session};
+    use hidecore_core::machine::{Choices, NewMachine, Progress, Session};
 
     use super::*;
     use crate::engine::tests::FakeBackend;
@@ -264,13 +272,12 @@ mod tests {
         assert_eq!(engine.status().state, EngineState::Stopped);
 
         let machine = NewMachine {
-            ports: true,
             name: "ubuntu".into(),
             distro: "ubuntu".into(),
             release: "26.04".into(),
             user: "ana".into(),
             zone: None,
-            shares: None,
+            choices: Choices::default(),
         };
         let new = ClientMessage::NewMachine { machine };
         let (mut client, mut decoder, reply) = ask(&engine, &new).await;

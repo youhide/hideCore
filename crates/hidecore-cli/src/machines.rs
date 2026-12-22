@@ -4,12 +4,14 @@ use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use hidecore_client::control::Client;
 use hidecore_client::machines::{self, Running};
 use hidecore_client::show;
 use hidecore_core::guest::Protocol;
-use hidecore_core::machine::{DISTROS, Machine, Piece, Port, Progress, Session, Size, Terminal};
+use hidecore_core::machine::{
+    Choices, DISTROS, InUse, Machine, Piece, Port, Progress, Rest, Session, Size, Terminal,
+};
 use hidecore_core::paths::Paths;
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
 use signal_hook::consts::SIGWINCH;
@@ -35,6 +37,20 @@ pub enum MachineCommand {
         /// The ports it listens on are not on this computer's localhost.
         #[arg(long)]
         no_ports: bool,
+        /// It starts with the VM, and does not go to sleep when nobody uses it:
+        /// for what works without a port, as cron does.
+        #[arg(long)]
+        keep_running: bool,
+    },
+    /// Changes what was chosen for a machine.
+    Set {
+        name: String,
+        what: What,
+        /// keep-running: on, off (it sleeps when nobody uses it) or default (as
+        /// config.toml says). ports: on or off. shares: default, none, or its
+        /// own folders, each PATH or PATH:ro; for when it starts next.
+        #[arg(required = true)]
+        value: Vec<String>,
     },
     /// The machines there are.
     #[command(visible_alias = "ls")]
@@ -56,6 +72,38 @@ pub enum MachineCommand {
     },
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+pub enum What {
+    KeepRunning,
+    Ports,
+    Shares,
+}
+
+/// Takes one choice as the command line has it.
+fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> io::Result<()> {
+    let words: Vec<_> = value.iter().map(String::as_str).collect();
+    let on = match &*words {
+        ["on"] => Some(true),
+        ["off"] => Some(false),
+        _ => None,
+    };
+    match (what, &*words) {
+        (What::KeepRunning, ["default"]) => choices.keep_running = None,
+        (What::KeepRunning, _) if on.is_some() => choices.keep_running = on,
+        (What::KeepRunning, _) => return Err(io::Error::other("on, off or default?")),
+        (What::Ports, _) => {
+            choices.ports = on.ok_or_else(|| io::Error::other("on or off?"))?;
+        }
+        (What::Shares, ["default"]) => choices.shares = None,
+        (What::Shares, ["none"]) => choices.shares = Some(Vec::new()),
+        (What::Shares, folders) => {
+            let folders = folders.iter().map(|folder| machines::share(folder, home));
+            choices.shares = Some(folders.collect::<io::Result<_>>()?);
+        }
+    }
+    Ok(())
+}
+
 fn connect(paths: &Paths) -> io::Result<Client> {
     Client::connect(&paths.control_socket)?
         .ok_or_else(|| io::Error::other("hideCore is not running: hidecore start"))
@@ -70,14 +118,19 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             share,
             no_share,
             no_ports,
+            keep_running,
         } => {
             let shares = share
                 .iter()
                 .map(|share| machines::share(share, home))
                 .collect::<io::Result<Vec<_>>>()?;
             let own = no_share || !shares.is_empty();
-            let mut new = machines::new(&name, distro.as_deref(), own.then_some(shares), home)?;
-            new.ports = !no_ports;
+            let choices = Choices {
+                shares: own.then_some(shares),
+                ports: !no_ports,
+                keep_running: keep_running.then_some(true),
+            };
+            let new = machines::new(&name, distro.as_deref(), choices, home)?;
             let mut line = Line::default();
             let made = machines::create(&mut client, new, |progress| line.show(&progress));
             line.end();
@@ -103,21 +156,42 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             };
             let name = widest("NAME", &mut machines.iter().map(|one| one.name.len()));
             let kind = widest("SYSTEM", &mut machines.iter().map(|one| system(one).len()));
-            println!("{:name$}  {:kind$}  {:7}  PORTS", "NAME", "SYSTEM", "STATE");
+            println!(
+                "{:name$}  {:kind$}  {:7}  {:12}  PORTS",
+                "NAME", "SYSTEM", "STATE", "IN USE BY"
+            );
             for machine in &machines {
-                let state = if machine.running {
-                    "running"
-                } else {
-                    "stopped"
+                let state = match machine.rest {
+                    _ if machine.running => "running",
+                    Rest::Asleep => "asleep",
+                    Rest::Off | Rest::WithTheVm => "off",
+                };
+                // Its ports say more in their own column.
+                let used = match machine.in_use(true) {
+                    Some(InUse::Port(_)) | None => String::new(),
+                    Some(_) if !machine.running => String::new(),
+                    Some(used) => used.to_string(),
                 };
                 let ports: Vec<_> = machine.ports.iter().map(port).collect();
                 let line = format!(
-                    "{:name$}  {:kind$}  {state}  {}",
+                    "{:name$}  {:kind$}  {state:7}  {used:12}  {}",
                     machine.name,
                     system(machine),
                     ports.join(", ")
                 );
                 println!("{}", line.trim_end());
+            }
+        }
+        MachineCommand::Set { name, what, value } => {
+            let machines = machines::list(&mut client)?;
+            let machine = machines.into_iter().find(|machine| machine.name == name);
+            let machine =
+                machine.ok_or_else(|| io::Error::other(format!("no machine called {name}")))?;
+            let mut choices = machine.choices;
+            choose(&mut choices, what, &value, home)?;
+            machines::choose(&mut client, &name, choices)?;
+            if matches!(what, What::Shares) && machine.running {
+                println!("{name} has its folders as they were until it starts again.");
             }
         }
         MachineCommand::Start { name } => machines::start(&mut client, &name)?,
@@ -260,4 +334,29 @@ fn port(port: &Port) -> String {
     };
     let taken = if port.taken { " (taken)" } else { "" };
     format!("{}{protocol}{taken}", port.port)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choices_from_words() {
+        let home = std::env::temp_dir();
+        let mut choices = Choices::default();
+        let mut set = |what, words: &[&str]| {
+            let words: Vec<_> = words.iter().map(|word| (*word).to_owned()).collect();
+            choose(&mut choices, what, &words, &home).map(|()| choices.clone())
+        };
+        let kept = |choices: Choices| choices.keep_running;
+        assert_eq!(kept(set(What::KeepRunning, &["on"]).unwrap()), Some(true));
+        assert_eq!(kept(set(What::KeepRunning, &["default"]).unwrap()), None);
+        assert!(set(What::KeepRunning, &["maybe"]).is_err());
+        assert!(!set(What::Ports, &["off"]).unwrap().ports);
+        assert!(set(What::Ports, &["on", "off"]).is_err());
+        let shares = set(What::Shares, &["~:ro"]).unwrap().shares.unwrap();
+        assert!(shares.len() == 1 && shares[0].read_only);
+        assert_eq!(set(What::Shares, &["none"]).unwrap().shares, Some(vec![]));
+        assert_eq!(set(What::Shares, &["default"]).unwrap().shares, None);
+    }
 }

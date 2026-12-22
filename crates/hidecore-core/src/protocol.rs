@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::files::Place;
-use crate::machine::{Machine, NewMachine, Progress, Session};
+use crate::machine::{Choices, Machine, NewMachine, Progress, Session};
 use crate::model::Status;
 
 /// Bumped whenever a message changes incompatibly.
@@ -67,6 +67,12 @@ pub enum ClientMessage {
     },
     DeleteMachine {
         name: String,
+    },
+    /// Changes what was chosen for a machine. Its folders change when it
+    /// starts next.
+    SetMachine {
+        name: String,
+        choices: Choices,
     },
     /// Runs a program in a machine, which is started if it does not run.
     /// Answered with [`ServerMessage::Done`]; from then on the connection

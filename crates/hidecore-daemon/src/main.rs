@@ -137,11 +137,12 @@ mod run {
                 ..share
             }
         });
+        let shares: Arc<[Share]> = shares.collect();
         tokio::spawn(control::serve(
             control_socket,
             engine.clone(),
             quit.clone(),
-            shares.collect(),
+            shares.to_vec(),
         ));
         tokio::spawn(machines::remember(
             engine.clone(),
@@ -152,9 +153,14 @@ mod run {
             .enabled
             .then(|| web::start(&engine, config.domains.port))
             .flatten();
-        tokio::spawn(ports::forward(engine.clone(), web));
+        tokio::spawn(ports::forward(engine.clone(), web, shares));
         tokio::spawn(files::forward(engine.clone()));
         tokio::spawn(engine.clone().watch_idle(config.idle.clone()));
+        tokio::spawn(machines::watch_idle(
+            engine.clone(),
+            config.idle.after,
+            config.machines.sleep,
+        ));
 
         let mut term = signal(SignalKind::terminate())?;
         let mut interrupt = signal(SignalKind::interrupt())?;

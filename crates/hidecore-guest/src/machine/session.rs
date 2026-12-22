@@ -9,27 +9,35 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::{Arc, OnceLock, mpsc};
+use std::time::{Duration, Instant};
 
 use hidecore_core::machine::{MAX_PIECE, Piece, Pieces, Session, Size, Terminal};
 use hidecore_guest::root::Root;
 use hidecore_guest::users::{USER, User, user_in};
+use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::{Gid, Mode, OFlags, Uid, fchmod, fchown};
+use rustix::io::Errno;
+use rustix::process::Signal;
 use rustix::pty::{OpenptFlags, ioctl_tiocgptpeer, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
+use rustix::time::Timespec;
 
-use super::Machines;
 use super::launch::{Beside, id_outside};
+use super::look::each_process;
 use super::system::Init;
-use crate::environment::{kill_cgroup, remove_cgroup};
-use crate::reaper::{Exit, reaper};
+use super::{Kept, Machines};
+use crate::reaper::{Exit, reaper, signal};
 
 /// The group of terminals, the same number in every distribution.
 const TTY: u32 = 5;
 
 /// A session that began.
 pub struct Begun {
+    /// Counts it as open.
+    _open: Open,
+    /// The process that holds it, whose number is that of its session.
+    leader: i32,
     /// What runs in the machine for it.
     beside: Beside,
     /// The unit of systemd's that the program is.
@@ -44,9 +52,41 @@ pub struct Begun {
     terminal: Option<OwnedFd>,
 }
 
+/// One of the sessions that are open in a machine, until it is dropped.
+struct Open {
+    machines: Arc<Machines>,
+    machine: Arc<Kept>,
+}
+
+impl Open {
+    fn new(machines: &Arc<Machines>, name: &str) -> io::Result<Self> {
+        let machine = machines.get(name)?;
+        machine.sessions.fetch_add(1, Ordering::SeqCst);
+        machines.tell();
+        Ok(Self {
+            machines: machines.clone(),
+            machine,
+        })
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        // What it left has to be known before nobody seems to use the machine.
+        self.machine.sessions.fetch_sub(1, Ordering::SeqCst);
+        self.machine
+            .seen
+            .lock()
+            .expect("never poisoned")
+            .look_again();
+        self.machines.tell();
+    }
+}
+
 impl Machines {
     /// Starts what `session` asks for in a machine that runs.
-    pub fn session(&self, session: &Session) -> io::Result<Begun> {
+    pub fn session(self: &Arc<Self>, session: &Session) -> io::Result<Begun> {
+        let open = Open::new(self, &session.machine)?;
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let (pid, number, init) = self.running(&session.machine)?;
         let root = Root::at(&PathBuf::from(format!("/proc/{pid}/root")))?;
@@ -115,10 +155,13 @@ impl Machines {
             } else {
                 command.stdin(Stdio::null());
             }
+            let spawned = reaper().spawn(&mut command)?;
             Begun {
+                _open: open,
+                leader: spawned.pid,
                 beside,
                 unit,
-                exit: reaper().spawn(&mut command)?.exit,
+                exit: spawned.exit,
                 input: Some(master.try_clone()?),
                 output: master,
                 errors: None,
@@ -127,11 +170,13 @@ impl Machines {
         } else {
             let [input, output, errors] = streams.expect("one or the other");
             command.stdin(input.0).stdout(output.1).stderr(errors.1);
-            let exit = reaper().spawn(&mut command)?.exit;
+            let spawned = reaper().spawn(&mut command)?;
             Begun {
+                _open: open,
+                leader: spawned.pid,
                 beside,
                 unit,
-                exit,
+                exit: spawned.exit,
                 input: Some(input.1.into()),
                 output: output.0.into(),
                 errors: Some(errors.0.into()),
@@ -248,11 +293,17 @@ impl Begun {
             let mut client = to_client.lock().expect("never poisoned");
             client.write_all(&piece.encode())
         };
+        // When the program ended, so that nobody waits for what it left running
+        // with its output.
+        let ended = OnceLock::new();
+        let ended = &ended;
         let pass_on = |from: File, piece: fn(Vec<u8>) -> Piece| {
             let mut from = from;
             let mut buffer = vec![0; MAX_PIECE];
             // A terminal that nobody has open any more is an error to read.
-            while let Ok(len @ 1..) = from.read(&mut buffer) {
+            while more_comes(&from, ended)
+                && let Ok(len @ 1..) = from.read(&mut buffer)
+            {
                 if send(piece(buffer[..len].to_vec())).is_err() {
                     break;
                 }
@@ -261,7 +312,7 @@ impl Begun {
         let input = self.input.take();
         let over = AtomicBool::new(false);
         let over = &over;
-        let (beside, unit) = (&self.beside, self.unit);
+        let (beside, unit, leader) = (&self.beside, self.unit, self.leader);
         let terminal = self.terminal.is_some();
         let slave = self.terminal;
         std::thread::scope(|scope| {
@@ -274,17 +325,19 @@ impl Begun {
                 hear(hearing, input, terminal);
                 // The client left in the middle: so does the program. It may be
                 // only starting, so it is told until it is over.
-                while !over.load(Ordering::SeqCst) {
-                    end(beside, unit.as_deref());
+                for times in 0.. {
+                    if over.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    match &unit {
+                        Some(unit) => end_unit(beside, unit),
+                        None => end_session(beside, leader, times > 5),
+                    }
                     std::thread::sleep(Duration::from_millis(200));
                 }
             });
             let exit = self.exit.recv();
-            // What it left running in the background has the terminal, too.
-            end(beside, None);
-            if let Err(error) = remove_cgroup(&beside.cgroup()) {
-                log!("{}: after a session: {error}", beside.machine);
-            }
+            let _ = ended.set(Instant::now());
             drop(slave);
             // All it said, before that it ended.
             let _ = output.join();
@@ -297,19 +350,31 @@ impl Begun {
     }
 }
 
-/// Ends what a session started, as far as it is there yet.
-fn end(beside: &Beside, unit: Option<&str>) {
-    // Without a unit it is all in its cgroup.
-    let Some(unit) = unit else {
-        match kill_cgroup(&beside.cgroup()) {
-            // It is not there yet, or not any more.
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                log!("{}: ending a session: {error}", beside.machine);
-            }
-            _ => {}
+/// Waits until there is something to read, or nothing more to wait for: the
+/// program ended, and what it said is all read. What it left running may go on
+/// for ever.
+fn more_comes(from: &File, ended: &OnceLock<Instant>) -> bool {
+    const LAST_WORDS: Duration = Duration::from_secs(1);
+    loop {
+        let after = ended.get().map(Instant::elapsed);
+        if after.is_some_and(|after| after > LAST_WORDS) {
+            return false;
         }
-        return;
-    };
+        let wait = Timespec {
+            tv_sec: 0,
+            tv_nsec: 50_000_000,
+        };
+        match poll(&mut [PollFd::new(from, PollFlags::IN)], Some(&wait)) {
+            Ok(0) if after.is_some() => return false,
+            Ok(0) | Err(Errno::INTR) => {}
+            // Also at its end, which reading says.
+            _ => return true,
+        }
+    }
+}
+
+/// Ends a session where systemd has it, as far as it is there yet.
+fn end_unit(beside: &Beside, unit: &str) {
     let beside = Beside {
         group: format!("{}-end", beside.group),
         terminal: false,
@@ -320,7 +385,30 @@ fn end(beside: &Beside, unit: Option<&str>) {
     if let Ok(stopping) = reaper().spawn(&mut command) {
         let _ = stopping.exit.recv();
     }
-    let _ = remove_cgroup(&beside.cgroup());
+}
+
+/// The same where there is no systemd: as when a terminal is closed, and if that
+/// does not do, for good. What has made a session of its own, as `tmux` does, is
+/// meant to stay.
+fn end_session(beside: &Beside, leader: i32, for_good: bool) {
+    let how = if for_good { Signal::KILL } else { Signal::HUP };
+    each_process(&beside.cgroup(), &mut |pid| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        // The leader waits for the others, and has their exit code.
+        if session_of(&stat) == Some(leader)
+            && let Ok(pid) = pid.parse()
+            && pid != leader
+        {
+            signal(pid, how);
+        }
+    });
+}
+
+/// The session a process is in, from its `/proc/PID/stat`: `1 (name) S 0 1 1 …`,
+/// where the name can hold anything.
+fn session_of(stat: &str) -> Option<i32> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(3)?.parse().ok()
 }
 
 /// Gives the program what the client sends, until either is gone.
@@ -353,5 +441,17 @@ fn hear(mut client: UnixStream, mut input: Option<File>, terminal: bool) {
             Ok(0) | Err(_) => return,
             Ok(len) => pieces.push(&buffer[..len]),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_session_of_a_process() {
+        assert_eq!(session_of("12 (a) b) S 1 12 9 0 -1 4194560"), Some(9));
+        assert_eq!(session_of("12 (sh) S"), None);
+        assert_eq!(session_of(""), None);
     }
 }
