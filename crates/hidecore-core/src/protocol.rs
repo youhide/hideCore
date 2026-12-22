@@ -11,6 +11,7 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::costs::Costs;
 use crate::files::Place;
 use crate::machine::{Choices, Machine, NewMachine, Progress, Session};
 use crate::model::Status;
@@ -32,6 +33,8 @@ pub enum ClientMessage {
         client: String,
     },
     Status,
+    /// What the VM costs, and what is in it. It does not wake the VM.
+    Costs,
     Start,
     Stop,
     /// Ends the daemon, which stops the engine first. Answered before it
@@ -102,6 +105,7 @@ pub enum ServerMessage {
         server: String,
     },
     Status(Status),
+    Costs(Costs),
     Machines {
         machines: Vec<Machine>,
     },

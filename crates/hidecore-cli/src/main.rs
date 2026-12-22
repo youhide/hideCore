@@ -54,7 +54,11 @@ enum Command {
     /// Stops the VM and the daemon, until `hidecore start`.
     Stop,
     /// Whether hideCore runs, and what runs in it.
-    Status,
+    Status {
+        /// Also say what the VM's memory goes to.
+        #[arg(long)]
+        memory: bool,
+    },
     /// The daemon's log, or the VM's console.
     Logs {
         /// Keep printing what comes.
@@ -189,6 +193,7 @@ mod macos {
     use hidecore_core::paths::Paths;
     use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
+    use hidecore_client::activity;
     use hidecore_client::context;
     use hidecore_client::migrate::{Side, find_source};
     use hidecore_client::show::Size;
@@ -199,7 +204,7 @@ mod macos {
         match command {
             Command::Start => start(paths, home),
             Command::Stop => stop(paths),
-            Command::Status => status(paths, home),
+            Command::Status { memory } => status(paths, home, memory),
             Command::Logs { follow, vm } => logs(paths, follow, vm),
             Command::Config => config(paths),
             Command::Delete { yes } => delete(paths, home, yes),
@@ -395,7 +400,7 @@ mod macos {
         Ok(())
     }
 
-    fn status(paths: &Paths, home: &Path) -> io::Result<()> {
+    fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
         let Some(mut client) = Client::connect(&paths.control_socket)? else {
             if agent::status() == AgentStatus::Enabled {
                 println!("hideCore is starting, or failing to: see `hidecore logs`.");
@@ -417,6 +422,15 @@ mod macos {
         println!("hideCore is {state}.");
         if let Some(vm) = status.vm {
             println!("The VM takes {} of memory.", Size(vm.memory));
+        }
+        if memory
+            && let ServerMessage::Costs(costs) = client.ask(&ClientMessage::Costs)?
+            && let Some(inside) = &costs.inside
+        {
+            for (part, bytes) in activity::parts(inside, costs.vm.map(|vm| vm.memory)) {
+                let (size, about) = (Size(bytes).to_string(), part.about());
+                println!("  {:16}{size:>8}  {about}", part.name());
+            }
         }
         for environment in &status.environments {
             let kind = match &environment.kind {

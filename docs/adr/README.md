@@ -37,6 +37,7 @@ moving the boundary between crates, or defining a protocol.
 | [0023](0023-linux-machines.md) | Linux machines: whole distributions in system containers | Accepted |
 | [0024](0024-on-a-share-the-owner-is-whoever-asks.md) | On a share the owner is whoever asks, by a patch to the guest's kernel | Accepted |
 | [0025](0025-licenses-are-read-from-what-is-packaged.md) | Licenses are read from what is packaged, and the sources go with each release | Accepted |
+| [0026](0026-memory-is-shown-by-who-holds-it.md) | Memory is shown by who holds it, and what nobody holds is shown too | Accepted |
 
 ## Template
 

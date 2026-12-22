@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use hidecore_core::costs::held;
 use hidecore_core::domains::{PORT_LABEL, Site};
 use serde_json::Value;
 
@@ -454,7 +455,7 @@ impl Details {
 pub struct Usage {
     /// 1.0 is one CPU, all of it.
     pub cpus: f64,
-    /// Bytes, without the page cache it could give back.
+    /// Bytes that it holds, without the copies of files the kernel can take back.
     pub memory: u64,
 }
 
@@ -473,12 +474,9 @@ impl Usage {
         }
         let cpus = number(&now["online_cpus"]).unwrap_or(1).max(1);
         let memory = &value["memory_stats"];
-        let cache = number(&memory["stats"]["inactive_file"])
-            .or_else(|| number(&memory["stats"]["total_inactive_file"]))
-            .unwrap_or(0);
         Some(Self {
             cpus: used as f64 / system as f64 * cpus as f64,
-            memory: number(&memory["usage"])?.saturating_sub(cache),
+            memory: memory_held(memory)?,
         })
     }
 }
@@ -494,6 +492,13 @@ fn labels(value: &Value) -> Labels {
         .flatten()
         .map(|(name, value)| (name.clone(), text(value)))
         .collect()
+}
+
+/// What a container holds, from Docker's `memory_stats`, counted as the agent
+/// counts it ([`held`]).
+pub(crate) fn memory_held(stats: &Value) -> Option<u64> {
+    let current = stats["usage"].as_u64()?;
+    Some(held(current, |name| stats["stats"][name].as_u64()))
 }
 
 #[cfg(test)]
@@ -607,7 +612,7 @@ mod tests {
                 "precpu_stats": {
                     "cpu_usage": { "total_usage": 100 }, "system_cpu_usage": 1000,
                 },
-                "memory_stats": { "usage": 700, "stats": { "inactive_file": 200 } },
+                "memory_stats": { "usage": 700, "stats": { "file": 200 } },
             })
         };
         let usage = Usage::read(&sample(600, 2000)).unwrap();

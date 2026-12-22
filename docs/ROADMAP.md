@@ -191,7 +191,10 @@ The sidebar, grouped:
       ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)).
 - [ ] Containers reachable by IP from the Mac.
 - [ ] Local HTTPS for those domains, through a local CA the user installs.
-- [ ] What each container really costs the Mac in memory and CPU.
+- [ ] What each container and machine really costs in memory and CPU, and what the
+      VM's memory goes to ([ADR 0026](adr/0026-memory-is-shown-by-who-holds-it.md)).
+      *In Activity and in `hidecore status --memory`; to compare with the VM's
+      process on a Mac.*
 - [ ] VPN compatibility: measure the NAT attachment against common VPNs; build
       the userspace network stack if it fails.
 - [ ] Lazy copy of hybrid-storage folders back to the Mac, for editors.

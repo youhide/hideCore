@@ -19,6 +19,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::asks::Ask;
+use crate::costs::Inside;
 use crate::domains::Site;
 use crate::files::Place;
 use crate::machine::{Choices, Machine, NewMachine, Session, Share};
@@ -30,7 +31,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 14;
+pub const GUEST_PROTOCOL_VERSION: u32 = 15;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -95,6 +96,8 @@ pub enum HostMessage {
     },
     Ping,
     MemInfo,
+    /// What its memory and processors go to.
+    Costs,
     /// Sets the guest's clock, after a resume.
     SetClock {
         /// Seconds and nanoseconds since the Unix epoch.
@@ -181,6 +184,7 @@ pub enum AgentMessage {
     },
     Pong,
     MemInfo(MemInfo),
+    Costs(Inside),
     KernelLog {
         records: Vec<KernelRecord>,
     },

@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::config::{FreezePolicy, IdleConfig};
+use hidecore_core::costs::Costs;
 use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::machine;
@@ -59,6 +60,8 @@ fn is_use(before: &[machine::Machine], now: &[machine::Machine]) -> bool {
 
 /// How long the agent has to answer after the machine starts.
 const AGENT_TIMEOUT: Duration = Duration::from_secs(30);
+/// For what the VM's memory goes to, which takes the agent milliseconds.
+const COSTS_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long the guest has to power off before it is killed: Docker's own
 /// 15 s for its containers to stop, and some room. Shorter than the 30 s
 /// launchd waits for the daemon to exit (the agent's `ExitTimeOut`).
@@ -139,14 +142,39 @@ impl<B: Backend> Engine<B> {
     /// The status with what the VM uses, which takes a moment to find out.
     pub async fn full_status(&self) -> Status {
         // Held while the machine starts or stops: nothing to tell then.
-        let machine = self.machine.try_lock().ok().and_then(|slot| slot.clone());
-        let vm = match machine {
-            Some(machine) => blocking(move || Ok(machine.usage())).await.ok().flatten(),
-            None => None,
-        };
+        let vm = self.usage().await;
         Status {
             vm,
             ..self.status()
+        }
+    }
+
+    async fn usage(&self) -> Option<VmUsage> {
+        let machine = self.machine.try_lock().ok()?.clone()?;
+        blocking(move || Ok(machine.usage())).await.ok().flatten()
+    }
+
+    /// What the VM costs, and what is in it. Looking is no use of it: it neither
+    /// wakes it nor keeps it from sleeping.
+    pub async fn costs(&self) -> Costs {
+        let inside = async {
+            if *self.state.borrow() != EngineState::Running {
+                return None;
+            }
+            let machine = self.machine.try_lock().ok()?.clone()?;
+            let mut agent = Agent::greet(connect(&machine, AGENT_PORT).await.ok()?)
+                .await
+                .ok()?;
+            match agent.ask(&HostMessage::Costs).await.ok()? {
+                AgentMessage::Costs(inside) => Some(inside),
+                _ => None,
+            }
+        };
+        // The VM may be paused before it answers.
+        let inside = tokio::time::timeout(COSTS_TIMEOUT, inside).await;
+        Costs {
+            inside: inside.ok().flatten(),
+            vm: self.usage().await,
         }
     }
 
@@ -586,6 +614,7 @@ pub(crate) mod tests {
     //! A machine that is only threads: its agent answers greetings and power
     //! offs, and its streams echo what they receive after their target.
 
+    use hidecore_core::costs::Inside;
     use std::io::{Read, Write};
     use std::sync::atomic::AtomicBool;
 
@@ -683,6 +712,10 @@ pub(crate) mod tests {
                     HostMessage::SetClock { .. } | HostMessage::StartMachine { .. } => {
                         AgentMessage::Done
                     }
+                    HostMessage::Costs => AgentMessage::Costs(Inside {
+                        total: 4 << 30,
+                        ..Inside::default()
+                    }),
                     _ => AgentMessage::Pong,
                 };
                 let _ = stream.write_all(&encode(&reply).expect("encodes"));

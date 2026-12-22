@@ -35,7 +35,7 @@ use crate::reaper::{reaper, supervise};
 const STATE: &str = "/run/environments";
 
 /// Where the environments' cgroups live.
-const CGROUPS: &str = "/sys/fs/cgroup/environments";
+pub const CGROUPS: &str = "/sys/fs/cgroup/environments";
 
 /// What an environment runs and keeps.
 struct Spec {

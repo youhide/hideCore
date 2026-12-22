@@ -79,6 +79,7 @@ async fn session<B: Backend>(
                     message: "say hello first".into(),
                 },
                 ClientMessage::Status => ServerMessage::Status(engine.full_status().await),
+                ClientMessage::Costs => ServerMessage::Costs(engine.costs().await),
                 ClientMessage::Start => result(engine.machine().await.map(drop)),
                 ClientMessage::Stop => result(engine.stop().await),
                 ClientMessage::Quit => {
@@ -447,11 +448,21 @@ mod tests {
             panic!("no status");
         };
         assert_eq!(asleep.vm, None);
+        // It is not woken for this.
+        let ServerMessage::Costs(costs) = ask(ClientMessage::Costs).await else {
+            panic!("no costs");
+        };
+        assert_eq!(costs, hidecore_core::costs::Costs::default());
         assert_eq!(asleep.config.as_deref(), Some("[vm]\ncpus = 2\n"));
         engine.machine().await.expect("boots");
         let ServerMessage::Status(running) = ask(ClientMessage::Status).await else {
             panic!("no status");
         };
         assert_eq!(running.vm.expect("it runs").memory, 500 << 20);
+        let ServerMessage::Costs(costs) = ask(ClientMessage::Costs).await else {
+            panic!("no costs");
+        };
+        assert_eq!(costs.vm.expect("it runs").memory, 500 << 20);
+        assert_eq!(costs.inside.expect("it answers").total, 4 << 30);
     }
 }

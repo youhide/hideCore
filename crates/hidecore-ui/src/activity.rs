@@ -1,5 +1,5 @@
-//! The Activity section: what the running containers use, together and one by
-//! one, while somebody looks.
+//! The Activity section: what the running containers and machines use, together
+//! and one by one, and where the VM's memory goes, while somebody looks.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -13,15 +13,17 @@ use gpui::{
     KeyDownEvent, MouseMoveEvent, PathBuilder, Pixels, Render, Role, Subscription, Task,
     UniformListScrollHandle, Window, canvas, div, point, prelude::*, px, uniform_list,
 };
-use hidecore_client::activity::{EVERY, Load, Looking, Sample};
+use hidecore_client::activity::{EVERY, Load, Looking, Part, Sample, Taken};
 use hidecore_client::show::{self, Size};
 use hidecore_core::model::EngineState;
 
 use crate::engine;
+use crate::icons::{Icon, icon};
 use crate::list::ListEvent;
 use crate::store::Store;
 use crate::table::{self, Width};
 use crate::theme::Colors;
+use crate::widgets::pressable;
 
 /// How many looks the curves hold: two minutes of them.
 const KEPT: usize = 60;
@@ -75,10 +77,29 @@ impl Measure {
     }
 }
 
+/// What a row is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum What {
+    /// By ID.
+    Container(String),
+    /// By name.
+    Machine(String),
+}
+
+impl What {
+    /// Shows it in its own section.
+    fn show(&self) -> ListEvent {
+        match self {
+            Self::Container(id) => ListEvent::ShowContainer(id.clone()),
+            Self::Machine(name) => ListEvent::ShowMachine(name.clone()),
+        }
+    }
+}
+
 struct Row {
-    id: String,
+    what: What,
     name: String,
-    /// `None` until it was looked at twice.
+    /// `None` until it was looked at twice. A machine's has no network or disk.
     load: Option<Load>,
 }
 
@@ -135,12 +156,14 @@ pub struct Activity {
     /// The column, and whether from the most to the least.
     sort: (Column, bool),
     shown: Vec<Row>,
-    selected: Option<String>,
+    selected: Option<What>,
     sample: Sample,
     /// What all of them used together, the last look at the end.
     history: VecDeque<Load>,
     /// The moment under the pointer, as the looks since.
     pointed: Option<(Measure, usize)>,
+    /// Whether it shows where the memory goes.
+    parts_open: bool,
     open: bool,
     window_shows: bool,
     following: Option<Following>,
@@ -169,6 +192,7 @@ impl Activity {
             sample: Sample::default(),
             history: VecDeque::new(),
             pointed: None,
+            parts_open: false,
             open: false,
             window_shows: window.visibility().is_visible(),
             following: None,
@@ -232,8 +256,9 @@ impl Activity {
         if !self.open {
             return;
         }
-        let containers = &self.store.read(cx).snapshot().containers;
-        let mut rows: Vec<_> = containers
+        let snapshot = self.store.read(cx).snapshot();
+        let containers = snapshot
+            .containers
             .iter()
             .filter(|container| container.state.is_up())
             .filter(|container| {
@@ -243,11 +268,25 @@ impl Activity {
                 )
             })
             .map(|container| Row {
-                id: container.id.clone(),
+                what: What::Container(container.id.clone()),
                 name: container.name.clone(),
                 load: self.sample.loads.get(&container.id).copied(),
-            })
-            .collect();
+            });
+        let machines = snapshot
+            .machines
+            .iter()
+            .filter(|machine| machine.running)
+            .filter(|machine| show::finds(&self.filter, std::slice::from_ref(&machine.name)))
+            .map(|machine| Row {
+                what: What::Machine(machine.name.clone()),
+                name: machine.name.clone(),
+                load: self.sample.machines.get(&machine.name).map(|taken| Load {
+                    cpus: taken.cpus,
+                    memory: taken.memory,
+                    ..Load::default()
+                }),
+            });
+        let mut rows: Vec<_> = containers.chain(machines).collect();
         let (column, descending) = self.sort;
         // They come by name, which decides between equals.
         rows.sort_by(|one, other| {
@@ -270,19 +309,19 @@ impl Activity {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let selected = self.selected.as_deref();
+        let selected = self.selected.as_ref();
         let index = self
             .shown
             .iter()
-            .position(|row| selected == Some(row.id.as_str()));
+            .position(|row| selected == Some(&row.what));
         if let Some(index) = table::moved(event, index, self.shown.len()) {
-            self.selected = Some(self.shown[index].id.clone());
+            self.selected = Some(self.shown[index].what.clone());
             table::reveal(&self.scroll, index);
             cx.notify();
         } else {
             match (event.keystroke.key.as_str(), index) {
                 ("enter", Some(index)) => {
-                    cx.emit(ListEvent::ShowContainer(self.shown[index].id.clone()));
+                    cx.emit(self.shown[index].what.show());
                 }
                 ("escape", Some(_)) => {
                     self.selected = None;
@@ -385,23 +424,108 @@ impl Activity {
             )
     }
 
+    /// What the VM takes of this computer, and, when asked, what for.
+    fn render_vm(&self, vm: Taken, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let colors = Colors::get(cx);
+        let text = format!(
+            "With everything in it, the Linux VM takes {} of memory and {} of a processor.",
+            Size(vm.memory),
+            show::percent(vm.cpus),
+        );
+        let parts = self.sample.parts();
+        let open = self.parts_open && !parts.is_empty();
+        let press = if open {
+            "Hide details"
+        } else {
+            "Where the memory goes"
+        };
+        let known = !parts.is_empty();
+        let rows = parts
+            .into_iter()
+            .map(|(part, bytes)| part_row(part, bytes, vm.memory, colors));
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px_4()
+            .pb_4()
+            .gap_2()
+            .text_xs()
+            .text_color(colors.muted)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .id("vm")
+                            .role(Role::Paragraph)
+                            .aria_label(text.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .child(text),
+                    )
+                    .when(known, |line| {
+                        line.child(
+                            pressable("parts", press, colors)
+                                .aria_expanded(open)
+                                .flex_none()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .text_color(colors.accent)
+                                .hover(move |button| button.bg(colors.hover))
+                                .child(press)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.parts_open = !this.parts_open;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .when(open, |section| {
+                section.child(
+                    div()
+                        .id("part-list")
+                        .role(Role::List)
+                        .aria_label("Where the memory goes")
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(rows),
+                )
+            })
+    }
+
     fn row(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = Colors::get(cx);
         let row = &self.shown[index];
-        let id = row.id.clone();
-        let selected = self.selected.as_ref() == Some(&id);
+        let what = row.what.clone();
+        let selected = self.selected.as_ref() == Some(&what);
+        let (glyph, kind) = match what {
+            What::Container(_) => (Icon::Container, "container"),
+            What::Machine(_) => (Icon::Machine, "machine"),
+        };
         let mut label = Vec::new();
         let cells: Vec<_> = COLUMNS
             .iter()
             .map(|&(column, title, width)| {
                 let text = row.cell(column);
                 if column == Column::Name {
-                    label.push(text.clone());
+                    label.push(format!("{text}, {kind}"));
                 } else if !text.is_empty() {
                     label.push(format!("{title} {text}"));
                 }
                 let quiet = matches!(column, Column::Network | Column::Disk);
                 table::cell(width)
+                    .when(column == Column::Name, |cell| {
+                        cell.flex()
+                            .items_center()
+                            .gap_2()
+                            .child(icon(glyph, px(14.), colors.muted))
+                    })
                     .when(quiet, |cell| cell.text_xs().text_color(colors.muted))
                     .child(text)
             })
@@ -409,7 +533,7 @@ impl Activity {
         table::row(index, self.shown.len(), label.join(", "), selected, colors)
             .children(cells)
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                cx.emit(ListEvent::ShowContainer(id.clone()));
+                cx.emit(what.show());
             }))
     }
 
@@ -442,7 +566,7 @@ impl Activity {
             if self.filter.trim().is_empty() {
                 engine::message(
                     "Nothing runs",
-                    "A container shows here while it runs.",
+                    "Containers and machines show here while they run.",
                     colors,
                 )
             } else {
@@ -458,14 +582,60 @@ impl Activity {
             .border_color(colors.border)
             .child(table::header_row(colors).children(headers))
             .child(
-                table::body("activity", "containers", count, &self.focus, colors)
-                    .on_key_down(cx.listener(Self::on_key))
-                    .map(|body| match empty {
-                        Some(empty) => body.child(empty),
-                        None => body.child(rows),
-                    }),
+                table::body(
+                    "activity",
+                    "containers and machines",
+                    count,
+                    &self.focus,
+                    colors,
+                )
+                .on_key_down(cx.listener(Self::on_key))
+                .map(|body| match empty {
+                    Some(empty) => body.child(empty),
+                    None => body.child(rows),
+                }),
             )
     }
+}
+
+/// A part of the VM's memory: its name, how much of the `whole` it is, and why.
+fn part_row(part: Part, bytes: u64, whole: u64, colors: Colors) -> impl IntoElement {
+    let share = (bytes as f64 / whole.max(1) as f64).min(1.) as f32;
+    let (name, size, about) = (part.name(), Size(bytes).to_string(), part.about());
+    div()
+        .id(name)
+        .role(Role::ListItem)
+        .aria_label(format!("{name}: {size}. {about}"))
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(
+            div()
+                .flex_none()
+                .w(px(110.))
+                .text_color(colors.text)
+                .child(name),
+        )
+        .child(
+            div().flex_1().min_w_0().h(px(6.)).child(
+                div()
+                    .h_full()
+                    .w(gpui::relative(share))
+                    .min_w(px(2.))
+                    .rounded_full()
+                    .bg(colors.accent),
+            ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .w(px(70.))
+                .justify_end()
+                .text_color(colors.text)
+                .child(size),
+        )
+        .child(div().flex_none().w(px(260.)).child(about))
 }
 
 /// How many looks ago the moment at `x` is, on a curve in `bounds`.
@@ -570,15 +740,6 @@ impl Render for Activity {
             0 => String::new(),
             _ => format!("of {} in the VM", Size(memory)),
         };
-        // Linux, Docker and what they keep in memory are in it too.
-        let vm = self.sample.vm.map(|vm| {
-            format!(
-                "The Linux VM takes {} of this computer's memory and {} of a processor, \
-                 everything in it included.",
-                Size(vm.memory),
-                show::percent(vm.cpus),
-            )
-        });
         div()
             .size_full()
             .flex()
@@ -592,18 +753,7 @@ impl Render for Activity {
                     .child(self.tile(Measure::Cpu, "CPU of all containers", cpu, cx))
                     .child(self.tile(Measure::Memory, "Memory of all containers", of, cx)),
             )
-            .children(vm.map(|vm| {
-                div()
-                    .id("vm")
-                    .role(Role::Paragraph)
-                    .aria_label(vm.clone())
-                    .flex_none()
-                    .px_4()
-                    .pb_4()
-                    .text_xs()
-                    .text_color(colors.muted)
-                    .child(vm)
-            }))
+            .children(self.sample.vm.map(|vm| self.render_vm(vm, cx)))
             .child(self.render_table(cx))
             .into_any_element()
     }

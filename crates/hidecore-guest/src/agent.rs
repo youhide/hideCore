@@ -29,7 +29,7 @@ use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener, Vso
 
 use crate::machine::{All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
-use crate::{binfmt, environment, events, init, network, ports, replaced};
+use crate::{binfmt, costs, environment, events, init, network, ports, replaced};
 
 /// What the agent keeps between requests.
 #[derive(Default)]
@@ -758,6 +758,7 @@ fn handle(
             AgentMessage::Done
         }
         HostMessage::Ping => AgentMessage::Pong,
+        HostMessage::Costs => AgentMessage::Costs(costs::look()?),
         HostMessage::MemInfo => {
             AgentMessage::MemInfo(MemInfo::parse(&fs::read_to_string("/proc/meminfo")?))
         }

@@ -112,7 +112,7 @@ impl Section {
             Self::Networks => "Search networks",
             Self::Builds => "Search builds",
             Self::Machines => "Search machines",
-            Self::Activity => "Search containers",
+            Self::Activity => "Search activity",
             Self::Commands => "Search commands",
             Self::Settings => crate::settings::SEARCH_HINT,
         }
@@ -236,8 +236,8 @@ impl MainWindow {
                     cx.defer_in(window, |_, window, _| window.refresh());
                 }),
                 cx.subscribe_in(&search, window, Self::search_changed),
-                cx.subscribe_in(&projects, window, Self::show_container),
-                cx.subscribe_in(&activity, window, Self::show_container),
+                cx.subscribe_in(&projects, window, Self::show_in_place),
+                cx.subscribe_in(&activity, window, Self::show_in_place),
                 cx.subscribe_in(&welcome, window, |this, _, event, window, cx| {
                     this.welcome(*event == WelcomeEvent::Show, window, cx);
                 }),
@@ -427,18 +427,27 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Another section asked for a container.
-    fn show_container<V: 'static>(
+    /// Another section asked for a container or a machine.
+    fn show_in_place<V: 'static>(
         &mut self,
         _: &Entity<V>,
-        ListEvent::ShowContainer(id): &ListEvent,
+        event: &ListEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select(Section::Containers, cx);
-        self.containers.update(cx, |containers, cx| {
-            containers.select(id.clone(), window, cx)
-        });
+        match event {
+            ListEvent::ShowContainer(id) => {
+                self.select(Section::Containers, cx);
+                self.containers.update(cx, |containers, cx| {
+                    containers.select(id.clone(), window, cx)
+                });
+            }
+            ListEvent::ShowMachine(name) => {
+                self.select(Section::Machines, cx);
+                self.machines
+                    .update(cx, |machines, cx| machines.select(name.clone(), window, cx));
+            }
+        }
     }
 
     fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {

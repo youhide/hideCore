@@ -43,7 +43,7 @@ pub mod tools;
 const STATE: &str = "/run/machines";
 
 /// Where their cgroups live.
-const CGROUPS: &str = "/sys/fs/cgroup/machines";
+pub const CGROUPS: &str = "/sys/fs/cgroup/machines";
 
 /// The cgroup, in a machine's, of what the agent runs in it.
 const HELPERS: &str = "hidecore";

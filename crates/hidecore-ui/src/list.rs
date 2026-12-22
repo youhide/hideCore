@@ -141,6 +141,8 @@ pub trait Kind: Sized + 'static {
 pub enum ListEvent {
     /// A container to show in its own section.
     ShowContainer(String),
+    /// A machine, by name.
+    ShowMachine(String),
 }
 
 pub struct List<K: Kind> {

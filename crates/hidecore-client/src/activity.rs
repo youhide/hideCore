@@ -11,14 +11,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use hidecore_core::model::VmUsage;
+use hidecore_core::costs::{Cost, Costs, Inside};
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
 use serde_json::Value;
 
 use crate::control::Client;
 use crate::docker::Engine;
-use crate::model::array;
+use crate::model::{array, memory_held};
 use crate::time::Time;
 
 /// Between two looks.
@@ -33,7 +33,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Load {
     /// 1.0 is one processor, all of it.
     pub cpus: f64,
-    /// Bytes, without the page cache it could give back.
+    /// Bytes that it holds (ADR 0026).
     pub memory: u64,
     /// Bytes a second, from and to its networks.
     pub received: f64,
@@ -52,27 +52,67 @@ pub struct Sample {
     pub processors: u64,
     pub memory: u64,
     /// What the VM costs this computer, the containers and all else in it.
-    pub vm: Option<VmLoad>,
+    pub vm: Option<Taken>,
+    /// The Linux machines, by name.
+    pub machines: BTreeMap<String, Taken>,
+    /// Docker's engine, with what runs builds.
+    pub engine: Option<Taken>,
+    /// What the VM's memory goes to.
+    pub inside: Option<Inside>,
 }
 
-/// What the VM's process used between two looks.
+/// What a part of it used between two looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct VmLoad {
+pub struct Taken {
     /// 1.0 is one processor, all of it.
     pub cpus: f64,
     /// Bytes.
     pub memory: u64,
 }
 
-impl VmLoad {
-    /// `None` when another VM began in between.
-    fn between(before: (Instant, VmUsage), now: (Instant, VmUsage)) -> Option<Self> {
+impl Taken {
+    /// `None` when it began again in between. Each look has its moment.
+    fn between(before: (Instant, Cost), now: (Instant, Cost)) -> Option<Self> {
         let elapsed = now.0.duration_since(before.0).as_nanos();
         let cpu = now.1.cpu.checked_sub(before.1.cpu)?;
         (elapsed > 0).then(|| Self {
             cpus: cpu as f64 / elapsed as f64,
             memory: now.1.memory,
         })
+    }
+}
+
+/// What the memory the VM takes goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Containers,
+    Machines,
+    Engine,
+    Linux,
+    Copies,
+    Spare,
+}
+
+impl Part {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Containers => "Containers",
+            Self::Machines => "Machines",
+            Self::Engine => "Docker",
+            Self::Linux => "Linux",
+            Self::Copies => "Copies of files",
+            Self::Spare => "Not in use",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Containers | Self::Machines => "What they hold while they run",
+            Self::Engine => "The engine, and builds that run",
+            Self::Linux => "The system itself",
+            Self::Copies => "Dropped when memory is short",
+            Self::Spare => "Used before, kept until the VM stops",
+        }
     }
 }
 
@@ -88,8 +128,37 @@ impl Sample {
             total.read += load.read;
             total.written += load.written;
         }
+        // Of the same moment as the other parts.
+        if let Some(inside) = &self.inside {
+            total.memory = inside.containers.memory;
+        }
         total
     }
+
+    /// What the memory goes to, for as much of it as is known.
+    pub fn parts(&self) -> Vec<(Part, u64)> {
+        let vm = self.vm.map(|vm| vm.memory);
+        self.inside
+            .as_ref()
+            .map_or_else(Vec::new, |inside| parts(inside, vm))
+    }
+}
+
+/// What the VM's memory goes to. With the bytes that the VM takes of the host,
+/// the parts add up to them.
+pub fn parts(inside: &Inside, vm: Option<u64>) -> Vec<(Part, u64)> {
+    let machines = inside.machines.values().map(|cost| cost.memory).sum();
+    let spare = vm.map_or(0, |vm| vm.saturating_sub(inside.used()));
+    let mut parts = vec![
+        (Part::Containers, inside.containers.memory),
+        (Part::Machines, machines),
+        (Part::Engine, inside.engine.memory),
+        (Part::Linux, inside.linux()),
+        (Part::Copies, inside.cache),
+        (Part::Spare, spare),
+    ];
+    parts.retain(|(_, bytes)| *bytes > 0);
+    parts
 }
 
 /// What Docker counts since a container started.
@@ -124,12 +193,10 @@ impl Counters {
             });
             sum(&mut entries.map(|entry| &entry["value"]))
         };
-        let memory = &value["memory_stats"];
-        let cache = memory["stats"]["inactive_file"].as_u64().unwrap_or(0);
         Some(Self {
             at: Time::parse(value["read"].as_str()?)?,
             cpu: value["cpu_stats"]["cpu_usage"]["total_usage"].as_u64()?,
-            memory: memory["usage"].as_u64()?.saturating_sub(cache),
+            memory: memory_held(&value["memory_stats"])?,
             received: networks("rx_bytes"),
             sent: networks("tx_bytes"),
             read: disk("read"),
@@ -165,7 +232,7 @@ pub(crate) struct Looker {
     processors: u64,
     memory: u64,
     before: BTreeMap<String, Counters>,
-    vm_before: Option<(Instant, VmUsage)>,
+    costs_before: Option<(Instant, Costs)>,
 }
 
 impl Looker {
@@ -177,7 +244,7 @@ impl Looker {
             processors: info["NCPU"].as_u64().unwrap_or(1),
             memory: info["MemTotal"].as_u64().unwrap_or(0),
             before: BTreeMap::new(),
-            vm_before: None,
+            costs_before: None,
         })
     }
 
@@ -187,7 +254,7 @@ impl Looker {
             loads: BTreeMap::new(),
             processors: self.processors,
             memory: self.memory,
-            vm: self.look_at_vm(),
+            ..self.look_at_vm().unwrap_or_default()
         };
         let mut counters = BTreeMap::new();
         for id in containers {
@@ -212,17 +279,45 @@ impl Looker {
         Ok(sample)
     }
 
-    /// The containers' numbers do not wait for this one: without it, it is
-    /// not shown.
-    fn look_at_vm(&mut self) -> Option<VmLoad> {
+    /// What the daemon knows. Without it, the containers' numbers still show.
+    fn look_at_vm(&mut self) -> Option<Sample> {
         let mut client = Client::connect(&self.control).ok()??;
-        let status = client.ask(&ClientMessage::Status).ok()?;
-        let now = match status {
-            ServerMessage::Status(status) => (Instant::now(), status.vm?),
-            _ => return None,
+        let ServerMessage::Costs(costs) = client.ask(&ClientMessage::Costs).ok()? else {
+            return None;
         };
-        let before = self.vm_before.replace(now)?;
-        VmLoad::between(before, now)
+        let now = Instant::now();
+        let before = self.costs_before.replace((now, costs.clone()));
+        Some(before.map_or_else(Sample::default, |(then, before)| {
+            Self::compare((then, &before), (now, costs))
+        }))
+    }
+
+    fn compare((then, before): (Instant, &Costs), (now, costs): (Instant, Costs)) -> Sample {
+        let taken = |before: Option<Cost>, cost: Option<Cost>| {
+            Taken::between((then, before?), (now, cost?))
+        };
+        let of_vm = |costs: &Costs| {
+            costs.vm.map(|vm| Cost {
+                memory: vm.memory,
+                cpu: vm.cpu,
+            })
+        };
+        let mut sample = Sample {
+            vm: taken(of_vm(before), of_vm(&costs)),
+            ..Sample::default()
+        };
+        if let Some(inside) = costs.inside {
+            let before = before.inside.as_ref();
+            sample.engine = taken(before.map(|before| before.engine), Some(inside.engine));
+            for (name, cost) in &inside.machines {
+                let before = before.and_then(|before| before.machines.get(name));
+                if let Some(taken) = taken(before.copied(), Some(*cost)) {
+                    sample.machines.insert(name.clone(), taken);
+                }
+            }
+            sample.inside = Some(inside);
+        }
+        sample
     }
 }
 
@@ -264,7 +359,7 @@ mod tests {
         Counters::read(&json!({
             "read": format!("2026-12-21T10:00:{second:02}.5Z"),
             "cpu_stats": { "cpu_usage": { "total_usage": cpu } },
-            "memory_stats": { "usage": 700, "stats": { "inactive_file": 200 } },
+            "memory_stats": { "usage": 700, "stats": { "file": 200 } },
             "networks": {
                 "eth0": { "rx_bytes": received, "tx_bytes": 10 },
                 "eth1": { "rx_bytes": 5, "tx_bytes": 20 },
@@ -306,14 +401,14 @@ mod tests {
     fn what_the_vm_used_between_two_looks() {
         let begin = Instant::now();
         let at = |seconds, cpu| {
-            let usage = VmUsage { memory: 9, cpu };
+            let usage = Cost { memory: 9, cpu };
             (begin + Duration::from_secs(seconds), usage)
         };
-        let load = VmLoad::between(at(0, 5), at(2, 3_000_000_005)).unwrap();
+        let load = Taken::between(at(0, 5), at(2, 3_000_000_005)).unwrap();
         assert_eq!((load.cpus, load.memory), (1.5, 9));
         // Another VM, which counts from the start.
-        assert_eq!(VmLoad::between(at(0, 5), at(2, 1)), None);
-        assert_eq!(VmLoad::between(at(1, 5), at(1, 5)), None);
+        assert_eq!(Taken::between(at(0, 5), at(2, 1)), None);
+        assert_eq!(Taken::between(at(1, 5), at(1, 5)), None);
     }
 
     #[test]
@@ -329,6 +424,49 @@ mod tests {
         }))
         .unwrap();
         assert_eq!((bare.received, bare.read, bare.memory), (0, 0, 700));
+    }
+
+    #[test]
+    fn what_the_memory_goes_to() {
+        let cost = |memory, cpu| Cost { memory, cpu };
+        let costs = |cpu, footprint| Costs {
+            vm: Some(hidecore_core::model::VmUsage {
+                memory: footprint,
+                cpu,
+            }),
+            inside: Some(Inside {
+                total: 1000,
+                free: 600,
+                cache: 100,
+                containers: cost(0, 0),
+                engine: cost(120, cpu),
+                machines: [("dev".to_owned(), cost(80, cpu / 2))].into(),
+            }),
+        };
+        let then = Instant::now();
+        let now = then + Duration::from_secs(2);
+        let sample = Looker::compare((then, &costs(0, 700)), (now, costs(2_000_000_000, 700)));
+        let taken = |cpus, memory| Taken { cpus, memory };
+        assert_eq!(sample.vm, Some(taken(1., 700)));
+        assert_eq!(sample.engine, Some(taken(1., 120)));
+        assert_eq!(sample.machines["dev"], taken(0.5, 80));
+        let parts = sample.parts();
+        let expected = [
+            (Part::Machines, 80),
+            (Part::Engine, 120),
+            (Part::Linux, 100),
+            (Part::Copies, 100),
+            (Part::Spare, 300),
+        ];
+        assert_eq!(parts, expected);
+        assert_eq!(parts.iter().map(|(_, bytes)| bytes).sum::<u64>(), 700);
+        // A machine that just started has no look before this one.
+        let mut before = costs(0, 700);
+        before.inside.as_mut().unwrap().machines.clear();
+        let sample = Looker::compare((then, &before), (now, costs(2, 700)));
+        assert!(sample.machines.is_empty());
+        // Without the agent's answer nothing is said of it.
+        assert!(Sample::default().parts().is_empty());
     }
 
     #[test]

@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hidecore_core::costs::{Cost, Costs, Inside};
 use hidecore_core::files::{FileReply, Place, write_message};
 use hidecore_core::model::{EngineState, Status, VmUsage};
 use hidecore_core::protocol::{FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode};
@@ -362,19 +363,34 @@ impl Fake {
                             }))?;
                         }
                     }
-                    // A VM that uses half a processor.
                     "status" => send(&ServerMessage::Status(Status {
                         machines: Vec::new(),
                         state: self.state(),
                         environments: Vec::new(),
                         domains: Some(80),
                         config: Some(String::new()),
-                        vm: Some(VmUsage {
-                            memory: 1 << 30,
-                            cpu: u64::try_from(self.begun.elapsed().as_nanos() / 2)
-                                .expect("not for centuries"),
-                        }),
+                        vm: None,
                     }))?,
+                    // A VM that uses half a processor, with a machine that uses a quarter.
+                    "costs" => {
+                        let nanos = u64::try_from(self.begun.elapsed().as_nanos()).expect("small");
+                        let machine = Cost {
+                            memory: 100 << 20,
+                            cpu: nanos / 4,
+                        };
+                        send(&ServerMessage::Costs(Costs {
+                            vm: Some(VmUsage {
+                                memory: 1 << 30,
+                                cpu: nanos / 2,
+                            }),
+                            inside: Some(Inside {
+                                total: 2 << 30,
+                                free: 3 << 29,
+                                machines: [("dev".to_owned(), machine)].into(),
+                                ..Inside::default()
+                            }),
+                        }))?;
+                    }
                     // What the guest's agent does, on this machine.
                     "files" if message["wake"] == true || self.state() == EngineState::Running => {
                         if message["wake"] == true {
