@@ -29,6 +29,7 @@ use crate::reaper::{reaper, signal};
 use launch::{AGAIN, Launch, id_outside};
 use system::Init;
 
+pub mod asks;
 mod gifts;
 pub mod launch;
 pub mod look;
@@ -36,6 +37,7 @@ mod net;
 pub mod session;
 pub mod ssh;
 mod system;
+pub mod tools;
 
 /// Where the machines that run have their state, on the VM's `/run`.
 const STATE: &str = "/run/machines";
@@ -197,6 +199,7 @@ pub struct Machines {
     kept: Mutex<BTreeMap<String, Arc<Kept>>>,
     /// The names that are being made, so that two do not make the same.
     making: Mutex<Vec<(String, u32)>>,
+    pub asks: asks::Asks,
     changed: watch::Sender<All>,
 }
 
@@ -205,6 +208,7 @@ impl Default for Machines {
         Self {
             kept: Mutex::default(),
             making: Mutex::default(),
+            asks: asks::Asks::default(),
             changed: watch::Sender::new(All::default()),
         }
     }
@@ -289,6 +293,7 @@ impl Machines {
                 rest: later.rest,
                 choices: later.choices.clone(),
                 ssh: one.ssh.lock().expect("never poisoned").clone(),
+                commands: false,
             });
         }
         self.changed.send_if_modified(|current| {
@@ -502,7 +507,12 @@ impl Machines {
             settings.number,
             given.key.as_deref(),
         )?;
-        let shared = Path::new(STATE).join(name).join("shared");
+        let state = Path::new(STATE).join(name);
+        let asks = asks::listen(self, name, settings.number, &state.join("asks"))?;
+        if let Err(error) = asks::put_tools(&launch.root) {
+            log!("machine {name}: {error}");
+        }
+        let shared = state.join("shared");
         let notify = UnixDatagram::bind(shared.join("notify"))?;
         fs::set_permissions(shared.join("notify"), fs::Permissions::from_mode(0o666))?;
 
@@ -524,6 +534,7 @@ impl Machines {
         let (this, machine) = (self.clone(), kept.clone());
         std::thread::spawn(move || {
             let exit = spawned.exit.recv();
+            drop(asks);
             ended.tell();
             if stopping.load(Ordering::SeqCst) {
                 return;

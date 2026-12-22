@@ -1086,6 +1086,7 @@ mod tests {
             rest,
             choices: Default::default(),
             ssh: Default::default(),
+            commands: false,
         };
         let port = |port, protocol, taken| MachinePort {
             port,

@@ -13,6 +13,7 @@ flate2 = "1.1"
 futures-util = { version = "0.3", default-features = false }
 hidecore-core.workspace = true
 hidecore-grpc.workspace = true
+hidecore-session.workspace = true
 hidecore-stream.workspace = true
 libc.workspace = true
 prost.workspace = true

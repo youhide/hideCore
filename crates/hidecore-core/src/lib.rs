@@ -10,6 +10,7 @@
 //! No platform code and no I/O beyond reading a file: whatever needs a VM, a
 //! socket or a system call lives in `hidecore-platform` or the daemon.
 
+pub mod asks;
 pub mod config;
 pub mod data;
 pub mod domains;

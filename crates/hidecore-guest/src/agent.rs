@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hidecore_core::asks::Answer;
 use hidecore_core::files::{FileReply, Place, write_message};
 use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, KernelRecord, MAX_DATAGRAM,
@@ -298,6 +299,7 @@ async fn forward(mut stream: VsockStream, machines: Arc<Machines>) -> std::io::R
         }
         StreamTarget::NewMachine { machine } => make_machine(stream, machine, machines).await?,
         StreamTarget::Session { session } => begin(stream, early, session, machines).await?,
+        StreamTarget::Asked { id } => answer_ask(stream, early, id, machines).await?,
         StreamTarget::Ssh { machine } => begin_ssh(stream, early, machine, machines).await?,
     }
     Ok(())
@@ -382,6 +384,66 @@ async fn begin(
     // The program may have ended with the client gone, or the other way round.
     let _ = carrying.await;
     relayed
+}
+
+/// Tells the host what machines ask of it, until it leaves.
+async fn pass_asks(
+    mut stream: VsockStream,
+    mut asks: tokio::sync::mpsc::UnboundedReceiver<AgentMessage>,
+) -> std::io::Result<()> {
+    let mut more = [0];
+    loop {
+        tokio::select! {
+            ask = asks.recv() => {
+                // Another connection of the host's took over.
+                let Some(ask) = ask else { return Ok(()) };
+                let frame = encode(&ask).map_err(std::io::Error::other)?;
+                AsyncWriteExt::write_all(&mut stream, &frame).await?;
+                AsyncWriteExt::flush(&mut stream).await?;
+            }
+            read = AsyncReadExt::read(&mut stream, &mut more) => {
+                return match read? {
+                    0 => Ok(()),
+                    _ => Err(std::io::Error::other("a request after asks")),
+                };
+            }
+        }
+    }
+}
+
+/// Joins the host to a program in a machine that asked it for something.
+async fn answer_ask(
+    mut stream: VsockStream,
+    early: Vec<u8>,
+    id: u64,
+    machines: Arc<Machines>,
+) -> std::io::Result<()> {
+    // Nobody waits any more: closing says so.
+    let Some(waiting) = machines.asks.take(id) else {
+        return Ok(());
+    };
+    let mut decoder = FrameDecoder::new();
+    decoder.push(&early);
+    let mut buffer = vec![0; 4096];
+    let answer: Answer = loop {
+        if let Some(answer) = decoder.next_message().map_err(std::io::Error::other)? {
+            break answer;
+        }
+        match AsyncReadExt::read(&mut stream, &mut buffer).await? {
+            0 => return Ok(()),
+            read => decoder.push(&buffer[..read]),
+        }
+    };
+    let program = waiting.program.try_clone()?;
+    program.set_nonblocking(true)?;
+    let mut program = tokio::net::UnixStream::from_std(program)?;
+    let frame = encode(&answer).map_err(std::io::Error::other)?;
+    AsyncWriteExt::write_all(&mut program, &frame).await?;
+    if waiting.goes_on && answer == Answer::Done {
+        let rest = early_first(decoder.into_remaining(), stream);
+        hidecore_stream::relay(program, rest).await?;
+    }
+    Ok(())
 }
 
 /// Starts an SSH server in a machine and carries its connection to the end.
@@ -552,6 +614,9 @@ async fn connection(
                 Ok(None) => break,
                 Err(error) => return Err(std::io::Error::other(error)),
             };
+            if message == HostMessage::Asks {
+                return pass_asks(stream, agent.machines.asks.follow()).await;
+            }
             if message == HostMessage::Subscribe {
                 return feed(stream, running, agent.machines.watch()).await;
             }
@@ -754,7 +819,7 @@ fn handle(
         }
         // Answered by `connection`: one stops the machine, the other turns
         // the connection into a feed.
-        HostMessage::PowerOff | HostMessage::Subscribe => AgentMessage::Done,
+        HostMessage::PowerOff | HostMessage::Subscribe | HostMessage::Asks => AgentMessage::Done,
     })
 }
 

@@ -2631,9 +2631,8 @@ dependencies = [
  "hidecore-client",
  "hidecore-core",
  "hidecore-platform",
- "rustix",
+ "hidecore-session",
  "serde_json",
- "signal-hook",
  "tempfile",
 ]
 
@@ -2675,6 +2674,7 @@ dependencies = [
  "clap",
  "hidecore-core",
  "hidecore-platform",
+ "hidecore-session",
  "hidecore-stream",
  "nix",
  "notify",
@@ -2705,6 +2705,7 @@ dependencies = [
  "futures-util",
  "hidecore-core",
  "hidecore-grpc",
+ "hidecore-session",
  "hidecore-stream",
  "libc",
  "prost",
@@ -2753,6 +2754,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo 0.40.5",
+]
+
+[[package]]
+name = "hidecore-session"
+version = "0.0.1"
+dependencies = [
+ "hidecore-core",
+ "rustix",
+ "serde",
+ "serde_json",
+ "signal-hook",
 ]
 
 [[package]]

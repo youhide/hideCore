@@ -21,6 +21,7 @@ use tokio::net::UnixStream;
 use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::agent::Agent;
+use crate::commands::Commands;
 use crate::files::Mounts;
 
 /// Makes machines. Each boot gets a new one.
@@ -87,6 +88,8 @@ pub struct Engine<B: Backend> {
     pub domains: OnceLock<u16>,
     /// The text of `config.toml` the daemon started with.
     pub config: OnceLock<String>,
+    /// Which machines may run commands here. Without it, none.
+    pub commands: OnceLock<Commands>,
 }
 
 impl<B: Backend> Engine<B> {
@@ -104,6 +107,7 @@ impl<B: Backend> Engine<B> {
             sleep: RwLock::default(),
             domains: OnceLock::new(),
             config: OnceLock::new(),
+            commands: OnceLock::new(),
         })
     }
 
@@ -295,7 +299,14 @@ impl<B: Backend> Engine<B> {
     /// The machines the guest has: one that starts or stops counts as use, and
     /// so does a shell in one. One that goes to sleep does not: it was not used
     /// for long enough, and the VM need not wait as long again.
-    pub fn note_machines(&self, machines: Vec<machine::Machine>) {
+    pub fn note_machines(&self, mut machines: Vec<machine::Machine>) {
+        // Not as the guest says.
+        for machine in &mut machines {
+            machine.commands = self
+                .commands
+                .get()
+                .is_some_and(|commands| commands.allows(&machine.name));
+        }
         let mut used = false;
         self.machines.send_if_modified(|current| {
             let changed = *current != machines;
@@ -305,6 +316,35 @@ impl<B: Backend> Engine<B> {
         });
         if used {
             self.touch();
+        }
+    }
+
+    /// Whether the programs in a machine may run commands here, as the user says.
+    pub fn allow_commands(&self, name: &str, on: bool) -> io::Result<()> {
+        let Some(commands) = self.commands.get() else {
+            // Nobody may anyway.
+            return if on {
+                Err(io::ErrorKind::Unsupported.into())
+            } else {
+                Ok(())
+            };
+        };
+        let machines = self.machines.borrow().clone();
+        if on && !machines.iter().any(|machine| machine.name == name) {
+            return Err(io::Error::other(format!("no machine called {name}")));
+        }
+        let allowed = commands.allow(name, on);
+        self.note_machines(machines);
+        allowed
+    }
+
+    /// Takes the guest's word for which machines there are: what was allowed to
+    /// one that is gone is not for the next of its name.
+    pub fn only_machines(&self, machines: &[machine::Machine]) {
+        if let Some(commands) = self.commands.get()
+            && let Err(error) = commands.keep_only(machines)
+        {
+            log!("commands of machines: {error}");
         }
     }
 
@@ -751,6 +791,7 @@ pub(crate) mod tests {
             rest: machine::Rest::default(),
             choices: machine::Choices::default(),
             ssh: Default::default(),
+            commands: false,
         };
         engine.note_machines(vec![machine(true)]);
         engine.note_containers(0, Mounts::default());

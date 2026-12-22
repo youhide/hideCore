@@ -19,6 +19,9 @@ macro_rules! log {
 mod agent;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod commands;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod control;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -59,6 +62,12 @@ struct Args {
 }
 
 fn main() -> ExitCode {
+    // Started by the daemon itself, to become a command that a machine asked for.
+    #[cfg(unix)]
+    if let Err(error) = hidecore_session::own::enter() {
+        eprintln!("hidecored: {error}");
+        return ExitCode::from(126);
+    }
     let args = Args::parse();
     #[cfg(target_os = "macos")]
     {
@@ -100,11 +109,12 @@ mod run {
     use tokio::signal::unix::{SignalKind, signal};
     use tokio::sync::Notify;
 
+    use crate::commands::Commands;
     use crate::engine::Engine;
     use crate::machines::ForMachines;
     use crate::macos::VzBackend;
     use crate::ssh::Ssh;
-    use crate::{Args, control, docker, files, machines, ports, ssh, web};
+    use crate::{Args, commands, control, docker, files, machines, ports, ssh, web};
 
     pub async fn run(args: Args) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -124,6 +134,8 @@ mod run {
         let host = hidecore_platform::detect();
         let engine = Engine::new(VzBackend::new(&config, &paths, &guest, host.memory)?);
         let _ = engine.config.set(text);
+        let commands = Commands::load(paths.data_dir.join("commands.json"));
+        let _ = engine.commands.set(commands);
         let docker_socket = bind(&paths.docker_socket)?;
         let docker_watch_socket = bind(&paths.docker_watch_socket)?;
         let control_socket = bind(&paths.control_socket)?;
@@ -160,6 +172,7 @@ mod run {
             engine.clone(),
             paths.data_dir.join("machines.json"),
         ));
+        tokio::spawn(commands::answer(engine.clone(), for_machines.clone()));
         tokio::spawn(ssh::keep(engine.clone(), for_machines.clone()));
         let web = config
             .domains

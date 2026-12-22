@@ -4,11 +4,11 @@
 use std::io;
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription,
-    Window, div, prelude::*,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, SharedString,
+    Subscription, Window, div, prelude::*,
 };
 use hidecore_client::live::{Action, Snapshot};
-use hidecore_client::{show, ssh};
+use hidecore_client::{machines, show, ssh};
 use hidecore_core::machine::{Choices, Machine};
 use hidecore_core::paths::Paths;
 
@@ -19,7 +19,7 @@ use crate::machines::{Machines, config};
 use crate::pane::{self, Pane, PaneEvent, group, pair};
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{button, icon_button, problem_bar, strip};
+use crate::widgets::{button, icon_button, problem_bar, strip, toggle};
 
 pub struct MachinePane {
     store: Entity<Store>,
@@ -94,6 +94,55 @@ impl MachinePane {
             });
         })
         .detach();
+    }
+
+    /// Whether its programs may run commands here, and what that means.
+    fn render_commands(machine: &Machine, colors: Colors, cx: &mut Context<Self>) -> gpui::Div {
+        const TITLE: &str = "Commands on this computer";
+        let on = machine.commands;
+        let about = format!(
+            "{} Off, it can still open web pages in your browser.",
+            machines::COMMANDS
+        );
+        group("Commands", colors).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::MEDIUM).child(TITLE))
+                        .child(div().text_xs().text_color(colors.muted).child(about)),
+                )
+                .child(div().flex_none().child(
+                    toggle("machine-commands", TITLE, on, colors).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.act(Action::AllowCommands(this.name.clone(), !on), cx);
+                        },
+                    )),
+                )),
+        )
+    }
+
+    /// Does it, and says what went wrong.
+    fn act(&mut self, action: Action, cx: &mut Context<Self>) {
+        let done = self.store.read(cx).act(action);
+        self.problem = None;
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = done.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.problem = Some(format!("Could not change it: {error}").into());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Offers the line for the user's configuration of `ssh`, while it is not
@@ -245,6 +294,7 @@ impl Render for MachinePane {
             .chain(Self::render_ports(&machine, snapshot, colors))
             .chain([
                 div().child(self.editor.clone()),
+                Self::render_commands(&machine, colors, cx),
                 group("Machine", colors).children(facts),
             ])
             .chain(self.render_ssh(colors, cx))
