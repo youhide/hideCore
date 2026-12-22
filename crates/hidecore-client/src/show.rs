@@ -5,6 +5,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+use crate::builds::{Build, BuildState};
 use crate::live::Snapshot;
 use crate::model::{Container, ContainerState, Health, Image, Network, Port, Project, Volume};
 use crate::time::Time;
@@ -40,6 +41,18 @@ pub fn rate(bytes: f64) -> String {
         String::new()
     } else {
         format!("{}/s", Size(bytes as u64))
+    }
+}
+
+/// How long something took: `2.8 s`, `34 s`, `1 min 5 s`, `2 h 5 min`.
+pub fn took(seconds: f64) -> String {
+    if seconds < 9.95 {
+        return format!("{seconds:.1} s");
+    }
+    match seconds.round() as u64 {
+        whole @ ..60 => format!("{whole} s"),
+        whole @ 60..3600 => format!("{} min {} s", whole / 60, whole % 60),
+        whole => format!("{} h {} min", whole / 3600, whole % 3600 / 60),
     }
 }
 
@@ -294,6 +307,56 @@ impl<T> Used<T> {
 
 /// A column to order images by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildColumn {
+    Name,
+    State,
+    Took,
+    Started,
+}
+
+pub fn build_state(build: &Build) -> (String, Mood) {
+    let (text, mood) = match build.state {
+        BuildState::Running => ("Building", Mood::Waiting),
+        BuildState::Done => ("Done", Mood::Good),
+        BuildState::Cancelled => ("Cancelled", Mood::Quiet),
+        BuildState::Failed(_) => ("Failed", Mood::Bad),
+    };
+    (text.to_owned(), mood)
+}
+
+pub fn builds(
+    snapshot: &Snapshot,
+    filter: &str,
+    column: BuildColumn,
+    descending: bool,
+) -> Vec<Build> {
+    let mut shown: Vec<_> = snapshot
+        .builds
+        .iter()
+        .filter(|build| {
+            let mut texts = vec![build.name(), build_state(build).0, build.id.clone()];
+            texts.extend(build.images.iter().cloned());
+            texts.extend(build.folder.clone());
+            finds(filter, &texts)
+        })
+        .cloned()
+        .collect();
+    let now = Time::now();
+    sort(
+        &mut shown,
+        descending,
+        |one, other| match column {
+            BuildColumn::Name => natural(&one.name(), &other.name()),
+            BuildColumn::State => build_state(one).0.cmp(&build_state(other).0),
+            BuildColumn::Took => one.seconds(now).total_cmp(&other.seconds(now)),
+            BuildColumn::Started => one.started.cmp(&other.started),
+        },
+        |one, other| other.started.cmp(&one.started),
+    );
+    shown
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageColumn {
     Name,
     Used,
@@ -519,6 +582,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn times_it_took() {
+        assert_eq!(took(0.161), "0.2 s");
+        assert_eq!(took(9.96), "10 s");
+        assert_eq!(took(65.2), "1 min 5 s");
+        assert_eq!(took(7500.), "2 h 5 min");
+    }
 
     #[test]
     fn sizes_read_as_docker_s() {

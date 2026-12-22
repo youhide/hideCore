@@ -11,6 +11,7 @@ use std::io;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+use hidecore_client::builds::BuildState;
 use hidecore_client::live::{Action, Live, Snapshot};
 use hidecore_client::model::{ContainerState, Project};
 use hidecore_client::testing::{Daemon, FakeDaemon};
@@ -463,4 +464,133 @@ fn what_all_of_them_use() {
     drop(looking);
     while told.recv_timeout(Duration::from_secs(5)).is_ok() {}
     assert_eq!(told.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+}
+
+#[test]
+#[ignore = "starts a Docker engine"]
+fn builds_as_they_happen() {
+    let docker = Daemon::start(&[]);
+    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    let daemon = FakeDaemon::start(&docker, EngineState::Running);
+    let window = Window::open(&daemon);
+    window.until("the lists", |now| now.loaded);
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, commands: &str| {
+        let text = format!("FROM {BUSYBOX}\nARG WHO\n{commands}\n");
+        std::fs::write(folder.path().join(name), text).unwrap();
+        folder.path().join(name).display().to_string()
+    };
+    let path = folder.path().to_str().unwrap();
+    let slow = file(
+        "Dockerfile",
+        "RUN echo hello $WHO; echo oops >&2\nRUN for i in 1 2 3 4; do echo line $i; sleep 0.5; done",
+    );
+    let bad = file("Bad", "RUN echo broken; exit 3");
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            docker.docker(&[
+                "build",
+                "--network",
+                "none",
+                "--file",
+                &slow,
+                "--tag",
+                "one:1",
+                "--build-arg",
+                "WHO=ana",
+                path,
+            ])
+        });
+        let now = window.until("the build", |now| !now.builds.is_empty());
+        let build = &now.builds[0];
+        assert_eq!(
+            (build.name().as_str(), &build.state),
+            ("one:1", &BuildState::Running)
+        );
+        assert_eq!(build.arguments["WHO"], "ana");
+
+        // Its steps, while it runs.
+        let building = window.live.build(&build.id);
+        window.until("a line", |_| {
+            let progress = building.progress();
+            assert!(!progress.ended);
+            progress
+                .steps
+                .iter()
+                .any(|step| step.lines.iter().any(|line| line.text == "line 1"))
+        });
+        window.until("the end", |_| building.progress().ended);
+        let progress = building.progress();
+        assert_eq!(progress.problem, None);
+        let hello = progress
+            .steps
+            .iter()
+            .find(|step| step.name.contains("hello"))
+            .unwrap();
+        let lines: Vec<_> = hello
+            .lines
+            .iter()
+            .map(|line| (line.text.as_str(), line.is_error))
+            .collect();
+        assert_eq!(lines, [("hello ana", false), ("oops", true)]);
+        assert!(progress.steps.iter().all(|step| step.ended.is_some()));
+    });
+    let now = window.until("it done", |now| now.builds[0].state == BuildState::Done);
+    assert!(now.builds[0].seconds(Default::default()) > 1.5 && now.builds[0].steps > 3);
+    assert_eq!(now.builds[0].folder.as_deref(), Some(path));
+
+    let failed = docker
+        .command(&["build", "--network", "none", "--file", &bad, path])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    let failed_first = |now: &Snapshot| matches!(now.builds[0].state, BuildState::Failed(_));
+    let now = window.until("the failure", failed_first);
+    assert_eq!(now.builds.len(), 2);
+    assert!(
+        now.builds[0].name().ends_with("/Bad"),
+        "{:?}",
+        now.builds[0]
+    );
+    // One that ended comes whole.
+    let building = window.live.build(&now.builds[0].id);
+    window.until("its steps", |_| building.progress().ended);
+    let step = building
+        .progress()
+        .steps
+        .iter()
+        .find(|step| step.error.is_some())
+        .cloned()
+        .unwrap();
+    assert_eq!(step.lines[0].text, "broken");
+    assert!(step.error.unwrap().contains("exit code: 3"));
+    let none = window.live.build("nothing");
+    window.until("no such build", |_| none.progress().ended);
+    assert!(none.progress().problem.is_some());
+    assert_eq!(daemon.uses(), 0, "looking does not count as use");
+
+    window
+        .act(Action::RemoveBuild(now.builds[0].id.clone()))
+        .unwrap();
+    window.until("the removal", |now| now.builds.len() == 1);
+
+    // After the VM was away, the same.
+    daemon.set(EngineState::Stopped);
+    window.until("the stop", |now| now.engine == Some(EngineState::Stopped));
+    daemon.set(EngineState::Running);
+    window.until("it back", |now| now.engine == Some(EngineState::Running));
+    docker.docker(&[
+        "build",
+        "--network",
+        "none",
+        "--file",
+        &slow,
+        "--tag",
+        "two:1",
+        path,
+    ]);
+    window.until("one more", |now| {
+        now.builds[0].name() == "two:1" && now.builds.len() == 2
+    });
 }

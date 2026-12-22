@@ -56,14 +56,19 @@ impl Daemon {
         self.dir.path().join("docker.sock")
     }
 
-    /// Runs the `docker` command, and returns what it printed.
-    pub fn docker(&self, args: &[&str]) -> String {
-        let output = Command::new("docker")
+    /// The `docker` command, for this engine.
+    pub fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new("docker");
+        command
             .arg("--host")
             .arg(format!("unix://{}", self.socket().display()))
-            .args(args)
-            .output()
-            .unwrap();
+            .args(args);
+        command
+    }
+
+    /// Runs the `docker` command, and returns what it printed.
+    pub fn docker(&self, args: &[&str]) -> String {
+        let output = self.command(args).output().unwrap();
         assert!(
             output.status.success(),
             "docker {args:?}: {}",

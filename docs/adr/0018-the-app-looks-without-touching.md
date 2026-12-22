@@ -38,8 +38,14 @@ it was open. An idle hideCore must cost nothing
    every two seconds, one container after the other on one thread, and only
    while the section shows, the window is visible and the VM runs. Docker's
    own stream would take a connection and a sample a second for each.
+   Builds do have events, BuildKit's own: its history says when one starts and
+   ends, and the steps of an open one come as they happen. BuildKit speaks
+   gRPC, which Docker serves on the same socket (`/grpc`, then HTTP/2), so
+   the rule holds for it too. Builds made by another builder than Docker's own,
+   such as `docker buildx create` makes, are not in it.
 5. **Blocking code on threads,** no asynchronous runtime: a thread for the
-   daemon, two for Docker, one for each log or action. The app hears of news
+   daemon, three for Docker, one for each log or action. Only HTTP/2 needs a
+   runtime, and has one inside the call, on the thread that waits for it. The app hears of news
    through one callback and takes a whole snapshot.
 
 ## Alternatives considered

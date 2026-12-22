@@ -1,13 +1,25 @@
 //! Docker's times: RFC 3339, always in UTC from the engine.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 /// A moment, since the Unix epoch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Time {
     pub secs: i64,
     pub nanos: u32,
 }
 
 impl Time {
+    pub fn now() -> Self {
+        let since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        Self {
+            secs: i64::try_from(since.as_secs()).unwrap_or(i64::MAX),
+            nanos: since.subsec_nanos(),
+        }
+    }
+
     /// Reads `2026-12-21T21:52:20.099689306Z`, or with an offset such as
     /// `+02:00` instead of the `Z`.
     pub fn parse(text: &str) -> Option<Self> {

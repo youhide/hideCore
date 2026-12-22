@@ -3,6 +3,7 @@
 //! it from a thread, and [`live`] brings its own.
 //!
 //! - [`activity`]: what the containers use, while somebody looks;
+//! - [`builds`]: what was built and what is being built;
 //! - [`config`]: `config.toml`, changed without losing what the user wrote;
 //! - [`control`]: the daemon's control API;
 //! - [`docker`]: a Docker engine's API;
@@ -10,6 +11,8 @@
 //!   (ADR 0018).
 
 pub mod activity;
+mod buildkit;
+pub mod builds;
 pub mod config;
 pub mod control;
 pub mod docker;

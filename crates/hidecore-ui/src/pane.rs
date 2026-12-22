@@ -21,7 +21,7 @@ use crate::store::Store;
 use crate::theme::Colors;
 use crate::widgets::{button, caption, dot, icon_button, pressable};
 
-const LINE_HEIGHT: f32 = 18.;
+pub const LINE_HEIGHT: f32 = 18.;
 
 pub enum PaneEvent {
     Close,
@@ -209,7 +209,7 @@ pub fn moment(text: &str) -> String {
 }
 
 /// A line of code or output, as wide as it is.
-fn code_line(text: impl Into<SharedString>) -> Div {
+pub fn code_line(text: impl Into<SharedString>) -> Div {
     div()
         .px_4()
         .h(px(LINE_HEIGHT))
@@ -222,7 +222,7 @@ fn code_line(text: impl Into<SharedString>) -> Div {
 }
 
 /// The line under a list of lines.
-fn bar(colors: Colors) -> Div {
+pub fn bar(colors: Colors) -> Div {
     div()
         .flex()
         .flex_none()

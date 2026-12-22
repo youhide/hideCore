@@ -146,8 +146,8 @@ The sidebar, grouped:
 - [ ] Containers, images, volumes, networks, builds and machines: search,
       sort, start, stop, restart, delete, and a detail pane (ports with a
       link to `localhost`, mounts, environment, labels, inspect).
-      *Containers, images, volumes and networks are there, seen on Linux
-      only; builds and machines are not.*
+      *Machines are missing, which come with M6; the rest is there, seen on
+      Linux only.*
 - [ ] Live logs, stats, and the real cost of each container. *Logs and Docker's
       own numbers are there, for each container and for all together in
       Activity; what the VM itself costs the Mac is not.*

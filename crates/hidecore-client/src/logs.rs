@@ -22,16 +22,31 @@ pub struct LogLine {
 const LONGEST: usize = 64 * 1024;
 
 /// Turns the bytes of both streams into lines, whatever pieces they come in.
+#[derive(Clone, Debug)]
 pub struct Lines {
     source: Arc<str>,
+    /// Whether each line begins with its time, as Docker writes it.
+    stamped: bool,
     /// The unfinished line of the standard output and of the standard error.
     partial: [Vec<u8>; 2],
 }
 
+/// Of bytes as the program wrote them.
+impl Default for Lines {
+    fn default() -> Self {
+        Self {
+            stamped: false,
+            ..Self::new("".into())
+        }
+    }
+}
+
 impl Lines {
+    /// Of a container's output asked for with `timestamps`.
     pub fn new(source: Arc<str>) -> Self {
         Self {
             source,
+            stamped: true,
             partial: Default::default(),
         }
     }
@@ -43,7 +58,8 @@ impl Lines {
         for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
             partial.extend_from_slice(piece);
             if piece.ends_with(b"\n") || partial.len() >= LONGEST {
-                lines.push(line(&std::mem::take(partial), is_error, &self.source));
+                let bytes = std::mem::take(partial);
+                lines.push(line(&bytes, is_error, &self.source, self.stamped));
             }
         }
         lines
@@ -61,17 +77,19 @@ impl Lines {
                     &std::mem::take(&mut self.partial[usize::from(is_error)]),
                     is_error,
                     &self.source,
+                    self.stamped,
                 )
             })
             .collect()
     }
 }
 
-/// A line as Docker sends it with `timestamps`: the time, a space, the text.
-fn line(bytes: &[u8], is_error: bool, source: &Arc<str>) -> LogLine {
+/// A line, which when `stamped` is as Docker sends it with `timestamps`: the
+/// time, a space, the text.
+fn line(bytes: &[u8], is_error: bool, source: &Arc<str>, stamped: bool) -> LogLine {
     let stamped = bytes
         .iter()
-        .take(40)
+        .take(if stamped { 40 } else { 0 })
         .position(|byte| *byte == b' ')
         .and_then(|space| {
             let time = Time::parse(std::str::from_utf8(&bytes[..space]).ok()?)?;
@@ -157,11 +175,16 @@ mod tests {
 
     #[test]
     fn the_time_is_apart_from_the_text() {
-        let line = line(b"2026-12-21T21:52:20.5Z  10%\r 20%\n", false, &"".into());
+        let line = line(
+            b"2026-12-21T21:52:20.5Z  10%\r 20%\n",
+            false,
+            &"".into(),
+            true,
+        );
         assert_eq!(line.time.unwrap().nanos, 500_000_000);
         assert_eq!(line.text, " 20%");
         // An empty line still has its time.
-        let empty = super::line(b"2026-12-21T21:52:20Z \n", false, &"".into());
+        let empty = super::line(b"2026-12-21T21:52:20Z \n", false, &"".into(), true);
         assert!(empty.time.is_some() && empty.text.is_empty());
     }
 

@@ -24,6 +24,7 @@ use hidecore_core::protocol::ClientMessage;
 use serde_json::{Value, json};
 
 use crate::activity::{self, Looker, Looking, Sample, Stop};
+use crate::builds::{self, Build, BuildState, History, Progress};
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
 use crate::logs::{Lines, LogLine};
@@ -80,6 +81,9 @@ pub struct Snapshot {
     pub networks: Arc<Vec<Network>>,
     /// Bytes, by volume, as of the last [`Live::read_volume_sizes`].
     pub volume_sizes: Arc<BTreeMap<String, u64>>,
+    /// The newest first. Those of the engine's own BuildKit, which `docker
+    /// build` uses.
+    pub builds: Arc<Vec<Build>>,
 }
 
 impl Snapshot {
@@ -111,6 +115,8 @@ pub enum Action {
     RemoveImage(Vec<String>),
     RemoveVolume(String),
     RemoveNetwork(String),
+    /// From the history only: its image and its cache stay.
+    RemoveBuild(String),
 }
 
 pub struct Live {
@@ -129,9 +135,10 @@ struct Shared {
 struct State {
     snapshot: Snapshot,
     closed: bool,
-    /// What the two threads wait on, to end it.
+    /// What the threads wait on, to end it.
     control: Option<Stopper>,
     events: Option<Stopper>,
+    builds: Option<Stopper>,
 }
 
 impl Live {
@@ -145,6 +152,7 @@ impl Live {
         for (name, follow) in [
             ("daemon", Shared::follow_daemon as fn(&Shared)),
             ("docker", Shared::follow_docker),
+            ("builds", Shared::follow_builds),
         ] {
             let shared = shared.clone();
             spawn(name, move || follow(&shared));
@@ -185,6 +193,16 @@ impl Live {
             spawn("logs", move || shared.follow_logs(&source, &weak));
         }
         Logs { shared: logs }
+    }
+
+    /// Follows the steps of a build until the [`Building`] is dropped; those
+    /// of one that ended come all at once.
+    pub fn build(&self, id: &str) -> Building {
+        let building = Arc::new(BuildingShared::default());
+        let (shared, followed) = (self.shared.clone(), building.clone());
+        let id = id.to_owned();
+        spawn("build", move || shared.follow_build(&id, &followed));
+        Building { shared: building }
     }
 
     /// Reads [`Snapshot::volume_sizes`] again. Docker adds up every volume's
@@ -306,6 +324,7 @@ impl Drop for Live {
         state.closed = true;
         state.control = None;
         state.events = None;
+        state.builds = None;
         self.shared.news.notify_all();
     }
 }
@@ -395,7 +414,9 @@ impl Shared {
     fn set_engine(&self, engine: Option<EngineState>, problem: Option<String>) {
         if !engine.is_some_and(EngineState::is_up) {
             // Whatever the daemon does with the connection.
-            self.state().events = None;
+            let mut state = self.state();
+            state.events = None;
+            state.builds = None;
         }
         self.update(|snapshot| {
             if snapshot.engine == engine && snapshot.problem == problem {
@@ -415,8 +436,75 @@ impl Shared {
                     }
                 }
             }
+            if !engine.is_some_and(EngineState::is_up)
+                && snapshot
+                    .builds
+                    .iter()
+                    .any(|one| one.state == BuildState::Running)
+            {
+                for build in Arc::make_mut(&mut snapshot.builds) {
+                    if build.state == BuildState::Running {
+                        build.state = BuildState::Cancelled;
+                    }
+                }
+            }
             true
         });
+    }
+
+    /// Keeps the builds up to date while the VM runs. An engine that does not
+    /// tell them has none: nothing else depends on it.
+    fn follow_builds(&self) {
+        let running = |snapshot: &Snapshot| snapshot.engine == Some(EngineState::Running);
+        while self.wait(None, running) {
+            let ended = self.builds_session();
+            self.state().builds = None;
+            let unknown = ended.is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+            let pause = (!unknown).then_some(RETRY.1);
+            if !self.wait(pause, |snapshot| !running(snapshot)) {
+                return;
+            }
+        }
+    }
+
+    fn builds_session(&self) -> io::Result<()> {
+        let engine = Engine::connect(&self.sockets.watch)?;
+        let open = |stopper| {
+            let mut state = self.state();
+            // Dropped here, it ends the call at once.
+            if !state.closed && state.snapshot.engine == Some(EngineState::Running) {
+                state.builds = Some(stopper);
+            }
+        };
+        let show = |builds: Vec<Build>| {
+            self.update(|snapshot| {
+                let changed = *snapshot.builds != builds;
+                snapshot.builds = Arc::new(builds);
+                changed
+            });
+            true
+        };
+        let history = History::read(&engine, open)?;
+        show(history.list());
+        history.follow(&engine, open, show)
+    }
+
+    fn follow_build(&self, id: &str, building: &BuildingShared) {
+        let open = |stopper| {
+            // Dropped here, it ends the call at once.
+            if let Following::Open(open) = &mut *building.following() {
+                *open = Some(stopper);
+            }
+        };
+        let result = Engine::connect(&self.sockets.watch).and_then(|engine| {
+            Progress::follow(&engine, id, open, |news| {
+                building.progress().take(news);
+                (self.changed)();
+                true
+            })
+        });
+        building.progress().end(result);
+        (self.changed)();
     }
 
     fn follow_docker(&self) {
@@ -773,6 +861,7 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
             .iter()
             .try_for_each(|name| engine.delete(&format!("/images/{name}"), &[])),
         Action::RemoveVolume(name) => engine.delete(&format!("/volumes/{name}"), &[]),
+        Action::RemoveBuild(id) => builds::remove(&engine, id),
         Action::RemoveNetwork(id) => engine.delete(&format!("/networks/{id}"), &[]),
     }
 }
@@ -1021,6 +1110,51 @@ impl Logs {
 impl Drop for Logs {
     fn drop(&mut self) {
         *self.shared.open.lock().expect("never poisoned") = None;
+    }
+}
+
+/// The steps of a build that is followed.
+pub struct Building {
+    shared: Arc<BuildingShared>,
+}
+
+#[derive(Default)]
+struct BuildingShared {
+    progress: Mutex<Progress>,
+    following: Mutex<Following>,
+}
+
+/// What ends the call, once there is one, and that nobody wants it any more.
+enum Following {
+    Open(Option<Stopper>),
+    Closed,
+}
+
+impl Default for Following {
+    fn default() -> Self {
+        Self::Open(None)
+    }
+}
+
+impl BuildingShared {
+    fn following(&self) -> MutexGuard<'_, Following> {
+        self.following.lock().expect("never poisoned")
+    }
+
+    fn progress(&self) -> MutexGuard<'_, Progress> {
+        self.progress.lock().expect("never poisoned")
+    }
+}
+
+impl Building {
+    pub fn progress(&self) -> MutexGuard<'_, Progress> {
+        self.shared.progress()
+    }
+}
+
+impl Drop for Building {
+    fn drop(&mut self) {
+        *self.shared.following() = Following::Closed;
     }
 }
 

@@ -5,12 +5,12 @@
 //! own about containers, images and the others.
 
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyView, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, KeyDownEvent,
-    PromptButton, PromptLevel, Render, SharedString, Subscription, UniformListScrollHandle, Window,
-    div, prelude::*, uniform_list,
+    PromptButton, PromptLevel, Render, SharedString, Subscription, Task, UniformListScrollHandle,
+    Window, div, prelude::*, uniform_list,
 };
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::show::Mood;
@@ -109,6 +109,16 @@ pub trait Kind: Sized + 'static {
     /// The user turned to the section.
     fn opened(_: &Store) {}
 
+    /// The order at first, and whether it is turned around.
+    fn order() -> (Self::Column, bool) {
+        (Self::COLUMNS[0].0, false)
+    }
+
+    /// Whether what the table says changes with time alone, now.
+    fn moves(_: &Snapshot) -> bool {
+        false
+    }
+
     fn get(snapshot: &Snapshot, id: &str) -> Option<Self::Item> {
         Self::find(snapshot, "", Self::COLUMNS[0].0, false)
             .into_iter()
@@ -132,6 +142,8 @@ pub struct List<K: Kind> {
     /// What is being done, by item.
     busy: HashMap<String, Verb>,
     problem: Option<SharedString>,
+    /// Draws the table again every second, while it moves.
+    clock: Option<Task<()>>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     _news: Subscription,
@@ -145,12 +157,13 @@ impl<K: Kind> List<K> {
         Self {
             store,
             filter: String::new(),
-            sort: (K::COLUMNS[0].0, false),
+            sort: K::order(),
             shown: Vec::new(),
             selected: None,
             pane: None,
             busy: HashMap::new(),
             problem: None,
+            clock: None,
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
             _news: news,
@@ -186,6 +199,18 @@ impl<K: Kind> List<K> {
         {
             self.selected = None;
             self.pane = None;
+        }
+        if !K::moves(snapshot) {
+            self.clock = None;
+        } else if self.clock.is_none() {
+            self.clock = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                }
+            }));
         }
         cx.notify();
     }

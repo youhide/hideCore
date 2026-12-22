@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::activity::Activity;
+use crate::builds::Builds;
 use crate::commands::Commands;
 use crate::containers::Containers;
 use crate::engine;
@@ -37,6 +38,7 @@ pub enum Section {
     Images,
     Volumes,
     Networks,
+    Builds,
     Activity,
     Commands,
     Settings,
@@ -53,6 +55,7 @@ impl Section {
                 Self::Images,
                 Self::Volumes,
                 Self::Networks,
+                Self::Builds,
             ],
         ),
         ("General", &[Self::Activity, Self::Commands, Self::Settings]),
@@ -65,6 +68,7 @@ impl Section {
             Self::Images => "Images",
             Self::Volumes => "Volumes",
             Self::Networks => "Networks",
+            Self::Builds => "Builds",
             Self::Activity => "Activity",
             Self::Commands => "Commands",
             Self::Settings => "Settings",
@@ -78,6 +82,7 @@ impl Section {
             Self::Images => Icon::Images,
             Self::Volumes => Icon::Volume,
             Self::Networks => Icon::Network,
+            Self::Builds => Icon::Build,
             Self::Activity => Icon::Activity,
             Self::Commands => Icon::Terminal,
             Self::Settings => Icon::Settings,
@@ -91,6 +96,7 @@ impl Section {
             Self::Images => "Search images",
             Self::Volumes => "Search volumes",
             Self::Networks => "Search networks",
+            Self::Builds => "Search builds",
             Self::Activity => "Search containers",
             Self::Commands => "Search commands",
             Self::Settings => "Search settings",
@@ -111,6 +117,7 @@ pub struct MainWindow {
     images: Entity<List<Images>>,
     volumes: Entity<List<Volumes>>,
     networks: Entity<List<Networks>>,
+    builds: Entity<List<Builds>>,
     activity: Entity<Activity>,
     commands: Entity<Commands>,
     settings: Entity<Settings>,
@@ -160,6 +167,7 @@ impl MainWindow {
         let images = cx.new(|cx| List::new(store.clone(), cx));
         let volumes = cx.new(|cx| List::new(store.clone(), cx));
         let networks = cx.new(|cx| List::new(store.clone(), cx));
+        let builds = cx.new(|cx| List::new(store.clone(), cx));
         let activity = cx.new(|cx| Activity::new(store.clone(), window, cx));
         let commands = cx.new(|_| Commands::new());
         let settings = cx.new(|cx| Settings::new(&store, window, cx));
@@ -200,6 +208,7 @@ impl MainWindow {
             images,
             volumes,
             networks,
+            builds,
             activity,
             commands,
             settings,
@@ -243,6 +252,7 @@ impl MainWindow {
                     Section::Images => filter!(images),
                     Section::Volumes => filter!(volumes),
                     Section::Networks => filter!(networks),
+                    Section::Builds => filter!(builds),
                     Section::Activity => filter!(activity),
                     Section::Commands => filter!(commands),
                     Section::Settings => filter!(settings),
@@ -447,6 +457,7 @@ impl MainWindow {
             Section::Images => list!(images),
             Section::Volumes => list!(volumes),
             Section::Networks => list!(networks),
+            Section::Builds => list!(builds),
             Section::Activity => (self.activity.clone().into(), None),
             Section::Commands => (self.commands.clone().into(), None),
             Section::Settings => (self.settings.clone().into(), None),

@@ -36,6 +36,7 @@ macro_rules! icons {
 
 icons! {
     Activity => "activity",
+    Build => "build",
     Images => "images",
     Network => "network",
     Projects => "projects",

@@ -137,6 +137,29 @@ impl Engine {
         Ok((Frames::new(reader), input))
     }
 
+    /// Turns a connection into one of another protocol: the bytes that came
+    /// with the answer, and the socket.
+    #[cfg(unix)]
+    pub(crate) fn upgrade(&self, path: &str, protocol: &str) -> io::Result<(Vec<u8>, Socket)> {
+        let mut stream = self.open()?;
+        stream.set_read_timeout(Some(FIRST_ANSWER))?;
+        write!(
+            stream,
+            "POST {} HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\n\
+             Upgrade: {protocol}\r\nContent-Length: 0\r\n\r\n",
+            self.target(path, &[])
+        )?;
+        let mut reader = BufReader::new(stream);
+        let head = Head::read(&mut reader)?;
+        if head.status != 101 {
+            return Err(refusal(head.status, head.body(reader)));
+        }
+        let early = reader.buffer().to_vec();
+        let stream = reader.into_inner();
+        stream.set_read_timeout(None)?;
+        Ok((early, stream))
+    }
+
     fn target(&self, path: &str, query: &[(&str, &str)]) -> String {
         let mut target = format!("/v{}.{}{}", self.api.0, self.api.1, encode(path));
         for (index, (name, value)) in query.iter().enumerate() {
