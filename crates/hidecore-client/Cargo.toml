@@ -29,6 +29,12 @@ toml_edit.workspace = true
 hidecore-client = { path = ".", features = ["testing"] }
 tempfile.workspace = true
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+semver.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-registry.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
 

@@ -59,6 +59,7 @@ toml = "1"
 toml_edit = "0.25.22"
 # The system's own certificates: a company's network may add to them.
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+windows-registry = "0.101"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
