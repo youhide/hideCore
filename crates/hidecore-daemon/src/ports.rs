@@ -607,7 +607,13 @@ mod tests {
             drop(listener.accept().expect("accepts"));
             drop(client);
             drop(listener);
-            assert!(is_free(port), "{address}");
+            // A program that another test starts has a copy of the listener for a moment.
+            // What lingers of the connection stays for longer than this waits.
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !is_free(port) {
+                assert!(std::time::Instant::now() < deadline, "{address}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
     }
 }
