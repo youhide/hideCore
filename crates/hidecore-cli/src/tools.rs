@@ -128,7 +128,11 @@ fn is_ours(link: &Path) -> bool {
             let part = part.as_os_str();
             // Elsewhere such a folder may be anybody's, like a clone of the sources.
             part == "hideCore.app"
-                || cfg!(target_os = "linux") && part.eq_ignore_ascii_case("hidecore")
+                // An AppImage's is in the data folder, `.hidecore`.
+                || cfg!(target_os = "linux")
+                    && part.to_str().is_some_and(|part| {
+                        part.trim_start_matches('.').eq_ignore_ascii_case("hidecore")
+                    })
         })
     })
 }

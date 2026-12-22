@@ -15,7 +15,9 @@ mod system;
 #[path = "linux.rs"]
 mod system;
 
-pub use system::{COMPUTER, HOST, TOOLS, app, editor, is_on, remove_data, start, stop};
+pub use system::{
+    COMPUTER, HOST, TOOLS, app, editor, is_on, is_ours, remove_data, start, stop, tidy,
+};
 
 /// Waits for an unregistered daemon to exit: it was only
 /// signaled, and it powers the engine's host off first.

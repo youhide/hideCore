@@ -76,16 +76,15 @@ fn wrapped(line: &str) -> Vec<SharedString> {
         .collect()
 }
 
-/// In the app's resources, or beside the program where there is no bundle.
+/// In the app's resources, or in hideCore's folder on Linux. Beside the program
+/// where there is neither.
 fn file() -> Option<PathBuf> {
     let program = std::env::current_exe().ok()?.canonicalize().ok()?;
     let folder = program.parent()?;
-    let bundled = folder.parent()?.join("Resources").join(FILE);
-    Some(if bundled.exists() {
-        bundled
-    } else {
-        folder.join(FILE)
-    })
+    let app = folder.parent()?;
+    let mut packaged = [app.join("Resources").join(FILE), app.join(FILE)].into_iter();
+    let packaged = packaged.find(|file| file.exists());
+    Some(packaged.unwrap_or_else(|| folder.join(FILE)))
 }
 
 impl Acknowledgements {

@@ -114,6 +114,8 @@ fn not_running(store: &Entity<Store>, cx: &App) -> AnyElement {
                 "Starting hideCore",
                 if cfg!(target_os = "macos") {
                     "The first time, macOS may ask what it is allowed to do."
+                } else if daemon::may_ask() {
+                    daemon::PASSWORD
                 } else {
                     "The first time takes a little longer."
                 },

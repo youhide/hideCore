@@ -27,6 +27,7 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
         Command::Logs { follow, vm } => logs(paths, follow, vm),
         Command::Config => config(paths),
         Command::Delete { yes } => delete(paths, home, yes),
+        Command::Leave => leave(paths, home),
         Command::Migrate {
             from,
             dry_run,
@@ -247,6 +248,28 @@ fn config(paths: &Paths) -> io::Result<()> {
     }
 }
 
+/// What a package has each user's hideCore do before it is removed: it stops, and
+/// leaves nothing behind that leads to a program that is gone. The data stays.
+fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
+    if !service::is_ours(&service::app()?) {
+        return Ok(());
+    }
+    service::stop(paths)?;
+    withdraw(paths, home)?;
+    service::tidy(paths)
+}
+
+/// Takes the context and the links back from Docker's configuration.
+fn withdraw(paths: &Paths, home: &Path) -> io::Result<()> {
+    let docker_config = context::docker_config(home);
+    // Docker fails on a context that is gone.
+    if context::current(&docker_config).as_deref() == Some(context::NAME) {
+        context::switch_to(&docker_config, None)?;
+    }
+    context::remove(&docker_config)?;
+    tools::withdraw(&docker_config, &paths.data_dir)
+}
+
 fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
     if !yes {
         print!(
@@ -263,13 +286,7 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
         }
     }
     service::stop(paths)?;
-    let docker_config = context::docker_config(home);
-    // Docker fails on a context that is gone.
-    if context::current(&docker_config).as_deref() == Some(context::NAME) {
-        context::switch_to(&docker_config, None)?;
-    }
-    context::remove(&docker_config)?;
-    tools::withdraw(&docker_config, &paths.data_dir)?;
+    withdraw(paths, home)?;
     service::remove_data(&paths.data_dir)?;
     println!("hideCore's data is gone. `hidecore start` begins anew.");
     Ok(())

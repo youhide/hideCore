@@ -60,6 +60,16 @@ pub fn stop(paths: &Paths) -> io::Result<bool> {
     quit_daemon(paths)
 }
 
+/// The app is the user's to delete, and nothing else is lying about.
+pub fn tidy(_: &Paths) -> io::Result<()> {
+    Ok(())
+}
+
+/// macOS has one launch agent for all of this app's copies.
+pub fn is_ours(_: &Path) -> bool {
+    true
+}
+
 /// Whether macOS keeps the daemon running.
 pub fn is_on() -> bool {
     agent::status() == AgentStatus::Enabled

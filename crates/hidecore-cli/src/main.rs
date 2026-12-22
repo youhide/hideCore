@@ -81,6 +81,11 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Stops hideCore and takes back what it put into Docker's configuration
+    /// and among the user's services, before its program is deleted. Containers,
+    /// images and volumes stay.
+    #[command(hide = cfg!(not(target_os = "linux")))]
+    Leave,
     /// Copies images and volumes from another Docker engine. That engine
     /// keeps everything, and nothing already in hideCore is overwritten.
     Migrate {

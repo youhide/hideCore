@@ -39,6 +39,16 @@ fn beside(exe: &Path) -> Option<PathBuf> {
     (whole.is_file() && command.is_file()).then_some(command)
 }
 
+/// What a first start may ask on Linux, where a package has not seen to it: the
+/// question itself names only a shell.
+pub const PASSWORD: &str = "If you are asked for a password, it is to let AppArmor know \
+                            hideCore, this once.";
+
+/// Whether that may be asked.
+pub fn may_ask() -> bool {
+    cfg!(target_os = "linux") && command().is_some_and(|command| !command.starts_with("/usr"))
+}
+
 /// Whether opening the app has to start a daemon: none runs, or one of
 /// another version, as after an update.
 pub fn is_missing() -> bool {

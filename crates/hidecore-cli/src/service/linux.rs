@@ -2,8 +2,9 @@
 
 use std::fs;
 use std::io;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use hidecore_core::paths::Paths;
 
@@ -17,6 +18,12 @@ pub const HOST: &str = "engine";
 pub const TOOLS: &str = "docker";
 
 const SERVICE: &str = "hidecore.service";
+
+/// Where a package puts hideCore, with a service and a profile of its own.
+const PACKAGED: &str = "/usr/lib/hidecore";
+
+/// What the box's launcher ends with where AppArmor does not know it.
+const NO_PROFILE: i32 = 3;
 
 /// The folder hideCore is in: its programs in `bin`, the guest in `guest`.
 pub fn app() -> io::Result<PathBuf> {
@@ -33,13 +40,22 @@ pub fn app() -> io::Result<PathBuf> {
 
 /// Starts this app's daemon, in the place of one of another version.
 pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
+    allow_a_box(&app.join("guest/hidecore-guest"))?;
     // One that somebody runs by hand.
     if !is_on() {
         quit_daemon(paths)?;
     }
     let file = unit_file()?;
-    fs::create_dir_all(file.parent().expect("systemd's folder"))?;
-    fs::write(&file, unit(&app.join("bin/hidecored"))?)?;
+    if app == Path::new(PACKAGED) {
+        // One from before the package would take the place of its own.
+        match fs::remove_file(&file) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    } else {
+        fs::create_dir_all(file.parent().expect("systemd's folder"))?;
+        fs::write(&file, unit(&app.join("bin/hidecored"))?)?;
+    }
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", "--quiet", SERVICE])?;
     systemctl(&["restart", SERVICE])
@@ -48,12 +64,18 @@ pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
 /// Stops the daemon. `false` where none runs.
 pub fn stop(paths: &Paths) -> io::Result<bool> {
     let file = unit_file()?;
-    if !file.exists() {
+    let packaged = Path::new("/usr/lib/systemd/user").join(SERVICE).exists();
+    if !file.exists() && !packaged {
         return quit_daemon(paths);
     }
     let on = is_on();
     systemctl(&["disable", "--quiet", "--now", SERVICE])?;
-    fs::remove_file(file)?;
+    if file.exists() {
+        fs::remove_file(file)?;
+    }
+    if !on {
+        return quit_daemon(paths);
+    }
     systemctl(&["daemon-reload"])?;
     wait_until_gone(paths)?;
     Ok(on)
@@ -93,6 +115,130 @@ pub fn remove_data(folder: &Path) -> io::Result<()> {
         "{} could not be deleted",
         folder.display()
     )))
+}
+
+/// Deletes what is in the data folder and not the user's: the unpacked system, the
+/// logs, and the copy of itself that an AppImage keeps there, if that is what
+/// runs (hidecore-appimage). hideCore has stopped.
+pub fn tidy(paths: &Paths) -> io::Result<()> {
+    let folder = &paths.data_dir;
+    let copy = folder.join("app");
+    let from_copy = copy
+        .canonicalize()
+        .is_ok_and(|copy| app().is_ok_and(|app| app == copy));
+    let link = folder.join("bin/hidecore");
+    if from_copy && fs::read_link(&link).is_ok_and(|program| program.starts_with(&copy)) {
+        fs::remove_file(link)?;
+    }
+    let ours = ["guest", "logs", "run"].map(|name| folder.join(name));
+    for folder in ours.into_iter().chain(from_copy.then_some(copy)) {
+        match fs::remove_dir_all(folder) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    // Unless there is something of the user's in it.
+    let _ = fs::remove_dir(folder.join("bin"));
+    Ok(())
+}
+
+/// Whether the user's service is this app's, and not one of another hideCore on
+/// this computer.
+pub fn is_ours(app: &Path) -> bool {
+    match unit_file().and_then(fs::read_to_string) {
+        Ok(unit) => self::unit(&app.join("bin/hidecored")).is_ok_and(|ours| ours == unit),
+        Err(_) => app == Path::new(PACKAGED),
+    }
+}
+
+/// Makes sure that this user can have a box, before a service tries. Where
+/// AppArmor keeps it from programs it does not know, as on Ubuntu, a package has
+/// brought a profile; without one the user is asked for it, once.
+fn allow_a_box(launcher: &Path) -> io::Result<()> {
+    let try_one = || Command::new(launcher).arg("box-check").output();
+    let tried = try_one()?;
+    if tried.status.success() {
+        return Ok(());
+    }
+    if tried.status.code() == Some(NO_PROFILE) {
+        add_profile(launcher)?;
+        if try_one()?.status.success() {
+            return Ok(());
+        }
+    }
+    let said = String::from_utf8_lossy(&tried.stderr).into_owned();
+    let why = said.lines().find_map(|line| line.split_once(": box: "));
+    Err(io::Error::other(why.map_or_else(
+        || "this computer does not let hideCore make its namespaces".to_owned(),
+        |(_, why)| why.to_owned(),
+    )))
+}
+
+/// Has root put a profile in place. All that runs as root is what stands here.
+fn add_profile(launcher: &Path) -> io::Result<()> {
+    const INSTALL: &str = r#"umask 022 && cat > "$1" && apparmor_parser -r "$1""#;
+    let user = rustix::process::getuid().as_raw();
+    let file = format!("/etc/apparmor.d/hidecore-{user}");
+    let profile = profile(&format!("hidecore-{user}"), launcher)?;
+    let by_hand =
+        format!("As root, write this to {file} and run `apparmor_parser -r {file}`:\n\n{profile}");
+    let asked = Command::new("pkexec")
+        .args(["/bin/sh", "-c", INSTALL, "sh", &file])
+        .stdin(Stdio::piped())
+        .spawn();
+    let mut asked = match asked {
+        Ok(asked) => asked,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(io::Error::other(format!(
+                "AppArmor has to know hideCore first, and there is no pkexec to ask with. {by_hand}"
+            )));
+        }
+        Err(error) => return Err(error),
+    };
+    println!(
+        "AppArmor lets only programs it knows make namespaces, which hideCore runs Docker in. \
+         Adding hideCore asks for your password, this once."
+    );
+    let mut told = asked.stdin.take().expect("piped");
+    // Who says no reads nothing.
+    let _ = told.write_all(profile.as_bytes());
+    drop(told);
+    if asked.wait()?.success() {
+        return Ok(());
+    }
+    let refused =
+        "AppArmor does not know hideCore, so Docker cannot run. Start it again to be asked again";
+    // Over ssh there may be nobody who can ask.
+    Err(io::Error::other(if io::stdout().is_terminal() {
+        format!("{refused}, or do it yourself. {by_hand}")
+    } else {
+        format!("{refused}.")
+    }))
+}
+
+/// A profile that confines nothing and lets `launcher` make user namespaces.
+fn profile(name: &str, launcher: &Path) -> io::Result<String> {
+    let path = launcher
+        .to_str()
+        .filter(|path| !path.contains(|letter: char| letter.is_control() || letter == '"'))
+        .ok_or_else(|| io::Error::other("AppArmor cannot name this folder: move hideCore"))?;
+    let mut escaped = String::new();
+    for letter in path.chars() {
+        // A pattern, otherwise.
+        if "\\*?[]{}^".contains(letter) {
+            escaped.push('\\');
+        }
+        escaped.push(letter);
+    }
+    Ok(format!(
+        "# Lets hideCore's box make its namespaces. It confines nothing.\n\
+         abi <abi/4.0>,\n\
+         include <tunables/global>\n\
+         \n\
+         profile {name} \"{escaped}\" flags=(unconfined) {{\n  \
+           userns,\n\
+         }}\n"
+    ))
 }
 
 fn unit_file() -> io::Result<PathBuf> {
@@ -158,5 +304,22 @@ mod tests {
         assert!(unit.contains("\nExecStart=\"/opt/100%% mine/bin/hidecored\"\n"));
         assert!(unit.contains("\nDelegate=yes\n"));
         assert!(super::unit(Path::new("/a\nb")).is_err());
+    }
+
+    /// Whoever changes one changes the other.
+    #[test]
+    fn the_package_has_the_same_service() {
+        let packaged = include_str!("../../../../packaging/linux/hidecore.service");
+        let daemon = Path::new(PACKAGED).join("bin/hidecored");
+        assert_eq!(packaged, unit(&daemon).unwrap());
+    }
+
+    #[test]
+    fn a_profile_for_one_program() {
+        let profile = profile("hidecore-7", Path::new("/home/ana/a [b]/x")).unwrap();
+        let line = r#"profile hidecore-7 "/home/ana/a \[b\]/x" flags=(unconfined) {"#;
+        assert!(profile.contains(line), "{profile}");
+        assert!(super::profile("x", Path::new("/a\nb")).is_err());
+        assert!(super::profile("x", Path::new("/a\"b")).is_err());
     }
 }

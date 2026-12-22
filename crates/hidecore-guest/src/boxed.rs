@@ -230,55 +230,104 @@ fn network(pid: u32) -> Vec<String> {
     args
 }
 
+/// What [`check`] ends with where AppArmor is in the way, which a profile
+/// changes.
+const NO_PROFILE: u8 = 3;
+
+/// Whether this user can have a box, and why not (`box-check`).
+pub fn check(_: &[String]) -> ExitCode {
+    with_ids("box-checking", &[])
+}
+
+pub fn checking(_: &[String]) -> ExitCode {
+    with_ids_inside(|| {
+        // Without a profile a program gets a user namespace on Ubuntu, and can do
+        // nothing in it.
+        sys::unshare(UnshareFlags::NEWNS).map_err(refused)?;
+        mount_change(
+            "/",
+            MountPropagationFlags::PRIVATE | MountPropagationFlags::REC,
+        )
+        .map_err(|error| refused(error.into()))
+    })
+}
+
 /// Deletes the folder in `args` with all that containers left in it: their
 /// users' files are only in reach with the box's IDs (`box-delete FOLDER`).
 pub fn delete(args: &[String]) -> ExitCode {
-    let deleted = (|| {
+    with_ids("box-deleting", args)
+}
+
+pub fn deleting(args: &[String]) -> ExitCode {
+    with_ids_inside(|| {
+        let folder = args.first().ok_or_else(|| io::Error::other("which one?"))?;
+        fs::remove_dir_all(folder).map_err(|error| failed(folder, error))
+    })
+}
+
+/// Runs this program as `role`, as root of a user namespace with the IDs that a
+/// box has.
+fn with_ids(role: &str, args: &[String]) -> ExitCode {
+    let done = (|| {
         let ids = [Ids::of_users()?, Ids::of_groups()?];
         let mut child = Command::new(std::env::current_exe()?)
-            .arg("box-deleting")
+            .arg(role)
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
         let ready = child.stdout.take().expect("piped").read_exact(&mut [0]);
-        let given = ready.and_then(|()| ids.iter().try_for_each(|ids| ids.give(child.id())));
         // Closed without a word, it gives up.
         let mut tell = child.stdin.take().expect("piped");
+        let given = match ready {
+            Ok(()) => ids.iter().try_for_each(|ids| ids.give(child.id())),
+            // It said why itself.
+            Err(_) => Ok(()),
+        };
         if given.is_ok() {
-            tell.write_all(b"i")?;
+            let _ = tell.write_all(b"i");
         }
         drop(tell);
         let ended = child.wait()?;
         given?;
-        if ended.success() {
-            return Ok(());
-        }
-        Err(failed("deleting", ended))
+        let code = ended.code().and_then(|code| u8::try_from(code).ok());
+        Ok(ExitCode::from(code.unwrap_or(1)))
     })();
-    end(deleted)
+    done.unwrap_or_else(|error: io::Error| {
+        log!("box: {error}");
+        ExitCode::FAILURE
+    })
 }
 
-pub fn deleting(args: &[String]) -> ExitCode {
-    let deleted = (|| {
-        let folder = args.first().ok_or_else(|| io::Error::other("which one?"))?;
+/// The other side: `work`, once it is root there.
+fn with_ids_inside(work: impl FnOnce() -> io::Result<()>) -> ExitCode {
+    let done = (|| {
         sys::unshare(UnshareFlags::NEWUSER).map_err(refused)?;
         io::stdout().write_all(b".")?;
         io::stdout().flush()?;
-        io::stdin().read_exact(&mut [0])?;
-        fs::remove_dir_all(folder).map_err(|error| failed(folder, error))
+        if io::stdin().read_exact(&mut [0]).is_err() {
+            // The launcher says why.
+            return Ok(ExitCode::FAILURE);
+        }
+        work().map(|()| ExitCode::SUCCESS)
     })();
-    end(deleted)
-}
-
-fn end(result: io::Result<()>) -> ExitCode {
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            log!("box: {error}");
+    done.unwrap_or_else(|error: io::Error| {
+        log!("box: {error}");
+        if apparmor_refuses() {
+            ExitCode::from(NO_PROFILE)
+        } else {
             ExitCode::FAILURE
         }
-    }
+    })
+}
+
+/// Whether a kernel's setting has this value.
+fn is_set(setting: &str, value: &str) -> bool {
+    fs::read_to_string(Path::new("/proc/sys").join(setting)).is_ok_and(|now| now.trim() == value)
+}
+
+fn apparmor_refuses() -> bool {
+    is_set("kernel/apparmor_restrict_unprivileged_userns", "1")
 }
 
 /// The way in.
@@ -320,16 +369,12 @@ pub fn inside(spec: &Spec) -> io::Result<ExitCode> {
 
 /// The kernel gives this user no namespaces: why, where that is known.
 fn refused(error: io::Error) -> io::Error {
-    let on = |setting: &str, value| {
-        fs::read_to_string(Path::new("/proc/sys").join(setting))
-            .is_ok_and(|now| now.trim() == value)
-    };
-    let why = if on("kernel/apparmor_restrict_unprivileged_userns", "1") {
+    let why = if apparmor_refuses() {
         "AppArmor lets only programs it knows make user namespaces, and has no profile for \
          hideCore's (docs/LINUX.md)"
-    } else if on("kernel/unprivileged_userns_clone", "0") {
+    } else if is_set("kernel/unprivileged_userns_clone", "0") {
         "the setting kernel.unprivileged_userns_clone keeps users from making namespaces"
-    } else if on("user/max_user_namespaces", "0") {
+    } else if is_set("user/max_user_namespaces", "0") {
         "the setting user.max_user_namespaces allows none"
     } else {
         return failed("making its namespaces", error);

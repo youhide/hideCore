@@ -83,6 +83,8 @@ fn main() -> std::process::ExitCode {
     match args.first().map(String::as_str) {
         Some("agent") => agent::main(),
         Some("box") => boxed::run(boxed::launch, &args[1..]),
+        Some("box-check") => boxed::check(&args[1..]),
+        Some("box-checking") => boxed::checking(&args[1..]),
         Some("box-delete") => boxed::delete(&args[1..]),
         Some("box-deleting") => boxed::deleting(&args[1..]),
         Some("box-inside") => boxed::run(boxed::inside, &args[1..]),

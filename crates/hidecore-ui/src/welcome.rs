@@ -287,7 +287,9 @@ impl Welcome {
         let (title, text) = match (snapshot.engine, store.start()) {
             (None, Start::Going) => (
                 "Starting hideCore",
-                if cfg!(target_os = "linux") {
+                if daemon::may_ask() {
+                    daemon::PASSWORD
+                } else if cfg!(target_os = "linux") {
                     "It becomes a service of your login: that is how Docker works with this \
                      window closed."
                 } else {
