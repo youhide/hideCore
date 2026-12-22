@@ -126,7 +126,9 @@ fn is_ours(link: &Path) -> bool {
     fs::read_link(link).is_ok_and(|target| {
         target.components().any(|part| {
             let part = part.as_os_str();
-            part == "hideCore.app" || part.eq_ignore_ascii_case("hidecore")
+            // Elsewhere such a folder may be anybody's, like a clone of the sources.
+            part == "hideCore.app"
+                || cfg!(target_os = "linux") && part.eq_ignore_ascii_case("hidecore")
         })
     })
 }
