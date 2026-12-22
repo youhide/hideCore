@@ -255,19 +255,18 @@ fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
         return Ok(());
     }
     service::stop(paths)?;
-    withdraw(paths, home)?;
+    withdraw(paths, &context::docker_config(home))?;
     service::tidy(paths)
 }
 
 /// Takes the context and the links back from Docker's configuration.
-fn withdraw(paths: &Paths, home: &Path) -> io::Result<()> {
-    let docker_config = context::docker_config(home);
+fn withdraw(paths: &Paths, docker_config: &Path) -> io::Result<()> {
     // Docker fails on a context that is gone.
-    if context::current(&docker_config).as_deref() == Some(context::NAME) {
-        context::switch_to(&docker_config, None)?;
+    if context::current(docker_config).as_deref() == Some(context::NAME) {
+        context::switch_to(docker_config, None)?;
     }
-    context::remove(&docker_config)?;
-    tools::withdraw(&docker_config, &paths.data_dir)
+    context::remove(docker_config)?;
+    tools::withdraw(docker_config, &paths.data_dir)
 }
 
 fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
@@ -286,8 +285,52 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
         }
     }
     service::stop(paths)?;
-    withdraw(paths, home)?;
+    withdraw(paths, &context::docker_config(home))?;
     service::remove_data(&paths.data_dir)?;
     println!("hideCore's data is gone. `hidecore start` begins anew.");
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// What Homebrew and the packages run on every computer they leave, also where
+    /// hideCore was never started.
+    #[test]
+    fn nothing_is_taken_back_where_nothing_was_put() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::for_home(home.path());
+        withdraw(&paths, &home.path().join(".docker")).unwrap();
+        service::tidy(&paths).unwrap();
+        assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn leaving_takes_back_what_is_ours_and_no_more() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::for_home(home.path());
+        let docker = home.path().join(".docker");
+        context::install(&docker, &paths.docker_socket).unwrap();
+        let config = r#"{"auths":{"example.org":{}},"currentContext":"hidecore"}"#;
+        fs::write(docker.join("config.json"), config).unwrap();
+        let bundled = home.path().join("hideCore.app/Contents/Resources/docker");
+        tools::offer(&bundled, &docker, &paths.data_dir, None).unwrap();
+        fs::create_dir_all(paths.data_dir.join("data")).unwrap();
+        let plugins = docker.join("cli-plugins");
+        std::os::unix::fs::symlink("/somebody/docker-scan", plugins.join("docker-scan")).unwrap();
+
+        // Twice: the second time there is nothing left to do.
+        for _ in 0..2 {
+            withdraw(&paths, &docker).unwrap();
+            assert_eq!(context::current(&docker), None);
+            assert_eq!(context::host(&docker, context::NAME).unwrap(), None);
+            let left = fs::read_dir(&plugins).unwrap();
+            let left: Vec<_> = left.map(|file| file.unwrap().file_name()).collect();
+            assert_eq!(left, ["docker-scan"]);
+        }
+        let config = fs::read_to_string(docker.join("config.json")).unwrap();
+        assert!(config.contains("example.org"), "{config}");
+        assert!(paths.data_dir.join("data").is_dir());
+    }
 }
