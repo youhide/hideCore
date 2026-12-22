@@ -51,6 +51,8 @@ scripts/check-linux.sh
 the guest agent is Linux-only, so the Mac's own clippy never sees it. CI runs the same on Linux and Windows only. Do not add a macOS job: a macOS
 runner costs ten times a Linux one, and hosted macOS runners cannot run
 Virtualization.framework anyway. macOS is checked on the Macs before pushing.
+After a change to the agent or to the box that takes the VM's place on Linux,
+`scripts/check-box.sh` tries it on a running hideCore there (ADR 0028).
 After a change to `hidecore-client`, `scripts/check-docker-client.sh [TEST…]`
 runs its tests against a real Docker engine, in a container: no CI does.
 `unsafe_code` is denied in the workspace; only
@@ -198,6 +200,10 @@ Results and numbers: `docs/spikes/`.
   no start works under that identifier again (ADR 0013). So never register
   an ad hoc build. Read `log show` for `smd`, `backgroundtaskmanagementd` and
   `xpcproxy`.
+- macOS asks for a password (certificate trust, for one) only for a program of the
+  graphical session. From ssh, or a terminal that a background program owns, the call
+  fails at once: "no user interaction was possible". `launchctl managername` says
+  `Aqua` or `Background`. So the app asks, not the command line.
 - `SPIKE_RUN="cmd args"` runs a command in the spike's
   guest.
 - In edition 2024 a temporary inside `format!` is dropped before the call it is
