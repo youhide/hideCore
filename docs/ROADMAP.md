@@ -217,8 +217,9 @@ How they work is decided in
 - [ ] Arch on Apple silicon, which is another project's (ADR 0023, 2).
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands runnable from inside.
-- [ ] Machines reachable by name (`ubuntu.hidecore.localhost`), and SSH through
-      an SSH configuration.
+- [ ] Machines reachable by name (`ubuntu.hidecore.localhost`). *Works in QEMU;
+      not yet tried on a Mac.*
+- [ ] SSH through an SSH configuration.
 
 ## M7: Linux host
 

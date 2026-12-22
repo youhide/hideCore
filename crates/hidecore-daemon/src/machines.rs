@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, StreamTarget};
-use hidecore_core::machine::{Machine, NewMachine, Progress, Rest, Session, Share};
+use hidecore_core::machine::{Machine, NewMachine, Progress, Session, Share};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{FrameDecoder, ServerMessage, encode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -135,8 +135,7 @@ pub async fn start_kept<B: Backend>(
     shares: Arc<[Share]>,
 ) {
     for machine in machines {
-        let kept = machine.choices.keep_running == Some(true);
-        if !kept || machine.running || machine.rest == Rest::Off {
+        if !machine.returns() || machine.running {
             continue;
         }
         let start = HostMessage::StartMachine {
@@ -173,6 +172,14 @@ pub async fn make<B: Backend>(
     engine: &Arc<Engine<B>>,
     machine: NewMachine,
 ) -> io::Result<()> {
+    if engine.has_name(&machine.name) {
+        let name = &machine.name;
+        let message = format!(
+            "{name}.{} leads to something in Docker already: give the machine another name",
+            hidecore_core::domains::SUFFIX
+        );
+        return send(&mut client, &ServerMessage::Error { message }).await;
+    }
     let _activity = engine.activity();
     let mut guest = match open(engine, StreamTarget::NewMachine { machine }).await {
         Ok(guest) => guest,
@@ -279,7 +286,7 @@ async fn open<B: Backend>(engine: &Arc<Engine<B>>, target: StreamTarget) -> io::
 #[cfg(test)]
 mod tests {
     use hidecore_core::guest::Protocol;
-    use hidecore_core::machine::{Choices, Port};
+    use hidecore_core::machine::{Choices, Port, Rest};
 
     use super::*;
 
@@ -320,9 +327,9 @@ mod tests {
 
     #[test]
     fn what_keeps_one_awake() {
-        let port = |taken| {
+        let port = |port, taken| {
             vec![Port {
-                port: 5432,
+                port,
                 protocol: Protocol::Tcp,
                 taken,
             }]
@@ -333,8 +340,13 @@ mod tests {
         };
         let awake = [
             Machine {
-                ports: port(false),
+                ports: port(5432, false),
                 ..machine("port")
+            },
+            // Its name leads to it.
+            Machine {
+                ports: port(3000, true),
+                ..machine("pages")
             },
             Machine {
                 left: vec!["tmux: server".into()],
@@ -351,7 +363,7 @@ mod tests {
         ];
         let asleep = [
             Machine {
-                ports: port(true),
+                ports: port(5432, true),
                 ..machine("taken")
             },
             machine("idle"),

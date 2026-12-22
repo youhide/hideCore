@@ -133,8 +133,9 @@ async fn follow<B: Backend>(
                 if let Some(web) = &listeners.web
                     && *engine.state().borrow() != EngineState::Stopping
                 {
-                    web.update(sites);
+                    web.update(sites.clone());
                 }
+                engine.note_sites(sites);
                 listeners.update(engine, &ports, &mut machines).await;
                 engine.note_machines(machines.clone());
             }
@@ -189,10 +190,6 @@ impl Listeners {
         let shared = self.web.as_ref().map(|web| web.port);
         let is_shared =
             |port: &PublishedPort| port.protocol == Protocol::Tcp && Some(port.port) == shared;
-        if let Some(web) = &self.web {
-            let published = ports.iter().filter(|port| is_shared(port));
-            web.publish(published.map(|port| port.exposure).max());
-        }
         // What was asked for goes first.
         let published = ports.iter().filter(|port| !is_shared(port));
         let mut wanted: Vec<Way> = published
@@ -211,6 +208,23 @@ impl Listeners {
                 machine: Some(machine.name.clone()),
             }));
         }
+        // The names have one of them (ADR 0021), and pass on what is not for a
+        // name: to the container that publishes it, or else to a machine.
+        let mut behind_names = None;
+        if let Some(web) = &self.web {
+            let published = ports.iter().filter(|port| is_shared(port));
+            let published = published.max_by_key(|port| port.exposure).map(|port| Way {
+                port: *port,
+                machine: None,
+            });
+            let way = published.or_else(|| {
+                let mut machines = wanted.iter().filter(|way| way.machine.is_some());
+                machines.find(|way| is_shared(&way.port)).cloned()
+            });
+            web.publish(way.as_ref().map(|way| (way.port.exposure, way.target())));
+            behind_names = way;
+        }
+        wanted.retain(|way| !is_shared(&way.port));
         self.failed.retain(|way| wanted.contains(way));
         let mut closing = Vec::new();
         self.open.retain(|way, tasks| {
@@ -238,10 +252,8 @@ impl Listeners {
                 .open
                 .keys()
                 .any(|other| same_number(&other.port, &way.port));
-            // The names have it (ADR 0021).
-            let names = way.machine.is_some() && is_shared(&way.port);
             let again = self.failed.contains(way);
-            if way.machine.is_some() && (ours || names || !is_free(way.port)) {
+            if way.machine.is_some() && (ours || !is_free(way.port)) {
                 if self.failed.insert(way.clone()) {
                     log!("port {} of a machine: something else has it", way.port.port);
                 }
@@ -257,7 +269,7 @@ impl Listeners {
         }
         for machine in machines {
             for port in &mut machine.ports {
-                port.taken = !self.open.keys().any(|way| {
+                port.taken = !self.open.keys().chain(&behind_names).any(|way| {
                     way.machine.as_ref() == Some(&machine.name)
                         && (way.port.port, way.port.protocol) == (port.port, port.protocol)
                 });
@@ -375,7 +387,7 @@ async fn accept<B: Backend>(listener: TcpListener, way: Way, engine: Arc<Engine<
             Ok((client, _)) => {
                 let (engine, way) = (engine.clone(), way.clone());
                 tokio::spawn(async move {
-                    if let Err(error) = carry_to(client, Vec::new(), way.target(), &engine).await {
+                    if let Err(error) = carry(client, Vec::new(), way.target(), &engine).await {
                         log!("port {port}: {error}");
                     }
                 });
@@ -395,18 +407,9 @@ pub(crate) fn came_to_loopback(client: &TcpStream) -> bool {
         .is_ok_and(|address| address.ip().is_loopback())
 }
 
-/// Carries a connection to a published port in the guest. `early` was read
-/// from it already.
+/// Carries a connection to a port in the guest. `early` was read from it
+/// already.
 pub async fn carry<B: Backend>(
-    client: TcpStream,
-    early: Vec<u8>,
-    port: u16,
-    engine: &Arc<Engine<B>>,
-) -> io::Result<()> {
-    carry_to(client, early, StreamTarget::Port { port }, engine).await
-}
-
-async fn carry_to<B: Backend>(
     client: TcpStream,
     early: Vec<u8>,
     target: StreamTarget,

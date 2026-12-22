@@ -9,6 +9,9 @@ echo '::once:/bin/sh -c "echo > /run/hidecore/agent/ready"' >> /etc/inittab
 echo '::shutdown:/bin/sh -c "echo > /run/hidecore/agent/down"' >> /etc/inittab
 # Leaves out the services that a container has no use for.
 sed -i 's/^#*rc_sys=.*/rc_sys="lxc"/' /etc/rc.conf
+# The network is there from the start: what needs it need not wait for a service
+# that sets it up.
+echo 'rc_provide="loopback net"' >> /etc/rc.conf
 for service in hostname bootmisc syslog; do
     rc-update add $service boot
 done

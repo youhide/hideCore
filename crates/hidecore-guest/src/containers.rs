@@ -61,6 +61,7 @@ pub fn site(container: &ContainerInspectResponse, created: i64) -> Site {
             restart,
             Some(RestartPolicyNameEnum::ALWAYS | RestartPolicyNameEnum::UNLESS_STOPPED)
         ),
+        machine: None,
     }
 }
 
@@ -177,6 +178,7 @@ mod tests {
                 ports: vec![3000, 9229],
                 label: Some("3000".into()),
                 returns: true,
+                machine: None,
             }
         );
     }

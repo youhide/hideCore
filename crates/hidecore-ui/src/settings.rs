@@ -507,7 +507,7 @@ impl Settings {
                 this.change(Change::Domains(on.then_some(false)), cx);
             },
         ));
-        let text = "Gives the pages of projects and containers a name each, such as \
+        let text = "Gives the pages of projects, containers and machines a name each, such as \
                     web.shop.hidecore.localhost, with no port to publish. Only this computer \
                     reaches them.";
         self.row(TITLE, text, None, control, cx)

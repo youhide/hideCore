@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::domains::is_web;
 use crate::guest::Protocol;
 
 /// A distribution hideCore makes machines of.
@@ -260,6 +261,11 @@ pub enum InUse {
 }
 
 impl Machine {
+    /// Whether it starts with the VM.
+    pub fn returns(&self) -> bool {
+        self.choices.keep_running == Some(true) && self.rest != Rest::Off
+    }
+
     /// As it is after the VM stopped.
     pub fn without_the_vm(&mut self) {
         self.running = false;
@@ -280,8 +286,11 @@ impl Machine {
         if let Some(name) = self.left.iter().find(says).or(self.left.first()) {
             return Some(InUse::Left(name.clone()));
         }
-        // One that something else has on the host is of no use there.
-        if let Some(port) = self.ports.iter().find(|port| !port.taken) {
+        // One that something else has on the host is of no use there, unless the
+        // machine's name leads to it.
+        let by_name = |port: &Port| port.protocol == Protocol::Tcp && is_web(port.port);
+        let mut ports = self.ports.iter();
+        if let Some(port) = ports.find(|port| !port.taken || by_name(port)) {
             return Some(InUse::Port(*port));
         }
         self.choices
