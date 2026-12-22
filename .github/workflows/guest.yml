@@ -65,6 +65,12 @@ jobs:
           -v "$PWD/licenses:/build/licenses" hidecore-guest-build
           /src/guest/build-base.sh ${{ matrix.arch }} /out/${{ matrix.arch }}
 
+      # What carries the network where there is no VM, on Linux.
+      - name: pasta
+        run: >
+          docker run --rm -v "$PWD/guest:/guest" hidecore-guest-build
+          /guest/build-pasta.sh ${{ matrix.arch }} /guest/out/${{ matrix.arch }}
+
       - name: Boot test (QEMU)
         run: >
           docker run --rm -v "$PWD/guest:/guest:ro" hidecore-guest-build
@@ -79,6 +85,7 @@ jobs:
             guest/out/${{ matrix.arch }}/base.img
             guest/out/${{ matrix.arch }}/base.packages
             guest/out/${{ matrix.arch }}/licenses.json
+            guest/out/${{ matrix.arch }}/pasta*
           retention-days: 14
 
       # For the release: compressed already.

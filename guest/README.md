@@ -13,11 +13,12 @@ container where `dockerd` keeps its state on the data disk.
 | `kernel/hidecore.config` | Every option the guest has, on any architecture, over `allnoconfig` |
 | `kernel/hidecore-<arch>.config` | The options one architecture adds |
 | `kernel/patches/` | What we change in the kernel, each with its reason |
-| `versions` | Alpine's release, and Docker's with the checksums of its static builds |
+| `versions` | Alpine's release, Docker's with the checksums of its static builds, and passt's |
 | `Dockerfile` | The build environment: compilers, cross toolchain, Rust with musl, Alpine's `apk.static` and keys, `mkfs.erofs`, QEMU |
 | `build-kernel.sh` | Downloads and verifies the kernel, configures it, checks every option survived and Docker's needs, builds it |
 | `check-docker.sh` | Checks a kernel configuration with Moby's own `check-config.sh`, pinned |
 | `build-base.sh` | Builds the agent statically and the base image: Alpine's userland, Docker's static binaries, the agent |
+| `build-pasta.sh` | Builds `pasta` statically for either processor: what carries the network on Linux, where there is no VM ([ADR 0028](../docs/adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)) |
 | `boot-test.sh` | Boots the kernel and base image in QEMU and waits for the Docker engine to answer |
 
 ## The kernel
