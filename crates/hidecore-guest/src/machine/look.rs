@@ -37,6 +37,10 @@ const MOST_WATCHED: usize = 20_000;
 /// What a system opens by itself, not its user: names, addresses, time.
 const OF_THE_SYSTEM: [u16; 9] = [53, 67, 68, 123, 323, 546, 547, 5353, 5355];
 
+/// The most ports of one machine that the Mac listens on, the lowest ones: each takes
+/// two of the files that the daemon may have open.
+const MOST_PORTS: usize = 256;
+
 /// UDP says of no port that it is listened on. From here on Linux takes the
 /// ports of those that only ask.
 const OF_CLIENTS: u16 = 32_768;
@@ -242,6 +246,7 @@ fn ports(listeners: &[Listener]) -> Vec<Port> {
         .collect();
     ports.sort_unstable();
     ports.dedup();
+    ports.truncate(MOST_PORTS);
     ports
 }
 
@@ -577,6 +582,18 @@ mod tests {
                 (40_000, Protocol::Tcp)
             ]
         );
+    }
+
+    #[test]
+    fn no_machine_takes_all_the_files_of_the_daemon() {
+        let listeners: Vec<_> = (1000..60_000)
+            .map(|port| Listener {
+                address: (Ipv4Addr::LOCALHOST, port).into(),
+                protocol: Protocol::Tcp,
+            })
+            .collect();
+        let ports = ports(&listeners);
+        assert_eq!((ports.len(), ports[0].port), (MOST_PORTS, 1000));
     }
 
     #[test]
