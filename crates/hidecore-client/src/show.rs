@@ -278,6 +278,11 @@ pub fn machine_port(port: &MachinePort) -> String {
     format!("{}{protocol}{taken}", port.port)
 }
 
+/// What reaches a machine through the user's `ssh`.
+pub fn ssh_command(name: &str) -> String {
+    format!("ssh {}", hidecore_core::machine::ssh_host(name))
+}
+
 /// Where a browser finds a machine's pages. `None` for one that has none, does
 /// not run, or whose name a container has.
 pub fn machine_address(machine: &Machine, snapshot: &Snapshot) -> Option<String> {
@@ -1080,6 +1085,7 @@ mod tests {
             left: Vec::new(),
             rest,
             choices: Default::default(),
+            ssh: Default::default(),
         };
         let port = |port, protocol, taken| MachinePort {
             port,

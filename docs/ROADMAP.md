@@ -219,7 +219,8 @@ How they work is decided in
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands runnable from inside.
 - [x] Machines reachable by name (`ubuntu.hidecore.localhost`), and on port 80.
-- [ ] SSH through an SSH configuration.
+- [ ] `ssh ubuntu.hidecore`, and `scp`, `git` and editors over it. *Works in QEMU;
+      not yet tried on a Mac.*
 
 ## M7: Linux host
 

@@ -18,6 +18,34 @@ use tokio::net::UnixStream;
 use crate::agent::Agent;
 use crate::control::send;
 use crate::engine::{Backend, Engine};
+use crate::ssh::Ssh;
+
+/// What the host gives machines as they start.
+#[derive(Default)]
+pub struct ForMachines {
+    /// Its folders, for those without a list of their own.
+    pub shares: Vec<Share>,
+    pub ssh: Option<Ssh>,
+}
+
+impl ForMachines {
+    /// What starts a machine.
+    pub fn start(&self, name: &str) -> HostMessage {
+        let key = self.ssh.as_ref().and_then(|ssh| match ssh.key() {
+            Ok(key) => Some(key),
+            // It is of use without.
+            Err(error) => {
+                log!("the key for ssh: {error}");
+                None
+            }
+        });
+        HostMessage::StartMachine {
+            name: name.to_owned(),
+            shares: self.shares.clone(),
+            key,
+        }
+    }
+}
 
 /// Reads the machines there were from `file`, and writes them there whenever
 /// they change. For as long as the daemon runs.
@@ -132,17 +160,13 @@ async fn put_to_sleep<B: Backend>(
 pub async fn start_kept<B: Backend>(
     engine: Arc<Engine<B>>,
     machines: Vec<Machine>,
-    shares: Arc<[Share]>,
+    host: Arc<ForMachines>,
 ) {
     for machine in machines {
         if !machine.returns() || machine.running {
             continue;
         }
-        let start = HostMessage::StartMachine {
-            name: machine.name.clone(),
-            shares: shares.to_vec(),
-        };
-        if let Err(error) = ask(&engine, start).await {
+        if let Err(error) = ask(&engine, host.start(&machine.name)).await {
             log!("machine {}: {error}", machine.name);
         }
     }
@@ -218,26 +242,52 @@ pub async fn make<B: Backend>(
     }
 }
 
-/// Runs a program in a machine, started first if it does not run, and carries
-/// it to its end.
+/// Runs a program in a machine and carries it to its end.
 pub async fn session<B: Backend>(
-    mut client: UnixStream,
+    client: UnixStream,
     engine: &Arc<Engine<B>>,
     session: Session,
-    shares: &[Share],
+    host: &ForMachines,
+) -> io::Result<()> {
+    let machine = session.machine.clone();
+    carry(
+        client,
+        engine,
+        &machine,
+        StreamTarget::Session { session },
+        host,
+    )
+    .await
+}
+
+/// Leads to an SSH server in a machine, until either end closes.
+pub async fn ssh<B: Backend>(
+    client: UnixStream,
+    engine: &Arc<Engine<B>>,
+    machine: String,
+    host: &ForMachines,
+) -> io::Result<()> {
+    let name = machine.clone();
+    carry(client, engine, &name, StreamTarget::Ssh { machine }, host).await
+}
+
+/// Joins a client to what runs in a machine, which is started first if it does
+/// not run.
+async fn carry<B: Backend>(
+    mut client: UnixStream,
+    engine: &Arc<Engine<B>>,
+    machine: &str,
+    target: StreamTarget,
+    host: &ForMachines,
 ) -> io::Result<()> {
     let _activity = engine.activity();
     let mut state = engine.state();
     let begun = async {
-        let start = HostMessage::StartMachine {
-            name: session.machine.clone(),
-            shares: shares.to_vec(),
-        };
         // Until it is open, and the guest has said so.
         let _awake = engine.sleep.read().await;
-        ask(engine, start).await?;
-        let mut guest = open(engine, StreamTarget::Session { session }).await?;
-        // The answer, and no byte more: what comes after it is the session.
+        ask(engine, host.start(machine)).await?;
+        let mut guest = open(engine, target).await?;
+        // The answer, and no byte more: what comes after it is not a frame.
         let mut head = [0; 4];
         guest.read_exact(&mut head).await?;
         let mut frame = vec![0; u32::from_be_bytes(head) as usize];
@@ -301,6 +351,7 @@ mod tests {
             left: Vec::new(),
             rest: Rest::WithTheVm,
             choices: Choices::default(),
+            ssh: Default::default(),
         }
     }
 
@@ -354,6 +405,7 @@ mod tests {
             },
             Machine {
                 choices: kept(Some(true)),
+                ssh: Default::default(),
                 ..machine("kept")
             },
             Machine {
@@ -375,6 +427,7 @@ mod tests {
         assert_eq!(due, ["taken", "idle"]);
         let own = Machine {
             choices: kept(Some(false)),
+            ssh: Default::default(),
             ..machine("own")
         };
         assert!(own.in_use(false).is_none(), "its own choice goes first");

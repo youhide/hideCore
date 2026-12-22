@@ -29,7 +29,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 11;
+pub const GUEST_PROTOCOL_VERSION: u32 = 12;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -68,6 +68,10 @@ pub enum StreamTarget {
     /// [`AgentMessage::Done`] or an error, whether it could start it; then the
     /// stream carries [`crate::machine::Piece`]s.
     Session { session: Session },
+    /// An SSH server in a machine that runs. The agent says first, with
+    /// [`AgentMessage::Done`] or an error, whether it speaks; then the stream is
+    /// the server's connection.
+    Ssh { machine: String },
 }
 
 /// The largest datagram a UDP stream carries: IPv4's limit.
@@ -123,10 +127,12 @@ pub enum HostMessage {
     /// closes.
     Subscribe,
     /// Starts a machine and waits until its system is up. `shares` are the
-    /// host's folders for one without a list of its own.
+    /// host's folders for one without a list of its own, and `key` is the public
+    /// key that opens it to `ssh`.
     StartMachine {
         name: String,
         shares: Vec<Share>,
+        key: Option<String>,
     },
     /// Shuts a machine down.
     StopMachine {

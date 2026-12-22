@@ -13,6 +13,7 @@
 //!                     Linux machines
 //! hidecore shell NAME [COMMAND…]
 //!                     a shell or a program in one
+//! hidecore ssh setup  ssh NAME.hidecore, and what goes over it
 //! ```
 
 /// `println!` for a reader that may leave, as `hidecore status | head -1` does:
@@ -97,6 +98,14 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    /// Linux machines for `ssh`, `scp`, `git` and editors: ssh ubuntu.hidecore.
+    #[cfg(unix)]
+    #[command(subcommand)]
+    Ssh(machines::SshCommand),
+    /// What `ssh` reaches a machine through.
+    #[cfg(unix)]
+    #[command(hide = true)]
+    SshProxy { machine: String },
 }
 
 fn main() -> ExitCode {
@@ -124,6 +133,8 @@ fn run(command: Command) -> std::io::Result<ExitCode> {
         .expect("the data folder is in the home folder");
     match command {
         Command::Machine(command) => machines::run(command, &paths, home)?,
+        Command::Ssh(command) => machines::ssh(command, &paths, home)?,
+        Command::SshProxy { machine } => machines::ssh_proxy(machine, &paths)?,
         Command::Shell { machine, command } => return machines::shell(machine, command, &paths),
         #[cfg(target_os = "macos")]
         command => macos::run(command, &paths, home)?,
@@ -202,7 +213,10 @@ mod macos {
                 let target = Side::connect("hideCore", &paths.docker_socket)?;
                 migrate::run(&source, &target, dry_run, anonymous_volumes)
             }
-            Command::Machine(_) | Command::Shell { .. } => unreachable!("run before"),
+            Command::Machine(_)
+            | Command::Shell { .. }
+            | Command::Ssh(_)
+            | Command::SshProxy { .. } => unreachable!("run before"),
         }
     }
 

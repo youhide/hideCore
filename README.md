@@ -75,8 +75,8 @@ No account, no cloud, no telemetry.
 - **Fast dependencies.** In the projects you choose, `node_modules`, `target`
   and `.venv` live on the VM's own disk while the code stays shared.
 - **Linux machines.** Ubuntu, Debian, Fedora, Arch or Alpine, with their own
-  init system, your user and your files at the same paths. They share the VM
-  with Docker.
+  init system, your user and your files at the same paths. `ssh`, `scp`, `git`
+  and editors reach them, with no port open. They share the VM with Docker.
 - **Plays well with others.** Runs next to OrbStack, Docker Desktop or Colima,
   on its own Docker context. `hidecore migrate` copies their images and
   volumes.

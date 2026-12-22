@@ -39,6 +39,9 @@ mod macos;
 mod ports;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod ssh;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod web;
 
 use std::path::PathBuf;
@@ -98,8 +101,10 @@ mod run {
     use tokio::sync::Notify;
 
     use crate::engine::Engine;
+    use crate::machines::ForMachines;
     use crate::macos::VzBackend;
-    use crate::{Args, control, docker, files, machines, ports, web};
+    use crate::ssh::Ssh;
+    use crate::{Args, control, docker, files, machines, ports, ssh, web};
 
     pub async fn run(args: Args) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -137,23 +142,27 @@ mod run {
                 ..share
             }
         });
-        let shares: Arc<[Share]> = shares.collect();
+        let for_machines = Arc::new(ForMachines {
+            shares: shares.collect(),
+            ssh: Some(Ssh::beside_this_program(paths.data_dir.join("ssh"))?),
+        });
         tokio::spawn(control::serve(
             control_socket,
             engine.clone(),
             quit.clone(),
-            shares.to_vec(),
+            for_machines.clone(),
         ));
         tokio::spawn(machines::remember(
             engine.clone(),
             paths.data_dir.join("machines.json"),
         ));
+        tokio::spawn(ssh::keep(engine.clone(), for_machines.clone()));
         let web = config
             .domains
             .enabled
             .then(|| web::start(&engine, config.domains.port))
             .flatten();
-        tokio::spawn(ports::forward(engine.clone(), web, shares));
+        tokio::spawn(ports::forward(engine.clone(), web, for_machines));
         tokio::spawn(files::forward(engine.clone()));
         tokio::spawn(engine.clone().watch_idle(config.idle.clone()));
         tokio::spawn(machines::watch_idle(

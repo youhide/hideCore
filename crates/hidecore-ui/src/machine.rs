@@ -1,13 +1,16 @@
 //! One Linux machine up close: what uses it, where it is reached, and what was
 //! chosen for it.
 
+use std::io;
+
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription,
     Window, div, prelude::*,
 };
 use hidecore_client::live::{Action, Snapshot};
-use hidecore_client::show;
+use hidecore_client::{show, ssh};
 use hidecore_core::machine::{Choices, Machine};
+use hidecore_core::paths::Paths;
 
 use crate::choices::{Changed, ChoicesEditor};
 use crate::icons::Icon;
@@ -27,6 +30,8 @@ pub struct MachinePane {
     /// Whether its folders were changed while it ran.
     waits: bool,
     problem: Option<SharedString>,
+    /// Whether the user's `ssh` knows the machines, once that was looked up.
+    ssh: Option<bool>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -47,6 +52,7 @@ impl Pane for MachinePane {
             editor,
             waits: false,
             problem: None,
+            ssh: None,
         };
         pane.show(id, cx);
         pane
@@ -58,10 +64,63 @@ impl Pane for MachinePane {
         self.waits = false;
         self.problem = None;
         self.refresh(cx);
+        self.with_ssh(ssh::Config::is_set_up, cx);
     }
 }
 
 impl MachinePane {
+    /// Looks at the user's configuration of `ssh`, or changes it, and shows what
+    /// it is then.
+    fn with_ssh(
+        &mut self,
+        what: impl FnOnce(&ssh::Config) -> io::Result<bool> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((paths, home)) = Paths::current().zip(std::env::home_dir()) else {
+            return;
+        };
+        let config = ssh::Config::new(&home, &paths.data_dir);
+        let done = cx.background_spawn(async move { what(&config) });
+        cx.spawn(async move |this, cx| {
+            let done = done.await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(ssh) => this.ssh = Some(ssh),
+                    Err(error) => {
+                        this.problem = Some(format!("~/.ssh/config: {error}").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Offers the line for the user's configuration of `ssh`, while it is not
+    /// there.
+    fn render_ssh(&self, colors: Colors, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if self.ssh != Some(false) {
+            return None;
+        }
+        let (paths, home) = Paths::current().zip(std::env::home_dir())?;
+        let line = ssh::Config::new(&home, &paths.data_dir).line();
+        let text = format!(
+            "With one more line at the top of ~/.ssh/config, {} reaches it, and so do scp, git \
+             and editors:",
+            show::ssh_command(&self.name)
+        );
+        let add =
+            button("ssh-setup", "Add the Line", colors).on_click(cx.listener(|this, _, _, cx| {
+                this.with_ssh(|config| config.set_up().map(|()| true), cx);
+            }));
+        Some(
+            group("SSH", colors)
+                .child(div().text_xs().text_color(colors.muted).child(text))
+                .child(pair("", line, colors))
+                .child(div().flex().child(add)),
+        )
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.store.read(cx).snapshot();
         let mut machines = snapshot.machines.iter();
@@ -166,6 +225,13 @@ impl Render for MachinePane {
             ("System", system.clone()),
             ("In use by", used),
             ("Shell", format!("hidecore shell {}", machine.name)),
+            (
+                "SSH",
+                match self.ssh {
+                    Some(true) => show::ssh_command(&machine.name),
+                    _ => String::new(),
+                },
+            ),
         ];
         let facts = facts
             .into_iter()
@@ -181,6 +247,7 @@ impl Render for MachinePane {
                 div().child(self.editor.clone()),
                 group("Machine", colors).children(facts),
             ])
+            .chain(self.render_ssh(colors, cx))
             .collect();
         div()
             .size_full()

@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::{Subcommand, ValueEnum};
 use hidecore_client::control::Client;
 use hidecore_client::machines::{self, Running};
-use hidecore_client::show;
+use hidecore_client::{show, ssh};
 use hidecore_core::machine::{Choices, InUse, Piece, Progress, Session, Size, Terminal};
 use hidecore_core::paths::Paths;
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
@@ -236,6 +236,53 @@ impl Line {
         if std::mem::take(&mut self.open) {
             println!("");
         }
+    }
+}
+
+#[derive(Subcommand)]
+pub enum SshCommand {
+    /// Adds a line to ~/.ssh/config by which `ssh` knows the machines, after
+    /// asking.
+    Setup {
+        /// Do not ask first.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+pub fn ssh(command: SshCommand, paths: &Paths, home: &Path) -> io::Result<()> {
+    let SshCommand::Setup { yes } = command;
+    let config = ssh::Config::new(home, &paths.data_dir);
+    let file = config.file.display();
+    if config.is_set_up()? {
+        println!("{file} has the line already: ssh NAME.hidecore reaches a machine.");
+        return Ok(());
+    }
+    if !yes {
+        print!(
+            "This puts a line at the top of {file}:\n\n    {}\n\nAdd it? [y/N] ",
+            config.line()
+        );
+        io::stdout().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            println!("Nothing changed.");
+            return Ok(());
+        }
+    }
+    config.set_up()?;
+    println!("Done: ssh NAME.hidecore reaches a machine, and starts it if it sleeps.");
+    Ok(())
+}
+
+/// `hidecore ssh-proxy`: `ssh` speaks to it, so nothing else may be said on its
+/// output.
+pub fn ssh_proxy(machine: String, paths: &Paths) -> io::Result<()> {
+    match ssh::proxy(connect(paths)?, machine, io::stdin(), &mut io::stdout()) {
+        // `ssh` left first.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
     }
 }
 

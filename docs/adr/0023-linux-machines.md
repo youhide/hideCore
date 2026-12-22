@@ -560,7 +560,6 @@ Point 8, tried in QEMU:
 - A machine that ran when the VM stopped, one that sleeps and one that was turned
   off are told apart: of those to be kept running, only the last does not start
   with the VM.
-- Not there yet: SSH.
 
 ## Machines in the app
 
@@ -580,6 +579,33 @@ with whether they may write to it, and whether machines sleep are in Settings.
   number on the Mac: the name leads to it.
 - In Alpine OpenRC did not start what needs the network, nginx for one, as no
   service had set it up. It is told that the network is there.
+
+## SSH
+
+Point 6, tried in QEMU with OpenSSH's own `ssh`, `scp`, `sftp` and `git`, into all
+five distributions:
+
+- The machine's `sshd` has the connection as a socket, not as two pipes: it uses
+  its input for both ways. It speaks first, so the agent waits for that before it
+  says that all is well, and else hands on what the server has against its
+  configuration.
+- It runs with the machine's own configuration but for the keys, for passwords,
+  which nobody has, and for forwarding, which Alpine turns off and editors need.
+- **The keys** are in a folder that the agent fills before the machine starts, and
+  never after: from then on the machine's root could put a link there. The host key
+  is beside the machine's files, so a machine that was made before this has one
+  too, and nothing the machine does changes it. The key pair is made as the daemon
+  first starts a machine or hears of one.
+- **What a machine says of itself is not trusted.** Its root chooses the name of its
+  user, which goes into a file that every `ssh` on the Mac reads. A name with more
+  than letters, digits, dots and dashes leaves the machine out of that file.
+- An SSH connection counts as a shell: it starts a machine that sleeps and keeps it
+  awake. Closing the window ends what was at its terminal, and what was left in the
+  background stays, and keeps the machine awake too.
+- `~/.ssh/config` gets its one line only from `hidecore ssh setup`, which asks, or
+  from the button in the app. The line goes to the top, since after a `Host` it
+  would be for that one only, and a file that is a link stays one.
+- Not tried yet: VS Code, Zed and a JetBrains IDE.
 
 ## What the owner chose
 

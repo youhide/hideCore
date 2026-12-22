@@ -18,6 +18,7 @@ hidecore-stream.workspace = true
 notify.workspace = true
 serde_json.workspace = true
 socket2.workspace = true
+ssh-key.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
 # The only backend so far (Linux's comes in M7).
@@ -27,6 +28,7 @@ nix = { workspace = true, features = ["net"] }
 rustix = { workspace = true, features = ["stdio", "termios"] }
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [lints]

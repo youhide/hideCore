@@ -750,6 +750,7 @@ pub(crate) mod tests {
             left: Vec::new(),
             rest: machine::Rest::default(),
             choices: machine::Choices::default(),
+            ssh: Default::default(),
         };
         engine.note_machines(vec![machine(true)]);
         engine.note_containers(0, Mounts::default());

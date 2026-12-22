@@ -817,7 +817,7 @@ mod tests {
             });
             let web = start(&engine, Some(0)).expect("listens");
             let port = web.port;
-            tokio::spawn(ports::forward(engine.clone(), Some(web), Arc::new([])));
+            tokio::spawn(ports::forward(engine.clone(), Some(web), Arc::default()));
             Self {
                 guest,
                 engine,
@@ -989,6 +989,7 @@ mod tests {
             left: Vec::new(),
             rest: machine::Rest::Off,
             choices: machine::Choices::default(),
+            ssh: Default::default(),
         };
         let asleep = machine::Machine {
             running: false,

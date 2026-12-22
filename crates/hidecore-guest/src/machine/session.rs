@@ -53,13 +53,13 @@ pub struct Begun {
 }
 
 /// One of the sessions that are open in a machine, until it is dropped.
-struct Open {
+pub struct Open {
     machines: Arc<Machines>,
     machine: Arc<Kept>,
 }
 
 impl Open {
-    fn new(machines: &Arc<Machines>, name: &str) -> io::Result<Self> {
+    pub fn new(machines: &Arc<Machines>, name: &str) -> io::Result<Self> {
         let machine = machines.get(name)?;
         machine.sessions.fetch_add(1, Ordering::SeqCst);
         machines.tell();

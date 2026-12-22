@@ -266,6 +266,23 @@ pub struct Machine {
     pub rest: Rest,
     #[serde(default)]
     pub choices: Choices,
+    #[serde(default)]
+    pub ssh: Ssh,
+}
+
+/// What `ssh` on the host has to know of a machine. It comes from inside it:
+/// whatever writes it to the user's files checks it first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ssh {
+    /// The name of its user.
+    pub user: String,
+    /// The public half of its host key, as `ssh-ed25519 AAAA…`.
+    pub host_key: String,
+}
+
+/// What `ssh` calls a machine.
+pub fn ssh_host(name: &str) -> String {
+    format!("{name}.hidecore")
 }
 
 /// Why a machine that runs does not go to sleep.

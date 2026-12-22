@@ -142,8 +142,9 @@ daemon that launchd does not run; `watch`, which sends
 the status again on every change; `files`, which turns the connection into
 one to the guest's agent, to read a volume or an image
 ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)); and those of
-Linux machines: list, make, start, stop, delete, and `session`, which turns the
-connection into a program's input and output. Containers, logs and stats come from the
+Linux machines: list, make, start, stop, delete, `session`, which turns the
+connection into a program's input and output, and `ssh`, which turns it into one to an
+SSH server in a machine. Containers, logs and stats come from the
 Docker API itself, on a second socket, `docker-watch.sock`, whose connections
 neither start the VM nor keep it from stopping, so an app left open does not
 either.
@@ -228,6 +229,9 @@ namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
   root only in the machine's user namespace and builds what it sees; *init*
   becomes its `/sbin/init`. A shell is a unit of the machine's own systemd, so
   it is a login like any other (`machine/session.rs`); in Alpine it is `su -l`.
+  `ssh` reaches a machine through `hidecore ssh-proxy`, for which the agent starts
+  the machine's own `sshd` with that one connection (`machine/ssh.rs`): nothing
+  listens.
   What a container image lacks to be a system is installed by the scripts in
   `machine/setup/`. `machine/look.rs` finds out what the Mac has to know: the
   ports a machine listens on, and which of the Mac's folders it watches.

@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::machine::{
-    Archive, Choices, Machine, NewMachine, Progress, Rest, Share, check_name, find,
+    Archive, Choices, Machine, NewMachine, Progress, Rest, Share, Ssh, check_name, find,
 };
 use hidecore_guest::images::Images;
 use hidecore_guest::{archive, copy, signed, users};
@@ -33,6 +33,7 @@ pub mod launch;
 pub mod look;
 mod net;
 pub mod session;
+pub mod ssh;
 mod system;
 
 /// Where the machines that run have their state, on the VM's `/run`.
@@ -115,6 +116,16 @@ struct Kept {
     seen: Mutex<Seen>,
     /// How many sessions are open in it.
     sessions: AtomicU32,
+    ssh: Mutex<Ssh>,
+}
+
+/// What the host gives a machine as it starts.
+#[derive(Clone, Debug)]
+pub struct Given {
+    /// The host's folders, for one without a list of its own.
+    pub shares: Vec<Share>,
+    /// The public key that opens it to `ssh`.
+    pub key: Option<String>,
 }
 
 impl Kept {
@@ -135,8 +146,16 @@ impl Kept {
         Ok(())
     }
 
-    /// The same for how it is while it does not run, which is no reason to
-    /// fail.
+    /// Looks up what `ssh` has to know. The user may have another name by now.
+    fn look_up_ssh(&self) {
+        let place = folder().join(&self.settings.name);
+        match ssh::of(&place) {
+            Ok(ssh) => *self.ssh.lock().expect("never poisoned") = ssh,
+            Err(error) => log!("machine {}: ssh: {error}", self.settings.name),
+        }
+    }
+
+    /// Writes down how it is while it does not run, which is no reason to fail.
     fn now(&self, rest: Rest) {
         if let Err(error) = self.change(|later| later.rest = rest) {
             log!("machine {}: {error}", self.settings.name);
@@ -266,6 +285,7 @@ impl Machines {
                 left: seen.left.clone(),
                 rest: later.rest,
                 choices: later.choices.clone(),
+                ssh: one.ssh.lock().expect("never poisoned").clone(),
             });
         }
         self.changed.send_if_modified(|current| {
@@ -434,15 +454,16 @@ impl Machines {
 
     /// Starts a machine and waits until its system is up. One that runs is
     /// left as it is.
-    pub fn start(self: &Arc<Self>, name: &str, shares: Vec<Share>) -> io::Result<()> {
+    pub fn start(self: &Arc<Self>, name: &str, given: Given) -> io::Result<()> {
         let kept = self.get(name)?;
         let mut run = kept.run.lock().expect("never poisoned");
         if run.is_some() {
             return Ok(());
         }
         let begin = Instant::now();
-        *run = Some(self.start_locked(&kept, shares)?);
+        *run = Some(self.start_locked(&kept, given)?);
         kept.now(Rest::WithTheVm);
+        kept.look_up_ssh();
         kept.up.store(true, Ordering::SeqCst);
         drop(run);
         log!("machine {name}: up in {} ms", begin.elapsed().as_millis());
@@ -450,7 +471,7 @@ impl Machines {
         Ok(())
     }
 
-    fn start_locked(self: &Arc<Self>, kept: &Arc<Kept>, shares: Vec<Share>) -> io::Result<Running> {
+    fn start_locked(self: &Arc<Self>, kept: &Arc<Kept>, given: Given) -> io::Result<Running> {
         let settings = &kept.settings;
         let name = &settings.name;
         let own = kept
@@ -464,12 +485,18 @@ impl Machines {
             name: name.clone(),
             number: settings.number,
             root: folder().join(name).join("root"),
-            shares: own.unwrap_or_else(|| shares.clone()),
+            shares: own.unwrap_or_else(|| given.shares.clone()),
             address: net::Address::new(net::bridge()?, settings.number),
             system: Some(settings.id.clone()),
             script: String::new(),
         };
         let file = prepare(&launch)?;
+        ssh::prepare(
+            &folder().join(name),
+            &Path::new(STATE).join(name),
+            settings.number,
+            given.key.as_deref(),
+        )?;
         let shared = Path::new(STATE).join(name).join("shared");
         let notify = UnixDatagram::bind(shared.join("notify"))?;
         fs::set_permissions(shared.join("notify"), fs::Permissions::from_mode(0o666))?;
@@ -497,7 +524,7 @@ impl Machines {
                 return;
             }
             let again = exit.is_ok_and(|exit| exit.code == Some(i32::from(AGAIN)));
-            this.ended_by_itself(&machine, &stopping, again.then_some(shares));
+            this.ended_by_itself(&machine, &stopping, again.then_some(given));
         });
 
         if let Err(error) = wait_until_up(&notify, &shared.join("ready"), &running.ended) {
@@ -519,7 +546,7 @@ impl Machines {
         self: &Arc<Self>,
         kept: &Arc<Kept>,
         whose: &Arc<AtomicBool>,
-        again: Option<Vec<Share>>,
+        again: Option<Given>,
     ) {
         let name = &kept.settings.name;
         let mut run = kept.run.lock().expect("never poisoned");
@@ -534,7 +561,7 @@ impl Machines {
         if let Err(error) = clear(name) {
             log!("machine {name}: {error}");
         }
-        let started = again.map(|shares| self.start_locked(kept, shares));
+        let started = again.map(|given| self.start_locked(kept, given));
         match started {
             Some(Ok(running)) => {
                 log!("machine {name}: restarted from inside");
@@ -664,9 +691,11 @@ fn keep(kept: &mut BTreeMap<String, Arc<Kept>>, File { settings, later }: File) 
         up: AtomicBool::new(false),
         seen: Mutex::default(),
         sessions: AtomicU32::new(0),
+        ssh: Mutex::default(),
         later: Mutex::new(later),
         settings,
     };
+    machine.look_up_ssh();
     kept.insert(machine.settings.name.clone(), Arc::new(machine));
 }
 

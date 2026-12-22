@@ -278,6 +278,7 @@ mod tests {
                 left: Vec::new(),
                 rest: Default::default(),
                 choices: Choices::default(),
+                ssh: Default::default(),
             });
         }
     }

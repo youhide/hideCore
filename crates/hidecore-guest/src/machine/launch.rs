@@ -32,7 +32,7 @@ use rustix::thread::{ThreadNameSpaceType, UnshareFlags, move_into_thread_name_sp
 use serde::{Deserialize, Serialize};
 
 use super::net::{Address, interface};
-use super::{CGROUPS, HELPERS, PATH, STATE};
+use super::{CGROUPS, HELPERS, PATH, STATE, ssh};
 use crate::init::{AGENT, NETWORK, mount_fs, shared};
 use crate::sys;
 
@@ -350,6 +350,10 @@ fn build(launch: &Launch) -> io::Result<()> {
     };
     bound(&state.join("shared"), "/run/hidecore/agent", false)?;
     bound(Path::new(NETWORK), "/run/hidecore/network", true)?;
+    let keys = state.join("ssh");
+    if keys.is_dir() {
+        bound(&keys, ssh::KEYS, true)?;
+    }
 
     // The host's folders at the host's paths, outer ones first so that a
     // folder inside another stays visible.

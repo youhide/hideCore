@@ -74,6 +74,12 @@ pub enum ClientMessage {
         name: String,
         choices: Choices,
     },
+    /// Leads to an SSH server in a machine, which is started if it does not run.
+    /// Answered with [`ServerMessage::Done`]; from then on the connection is
+    /// that server's.
+    Ssh {
+        machine: String,
+    },
     /// Runs a program in a machine, which is started if it does not run.
     /// Answered with [`ServerMessage::Done`]; from then on the connection
     /// carries [`crate::machine::Piece`]s.

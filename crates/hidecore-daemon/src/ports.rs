@@ -28,7 +28,7 @@ use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, Exposure, HostMessage, MAX_DATAGRAM, Protocol, PublishedPort,
     STREAM_PORT, StreamTarget, datagram_header,
 };
-use hidecore_core::machine::{Machine, Share};
+use hidecore_core::machine::Machine;
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::encode;
 use socket2::{Domain, Socket, Type};
@@ -46,16 +46,16 @@ const AGAIN: Duration = Duration::from_secs(5);
 use crate::agent::Agent;
 use crate::engine::{Backend, Engine};
 use crate::files::Mounts;
-use crate::machines::start_kept;
+use crate::machines::{ForMachines, start_kept};
 use crate::web::Web;
 
 /// Keeps the Mac's listeners in step with the guest's published ports, for
 /// as long as the daemon runs.
-/// `shares` are the folders of the machines it starts when the VM does.
+/// `host` is for the machines it starts when the VM does.
 pub async fn forward<B: Backend>(
     engine: Arc<Engine<B>>,
     web: Option<Arc<Web>>,
-    shares: Arc<[Share]>,
+    host: Arc<ForMachines>,
 ) {
     let mut state = engine.state();
     let mut listeners = Listeners {
@@ -65,7 +65,7 @@ pub async fn forward<B: Backend>(
     };
     loop {
         if *state.borrow_and_update() == EngineState::Running {
-            if let Err(error) = follow(&engine, &mut listeners, &shares).await {
+            if let Err(error) = follow(&engine, &mut listeners, &host).await {
                 log!("published ports: {error}");
             }
             listeners.update(&engine, &[], &mut []).await;
@@ -88,7 +88,7 @@ pub async fn forward<B: Backend>(
 async fn follow<B: Backend>(
     engine: &Arc<Engine<B>>,
     listeners: &mut Listeners,
-    shares: &Arc<[Share]>,
+    host: &Arc<ForMachines>,
 ) -> io::Result<()> {
     let mut first = true;
     let Some(stream) = engine.connect_running(AGENT_PORT).await? else {
@@ -124,8 +124,8 @@ async fn follow<B: Backend>(
             }) => {
                 (ports, machines) = (published, all);
                 if std::mem::take(&mut first) {
-                    let (engine, shares) = (engine.clone(), shares.clone());
-                    tokio::spawn(start_kept(engine, machines.clone(), shares));
+                    let (engine, host) = (engine.clone(), host.clone());
+                    tokio::spawn(start_kept(engine, machines.clone(), host));
                 }
                 engine.note_containers(running, Mounts { mounted, folders });
                 // While it stops, its containers do too: the last picture

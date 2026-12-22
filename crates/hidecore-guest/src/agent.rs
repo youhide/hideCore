@@ -26,7 +26,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener, VsockStream};
 
-use crate::machine::{All, DOWN_WITH_THE_VM, Machines};
+use crate::machine::{All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
 use crate::{binfmt, environment, events, init, network, ports, replaced};
 
@@ -298,6 +298,7 @@ async fn forward(mut stream: VsockStream, machines: Arc<Machines>) -> std::io::R
         }
         StreamTarget::NewMachine { machine } => make_machine(stream, machine, machines).await?,
         StreamTarget::Session { session } => begin(stream, early, session, machines).await?,
+        StreamTarget::Ssh { machine } => begin_ssh(stream, early, machine, machines).await?,
     }
     Ok(())
 }
@@ -380,6 +381,36 @@ async fn begin(
     let relayed = hidecore_stream::relay(ours, early_first(early, stream)).await;
     // The program may have ended with the client gone, or the other way round.
     let _ = carrying.await;
+    relayed
+}
+
+/// Starts an SSH server in a machine and carries its connection to the end.
+async fn begin_ssh(
+    mut stream: VsockStream,
+    early: Vec<u8>,
+    machine: String,
+    machines: Arc<Machines>,
+) -> std::io::Result<()> {
+    let begun = tokio::task::spawn_blocking(move || machines.ssh(&machine))
+        .await
+        .map_err(std::io::Error::other)?;
+    let answer = match &begun {
+        Ok(_) => AgentMessage::Done,
+        Err(error) => AgentMessage::Error {
+            message: error.to_string(),
+        },
+    };
+    let frame = encode(&answer).map_err(std::io::Error::other)?;
+    AsyncWriteExt::write_all(&mut stream, &frame).await?;
+    AsyncWriteExt::flush(&mut stream).await?;
+    let Ok((connection, server)) = begun else {
+        return Ok(());
+    };
+    connection.set_nonblocking(true)?;
+    let connection = tokio::net::UnixStream::from_std(connection)?;
+    let relayed = hidecore_stream::relay(connection, early_first(early, stream)).await;
+    // Its connection is closed now, so it ends.
+    let _ = tokio::task::spawn_blocking(move || server.end()).await;
     relayed
 }
 
@@ -631,8 +662,8 @@ fn handle(
             events::raise(&paths)?;
             AgentMessage::Done
         }
-        HostMessage::StartMachine { name, shares } => {
-            agent.machines.start(&name, shares)?;
+        HostMessage::StartMachine { name, shares, key } => {
+            agent.machines.start(&name, Given { shares, key })?;
             AgentMessage::Done
         }
         HostMessage::SetMachine { name, choices } => {
