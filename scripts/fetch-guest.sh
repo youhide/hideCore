@@ -32,6 +32,12 @@ if [[ -z $run ]]; then
 fi
 
 echo "The guest of run $run ($commit)"
+# It is 1.5 GB, most of it sources.
+if [[ $(cat "$dest/run" 2>/dev/null) == "$run" ]]; then
+    echo "It is in $dest already."
+    exit
+fi
+rm -f "$dest/run"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 gh run download "$run" --dir "$work"
@@ -47,3 +53,4 @@ for pair in x86_64:x86_64 arm64:aarch64; do
     # The same for both, but for what only one of them has.
     cp -R "$work/sources-${pair%:*}/." "$dest/sources/"
 done
+echo "$run" > "$dest/run"
