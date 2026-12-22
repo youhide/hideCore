@@ -21,7 +21,7 @@ use crate::icons::Icon;
 use crate::list::{Kind, Verb};
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{button, caption, dot, icon_button, pressable};
+use crate::widgets::{button, caption, dot, icon_button, late, pressable};
 
 pub const LINE_HEIGHT: f32 = 18.;
 
@@ -41,17 +41,23 @@ pub trait Pane: Render + EventEmitter<PaneEvent> + Sized {
     fn show(&mut self, id: String, cx: &mut Context<Self>);
 }
 
-/// The item's name, a line about it, what can be done, and the way out: the
+/// The item's name, a line about it, what can be done or is being done, and the way out: the
 /// window's top bar over the pane.
 pub fn header<P: Pane>(
     name: String,
     state: Option<(String, Mood)>,
     about: String,
     verbs: Vec<Verb>,
+    doing: Option<Verb>,
     window: &Window,
     cx: &mut Context<P>,
 ) -> impl IntoElement + use<P> {
     let colors = Colors::get(cx);
+    // What is being done stands for the state, and nothing else can be asked for.
+    let (state, verbs) = match doing {
+        Some(verb) => (Some((verb.doing().to_owned(), Mood::Going)), Vec::new()),
+        None => (state, verbs),
+    };
     let buttons: Vec<_> = verbs
         .into_iter()
         .map(|verb| {
@@ -321,7 +327,9 @@ impl Render for LogView {
         };
         if count == 0 {
             let text = problem.unwrap_or_default();
-            return engine::message("No output yet", text, colors).into_any_element();
+            // It is said at once, and may only be about to come.
+            let nothing = engine::message("No output yet", text, colors);
+            return late(nothing).into_any_element();
         }
         // New lines pull the view along, unless the user went up to read.
         if end != self.end {
@@ -540,6 +548,7 @@ impl<K: HasFacts> Render for FactsPane<K> {
                 None,
                 about,
                 K::verbs(&item),
+                self.store.read(cx).doing(K::NAME, &self.id),
                 window,
                 cx,
             ))

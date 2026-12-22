@@ -1,6 +1,8 @@
 //! The `hidecore` Docker context (ADR 0007), written straight into Docker's
 //! context store so it exists even on a Mac without the `docker` command.
-//! The current context is left alone: switching is the user's choice.
+//! It becomes the current one at hideCore's first start (ADR 0030). From then on
+//! switching is the user's choice, and what was current before is kept, to be
+//! given back.
 //!
 //! The store keeps each context in `contexts/meta/<sha256 of its name>/
 //! meta.json`, under `$DOCKER_CONFIG` or `~/.docker`.
@@ -136,9 +138,143 @@ pub fn switch_to(docker_config: &Path, name: Option<&str>) -> io::Result<()> {
     crate::config::save(&file, &String::from_utf8(text).expect("JSON is text"))
 }
 
+/// What was current before hideCore's context, in hideCore's folder. That it is
+/// there says that hideCore has been the current one.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Before {
+    /// `None` is the default context.
+    context: Option<String>,
+}
+
+fn before_file(data_dir: &Path) -> PathBuf {
+    data_dir.join("docker-before.json")
+}
+
+fn before(data_dir: &Path) -> Option<Before> {
+    let text = fs::read_to_string(before_file(data_dir)).ok()?;
+    Some(serde_json::from_str(&text).unwrap_or_default())
+}
+
+/// Sends Docker commands to hideCore, and keeps where they went.
+pub fn take(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
+    let context = current(docker_config);
+    if context.as_deref() == Some(NAME) {
+        if before(data_dir).is_some() {
+            return Ok(());
+        }
+        return keep(data_dir, &Before::default());
+    }
+    switch_to(docker_config, Some(NAME))?;
+    keep(data_dir, &Before { context })
+}
+
+fn keep(data_dir: &Path, before: &Before) -> io::Result<()> {
+    let text = serde_json::to_string(before).map_err(io::Error::other)?;
+    crate::config::save(&before_file(data_dir), &text)
+}
+
+/// The same, but only the first time: after that the user has chosen. Returns
+/// whether it was the first.
+pub fn take_once(docker_config: &Path, data_dir: &Path) -> io::Result<bool> {
+    if before(data_dir).is_some() {
+        return Ok(false);
+    }
+    take(docker_config, data_dir)?;
+    Ok(true)
+}
+
+/// Sends Docker commands where they went before hideCore: to the default context
+/// if that one is gone, or nobody knows. Nothing happens if they go elsewhere.
+pub fn give_back(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
+    if current(docker_config).as_deref() != Some(NAME) {
+        return Ok(());
+    }
+    let context = before(data_dir).and_then(|before| before.context);
+    let context = context.filter(|name| matches!(host(docker_config, name), Ok(Some(_))));
+    switch_to(docker_config, context.as_deref())
+}
+
+/// Takes hideCore out of Docker's configuration. A next start is a first one
+/// again, unless the user had gone to another engine: that still holds after an
+/// upgrade, which removes the old version first.
+pub fn withdraw(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
+    // First: Docker fails on a context that is gone.
+    if current(docker_config).as_deref() == Some(NAME) {
+        give_back(docker_config, data_dir)?;
+        forget(data_dir)?;
+    }
+    remove(docker_config).map(drop)
+}
+
+fn forget(data_dir: &Path) -> io::Result<()> {
+    match fs::remove_file(before_file(data_dir)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// The context of the engine that the user has besides hideCore: the current one,
+/// or what was current before. `None` for the default one, or if nobody knows.
+pub fn others(docker_config: &Path, data_dir: &Path) -> Option<String> {
+    match current(docker_config) {
+        Some(name) if name == NAME => before(data_dir)?.context,
+        context => context,
+    }
+}
+
+/// Whether there is another engine to give the commands back to.
+pub fn has_other(docker_config: &Path, data_dir: &Path) -> bool {
+    before(data_dir).is_some_and(|before| match before.context {
+        Some(name) => matches!(host(docker_config, &name), Ok(Some(_))),
+        None => Path::new("/var/run/docker.sock").exists(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docker_is_taken_once_and_given_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (docker, data) = (dir.path().join("docker"), dir.path().join("data"));
+        let other = meta_dir(&docker, "other");
+        fs::create_dir_all(&other).unwrap();
+        let meta = r#"{"Name":"other","Endpoints":{"docker":{"Host":"unix:///other"}}}"#;
+        fs::write(other.join("meta.json"), meta).unwrap();
+        switch_to(&docker, Some("other")).unwrap();
+
+        assert!(take_once(&docker, &data).unwrap());
+        assert_eq!(current(&docker).as_deref(), Some(NAME));
+        assert!(has_other(&docker, &data));
+        assert_eq!(others(&docker, &data).as_deref(), Some("other"));
+
+        // The user went back: the next start leaves that alone.
+        give_back(&docker, &data).unwrap();
+        assert_eq!(current(&docker).as_deref(), Some("other"));
+        assert_eq!(others(&docker, &data).as_deref(), Some("other"));
+        assert!(!take_once(&docker, &data).unwrap());
+        assert_eq!(current(&docker).as_deref(), Some("other"));
+
+        // And changed their mind; taking twice does not forget where it was.
+        take(&docker, &data).unwrap();
+        take(&docker, &data).unwrap();
+        fs::remove_dir_all(&other).unwrap();
+        assert!(!has_other(&docker, &data));
+        give_back(&docker, &data).unwrap();
+        assert_eq!(current(&docker), None);
+
+        // Who went elsewhere stays there, also when hideCore leaves and returns.
+        withdraw(&docker, &data).unwrap();
+        assert!(!take_once(&docker, &data).unwrap());
+        // Otherwise it begins anew.
+        take(&docker, &data).unwrap();
+        for _ in 0..2 {
+            withdraw(&docker, &data).unwrap();
+            assert_eq!(current(&docker), None);
+        }
+        assert!(take_once(&docker, &data).unwrap());
+    }
 
     #[test]
     fn switching_keeps_the_rest_of_the_configuration() {

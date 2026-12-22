@@ -242,6 +242,9 @@ impl Line {
                 let (done, total) = (show::Size(*done), show::Size(*total));
                 print!("\r\x1b[K{} ({done} of {total})", self.step);
             }
+            Progress::Doing { done, total, .. } if io::stdout().is_terminal() && *total > 0 => {
+                print!("\r\x1b[K{} ({}%)", self.step, done * 100 / total);
+            }
             _ => {}
         }
         let _ = io::stdout().flush();

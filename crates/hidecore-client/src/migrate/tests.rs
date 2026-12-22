@@ -76,29 +76,36 @@ fn the_engines_on_this_machine() {
     let ours = home.join("ours.sock");
     let _ours = UnixListener::bind(&ours).unwrap();
     // The machine that runs the tests may have an engine at the usual place.
-    let found = || {
-        let mut sources = sources(&docker_config, home, &ours);
+    let found = |used| {
+        let mut sources = sources(&docker_config, home, &ours, used);
         sources.retain(|source| source.socket.starts_with(home));
-        let named = sources.into_iter().map(|source| (source.name, source.runs));
+        let named = sources.into_iter();
+        let named = named.map(|source| (source.name, source.runs, source.used));
         named.collect::<Vec<_>>()
     };
-    assert_eq!(found(), []);
+    assert_eq!(found(None), []);
 
-    // One that was here and is closed, and one that runs.
+    // One that left a folder, and one that runs.
     std::fs::create_dir_all(home.join(".orbstack/run")).unwrap();
     std::fs::create_dir_all(home.join(".colima/default")).unwrap();
     let colima = home.join(".colima/default/docker.sock");
     let _colima = UnixListener::bind(&colima).unwrap();
-    let both = [("OrbStack".to_owned(), false), ("Colima".to_owned(), true)];
-    assert_eq!(found(), both);
+    let named = |name: &str, runs, used| (name.to_owned(), runs, used);
+    assert_eq!(found(None), [named("Colima", true, false)]);
+    // The user had the first.
+    assert_eq!(
+        found(Some("orbstack")),
+        [named("OrbStack", false, true), named("Colima", true, false)]
+    );
+    assert_eq!(found(Some("gone")), [named("Colima", true, false)]);
 
     // hideCore's own socket, and one found already, under another name.
     std::fs::create_dir_all(home.join(".rd")).unwrap();
     std::os::unix::fs::symlink(&ours, home.join(".rd/docker.sock")).unwrap();
     std::fs::create_dir_all(home.join(".docker/run")).unwrap();
     std::os::unix::fs::symlink(&colima, home.join(".docker/run/docker.sock")).unwrap();
-    let names: Vec<_> = found().into_iter().map(|(name, _)| name).collect();
-    assert_eq!(names, ["OrbStack", "Docker Desktop"]);
+    let names: Vec<_> = found(None).into_iter().map(|(name, ..)| name).collect();
+    assert_eq!(names, ["Docker Desktop"]);
 }
 
 #[test]

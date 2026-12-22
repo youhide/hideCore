@@ -65,6 +65,7 @@ icons! {
     Search => "search",
     Settings => "settings",
     Sidebar => "sidebar",
+    Spinner => "spinner",
     Stop => "stop",
     Terminal => "terminal",
     Trash => "trash",

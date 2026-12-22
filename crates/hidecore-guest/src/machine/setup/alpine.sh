@@ -1,5 +1,6 @@
 set -e
 export HOME=/root
+echo "hidecore: Asking which programs there are"
 apk add --no-cache alpine-base openrc busybox-openrc bash bash-completion sudo openssh \
     ca-certificates curl iproute2 iputils less nano procps-ng tzdata util-linux-misc
 # No terminals to log in at. A word to hideCore at the end of the start and once

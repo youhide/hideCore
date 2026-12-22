@@ -250,6 +250,7 @@ impl Render for ProjectPane {
         };
         let state = show::project_state(&project);
         let verbs = Projects::verbs(&project);
+        let doing = self.store.read(cx).doing(Projects::NAME, &self.name);
         div()
             .size_full()
             .flex()
@@ -259,6 +260,7 @@ impl Render for ProjectPane {
                 Some(state),
                 String::new(),
                 verbs,
+                doing,
                 window,
                 cx,
             ))

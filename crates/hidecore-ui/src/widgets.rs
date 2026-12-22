@@ -1,10 +1,13 @@
 //! The small pieces every view is made of.
 
+use std::f32::consts::TAU;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window,
-    accesskit, div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Pixels,
+    Role, SharedString, Stateful, Transformation, Window, accesskit, div, percentage, prelude::*,
+    px,
 };
 
 use hidecore_client::show::Mood;
@@ -93,10 +96,38 @@ fn worded(id: impl Into<ElementId>, label: &'static str, colors: Colors) -> Stat
         .child(label)
 }
 
-/// The colored dot before a state. The word next to it says the same.
+/// How often what moves is drawn again: smooth enough, at half of the work.
+const FRAMES: f32 = 30.;
+
+/// Something happens now. All that turn do so together.
+pub fn spinner(size: Pixels, color: Hsla) -> impl IntoElement {
+    let turn = Animation::new(Duration::from_millis(900))
+        .repeat_synced()
+        .with_max_fps(FRAMES);
+    icon(Icon::Spinner, size, color).with_animation("spinner", turn, |icon, turned| {
+        icon.with_transformation(Transformation::rotate(percentage(turned)))
+    })
+}
+
+/// Shows `what` only once it has been there for a moment: most waits are over before,
+/// and would only flicker.
+pub fn late(what: Div) -> impl IntoElement {
+    let come = Animation::new(Duration::from_millis(500))
+        .with_easing(|passed| ((passed - 0.6) / 0.4).max(0.));
+    what.with_animation("late", come, |what, there| what.opacity(there))
+}
+
+/// The colored dot before a state, or a spinner while it changes. The word next to it
+/// says the same.
 pub fn dot(mood: Mood, colors: Colors) -> Div {
     let dot = div().flex_none().size(px(8.)).rounded_full();
     match mood {
+        // In the room of a dot, for the words after it to stay where they are.
+        Mood::Going => dot
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(spinner(px(12.), colors.accent)),
         Mood::Good => dot.bg(colors.good),
         Mood::Waiting => dot.bg(colors.waiting),
         Mood::Bad => dot.bg(colors.bad),
@@ -128,15 +159,29 @@ pub fn problem_bar(problem: SharedString, colors: Colors) -> Stateful<Div> {
         .child(div().min_w_0().child(problem))
 }
 
+/// What a [`strip`] is about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tone {
+    News,
+    Failed,
+    /// It goes on now, and how much of it is done, from 0 to 1, where that is known.
+    Going(Option<f32>),
+}
+
 /// A line of news under the sections, with what can be done about it.
 pub fn strip(
     id: &'static str,
     text: String,
-    failed: bool,
+    tone: Tone,
     actions: Vec<AnyElement>,
     colors: Colors,
 ) -> Stateful<Div> {
+    let failed = tone == Tone::Failed;
     let color = if failed { colors.bad } else { colors.accent };
+    let (going, part) = match tone {
+        Tone::Going(part) => (true, part),
+        Tone::News | Tone::Failed => (false, None),
+    };
     div()
         .id(id)
         .role(if failed { Role::Alert } else { Role::Status })
@@ -153,7 +198,22 @@ pub fn strip(
         .border_color(color.opacity(0.5))
         .bg(color.opacity(0.14))
         .text_sm()
-        .child(div().min_w_0().child(text))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap_3()
+                .min_w_0()
+                .children(going.then(|| spinner(px(16.), colors.accent)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(text)
+                        .children(part.map(|part| progress_bar("Done", Some(part), colors))),
+                ),
+        )
         .child(
             div()
                 .flex()
@@ -289,26 +349,40 @@ pub fn segmented<T: Clone + PartialEq + 'static, S: Clone + Into<SharedString>>(
         }))
 }
 
-/// How much of something is done, from 0 to 1. `what` is what a screen reader
-/// calls that.
-pub fn progress_bar(what: &'static str, part: f32, colors: Colors) -> Stateful<Div> {
-    div()
+/// How much of something is done, from 0 to 1, or that it goes on where nobody knows
+/// how much. `what` is what a screen reader calls that.
+pub fn progress_bar(what: &'static str, part: Option<f32>, colors: Colors) -> Stateful<Div> {
+    let bar = div()
         .id("progress")
         .role(Role::ProgressIndicator)
         .aria_label(what)
-        .aria_numeric_value(f64::from((part * 100.).round()))
-        .aria_min_numeric_value(0.)
-        .aria_max_numeric_value(100.)
         .mt_2()
         .h(px(4.))
         .w_full()
         .rounded_full()
-        .bg(colors.border)
-        .child(
-            div()
-                .h_full()
-                .w(gpui::relative(part))
-                .rounded_full()
-                .bg(colors.accent),
-        )
+        .bg(colors.border);
+    let done = div().h_full().rounded_full().bg(colors.accent);
+    match part {
+        Some(part) => bar
+            .aria_numeric_value(f64::from((part * 100.).round()))
+            .aria_min_numeric_value(0.)
+            .aria_max_numeric_value(100.)
+            .child(done.w(gpui::relative(part))),
+        None => {
+            // From one end to the other and back.
+            let sway = Animation::new(Duration::from_millis(2400))
+                .repeat_synced()
+                .with_easing(|passed| (1. - (passed * TAU).cos()) / 2.)
+                .with_max_fps(FRAMES);
+            bar.child(
+                done.w(gpui::relative(WIDTH))
+                    .with_animation("sway", sway, |done, at| {
+                        done.ml(gpui::relative(at * (1. - WIDTH)))
+                    }),
+            )
+        }
+    }
 }
+
+/// How much of the bar moves in it, while nobody knows how much is done.
+const WIDTH: f32 = 0.3;

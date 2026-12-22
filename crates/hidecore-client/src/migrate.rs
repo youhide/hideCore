@@ -87,45 +87,50 @@ const KNOWN: [(&str, &str, &str, &str); 4] = [
 pub struct Source {
     pub name: String,
     pub socket: PathBuf,
-    /// Whether something listens there. One that does not was here at some
-    /// time, and has to be opened first.
+    /// Whether something listens there.
     pub runs: bool,
+    /// Whether it is the one that Docker commands go to, or went to before
+    /// hideCore.
+    pub used: bool,
 }
 
-/// The other engines on this machine: those hideCore knows, and those that
-/// run and have a Docker context. `ours` is hideCore's own socket. Asks the
-/// engines nothing, which would wake one that sleeps.
-pub fn sources(docker_config: &Path, home: &Path, ours: &Path) -> Vec<Source> {
-    let mut places = Vec::new();
-    for (_, name, context, usual) in KNOWN {
-        let host = context::host(docker_config, context).ok().flatten();
-        let usual = home.join(usual);
-        let was_here = host.is_some() || usual.parent().is_some_and(Path::is_dir);
-        let socket = match host {
-            Some(host) => host.strip_prefix("unix://").map(PathBuf::from),
-            None => Some(usual),
-        };
-        places.extend(socket.map(|socket| (name.to_owned(), socket, was_here)));
-    }
-    for context in context::names(docker_config) {
-        let known = KNOWN.iter().any(|(_, _, known, _)| *known == context);
-        if !known && let Ok((name, socket)) = find_source(&context, docker_config, home) {
-            places.push((name, socket, false));
-        }
-    }
-    places.push(("Docker".to_owned(), "/var/run/docker.sock".into(), false));
+/// The other engines on this machine: those that run, and the one of the context
+/// `used`, which may be closed. That a folder of one is left says nothing: its
+/// program may be long gone. `ours` is hideCore's own socket. Asks the engines
+/// nothing, which would wake one that sleeps.
+pub fn sources(docker_config: &Path, home: &Path, ours: &Path, used: Option<&str>) -> Vec<Source> {
+    // The names that people know come before those of contexts.
+    let known = KNOWN.iter().map(|(from, ..)| (*from).to_owned());
+    let named = context::names(docker_config);
+    let named = named
+        .into_iter()
+        .filter(|name| KNOWN.iter().all(|(_, _, known, _)| known != name));
+    let mut places: Vec<_> = known
+        .chain(named)
+        .filter_map(|from| find_source(&from, docker_config, home).ok())
+        .collect();
+    let default = PathBuf::from("/var/run/docker.sock");
+    places.push(("Docker".to_owned(), default.clone()));
     // Several names may lead to one engine, hideCore's own too.
     let real = |socket: &Path| socket.canonicalize().unwrap_or_else(|_| socket.to_owned());
+    let used = match used {
+        Some(name) => find_source(name, docker_config, home)
+            .ok()
+            .map(|(_, socket)| real(&socket)),
+        // A computer may never have had one there.
+        None => listens(&default).then(|| real(&default)),
+    };
     let mut seen = BTreeSet::from([real(ours)]);
     places
         .into_iter()
-        .filter(|(_, socket, _)| seen.insert(real(socket)))
-        .map(|(name, socket, was_here)| {
-            let runs = listens(&socket);
-            (Source { name, socket, runs }, was_here)
+        .filter(|(_, socket)| seen.insert(real(socket)))
+        .map(|(name, socket)| Source {
+            name,
+            runs: listens(&socket),
+            used: used.as_ref() == Some(&real(&socket)),
+            socket,
         })
-        .filter(|(source, was_here)| source.runs || *was_here)
-        .map(|(source, _)| source)
+        .filter(|source| source.runs || source.used)
         .collect()
 }
 
@@ -172,8 +177,7 @@ pub fn find_source(from: &str, docker_config: &Path, home: &Path) -> io::Result<
         (None, Some(usual)) => home.join(usual),
         (None, None) => {
             return Err(io::Error::other(format!(
-                "no engine called {from}: use orbstack, docker-desktop, or a name from \
-                 `docker context ls`"
+                "no engine called {from}: `docker context ls` lists the names"
             )));
         }
     };

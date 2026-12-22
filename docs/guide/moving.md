@@ -5,28 +5,31 @@ everything.
 
 ## Copy in the app
 
-The first page offers each engine it finds. It is also at Settings, **Welcome page**. Press
-**See What There Is**, look at the list, then **Copy**. You can stop at any time: what is whole stays, and
-the next copy brings the rest.
+The first page offers to copy from the engine that your Docker commands went to before hideCore. The page
+is also at Settings, **Welcome page**. Press **See What There Is**, look at the list, then **Copy**. You can
+stop at any time: what is whole stays, and the next copy brings the rest.
 
-If the other engine is not running, open it first.
+If the other engine is closed, open it first.
 
 ## Copy in a terminal
 
-See what would be copied:
+The other engine goes by the name of its Docker context. This lists them:
 
 ```bash
-hidecore migrate --from docker-desktop --dry-run
+docker context ls
+```
+
+See what would be copied, with that name in the place of `NAME`:
+
+```bash
+hidecore migrate --from NAME --dry-run
 ```
 
 Copy it:
 
 ```bash
-hidecore migrate --from docker-desktop
+hidecore migrate --from NAME
 ```
-
-It is `docker-desktop`, `orbstack`, `colima`, `rancher-desktop`, or the name of any Docker context:
-`docker context ls` lists them.
 
 ## What is copied
 
@@ -50,18 +53,21 @@ The copy takes disk space a second time, until you delete the images and volumes
 
 ## Run both
 
-They do not get in each other's way. hideCore has its own socket and its own Docker context, and commands
-go to the one you choose:
+They do not get in each other's way: each has its own socket and its own Docker context. The first time
+hideCore starts, it makes its context the one in use. After that it leaves the choice to you. To go back to
+the other engine, press **Switch Back** on the first page, or run, with the name of its context:
+
+```bash
+docker context use NAME
+```
+
+And to come back to hideCore:
 
 ```bash
 docker context use hidecore
 ```
 
-```bash
-docker context use default
-```
-
-`docker context ls` marks the one in use. For one command: `docker --context hidecore ps`.
+`docker context ls` marks the one in use. For one command: `docker --context NAME ps`.
 
 What they share is your computer: a port that one has published is taken for the other.
 

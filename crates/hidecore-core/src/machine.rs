@@ -352,16 +352,32 @@ impl std::fmt::Display for InUse {
     }
 }
 
+/// The steps a machine is made in, in order, as [`Progress::Step`] tells them. The last
+/// is the first start, which who asked for the machine asks for.
+pub const STEPS: [&str; 4] = [
+    "Getting the system",
+    "Unpacking it",
+    "Installing its programs",
+    "Starting it",
+];
+
 /// How a long request goes, until [`Self::Done`] or [`Self::Failed`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Progress {
-    /// What happens now, for the user: `Getting Ubuntu 26.04`.
+    /// What happens now, for the user, such as one of [`STEPS`].
     Step {
         text: String,
     },
     /// Bytes of that step, where they can be counted.
     Bytes {
+        done: u64,
+        total: u64,
+    },
+    /// What that step is at, and how much of it is done. A `total` of 0 where
+    /// that is not known.
+    Doing {
+        text: String,
         done: u64,
         total: u64,
     },

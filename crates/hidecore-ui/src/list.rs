@@ -4,7 +4,6 @@
 //! it. A [`Kind`] says what is its
 //! own about containers, images and the others.
 
-use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
@@ -48,7 +47,7 @@ impl Verb {
     }
 
     /// While it is being done.
-    fn doing(self) -> &'static str {
+    pub fn doing(self) -> &'static str {
         match self {
             Self::Shell => "Opening a shell",
             Self::Start => "Starting",
@@ -141,10 +140,12 @@ pub trait Kind: Sized + 'static {
 
 #[derive(Clone)]
 pub enum ListEvent {
-    /// A container to show in its own section.
-    ShowContainer(String),
-    /// A machine, by name.
-    ShowMachine(String),
+    /// To show a container in its own section.
+    Container(String),
+    /// To show a machine, by name.
+    Machine(String),
+    /// To show what is being made.
+    New,
 }
 
 pub struct List<K: Kind> {
@@ -157,8 +158,8 @@ pub struct List<K: Kind> {
     pane: Option<(Entity<K::Pane>, Subscription)>,
     /// Whether the window has something of its own beside the list.
     beside: bool,
-    /// What is being done, by item.
-    busy: HashMap<String, Verb>,
+    /// What is being made, by name: an item once it is there.
+    new: Option<SharedString>,
     problem: Option<SharedString>,
     /// Draws the table again every second, while it moves.
     clock: Option<Task<()>>,
@@ -180,7 +181,7 @@ impl<K: Kind> List<K> {
             selected: None,
             pane: None,
             beside: false,
-            busy: HashMap::new(),
+            new: None,
             problem: None,
             clock: None,
             focus: cx.focus_handle().tab_stop(true),
@@ -213,6 +214,14 @@ impl<K: Kind> List<K> {
             self.pane = None;
         }
         cx.notify();
+    }
+
+    /// What is being made has its own row until it is there.
+    pub fn set_new(&mut self, name: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.new != name {
+            self.new = name;
+            cx.notify();
+        }
     }
 
     /// Whether the list has only part of the width.
@@ -298,7 +307,7 @@ impl<K: Kind> List<K> {
                     self.ask(*verb, &id, window, cx);
                 }
             }
-            PaneEvent::ShowContainer(id) => cx.emit(ListEvent::ShowContainer(id.clone())),
+            PaneEvent::ShowContainer(id) => cx.emit(ListEvent::Container(id.clone())),
         }
     }
 
@@ -331,7 +340,7 @@ impl<K: Kind> List<K> {
         let Some(item) = K::get(self.store.read(cx).snapshot(), id) else {
             return;
         };
-        if self.busy.contains_key(id) || !K::verbs(&item).contains(&verb) {
+        if self.store.read(cx).doing(K::NAME, id).is_some() || !K::verbs(&item).contains(&verb) {
             return;
         }
         if verb != Verb::Delete {
@@ -356,14 +365,14 @@ impl<K: Kind> List<K> {
 
     fn act(&mut self, verb: Verb, item: &K::Item, cx: &mut Context<Self>) {
         let (id, name) = (K::id(item).to_owned(), K::name(item));
-        let done = self.store.read(cx).act(K::action(verb, item));
-        self.busy.insert(id.clone(), verb);
+        let done = self.store.update(cx, |store, cx| {
+            store.act_on(K::NAME, id, verb, K::action(verb, item), cx)
+        });
         self.problem = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = done.await;
             let _ = this.update(cx, |this, cx| {
-                this.busy.remove(&id);
                 if let Err(error) = result {
                     let verb = verb.name().to_lowercase();
                     this.problem = Some(format!("Could not {verb} {name}: {error}").into());
@@ -386,7 +395,7 @@ impl<K: Kind> List<K> {
         let item = &self.shown[index];
         let name = K::name(item);
         let id = K::id(item).to_owned();
-        let busy = self.busy.get(&id).copied();
+        let busy = self.store.read(cx).doing(K::NAME, &id);
         let selected = self.selected.as_ref() == Some(&id);
         // What a screen reader says: the whole row.
         let mut label = Vec::new();
@@ -398,11 +407,12 @@ impl<K: Kind> List<K> {
                 let mut content = K::cell(item, column, snapshot, now);
                 // In the place of the state, or after the name.
                 if let (Some(verb), Cell::State(..)) = (busy, &content) {
-                    content = Cell::State(verb.doing().to_owned(), Mood::Waiting);
+                    content = Cell::State(verb.doing().to_owned(), Mood::Going);
                 } else if let (Some(verb), 0, Cell::Text(name)) = (busy, place, &content)
                     && !K::has_state()
                 {
-                    content = Cell::Text(format!("{name} ({})", verb.doing().to_lowercase()));
+                    let text = format!("{name} ({})", verb.doing().to_lowercase());
+                    content = Cell::State(text, Mood::Going);
                 }
                 match content {
                     Cell::Text(text) => {
@@ -467,6 +477,37 @@ impl<K: Kind> List<K> {
             }))
     }
 
+    /// The row of what is being made, which opens how that goes.
+    fn new_row(
+        &self,
+        name: &SharedString,
+        columns: &[(K::Column, &'static str, Width)],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<K> {
+        const DOING: &str = "Creating";
+        let colors = Colors::get(cx);
+        let count = self.shown.len();
+        // Every cell of a row, for the columns to stay under their titles.
+        let cells = columns.iter().enumerate().map(|(place, (_, _, width))| {
+            let cell = table::cell(*width);
+            match place {
+                0 => cell.child(name.clone()),
+                1 => cell
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(dot(Mood::Going, colors))
+                    .child(DOING),
+                _ => cell,
+            }
+        });
+        table::row(count, count + 1, format!("{name}, {DOING}"), false, colors)
+            .flex_none()
+            .children(cells)
+            .child(table::cell(K::actions(self.is_narrow())).pr_0())
+            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ListEvent::New)))
+    }
+
     fn render_table(&self, cx: &mut Context<Self>) -> impl IntoElement + use<K> {
         let colors = Colors::get(cx);
         // Next to the pane there is room for the essential.
@@ -502,7 +543,7 @@ impl<K: Kind> List<K> {
         )
         .track_scroll(&self.scroll)
         .size_full();
-        let empty = (count == 0).then(|| {
+        let empty = (count == 0 && self.new.is_none()).then(|| {
             if self.filter.trim().is_empty() {
                 engine::message(format!("No {} yet", K::NAME), K::HINT, colors)
             } else {
@@ -517,6 +558,11 @@ impl<K: Kind> List<K> {
                 table::header_row(colors)
                     .children(headers)
                     .child(table::cell(K::actions(self.is_narrow())).pr_0()),
+            )
+            .children(
+                self.new
+                    .as_ref()
+                    .map(|name| self.new_row(name, columns, cx)),
             )
             .child(
                 table::body("table", K::NAME, count, &self.focus, colors)

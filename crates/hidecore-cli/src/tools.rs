@@ -1,12 +1,13 @@
 //! The Docker command line hideCore.app carries (`Contents/Resources/docker`:
-//! `bin/docker` and `cli-plugins/docker-{compose,buildx}`), offered only
-//! where the Mac has none: nothing the user installed is replaced.
+//! `bin/docker` and `cli-plugins/docker-{compose,buildx}`), for computers that have
+//! none: nothing the user installed is replaced.
 //!
 //! - Compose and buildx are linked into `~/.docker/cli-plugins`, the
 //!   plugins folder Docker reads for each user, when no folder Docker reads
 //!   has them.
-//! - `docker` is linked as `~/.hidecore/bin/docker` when no `docker` is on
-//!   the `PATH`; the user adds that folder to it.
+//! - `docker` is linked into `~/.hidecore/bin`, and on a Mac so is `hidecore`.
+//!   Terminals that find none have that folder at the end of their `PATH`
+//!   ([`hidecore_client::terminal`]).
 //!
 //! Links that point into a hideCore.app are hideCore's own: they follow the
 //! app when it moves, and go when hideCore's data is deleted.
@@ -14,6 +15,8 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use hidecore_client::terminal;
 
 const PLUGINS: [&str; 2] = ["docker-compose", "docker-buildx"];
 
@@ -31,23 +34,14 @@ const SYSTEM_PLUGIN_DIRS: &[&str] = if cfg!(test) {
     ]
 };
 
-/// What was done, for the user.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Offered {
-    pub plugins: Vec<&'static str>,
-    /// `~/.hidecore/bin`, when `docker` was linked there and is not on the
-    /// `PATH` yet.
-    pub add_to_path: Option<PathBuf>,
-}
-
-/// Links the bundle's tools where they are missing.
+/// Links the bundle's tools where they are missing. Returns the plugins that Docker
+/// did not have before.
 pub fn offer(
     bundled: &Path,
     docker_config: &Path,
     data_dir: &Path,
-    path: Option<&std::ffi::OsStr>,
-) -> io::Result<Offered> {
-    let mut offered = Offered::default();
+) -> io::Result<Vec<&'static str>> {
+    let mut offered = Vec::new();
     let user_plugins = docker_config.join("cli-plugins");
     for plugin in PLUGINS {
         let link = user_plugins.join(plugin);
@@ -61,38 +55,30 @@ pub fn offer(
         }
         fs::create_dir_all(&user_plugins)?;
         if relink(&bundled.join("cli-plugins").join(plugin), &link)? && !ours {
-            offered.plugins.push(plugin);
+            offered.push(plugin);
         }
     }
 
-    let bin = data_dir.join("bin");
-    let link = bin.join("docker");
-    let on_path = |name: &str| {
-        path.into_iter()
-            .flat_map(std::env::split_paths)
-            .filter(|dir| *dir != bin)
-            .any(|dir| dir.join(name).is_file())
-    };
-    if is_ours(&link) || !on_path("docker") {
-        fs::create_dir_all(&bin)?;
-        relink(&bundled.join("bin").join("docker"), &link)?;
-        let listed = path
-            .into_iter()
-            .flat_map(std::env::split_paths)
-            .any(|dir| dir == bin);
-        if !listed && !on_path("docker") {
-            offered.add_to_path = Some(bin);
-        }
+    let bin = terminal::folder(data_dir);
+    fs::create_dir_all(&bin)?;
+    relink(&bundled.join("bin").join("docker"), &bin.join("docker"))?;
+    // On Linux a package has it on the `PATH`, and an AppImage puts it here itself.
+    if cfg!(target_os = "macos")
+        && let Some(contents) = bundled.ancestors().nth(2)
+    {
+        relink(&contents.join("MacOS/hidecore"), &bin.join("hidecore"))?;
     }
     Ok(offered)
 }
 
 /// Removes hideCore's links, leaving everything else alone.
 pub fn withdraw(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
+    let bin = terminal::folder(data_dir);
     for link in PLUGINS
         .iter()
         .map(|plugin| docker_config.join("cli-plugins").join(plugin))
-        .chain([data_dir.join("bin").join("docker")])
+        .chain([bin.join("docker")])
+        .chain(cfg!(target_os = "macos").then(|| bin.join("hidecore")))
     {
         if is_ours(&link) {
             fs::remove_file(link)?;
@@ -174,45 +160,28 @@ mod tests {
         let bundled = bundle(root.path());
         let docker_config = root.path().join(".docker");
         let data = root.path().join(".hidecore");
-        // The user has buildx already, and a docker on the PATH.
+        // The user has buildx already.
         fs::create_dir_all(docker_config.join("cli-plugins")).unwrap();
         fs::write(docker_config.join("cli-plugins/docker-buildx"), "").unwrap();
-        let usr_bin = root.path().join("usr-bin");
-        fs::create_dir_all(&usr_bin).unwrap();
-        fs::write(usr_bin.join("docker"), "").unwrap();
 
-        let offered = offer(&bundled, &docker_config, &data, Some(usr_bin.as_os_str())).unwrap();
-        assert_eq!(offered.plugins, ["docker-compose"]);
-        assert_eq!(offered.add_to_path, None);
+        let offered = offer(&bundled, &docker_config, &data).unwrap();
+        assert_eq!(offered, ["docker-compose"]);
         assert!(is_ours(&docker_config.join("cli-plugins/docker-compose")));
         assert!(!is_ours(&docker_config.join("cli-plugins/docker-buildx")));
-        assert!(!data.join("bin/docker").exists());
-
-        // Again: nothing new, our link kept.
-        let again = offer(&bundled, &docker_config, &data, Some(usr_bin.as_os_str())).unwrap();
-        assert_eq!(again, Offered::default());
-
-        withdraw(&docker_config, &data).unwrap();
-        assert!(!docker_config.join("cli-plugins/docker-compose").exists());
-        assert!(docker_config.join("cli-plugins/docker-buildx").exists());
-    }
-
-    #[test]
-    fn links_docker_when_the_mac_has_none() {
-        let root = tempfile::tempdir().unwrap();
-        let bundled = bundle(root.path());
-        let docker_config = root.path().join(".docker");
-        let data = root.path().join(".hidecore");
-        let offered = offer(&bundled, &docker_config, &data, Some("/nowhere".as_ref())).unwrap();
-        assert_eq!(offered.plugins, ["docker-compose", "docker-buildx"]);
-        assert_eq!(offered.add_to_path, Some(data.join("bin")));
         assert_eq!(
             fs::read_link(data.join("bin/docker")).unwrap(),
             bundled.join("bin/docker")
         );
-        // Once the folder is on the PATH, nothing more to say.
-        let path = std::env::join_paths([data.join("bin")]).unwrap();
-        let offered = offer(&bundled, &docker_config, &data, Some(&path)).unwrap();
-        assert_eq!(offered.add_to_path, None);
+        let program = fs::read_link(data.join("bin/hidecore")).ok();
+        let expected = root.path().join("hideCore.app/Contents/MacOS/hidecore");
+        assert_eq!(program, cfg!(target_os = "macos").then_some(expected));
+
+        // Again: nothing new, our links kept.
+        assert!(offer(&bundled, &docker_config, &data).unwrap().is_empty());
+
+        withdraw(&docker_config, &data).unwrap();
+        assert!(!docker_config.join("cli-plugins/docker-compose").exists());
+        assert!(docker_config.join("cli-plugins/docker-buildx").exists());
+        assert_eq!(fs::read_dir(data.join("bin")).unwrap().count(), 0);
     }
 }

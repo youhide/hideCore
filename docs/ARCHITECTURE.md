@@ -41,8 +41,9 @@ and polish.
   is event-driven; nothing polls.
 - **Measured, not claimed.** Every performance claim comes from the
   [benchmark suite](BENCHMARKS.md), with its method and raw results published.
-- **Plays well with others.** hideCore runs next to OrbStack, Docker Desktop or
-  Colima without breaking them ([ADR 0007](adr/0007-coexist-with-other-engines.md)).
+- **Plays well with others.** hideCore runs next to another Docker engine without
+  breaking it ([ADR 0007](adr/0007-coexist-with-other-engines.md)), and takes over the
+  user's `docker` commands once ([ADR 0030](adr/0030-docker-commands-go-to-hidecore.md)).
 - **Local and private.** No account, no cloud service, no telemetry.
 
 ## Designed for what comes next

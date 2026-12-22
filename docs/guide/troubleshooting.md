@@ -7,6 +7,11 @@ your Docker commands use:
 hidecore status
 ```
 
+## command not found: docker
+
+Open a new terminal: those that were open before hideCore's first start do not know the command yet. If a new
+one does not either, add `~/.hidecore/bin` to your `PATH`.
+
 ## Docker says it cannot connect
 
 - **Is it hideCore that Docker asks?** `docker context ls` marks the engine in use. Choose hideCore with
@@ -19,6 +24,11 @@ hidecore status
 
 You are probably looking at another engine. Each has its own. See `docker context ls`, and
 [how to run both](moving.md#run-both).
+
+## No space left on device
+
+On a Mac hideCore's disk is full. Delete [what nothing uses](images-volumes.md#delete-them), or raise
+**Disk** in Settings and press **Apply**: what is there stays.
 
 ## hideCore does not start
 

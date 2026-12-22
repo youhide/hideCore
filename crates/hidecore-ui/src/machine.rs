@@ -19,7 +19,7 @@ use crate::machines::{Machines, config};
 use crate::pane::{self, Pane, PaneEvent, group, pair};
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{button, icon_button, problem_bar, strip, toggle};
+use crate::widgets::{Tone, button, icon_button, problem_bar, strip, toggle};
 
 pub struct MachinePane {
     store: Entity<Store>,
@@ -265,7 +265,7 @@ impl Render for MachinePane {
             strip(
                 "folders-wait",
                 "It has its folders as they were until it starts again.".to_owned(),
-                false,
+                Tone::News,
                 vec![restart.into_any_element()],
                 colors,
             )
@@ -308,6 +308,7 @@ impl Render for MachinePane {
                 Some((state.to_owned(), mood)),
                 system,
                 Machines::verbs(&machine),
+                self.store.read(cx).doing(Machines::NAME, &machine.name),
                 window,
                 cx,
             ))

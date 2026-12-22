@@ -8,6 +8,7 @@
 //! - [`control`]: the daemon's control API;
 //! - [`docker`]: a Docker engine's API;
 //! - [`shell`]: a shell in a container, in the user's terminal;
+//! - [`terminal`]: hideCore's commands on the `PATH` of the user's terminals;
 //! - [`files`]: the files of volumes and images;
 //! - [`machines`]: Linux machines, and a program in one;
 //! - [`live`]: what runs now, kept up to date without keeping the VM awake
@@ -30,6 +31,7 @@ pub mod shell;
 pub mod show;
 mod socket;
 pub mod ssh;
+pub mod terminal;
 #[cfg(all(target_os = "linux", feature = "testing"))]
 pub mod testing;
 pub mod time;

@@ -24,9 +24,9 @@ start, light when idle, free and open source. Written in Rust, as a sibling of
 </div>
 
 > [!NOTE]
-> hideCore is young: this is its first release. It was made and tried on an Intel
-> Mac, and on Linux in virtual machines. The app for Apple silicon is built and
-> signed with it, but has run on none yet. On Linux there are no Linux machines yet.
+> hideCore is young: it is made and tried on an Intel Mac, and on Linux in
+> virtual machines. It runs on Apple silicon too, where `amd64` images through
+> Rosetta are still to be checked. On Linux there are no Linux machines yet.
 > The [roadmap](docs/ROADMAP.md) says what is done and what is next.
 
 ## Install
@@ -44,8 +44,8 @@ brew install --cask youhide/tap/hidecore
 | Fedora | `.rpm` for [x86_64](https://github.com/youhide/hideCore/releases/latest/download/hidecore.x86_64.rpm) and [ARM](https://github.com/youhide/hideCore/releases/latest/download/hidecore.aarch64.rpm) |
 | Other Linux | AppImage for [x86_64](https://github.com/youhide/hideCore/releases/latest/download/hideCore-x86_64.AppImage) and [ARM](https://github.com/youhide/hideCore/releases/latest/download/hideCore-aarch64.AppImage) |
 
-Open hideCore, or run `hidecore start`. Your other Docker stays the default:
-`docker context use hidecore` changes to hideCore, and `hidecore migrate` copies
+Open hideCore, or run `hidecore start`, and your `docker` commands go to it. If you
+had another Docker engine, it stays as it was, and `hidecore migrate` copies its
 images and volumes over. What Linux needs is in [its own page](docs/LINUX.md).
 The app tells of new versions and installs them when you say so.
 
@@ -97,9 +97,8 @@ No account, no cloud, no telemetry.
 - **Linux machines.** Ubuntu, Debian, Fedora, Arch or Alpine, with their own
   init system, your user and your files at the same paths. `ssh`, `scp`, `git`
   and editors reach them, with no port open. They share the VM with Docker.
-- **Plays well with others.** Runs next to OrbStack, Docker Desktop or Colima,
-  on its own Docker context. `hidecore migrate` copies their images and
-  volumes.
+- **Plays well with others.** Another Docker engine keeps running next to it, and going
+  back is one click. `hidecore migrate` copies its images and volumes.
 - **Names, not port numbers.** A project, container or machine with a web page is at
   `http://shop.hidecore.localhost`, without `-p` (in Safari, from macOS 26 on).
 - **Commands of the Mac's from a machine.** Off, and turned on for one machine at a

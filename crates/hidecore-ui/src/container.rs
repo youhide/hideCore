@@ -306,13 +306,12 @@ impl Render for ContainerPane {
                 &self.inspect_scroll,
                 colors,
             ),
-            (Tab::Environment | Tab::Inspect, None) => {
-                let (title, text) = match &self.details {
-                    Some(Err(error)) => ("Docker did not say", error.clone()),
-                    _ => ("Asking Docker", "".into()),
-                };
-                engine::message(title, text, colors).into_any_element()
-            }
+            (Tab::Environment | Tab::Inspect, None) => match &self.details {
+                Some(Err(error)) => {
+                    engine::message("Docker did not say", error.clone(), colors).into_any_element()
+                }
+                _ => engine::waiting("Asking Docker", "", colors),
+            },
         };
         let usage = self
             .usage
@@ -327,6 +326,7 @@ impl Render for ContainerPane {
                 Some(show::state(&container)),
                 usage,
                 Containers::verbs(&container),
+                self.store.read(cx).doing(Containers::NAME, &container.id),
                 window,
                 cx,
             ))

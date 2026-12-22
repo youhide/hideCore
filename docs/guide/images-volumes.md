@@ -45,5 +45,6 @@ docker volume prune
 You do not need to do anything. On a Mac, what you delete in Docker also leaves the disk of the Mac. On
 Linux they are plain files.
 
-Everything is in `~/.hidecore`. On a Mac its disk may grow to 256 GiB, and takes only what it uses.
+Everything is in `~/.hidecore`. On a Mac its disk takes only what it uses, and may grow to 64 GiB:
+[raise that](settings.md#processors-memory-and-disk) if you need more.
 [Settings](settings.md#processors-memory-and-disk) changes that.

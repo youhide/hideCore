@@ -14,22 +14,19 @@ Or download
 [hideCore for macOS](https://github.com/youhide/hideCore/releases/latest/download/hideCore-macos.dmg),
 open it, and drag hideCore to Applications.
 
-The same app is for Macs with Intel and with Apple silicon. It is built for Apple silicon, and has not
-run on one yet: if you have one, [tell us how it goes](https://github.com/youhide/hideCore/issues).
+The same app is for Macs with Intel and with Apple silicon. It is newer on Apple silicon: if something
+is wrong there, [tell us](https://github.com/youhide/hideCore/issues).
 
 Open hideCore. macOS may say that it runs in the background: that is how Docker works while its window
 is closed.
 
 ### The command line from the download
 
-Homebrew puts the `hidecore` command in your `PATH`. With the download it is inside the app:
+Once hideCore was open, terminals have the `hidecore` command, and `docker` if you had none: open a new one.
 
 ```bash
-/Applications/hideCore.app/Contents/MacOS/hidecore status
+hidecore status
 ```
-
-You can do without it: the app has everything for containers. To have it as `hidecore`, add
-`/Applications/hideCore.app/Contents/MacOS` to your `PATH`.
 
 ### Folders macOS asks about
 

@@ -40,6 +40,8 @@ moving the boundary between crates, or defining a protocol.
 | [0026](0026-memory-is-shown-by-who-holds-it.md) | Memory is shown by who holds it, and what nobody holds is shown too | Accepted |
 | [0027](0027-local-https-is-asked-for-and-limited-to-our-names.md) | Local HTTPS is asked for, and can only speak for our own names | Accepted |
 | [0028](0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md) | On Linux a box of namespaces takes the VM's place | Accepted |
+| [0029](0029-linux-packages-carry-one-folder.md) | Linux packages carry one folder, and the AppImage puts it in the user's | Accepted |
+| [0030](0030-docker-commands-go-to-hidecore.md) | Docker commands go to hideCore from its first start | Accepted |
 
 ## Template
 

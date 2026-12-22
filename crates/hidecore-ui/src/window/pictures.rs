@@ -15,9 +15,13 @@ use crate::theme::Colors;
 /// The folder they go to. Without it the app is as always.
 const FOLDER: &str = "HIDECORE_PICTURES";
 
+/// Opened, it is the first page, over the section.
+const WELCOME: &str = "welcome";
+
 /// What a picture shows: its name, the section, what is open in it, and for how long
 /// to look before.
-const PICTURES: [(&str, Section, Option<&str>, u64); 8] = [
+const PICTURES: [(&str, Section, Option<&str>, u64); 9] = [
+    ("welcome", Section::Projects, Some(WELCOME), 2),
     ("projects", Section::Projects, Some("shop"), 3),
     ("containers", Section::Containers, None, 2),
     ("container", Section::Containers, Some("shop-api-1"), 4),
@@ -109,8 +113,11 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.welcoming = false;
         self.select(section, cx);
+        self.welcoming = open == Some(WELCOME);
+        if self.welcoming {
+            return;
+        }
         let Some(name) = open else { return };
         let snapshot = self.store.read(cx).snapshot();
         let container = snapshot.containers.iter().find(|one| one.name == name);

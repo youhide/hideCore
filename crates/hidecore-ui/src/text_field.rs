@@ -269,25 +269,33 @@ impl Render for TextField {
             .when(self.is_search, |field| {
                 field.child(icon(Icon::Search, px(13.), colors.muted))
             })
-            .when(!empty, |field| {
-                field.child(
-                    div()
-                        .text_color(colors.text)
-                        .whitespace_nowrap()
-                        .child(shown),
-                )
-            })
-            .when(focused, |field| {
-                field.child(div().w(px(1.5)).h(px(16.)).bg(colors.accent))
-            })
-            .when(empty, |field| {
-                field.child(
-                    div()
-                        .text_color(colors.muted)
-                        .whitespace_nowrap()
-                        .child(self.placeholder.clone()),
-                )
-            })
+            // The cursor is right behind the text: the field's gap is the glass's.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .whitespace_nowrap()
+                    .when(!empty, |line| {
+                        line.child(div().text_color(colors.text).child(shown))
+                    })
+                    .when(focused, |line| {
+                        line.child(
+                            div()
+                                .flex_none()
+                                .w(px(1.5))
+                                .h(px(16.))
+                                .mx(px(0.5))
+                                .bg(colors.accent),
+                        )
+                    })
+                    .when(empty, |line| {
+                        line.child(
+                            div()
+                                .text_color(colors.muted)
+                                .child(self.placeholder.clone()),
+                        )
+                    }),
+            )
             .child(
                 canvas(
                     |_, _, _| {},

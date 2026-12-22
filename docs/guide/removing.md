@@ -50,7 +50,8 @@ sudo dnf remove hidecore
 
 | | |
 | --- | --- |
-| hideCore's Docker context, and its links to Compose and buildx | Go. Docker commands use the default engine again |
+| hideCore's Docker context, and its links to Compose and buildx | Go. Docker commands use the engine they used before |
+| The line for hideCore's `docker` in your shell's startup file | Goes |
 | Containers, images, volumes and machines, in `~/.hidecore` | Stay, unless you ran `hidecore delete` |
 | Settings, in `~/.config/hidecore` | Stay. Delete the folder if you like |
 | The line for `ssh` in `~/.ssh/config`, if you added it | Stays. It does no harm. You can delete it |

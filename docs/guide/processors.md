@@ -49,4 +49,4 @@ Without Rosetta they run emulated. To install it:
 softwareupdate --install-rosetta
 ```
 
-This is how it is built. hideCore has not run on Apple silicon yet, so nobody has tried it.
+This is how it is built, but nobody has checked it on Apple silicon yet.

@@ -50,7 +50,7 @@ impl Default for VmConfig {
         Self {
             cpus: None,
             memory: None,
-            disk: ByteSize::gib(256),
+            disk: ByteSize::gib(64),
             rosetta: true,
         }
     }
@@ -439,7 +439,7 @@ mod tests {
     fn an_empty_file_is_the_defaults() {
         let config = Config::parse("").unwrap();
         assert_eq!(config, Config::default());
-        assert_eq!(config.vm.disk, ByteSize::gib(256));
+        assert_eq!(config.vm.disk, ByteSize::gib(64));
         assert_eq!(config.idle.freeze, FreezePolicy::NoContainers);
         assert_eq!(config.idle.after, Duration::from_secs(300));
         if cfg!(target_os = "macos") {

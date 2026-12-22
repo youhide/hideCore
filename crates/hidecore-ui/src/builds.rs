@@ -221,6 +221,7 @@ impl Render for BuildPane {
                 Some(show::build_state(&build)),
                 took,
                 Builds::verbs(&build),
+                self.store.read(cx).doing(Builds::NAME, Builds::id(&build)),
                 window,
                 cx,
             ))
@@ -276,7 +277,7 @@ fn step_state(step: &Step, building: bool) -> (&'static str, Mood) {
         (Some(_), ..) => ("Failed", Mood::Bad),
         (None, _, Some(_)) if step.cached => ("Cached", Mood::Good),
         (None, _, Some(_)) => ("Done", Mood::Good),
-        (None, Some(_), None) if building => ("Running", Mood::Waiting),
+        (None, Some(_), None) if building => ("Running", Mood::Going),
         (None, _, None) => ("Not run", Mood::Quiet),
     }
 }
@@ -401,8 +402,11 @@ impl Render for StepsView {
             )
         };
         if count == 0 {
-            let title = if ended { "No steps" } else { "Asking Docker" };
-            return engine::message(title, problem.unwrap_or_default(), colors).into_any_element();
+            let problem = problem.unwrap_or_default();
+            if ended {
+                return engine::message("No steps", problem, colors).into_any_element();
+            }
+            return engine::waiting("Asking Docker", problem, colors);
         }
         // It goes along with a build, unless the user went up to read, and
         // opens one that failed where it did. One that is done starts at the

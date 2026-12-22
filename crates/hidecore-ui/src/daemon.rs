@@ -57,8 +57,18 @@ pub fn is_missing() -> bool {
 
 /// Runs `hidecore start` to its end.
 pub fn start(command: &Path) -> io::Result<()> {
+    run(command, "start")
+}
+
+/// Stops the daemon and starts it again, with what `config.toml` holds now.
+pub fn restart(command: &Path) -> io::Result<()> {
+    run(command, "stop")?;
+    run(command, "start")
+}
+
+fn run(command: &Path, what: &str) -> io::Result<()> {
     let output = Command::new(command)
-        .arg("start")
+        .arg(what)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

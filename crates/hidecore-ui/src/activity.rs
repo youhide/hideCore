@@ -91,8 +91,8 @@ impl What {
     /// Shows it in its own section.
     fn show(&self) -> ListEvent {
         match self {
-            Self::Container(id) => ListEvent::ShowContainer(id.clone()),
-            Self::Machine(name) => ListEvent::ShowMachine(name.clone()),
+            Self::Container(id) => ListEvent::Container(id.clone()),
+            Self::Machine(name) => ListEvent::Machine(name.clone()),
         }
     }
 }
@@ -733,7 +733,9 @@ impl Render for Activity {
             Some(EngineState::Stopped | EngineState::Stopping) => {
                 Some(("hideCore is asleep", "Nothing runs, so nothing is used."))
             }
-            Some(EngineState::Starting) => Some(("Waking up", "The engine is starting.")),
+            Some(EngineState::Starting) => {
+                return engine::waiting("Waking up", "The engine is starting.", colors);
+            }
             _ => None,
         };
         if let Some((title, text)) = resting {

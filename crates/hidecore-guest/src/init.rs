@@ -8,7 +8,8 @@
 
 use std::ffi::CString;
 use std::fs;
-use std::io;
+use std::io::{self, Seek};
+use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -288,7 +289,24 @@ fn mount_data(device: &str) -> io::Result<bool> {
     }
     fs::create_dir_all(DATA)?;
     mount_fs(device, DATA, "ext4", MountFlags::NOATIME, "discard")?;
+    // What is there works without the rest of the disk.
+    match fill_disk(device) {
+        Ok(false) => {}
+        Ok(true) => log!("the data disk is larger now"),
+        Err(error) => log!("the data disk stays at the size it had: {error}"),
+    }
     Ok(true)
+}
+
+/// Grows the mounted file system to the size of its disk, which the user may
+/// have raised. Returns whether it grew.
+fn fill_disk(device: &str) -> io::Result<bool> {
+    let disk = fs::File::open(device)?.seek(io::SeekFrom::End(0))?;
+    let data = fs::File::open(DATA)?;
+    let size = || rustix::fs::fstatfs(&data).map(|now| (now.f_bsize as u64, now.f_blocks));
+    let (block, before) = size()?;
+    crate::sys::grow_ext4(data.as_fd(), disk / block)?;
+    Ok(size()?.1 > before)
 }
 
 /// How often [`trim_data`] has work to do.

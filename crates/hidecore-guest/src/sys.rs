@@ -53,6 +53,18 @@ pub fn end_with_parent(command: &mut std::process::Command) {
     }
 }
 
+/// Grows the mounted ext4 that `inside` is a file or folder of to `blocks` of its
+/// blocks. One that has them already stays as it is.
+pub fn grow_ext4(inside: BorrowedFd, blocks: u64) -> io::Result<()> {
+    /// `EXT4_IOC_RESIZE_FS`, from the kernel's `fs/ext4/ext4.h`.
+    const RESIZE: libc::Ioctl = libc::_IOW::<u64>(b'f' as u32, 16);
+    // SAFETY: the call only reads one `u64` through the pointer, which outlives it.
+    match unsafe { libc::ioctl(inside.as_raw_fd(), RESIZE, &raw const blocks) } {
+        -1 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
 /// Makes a mount that is not attached yet show its files with the owners that
 /// the user namespace `users` maps them to.
 pub fn map_owners(mount: BorrowedFd, users: BorrowedFd) -> io::Result<()> {

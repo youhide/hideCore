@@ -62,7 +62,12 @@ pub fn took(seconds: f64) -> String {
     if seconds < 9.95 {
         return format!("{seconds:.1} s");
     }
-    match seconds.round() as u64 {
+    took_whole(seconds.round() as u64)
+}
+
+/// As [`took`], for what is counted in whole seconds.
+pub fn took_whole(seconds: u64) -> String {
+    match seconds {
         whole @ ..60 => format!("{whole} s"),
         whole @ 60..3600 => format!("{} min {} s", whole / 60, whole % 60),
         whole => format!("{} h {} min", whole / 3600, whole % 3600 / 60),
@@ -96,8 +101,10 @@ pub enum Mood {
     Good,
     /// Neither: stopped on purpose, for example.
     Quiet,
-    /// On its way somewhere, or on hold.
+    /// On hold, or only in part as it should be.
     Waiting,
+    /// On its way somewhere: something happens now.
+    Going,
     Bad,
 }
 
@@ -107,10 +114,10 @@ pub fn state(container: &Container) -> (String, Mood) {
     match (container.state, container.health) {
         (ContainerState::Running, None) => text("Running", Mood::Good),
         (ContainerState::Running, Some(Health::Healthy)) => text("Healthy", Mood::Good),
-        (ContainerState::Running, Some(Health::Starting)) => text("Starting", Mood::Waiting),
+        (ContainerState::Running, Some(Health::Starting)) => text("Starting", Mood::Going),
         (ContainerState::Running, Some(Health::Unhealthy)) => text("Unhealthy", Mood::Bad),
         (ContainerState::Paused, _) => text("Paused", Mood::Waiting),
-        (ContainerState::Restarting, _) => text("Restarting", Mood::Waiting),
+        (ContainerState::Restarting, _) => text("Restarting", Mood::Going),
         (ContainerState::Created, _) => text("Created", Mood::Quiet),
         (ContainerState::Dead, _) => text("Dead", Mood::Bad),
         (ContainerState::Exited, _) => match container.exit_code {
@@ -453,6 +460,8 @@ pub fn project_state(project: &Project) -> (String, Mood) {
         Mood::Bad
     } else if up == 0 {
         Mood::Quiet
+    } else if moods.contains(&Mood::Going) {
+        Mood::Going
     } else if up < services.len() || moods.contains(&Mood::Waiting) {
         Mood::Waiting
     } else {
@@ -559,7 +568,7 @@ pub enum BuildColumn {
 
 pub fn build_state(build: &Build) -> (String, Mood) {
     let (text, mood) = match build.state {
-        BuildState::Running => ("Building", Mood::Waiting),
+        BuildState::Running => ("Building", Mood::Going),
         BuildState::Done => ("Done", Mood::Good),
         BuildState::Cancelled => ("Cancelled", Mood::Quiet),
         BuildState::Failed(_) => ("Failed", Mood::Bad),

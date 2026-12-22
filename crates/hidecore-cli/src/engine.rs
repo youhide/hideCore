@@ -16,6 +16,7 @@ use hidecore_client::activity;
 use hidecore_client::context;
 use hidecore_client::migrate::{Side, find_source};
 use hidecore_client::show::{Size, why_lost};
+use hidecore_client::terminal::{self, Found};
 
 use crate::{Command, migrate, service, tools};
 
@@ -64,33 +65,52 @@ fn start(paths: &Paths, home: &Path) -> io::Result<()> {
     context::install(&docker_config, &paths.docker_socket)?;
     let bundled = app.join(service::TOOLS);
     // A build for development may have none.
-    let offered = if bundled.is_dir() {
-        let path = std::env::var_os("PATH");
-        tools::offer(&bundled, &docker_config, &paths.data_dir, path.as_deref())?
+    let (plugins, found) = if bundled.is_dir() {
+        let plugins = tools::offer(&bundled, &docker_config, &paths.data_dir)?;
+        (plugins, on_the_path(paths, home))
     } else {
-        tools::Offered::default()
+        (Vec::new(), Found::Already)
     };
     println!(
         "hideCore is running ({:.1} s).",
         begun.elapsed().as_secs_f64()
     );
-    for plugin in &offered.plugins {
+    for plugin in &plugins {
         println!(
             "`docker {}` now comes with hideCore.",
             &plugin["docker-".len()..]
         );
     }
-    if let Some(bin) = &offered.add_to_path {
-        println!(
+    match found {
+        Found::Ours { new: true } => {
+            println!("Terminals you open from now on have the docker command.");
+        }
+        Found::No => println!(
             "No docker command on this {}: add {} to your PATH for hideCore's.",
             service::COMPUTER,
-            bin.display()
-        );
+            terminal::folder(&paths.data_dir).display()
+        ),
+        Found::Ours { new: false } | Found::Already => {}
+    }
+    // hideCore runs all the same if Docker's configuration cannot be changed.
+    match context::take_once(&docker_config, &paths.data_dir) {
+        Ok(true) => println!("Docker commands go to hideCore now."),
+        Ok(false) => {}
+        Err(error) => println!("Docker's configuration stays as it is: {error}"),
     }
     if !context::is_current(&docker_config) {
         println!("Docker uses it after: docker context use {}", context::NAME);
     }
     Ok(())
+}
+
+/// Sees to it that the user's terminals find the commands in hideCore's folder.
+fn on_the_path(paths: &Paths, home: &Path) -> Found {
+    let bin = terminal::folder(&paths.data_dir);
+    let mut commands = vec!["docker", "hidecore"];
+    commands.retain(|command| bin.join(command).exists());
+    // hideCore runs all the same where the shell's file cannot be changed.
+    terminal::offer(&paths.data_dir, home, &commands).unwrap_or(Found::No)
 }
 
 fn stop(paths: &Paths) -> io::Result<()> {
@@ -261,11 +281,8 @@ fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
 
 /// Takes the context and the links back from Docker's configuration.
 fn withdraw(paths: &Paths, docker_config: &Path) -> io::Result<()> {
-    // Docker fails on a context that is gone.
-    if context::current(docker_config).as_deref() == Some(context::NAME) {
-        context::switch_to(docker_config, None)?;
-    }
-    context::remove(docker_config)?;
+    context::withdraw(docker_config, &paths.data_dir)?;
+    terminal::withdraw(&paths.data_dir)?;
     tools::withdraw(docker_config, &paths.data_dir)
 }
 
@@ -315,7 +332,7 @@ mod tests {
         let config = r#"{"auths":{"example.org":{}},"currentContext":"hidecore"}"#;
         fs::write(docker.join("config.json"), config).unwrap();
         let bundled = home.path().join("hideCore.app/Contents/Resources/docker");
-        tools::offer(&bundled, &docker, &paths.data_dir, None).unwrap();
+        tools::offer(&bundled, &docker, &paths.data_dir).unwrap();
         fs::create_dir_all(paths.data_dir.join("data")).unwrap();
         let plugins = docker.join("cli-plugins");
         std::os::unix::fs::symlink("/somebody/docker-scan", plugins.join("docker-scan")).unwrap();

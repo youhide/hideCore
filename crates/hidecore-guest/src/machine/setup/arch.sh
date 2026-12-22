@@ -2,6 +2,7 @@ set -e
 export HOME=/root
 sed -i '/^NoExtract/d' /etc/pacman.conf
 # There is no key of its own yet to trust the packagers' with.
+echo "hidecore: Making its keys"
 pacman-key --init
 if [ -e /usr/share/pacman/keyrings/archlinuxarm.gpg ]; then
     pacman-key --populate archlinuxarm
@@ -15,6 +16,7 @@ if [ -e /usr/share/pacman/keyrings/archlinuxarm.gpg ]; then
 else
     pacman-key --populate
 fi
+echo "hidecore: Getting the programs"
 pacman --sync --refresh --sysupgrade --needed --noconfirm \
     systemd dbus sudo openssh ca-certificates curl iproute2 iputils less nano procps-ng \
     tzdata inetutils which bash-completion

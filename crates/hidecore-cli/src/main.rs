@@ -7,7 +7,7 @@
 //! hidecore logs [-f] [--vm]
 //! hidecore config     edit config.toml
 //! hidecore delete     every container, image and volume, and the VM
-//! hidecore migrate --from orbstack | docker-desktop
+//! hidecore migrate --from CONTEXT
 //!                     images and volumes from another engine
 //! hidecore machine create | list | start | stop | delete
 //!                     Linux machines
@@ -89,8 +89,8 @@ enum Command {
     /// Copies images and volumes from another Docker engine. That engine
     /// keeps everything, and nothing already in hideCore is overwritten.
     Migrate {
-        /// orbstack, docker-desktop, or the name of a Docker context.
-        #[arg(long, value_name = "ENGINE")]
+        /// The name of its Docker context: `docker context ls` lists them.
+        #[arg(long, value_name = "CONTEXT")]
         from: String,
         /// Say what would be copied, and copy nothing.
         #[arg(long)]

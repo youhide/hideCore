@@ -15,8 +15,9 @@ aarch64 ([ADR 0029](adr/0029-linux-packages-carry-one-folder.md)):
 | Fedora and others with `dnf` | `sudo dnf install ./hidecore-VERSION-1.x86_64.rpm` |
 | Any of them, without root | `hideCore-VERSION-x86_64.AppImage`: make it executable, and open it |
 
-Then open hideCore, or run `hidecore start`. It also makes the Docker context `hidecore`; an
-installed Docker stays as it is.
+Then open hideCore, or run `hidecore start`. The first time, that also makes the Docker context
+`hidecore` the one in use; an installed Docker stays as it is, and `docker context use default`
+goes back to it.
 
 The AppImage copies hideCore to `~/.hidecore/app` and runs from there. What comes after its name
 goes to the command line: `./hideCore-VERSION-x86_64.AppImage status`. From then on

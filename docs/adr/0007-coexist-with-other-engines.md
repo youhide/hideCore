@@ -1,6 +1,6 @@
 # 0007. Coexist with other Docker engines
 
-- **Status:** Accepted
+- **Status:** Accepted, but for the current context: see [ADR 0030](0030-docker-commands-go-to-hidecore.md)
 - **Date:** 2026-12-21
 
 ## Context

@@ -2,8 +2,8 @@
 
 Containers are for `docker`. `hidecore` is for hideCore itself.
 
-After a download on a Mac, the command [is inside the app](install.md#the-command-line-from-the-download).
-From an AppImage it is `~/.hidecore/bin/hidecore`.
+It is there in every terminal opened after hideCore's first start. If yours does not find it, it is
+`~/.hidecore/bin/hidecore`.
 
 ## Start, stop and look
 

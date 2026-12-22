@@ -7,29 +7,22 @@ run them, a command line, and the real Docker Engine: `docker`, Compose and buil
 
 ## Open it
 
-[Install hideCore](install.md), then open it. The first page says how far the start is, and which
-engine your Docker commands use. The first start takes a little longer: it makes the place that images
+[Install hideCore](install.md), then open it. The first page says how far the start is, and whether
+your Docker commands go to hideCore. The first start takes a little longer: it makes the place that images
 and volumes are kept in.
 
 From then on hideCore starts when you log in. You can close the window or quit the app: containers go on.
 
-## Send Docker commands to hideCore
+## Your Docker commands go to hideCore
 
-hideCore does not touch the engine you may already have. It adds a Docker context of its own, `hidecore`.
-On the first page press **Switch to hideCore**, or run:
+From the first start on, `docker`, Compose and buildx use hideCore, in every terminal: there is nothing to
+set. A terminal that was open before does not know that yet: open a new one. If you had another engine, it stays as it was, and you can
+[copy what is in it or switch back](moving.md).
 
-```bash
-docker context use hidecore
-```
-
-For one command only:
-
-```bash
-docker --context hidecore ps
-```
-
-No `docker` command on this computer? hideCore brings one, with Compose and buildx. It is in
-`~/.hidecore/bin`, and the first page says so. Add that folder to your `PATH`, and open a new terminal.
+You need not install Docker. Where there is no `docker` command, hideCore brings one, with Compose and
+buildx: it is in `~/.hidecore/bin`, and one line at the end of your shell's startup file (`~/.zprofile` on
+most Macs) puts that folder on the `PATH`. For a shell other than zsh, bash and fish, add the folder
+yourself.
 
 ## Run a container
 

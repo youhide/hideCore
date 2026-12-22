@@ -23,7 +23,7 @@ use crate::pane::{self, bar, now};
 use crate::store::Store;
 use crate::table::{self, Width};
 use crate::theme::Colors;
-use crate::widgets::{button, icon_button, pressable, problem_bar};
+use crate::widgets::{button, icon_button, late, pressable, problem_bar, spinner};
 
 const COLUMNS: [(Column, &str, Width); 3] = [
     (Column::Name, "Name", Width::Share),
@@ -157,6 +157,7 @@ impl Browser {
         content: io::Result<Content>,
         cx: &mut Context<Self>,
     ) {
+        self.reading = None;
         match content {
             Ok(content) => {
                 if path != self.path {
@@ -504,7 +505,8 @@ impl Browser {
         let bar = bar(colors).gap_3();
         if let Some(saving) = &self.saving {
             let text = format!("Saving: {}", amount(saving.files, saving.bytes));
-            return bar.child(words(text)).child(buttons.child(
+            let turning = spinner(px(14.), colors.accent);
+            return bar.child(turning).child(words(text)).child(buttons.child(
                 button("give-up", "Cancel", colors).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
                         this.saving = None;
@@ -550,11 +552,15 @@ impl Browser {
             }
             _ => String::new(),
         };
+        // The next folder or file comes, and the last one shows meanwhile.
+        let reading = self.reading.is_some() && self.content.is_some();
+        let reading = reading.then(|| late(div().child(spinner(px(14.), colors.accent))));
         let ready = match (self.index(), &self.content) {
             (Some(index), _) => leads_to(&self.entries()[index]).is_some(),
             (None, content) => matches!(content, Some(Ok(_))),
         };
         bar.child(words(text))
+            .children(reading)
             .child(buttons.when(ready, |buttons| buttons.child(save)))
     }
 }
@@ -638,7 +644,7 @@ impl Render for Browser {
             Some(Err(error)) => {
                 engine::message("Could not read it", error.clone(), colors).into_any_element()
             }
-            None => div().into_any_element(),
+            None => engine::waiting("Reading the files", "", colors),
         };
         div()
             .size_full()

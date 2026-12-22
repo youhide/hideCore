@@ -25,7 +25,7 @@ use hidecore_update::{Failure, RELEASES_PAGE, Ready, Release, Updater, Version};
 use crate::icons::Icon;
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{button, icon_button, strip};
+use crate::widgets::{Tone, button, icon_button, strip};
 
 /// The first look waits for the app to settle; then one an hour, a single
 /// request, well inside GitHub's 60 an hour.
@@ -399,8 +399,17 @@ impl Render for Updates {
         let Some((text, actions)) = self.line(colors, cx) else {
             return div().into_any_element();
         };
-        let failed = matches!(self.state, State::Failed(..));
-        strip("update", text, failed, actions, colors).into_any_element()
+        let tone = match &self.state {
+            State::Failed(..) => Tone::Failed,
+            State::Looking | State::Replacing(_) => Tone::Going(None),
+            State::Downloading(release, bytes) => {
+                let size = release.package.as_ref().map(|package| package.size);
+                let size = size.filter(|size| *size > 0);
+                Tone::Going(size.map(|size| (*bytes as f32 / size as f32).min(1.)))
+            }
+            _ => Tone::News,
+        };
+        strip("update", text, tone, actions, colors).into_any_element()
     }
 }
 

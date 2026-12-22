@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::machine::{
-    Archive, Choices, Machine, NewMachine, Progress, Rest, Share, Ssh, check_name, find,
+    Archive, Choices, Machine, NewMachine, Progress, Rest, STEPS, Share, Ssh, check_name, find,
 };
 use hidecore_guest::images::Images;
 use hidecore_guest::{archive, copy, signed, users};
@@ -34,6 +34,7 @@ mod gifts;
 pub mod launch;
 pub mod look;
 mod net;
+mod said;
 pub mod session;
 pub mod ssh;
 mod system;
@@ -374,13 +375,11 @@ impl Machines {
                 Some(archive) => files_in(archive, &place, &root, tell, gone)?,
                 None => files_of(distro, release, &root, tell, gone)?,
             };
-            tell(Progress::Step {
-                text: format!("Making {} a system of its own", distro.title_here()),
-            });
+            step(tell, 2);
             let id = system::new_id()?;
             system::before(&root, &new.name)?;
             let script = system::script(distro.id).to_owned();
-            self.run_script(&new.name, number, &root, script, gone)?;
+            self.run_script(&new.name, number, &root, script, tell, gone)?;
             system::after(&root, new, &id)?;
             let settings = Settings {
                 name: new.name.clone(),
@@ -417,6 +416,7 @@ impl Machines {
         number: u32,
         root: &Path,
         script: String,
+        tell: &mut dyn FnMut(Progress),
         gone: &Arc<AtomicBool>,
     ) -> io::Result<()> {
         let launch = Launch {
@@ -434,10 +434,15 @@ impl Machines {
         let mut spawned = reaper().spawn(command.stderr(Stdio::piped()))?;
         let output = spawned.stderr.take().expect("a pipe");
         // Read on a thread, to notice meanwhile that nobody waits any more.
+        let (say, said) = mpsc::channel();
         let reading = std::thread::spawn(move || {
             const LAST: usize = 12;
             let mut last = std::collections::VecDeque::new();
             for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if let Some(progress) = said::progress(&line) {
+                    let _ = say.send(progress);
+                    continue;
+                }
                 if last.len() == LAST {
                     last.pop_front();
                 }
@@ -446,6 +451,10 @@ impl Machines {
             Vec::from(last)
         });
         let exit = loop {
+            // Five times a second is enough to look at.
+            if let Some(progress) = said.try_iter().last() {
+                tell(progress);
+            }
             match spawned.exit.recv_timeout(Duration::from_millis(200)) {
                 Ok(exit) => break exit,
                 Err(mpsc::RecvTimeoutError::Timeout) if gone.load(Ordering::SeqCst) => {
@@ -721,6 +730,12 @@ fn keep(kept: &mut BTreeMap<String, Arc<Kept>>, File { settings, later }: File) 
     kept.insert(machine.settings.name.clone(), Arc::new(machine));
 }
 
+fn step(tell: &mut dyn FnMut(Progress), index: usize) {
+    tell(Progress::Step {
+        text: STEPS[index].to_owned(),
+    });
+}
+
 /// Gets an archive, checks its signature and unpacks it into `root`. Returns
 /// which one it was.
 fn files_in(
@@ -731,9 +746,7 @@ fn files_in(
     gone: &AtomicBool,
 ) -> io::Result<String> {
     let stop = || gone.load(Ordering::SeqCst);
-    tell(Progress::Step {
-        text: format!("Getting {}", archive.title),
-    });
+    step(tell, 0);
     let file = place.join("archive");
     let signed = archive::fetch(
         archive.url,
@@ -744,9 +757,7 @@ fn files_in(
         &stop,
     )
     .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", archive.title)))?;
-    tell(Progress::Step {
-        text: format!("Unpacking {}", archive.title),
-    });
+    step(tell, 1);
     let opened = fs::File::open(&file)?;
     // Its space comes back as soon as it is unpacked.
     fs::remove_file(&file)?;
@@ -767,9 +778,7 @@ fn files_of(
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        tell(Progress::Step {
-            text: format!("Getting {} {release}", distro.title),
-        });
+        step(tell, 0);
         let images = Images::of(&environment::engine()?);
         let mut errors = Vec::new();
         let mut found = None;
@@ -797,6 +806,7 @@ fn files_of(
         let reference = found.ok_or_else(|| {
             io::Error::other(format!("its image could not be had: {}", errors.join("; ")))
         })?;
+        step(tell, 1);
         let files = images.open(&reference).await?;
         let copied = copy::tree(files.root.as_fd(), root, &|| gone.load(Ordering::SeqCst));
         files.close().await;

@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight,
-    IntoElement, PathPromptOptions, Render, Role, SharedString, Subscription, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, IntoElement,
+    PathPromptOptions, PromptButton, PromptLevel, Render, Role, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
@@ -20,6 +20,7 @@ use hidecore_core::paths::Paths;
 use hidecore_platform::Host;
 
 use crate::acknowledgements::{Acknowledgements, Closed};
+use crate::daemon::{self, Start};
 use crate::engine;
 use crate::icons::Icon;
 use crate::shown;
@@ -27,9 +28,9 @@ use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
 use crate::updates::Updates;
-use crate::widgets::{button, caption, icon_button, problem_bar, segmented, stepper, toggle};
-
-const RESTART: &str = "hidecore stop && hidecore start";
+use crate::widgets::{
+    Tone, button, caption, icon_button, problem_bar, segmented, stepper, strip, toggle,
+};
 
 const GIB: u64 = 1 << 30;
 /// In GiB.
@@ -81,6 +82,8 @@ pub struct Settings {
     config: Option<Result<Config, String>>,
     /// What the daemon started with.
     applied: Option<Config>,
+    /// How starting hideCore again goes, once that was asked for here.
+    applying: Option<Start>,
     /// How the names over HTTPS do, for who asked for them.
     https: Option<Https>,
     host: Host,
@@ -92,6 +95,7 @@ pub struct Settings {
     projects: BTreeMap<String, (Entity<TextField>, Subscription)>,
     /// Reads and writes, one after the other.
     work: Option<Task<()>>,
+    store: Entity<Store>,
     updates: Entity<Updates>,
     /// Over the settings while it is open.
     acknowledgements: Option<(Entity<Acknowledgements>, Subscription)>,
@@ -118,6 +122,7 @@ impl Settings {
             file: Paths::current().map(|paths| paths.config_file),
             config: None,
             applied: None,
+            applying: None,
             https: None,
             host: hidecore_platform::detect(),
             terminals: Vec::new(),
@@ -125,10 +130,20 @@ impl Settings {
             problem: None,
             projects: BTreeMap::new(),
             work: None,
+            store: store.clone(),
             updates,
             acknowledgements: None,
             _subscriptions: [
                 cx.observe(store, |this: &mut Self, store, cx| {
+                    let start = store.read(cx).start().clone();
+                    if this
+                        .applying
+                        .as_ref()
+                        .is_some_and(|before| *before != start)
+                    {
+                        this.applying = Some(start).filter(|start| *start != Start::NotAsked);
+                        cx.notify();
+                    }
                     let snapshot = store.read(cx).snapshot();
                     let https = snapshot.https.clone();
                     let config = snapshot.config.as_deref();
@@ -950,9 +965,44 @@ impl Settings {
         ]
     }
 
-    /// That the changes wait for the daemon's next start, while they do. At the
-    /// foot, where it moves nothing from under the pointer.
-    fn render_notice(&self, config: &Config, cx: &App) -> Option<impl IntoElement + use<>> {
+    /// Says what stops, if anything does, and applies the changes once the user
+    /// agrees.
+    fn apply(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(stops) = show::what_stops(self.store.read(cx).snapshot()) else {
+            self.restart(cx);
+            return;
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Restart hideCore to apply the changes?",
+            Some(&format!(
+                "This stops {stops}. Docker starts again the containers with a restart policy. \
+                 Nothing in hideCore is deleted."
+            )),
+            &[PromptButton::ok("Apply"), PromptButton::cancel("Later")],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, Self::restart);
+            }
+        })
+        .detach();
+    }
+
+    fn restart(&mut self, cx: &mut Context<Self>) {
+        self.applying = Some(Start::Going);
+        self.store.update(cx, Store::restart_daemon);
+        cx.notify();
+    }
+
+    /// That the changes wait for a restart, while they do, and how that goes. At
+    /// the foot, where it moves nothing from under the pointer.
+    fn render_notice(
+        &self,
+        config: &Config,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let same = |applied: &Config| {
             // The app's own settings apply at once.
             let (app, updates) = (config.app.clone(), config.updates.clone());
@@ -962,34 +1012,34 @@ impl Settings {
                 ..applied.clone()
             } == *config
         };
-        if self.applied.as_ref().is_none_or(same) {
-            return None;
-        }
+        let (text, tone, action) = match &self.applying {
+            Some(Start::Going) => (
+                "Applying the changes: hideCore is restarting.".to_owned(),
+                Tone::Going(None),
+                None,
+            ),
+            Some(Start::Failed(problem)) => (
+                format!("hideCore could not restart: {problem}"),
+                Tone::Failed,
+                Some("Try Again"),
+            ),
+            _ if self.applied.as_ref().is_none_or(same) => return None,
+            _ => (
+                "hideCore restarts to apply the changes.".to_owned(),
+                Tone::News,
+                Some("Apply"),
+            ),
+        };
+        // An app outside its bundle has nothing to restart hideCore with.
+        let action = action.filter(|_| daemon::command().is_some());
         let colors = Colors::get(cx);
-        let text = "The changes apply when hideCore starts again, which stops what runs in it.";
-        Some(
-            div()
-                .id("notice")
-                .role(Role::Status)
-                .aria_label(text)
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_4()
-                .flex_none()
-                .px_6()
-                .py_2()
-                .border_t_1()
-                .border_color(colors.accent.opacity(0.5))
-                .bg(colors.accent.opacity(0.14))
-                .text_sm()
-                .child(div().min_w_0().child(text))
-                .child(
-                    button("copy-restart", "Copy Command", colors).on_click(|_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(RESTART.to_owned()));
-                    }),
-                ),
-        )
+        let action = action.map(|action| {
+            button("apply", action, colors)
+                .on_click(cx.listener(Self::apply))
+                .into_any_element()
+        });
+        let actions = action.into_iter().collect();
+        Some(strip("notice", text, tone, actions, colors).px_6())
     }
 
     fn render_problem(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {

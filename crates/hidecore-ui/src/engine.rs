@@ -9,20 +9,20 @@ use hidecore_core::model::EngineState;
 use crate::daemon::{self, Start};
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{button, dot};
+use crate::widgets::{button, dot, late, spinner};
 
 /// The engine's state in a word, and its mood.
 pub fn state(snapshot: &Snapshot, start: &Start) -> (&'static str, Mood) {
     match snapshot.engine {
-        None if *start == Start::Going => ("Starting", Mood::Waiting),
+        None if *start == Start::Going => ("Starting", Mood::Going),
         None if matches!(start, Start::Failed(_)) => ("Could not start", Mood::Bad),
         None => ("Not running", Mood::Quiet),
         Some(EngineState::Stopped) => ("Asleep", Mood::Quiet),
-        Some(EngineState::Starting) => ("Waking up", Mood::Waiting),
+        Some(EngineState::Starting) => ("Waking up", Mood::Going),
         Some(EngineState::Running) if snapshot.problem.is_some() => ("Trouble", Mood::Bad),
         Some(EngineState::Running) => ("Running", Mood::Good),
         Some(EngineState::Frozen) => ("Paused while idle", Mood::Quiet),
-        Some(EngineState::Stopping) => ("Going to sleep", Mood::Waiting),
+        Some(EngineState::Stopping) => ("Going to sleep", Mood::Going),
     }
 }
 
@@ -88,12 +88,14 @@ pub fn instead_of_list(store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
             "It wakes up by itself when something uses Docker.".to_owned(),
             snapshot.engine == Some(EngineState::Stopped),
         ),
-        Some(EngineState::Starting) => ("Waking up", format!("The {HOST} is starting."), false),
-        Some(EngineState::Running | EngineState::Frozen) => (
-            "Asking Docker",
-            snapshot.problem.clone().unwrap_or_default(),
-            false,
-        ),
+        Some(EngineState::Starting) => {
+            let text = format!("The {HOST} is starting.");
+            return Some(waiting("Waking up", text, colors));
+        }
+        Some(EngineState::Running | EngineState::Frozen) => match &snapshot.problem {
+            None => return Some(waiting("Asking Docker", "", colors)),
+            Some(problem) => ("Docker does not answer", problem.clone(), false),
+        },
     };
     let message = message(title, text, colors);
     Some(
@@ -110,7 +112,7 @@ fn not_running(store: &Entity<Store>, cx: &App) -> AnyElement {
     let colors = Colors::get(cx);
     let (title, text) = match store.read(cx).start() {
         Start::Going => {
-            return message(
+            return waiting(
                 "Starting hideCore",
                 if cfg!(target_os = "macos") {
                     "The first time, macOS may ask what it is allowed to do."
@@ -120,8 +122,7 @@ fn not_running(store: &Entity<Store>, cx: &App) -> AnyElement {
                     "The first time takes a little longer."
                 },
                 colors,
-            )
-            .into_any_element();
+            );
         }
         Start::Failed(problem) => ("hideCore could not start", problem.clone()),
         Start::NotAsked => {
@@ -141,10 +142,29 @@ fn not_running(store: &Entity<Store>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// As [`message`], while something is awaited.
+pub fn waiting(
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    colors: Colors,
+) -> AnyElement {
+    let turning = div().pb_2().child(spinner(px(28.), colors.accent));
+    late(told(Some(turning), title.into(), text.into(), colors)).into_any_element()
+}
+
 /// A title and a sentence in the middle of an empty place.
 pub fn message(
     title: impl Into<SharedString>,
     text: impl Into<SharedString>,
+    colors: Colors,
+) -> gpui::Div {
+    told(None, title.into(), text.into(), colors)
+}
+
+fn told(
+    over: Option<gpui::Div>,
+    title: SharedString,
+    text: SharedString,
     colors: Colors,
 ) -> gpui::Div {
     div()
@@ -155,17 +175,18 @@ pub fn message(
         .justify_center()
         .gap_3()
         .p_8()
+        .children(over)
         .child(
             div()
                 .text_base()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(title.into()),
+                .child(title),
         )
         .child(
             div()
                 .text_sm()
                 .text_color(colors.muted)
                 .text_center()
-                .child(text.into()),
+                .child(text),
         )
 }

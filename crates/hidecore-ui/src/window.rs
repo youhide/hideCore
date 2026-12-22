@@ -36,7 +36,7 @@ use crate::theme::Colors;
 use crate::updates::Updates;
 use crate::volumes::Volumes;
 use crate::welcome::{Welcome, WelcomeEvent};
-use crate::widgets::{caption, icon_button, pressable};
+use crate::widgets::{button, caption, icon_button, pressable, strip};
 use crate::{
     CheckForUpdates, CloseWindow, FocusNext, FocusPrevious, OpenSettings, Search, ShowWelcome,
     ToggleSidebar, chrome,
@@ -142,7 +142,7 @@ pub struct MainWindow {
     builds: Entity<List<Builds>>,
     machines: Entity<List<Machines>>,
     /// The form that makes one, while it is open or making.
-    new_machine: Option<(Entity<NewMachine>, Subscription)>,
+    new_machine: Option<(Entity<NewMachine>, [Subscription; 2])>,
     /// Whether it is out of sight, while it makes one.
     new_machine_away: bool,
     activity: Entity<Activity>,
@@ -270,6 +270,7 @@ impl MainWindow {
                 shown::subscribe(&search, cx, Self::search_changed),
                 shown::subscribe(&projects, cx, Self::show_in_place),
                 shown::subscribe(&activity, cx, Self::show_in_place),
+                shown::subscribe(&machines, cx, Self::show_in_place),
                 shown::subscribe(&welcome, cx, |this, _, event, window, cx| {
                     this.welcome(*event == WelcomeEvent::Show, window, cx);
                 }),
@@ -443,7 +444,14 @@ impl MainWindow {
             let store = self.store.clone();
             let form = cx.new(|cx| NewMachine::new(store, window, cx));
             let events = shown::subscribe(&form, cx, Self::form_asked);
-            self.new_machine = Some((form, events));
+            // The list has a row for what it makes, and other sections a line.
+            let news = cx.observe(&form, |this: &mut Self, form, cx| {
+                let making = form.read(cx).making();
+                this.machines
+                    .update(cx, |machines, cx| machines.set_new(making, cx));
+                cx.notify();
+            });
+            self.new_machine = Some((form, [events, news]));
         }
         self.new_machine_away = false;
         // An open machine gives its place to it.
@@ -477,6 +485,8 @@ impl MainWindow {
             }
             NewMachineEvent::Made(name) => {
                 self.new_machine = None;
+                self.machines
+                    .update(cx, |machines, cx| machines.set_new(None, cx));
                 if !in_its_place && self.section == Section::Machines {
                     self.machines.update(cx, |machines, cx| {
                         machines.select(name.clone(), window, cx);
@@ -498,18 +508,43 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ListEvent::ShowContainer(id) => {
+            ListEvent::Container(id) => {
                 self.select(Section::Containers, cx);
                 self.containers.update(cx, |containers, cx| {
                     containers.select(id.clone(), window, cx)
                 });
             }
-            ListEvent::ShowMachine(name) => {
+            ListEvent::Machine(name) => {
                 self.select(Section::Machines, cx);
                 self.machines
                     .update(cx, |machines, cx| machines.select(name.clone(), window, cx));
             }
+            ListEvent::New => self.make_machine(window, cx),
         }
+    }
+
+    /// How the machine that is being made goes, while its own place does not show it.
+    fn render_making(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (form, _) = self.new_machine.as_ref()?;
+        let open = self.machines.read(cx).pane(cx).is_some();
+        if self.section == Section::Machines && !self.new_machine_away && !open {
+            return None;
+        }
+        let (text, tone) = form.read(cx).line()?;
+        let colors = Colors::get(cx);
+        let show = button("show-making", "Show", colors).on_click(cx.listener(
+            |this, _: &ClickEvent, window, cx| {
+                this.select(Section::Machines, cx);
+                this.make_machine(window, cx);
+            },
+        ));
+        Some(strip(
+            "making",
+            text,
+            tone,
+            vec![show.into_any_element()],
+            colors,
+        ))
     }
 
     fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -734,6 +769,7 @@ impl Render for MainWindow {
                     .child(pane)
             }));
         let copying = self.welcome.update(cx, |welcome, cx| welcome.line(cx));
+        let making = self.render_making(cx);
         let content = div()
             .size_full()
             .relative()
@@ -758,6 +794,7 @@ impl Render for MainWindow {
                         .h_full()
                         .child(views)
                         .children(copying)
+                        .children(making)
                         .child(self.updates.clone()),
                 )
                 .children(self.sidebar.floats().then(|| {

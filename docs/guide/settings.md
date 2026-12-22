@@ -5,8 +5,9 @@ that file and keeps your comments.
 
 ![The settings](../../site/assets/settings.webp)
 
-**When they apply:** those of the app and of updates at once. The others when hideCore starts again, which
-stops what runs in it. The app says so, with this command to copy:
+**When they apply:** those of the app and of updates at once. For the others, press **Apply** at the foot of
+the page: hideCore restarts, and asks first if that stops something. After a change in the file, the same in a
+terminal is:
 
 ```bash
 hidecore stop && hidecore start
@@ -18,7 +19,7 @@ hidecore stop && hidecore start
 | --- | --- | --- |
 | Processors | all | all |
 | Memory | at most half of the Mac's | no limit |
-| Disk | may grow to 256 GiB | your own disk |
+| Disk | may grow to 64 GiB | your own disk |
 
 They are limits, not reservations: what is not used is not taken.
 
@@ -26,11 +27,13 @@ They are limits, not reservations: what is not used is not taken.
 [vm]
 cpus = 4
 memory = "8 GiB"
-disk = "512 GiB"
+disk = "128 GiB"
 ```
 
-On Linux `cpus` and `memory` limit everything in hideCore together, and `disk` means nothing. A disk that is
-already larger stays as it is.
+You can raise the disk's at any time, and keep what is in it. It does not shrink: one that is already larger
+stays as it is.
+
+On Linux `cpus` and `memory` limit everything in hideCore together, and `disk` means nothing.
 
 `rosetta = false` in the same group turns [Rosetta](processors.md#on-apple-silicon) off.
 

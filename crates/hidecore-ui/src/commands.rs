@@ -37,17 +37,14 @@ fn entry(command: impl Into<SharedString>, what: &'static str) -> Entry {
 
 fn groups(paths: Option<&Paths>) -> Vec<Group> {
     let mut docker = vec![
+        entry("docker ps", "The containers that run."),
+        entry(
+            "docker compose up --detach",
+            "Runs the project of the folder you are in.",
+        ),
         entry(
             "docker context use hidecore",
-            "Makes hideCore the engine that docker commands use.",
-        ),
-        entry(
-            "docker context use default",
-            "Goes back to the engine Docker uses without a context.",
-        ),
-        entry(
-            "docker --context hidecore ps",
-            "Uses hideCore for one command only.",
+            "Sends docker commands to hideCore again, if you went to another engine.",
         ),
     ];
     if let Some(paths) = paths {

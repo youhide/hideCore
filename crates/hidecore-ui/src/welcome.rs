@@ -26,13 +26,15 @@ use crate::daemon::{self, Start};
 use crate::icons::{Icon, icon};
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{button, dot, icon_button, main_button, progress_bar, strip};
+use crate::widgets::{Tone, button, dot, icon_button, main_button, progress_bar, spinner, strip};
 
 /// Another engine can be opened, or a context switched, while the page shows.
 const EVERY: Duration = Duration::from_secs(3);
 
 /// How many failures the page has room for; the rest is only counted.
 const FAILURES: usize = 3;
+
+const BRING: &str = "Bring your images and volumes";
 
 /// The page asks to be shown or closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,8 +64,6 @@ struct Found {
 pub struct Welcome {
     store: Entity<Store>,
     facts: Option<Facts>,
-    /// The context Docker used before the user switched it here.
-    before: Option<Option<String>>,
     /// Why switching failed.
     problem: Option<String>,
     /// The engine that `moving` is about.
@@ -87,7 +87,6 @@ impl Welcome {
         Self {
             store,
             facts: None,
-            before: None,
             problem: None,
             source: None,
             moving: Moving::No,
@@ -125,8 +124,6 @@ impl Welcome {
 
     /// Makes hideCore the engine of Docker commands, or gives them back.
     fn switch(&mut self, to_hidecore: bool, cx: &mut Context<Self>) {
-        let before = self.before.take().flatten();
-        let now = self.facts.as_ref().and_then(|facts| facts.context.clone());
         cx.spawn(async move |this, cx| {
             let switched = cx.background_spawn(async move {
                 let Some((paths, home)) = places() else {
@@ -135,17 +132,14 @@ impl Welcome {
                 let result = if to_hidecore {
                     welcome::use_hidecore(&paths, &home)
                 } else {
-                    welcome::use_before(&home, before.as_deref())
+                    welcome::use_before(&paths, &home)
                 };
                 (result, Some(Facts::read(&paths, &home)))
             });
             let (result, facts) = switched.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => {
-                        this.problem = None;
-                        this.before = to_hidecore.then_some(now);
-                    }
+                    Ok(()) => this.problem = None,
                     Err(error) => this.problem = Some(format!("Could not switch: {error}")),
                 }
                 this.facts = facts;
@@ -248,13 +242,16 @@ impl Welcome {
         let colors = Colors::get(cx);
         let show = button("show-copy", "Show", colors)
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(WelcomeEvent::Show)));
-        let (text, failed, close) = match &self.moving {
+        let (text, tone, close) = match &self.moving {
             Moving::Copying { tally, stop } => (
                 copying(from, tally, stop.load(Ordering::Relaxed)),
-                false,
+                Tone::Going(Some(tally.part())),
                 false,
             ),
-            Moving::Done(report) => (done(from, report), !report.failed.is_empty(), true),
+            Moving::Done(report) if report.failed.is_empty() => {
+                (done(from, report), Tone::News, true)
+            }
+            Moving::Done(report) => (done(from, report), Tone::Failed, true),
             _ => return None,
         };
         if self.dismissed {
@@ -270,7 +267,7 @@ impl Welcome {
         });
         let actions = [Some(show.into_any_element()), close];
         let actions = actions.into_iter().flatten().collect();
-        Some(strip("copy", text, failed, actions, colors).into_any_element())
+        Some(strip("copy", text, tone, actions, colors).into_any_element())
     }
 
     fn engine(&self, cx: &mut Context<Self>) -> Row {
@@ -278,7 +275,7 @@ impl Welcome {
         let store = self.store.read(cx);
         let snapshot = store.snapshot();
         let asked = match store.start() {
-            Start::Going => Mood::Waiting,
+            Start::Going => Mood::Going,
             Start::Failed(_) => Mood::Bad,
             Start::NotAsked => Mood::Quiet,
         };
@@ -365,31 +362,30 @@ impl Welcome {
                 folder.display()
             )));
         }
+        if facts.brought {
+            notes.push(Note::Quiet(
+                "hideCore brought the docker command. A terminal that was open already does \
+                 not know it: open a new one."
+                    .into(),
+            ));
+        }
         notes.extend(self.problem.clone().map(Note::Bad));
         let name = context::NAME;
         let (text, control) = if facts.in_use {
-            let before = self.before.as_ref();
-            let undo = before.map(|_| {
-                button("undo-switch", "Undo", colors)
+            let back = facts.other.then(|| {
+                button("switch-back", "Switch Back", colors)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.switch(false, cx)))
                     .into_any_element()
             });
-            let back = before.and_then(Option::as_deref).unwrap_or("default");
             (
-                format!(
-                    "They use hideCore, through its Docker context, {name}. To use another \
-                     engine again: docker context use {back}"
-                ),
-                undo,
+                "They go to hideCore: docker, Compose and buildx work here as you know them."
+                    .to_owned(),
+                back,
             )
         } else {
-            let now = match &facts.context {
-                Some(context) => format!("the context {context}"),
-                None => "Docker's default context".to_owned(),
-            };
             (
                 format!(
-                    "They use {now} now. hideCore has its own, {name}, which also works for one \
+                    "They do not go to hideCore now. Switch all of them, or use it for one \
                      command: docker --context {name} ps"
                 ),
                 Some(
@@ -454,7 +450,10 @@ impl Welcome {
         let mut notes = Vec::new();
         let mut under = None;
         let (text, control) = match &self.moving {
-            Moving::Looking if here => (format!("Looking at what {from} has…"), None),
+            Moving::Looking if here => (
+                format!("Looking at what {from} has…"),
+                Some(spinner(px(16.), colors.accent).into_any_element()),
+            ),
             Moving::Found(found) if here => {
                 let plan = &found.plan;
                 let left = plan.report.left("hideCore");
@@ -502,7 +501,7 @@ impl Welcome {
             }
             Moving::Copying { tally, stop } if here => {
                 let stopping = stop.load(Ordering::Relaxed);
-                under = Some(progress_bar("Copied", tally.part(), colors).into_any_element());
+                under = Some(progress_bar("Copied", Some(tally.part()), colors).into_any_element());
                 let stop = (!stopping).then(|| {
                     button("stop-copy", "Stop", colors)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx)))
@@ -521,34 +520,34 @@ impl Welcome {
                 } else {
                     None
                 };
-                let mut text = format!("{} {from} still has everything.", done(from, report));
+                let mut text = format!("{} All of it is still there too.", done(from, report));
                 if again.is_none() {
                     text.push_str(" Make the containers again here, with docker compose up.");
                 }
                 (text, again)
             }
             Moving::Failed(problem) if here => {
-                notes.push(Note::Bad(problem.clone()));
+                notes.push(Note::Bad(sentence(problem)));
                 (
                     format!("Could not see what {from} has."),
                     look("look-again", "Try Again", cx),
                 )
             }
-            _ if !source.runs => (
-                format!("{from} is not running. Open it to copy its images and volumes here."),
-                None,
-            ),
             _ => (
                 format!(
-                    "Its images and volumes can be copied here. Nothing changes in {from}, and \
-                     you see how much there is first."
+                    "They can be copied here from {from}. Nothing changes there, and you see \
+                     how much there is first."
                 ),
                 look("look", "See What There Is", cx),
             ),
         };
         let row = Row {
             icon: Icon::Volume,
-            title: format!("Bring what you have in {from}").into(),
+            title: if from == welcome::OTHER {
+                BRING.into()
+            } else {
+                format!("{BRING} from {from}").into()
+            },
             text,
             notes,
             under,
@@ -564,7 +563,32 @@ impl Welcome {
             return rows;
         };
         rows.push(self.docker(facts, cx).render("docker", colors));
-        let sources = facts.sources.iter().enumerate();
+        let mut sources = facts.sources.clone();
+        // One that was closed since still has its news to tell.
+        if let Some(source) = &self.source
+            && !matches!(self.moving, Moving::No)
+            && !sources.iter().any(|one| one.socket == source.socket)
+        {
+            let runs = false;
+            sources.push(Source {
+                runs,
+                ..source.clone()
+            });
+        }
+        if facts.closed && sources.is_empty() {
+            let closed = Row {
+                icon: Icon::Volume,
+                title: BRING.into(),
+                text: "The Docker engine you used before is closed. Open it, and what it has \
+                       can be copied here."
+                    .to_owned(),
+                notes: Vec::new(),
+                under: None,
+                control: None,
+            };
+            rows.push(closed.render("closed", colors));
+        }
+        let sources = sources.iter().enumerate();
         rows.extend(sources.map(|(index, source)| self.source(index, source, cx)));
         if facts.pages {
             rows.push(self.pages(cx).render("names", colors));
@@ -588,7 +612,14 @@ impl Welcome {
     }
 }
 
-/// `Copying from OrbStack, 3 of 16: volume shop_db, 1.2 GB`.
+/// An error as a sentence of its own.
+fn sentence(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
+/// `Copying from the other engine, 3 of 16: volume shop_db, 1.2 GB`.
 fn copying(from: &str, tally: &Tally, stopping: bool) -> String {
     if stopping {
         return "Stopping. What is half copied is removed.".to_owned();
