@@ -60,7 +60,7 @@ through `pasta` at an address of the box's, also where the computer's server is
 trials: a privileged container, the loopback, and 3,000 connections at once.
 
 Not tried: arm64, a real processor's times, other distributions, a system
-without systemd, Linux machines in the box, a corporate VPN, and `io` limits.
+without systemd, a corporate VPN, and `io` limits.
 
 ## Decision
 
@@ -96,7 +96,7 @@ What it costs, and what we do about it:
 | `uidmap` may be missing | The package depends on it; `hidecore start` says so by name |
 | Ports below 1024 | Names answer on 7080, as they already do where 80 is taken. A container that publishes 80 runs, and the app and `hidecore status` name the setting that keeps the port from it. We do not change that setting |
 | Files of a container's other users belong to numbers the user does not own | The same as with any Docker on Linux, one step further: root's files are the user's, which is the better half |
-| 65,536 IDs, fewer than machines are given now | To be decided with machines (see Consequences) |
+| 65,536 IDs, fewer than machines are given in the VM | Machines have a range of their own ([ADR 0030](0030-on-linux-a-machine-has-ids-of-its-own.md)) |
 | No `io` or `cpuset` limits as systems come | Docker warns and ignores them; nothing of ours needs them |
 | Another program for the network | We carry `pasta`, pinned, with its sources ([ADR 0025](0025-licenses-are-read-from-what-is-packaged.md)) |
 

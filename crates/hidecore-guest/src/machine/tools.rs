@@ -37,8 +37,8 @@ pub fn run(name: &str, args: &[String]) -> Option<ExitCode> {
 fn mac(args: &[String]) -> io::Result<u8> {
     if let ["-h" | "--help"] = &*args.iter().map(String::as_str).collect::<Vec<_>>() {
         println!(
-            "mac COMMAND [ARGS…] runs a command on the Mac, as its user, in the same folder.\n\
-             mac alone is a shell there. It has to be turned on for this machine, on the Mac:\n\
+            "mac COMMAND [ARGS…] runs a command on your computer, as you, in the same folder.\n\
+             mac alone is a shell there. It has to be turned on for this machine, there:\n\
              hidecore machine set NAME mac-commands on"
         );
         return Ok(0);
@@ -70,7 +70,7 @@ fn open(args: &[String]) -> io::Result<u8> {
                 return Err(Command::new(OTHER).args(args).exec());
             }
             return Err(io::Error::other(
-                "it opens one http or https address, in the browser on the Mac",
+                "it opens one http or https address, in the browser on your computer",
             ));
         }
     };
@@ -91,8 +91,9 @@ fn is_web(address: &str) -> bool {
 /// Asks the host. Returns the connection once it says yes, and what already came
 /// of it.
 fn ask(ask: &Ask) -> io::Result<(UnixStream, Vec<u8>)> {
-    let mut stream = UnixStream::connect(format!("{FOLDER}/socket"))
-        .map_err(|error| io::Error::other(format!("no way to the Mac from here ({error})")))?;
+    let mut stream = UnixStream::connect(format!("{FOLDER}/socket")).map_err(|error| {
+        io::Error::other(format!("no way to your computer from here ({error})"))
+    })?;
     // Who refuses does not read it all: the answer says more than this error.
     let _ = stream.write_all(&encode(ask).map_err(io::Error::other)?);
     let mut decoder = FrameDecoder::new();
@@ -104,7 +105,7 @@ fn ask(ask: &Ask) -> io::Result<(UnixStream, Vec<u8>)> {
             None => {}
         }
         match stream.read(&mut buffer) {
-            Ok(0) | Err(_) => return Err(io::Error::other("no answer from the Mac")),
+            Ok(0) | Err(_) => return Err(io::Error::other("no answer from your computer")),
             Ok(read) => decoder.push(&buffer[..read]),
         }
     }

@@ -1,6 +1,6 @@
 # 0030. On Linux a machine has IDs of its own, and the user's only with a folder
 
-- **Status:** Accepted, with the password asked for once. Built, and tried on Ubuntu 26.04 only.
+- **Status:** Accepted, with the password asked for once. Built.
 - **Date:** 2026-12-22
 
 ## Context
@@ -103,9 +103,20 @@ hideCore's launcher.
   process with a machine's IDs and every right they give, before the computer's own
   files and processes.
 
-What they found with hideCore's launcher, on Ubuntu 26.04 (kernel 7.0), is the
-table above: the second column for a machine without folders, the third for one
-with.
+What they found with hideCore's launcher, on Ubuntu 26.04 (kernel 7.0) and on
+Fedora 45 (7.2, SELinux enforcing), is the table above: the second column for a
+machine without folders, the third for one with.
+
+There Ubuntu, Debian, Fedora, Arch and Alpine were made as machines, Fedora only on
+Ubuntu and Arch only on Fedora. systemd says `running` in each that has it, with its
+units and the user's. Ports, `ssh`, commands on the computer, a restart from inside,
+sleep, return after hideCore starts again, the change of folders and the deletion of
+all data work. On Ubuntu the commands, the restart, the return and the deletion were
+tried with its AppArmor restriction on.
+
+Not tried: a real computer, arm64, the password's own window (polkit was told to
+say yes: its text agent fails in these VMs, whatever it is asked), and a machine
+with so many files that the change of owner takes long.
 
 ## Consequences
 

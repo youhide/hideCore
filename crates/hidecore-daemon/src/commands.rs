@@ -243,7 +243,7 @@ async fn one<B: Backend>(
         return say(
             &mut guest,
             Err(format!(
-                "{machine} may not run commands there. On the Mac, `hidecore machine set \
+                "{machine} may not run commands there. On your computer, `hidecore machine set \
                  {machine} mac-commands on` lets it"
             )),
         )
