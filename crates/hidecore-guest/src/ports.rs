@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use bollard::Docker;
 use bollard::models::PortBinding;
-use bollard::query_parameters::{EventsOptions, ListContainersOptions};
+use bollard::query_parameters::{EventsOptions, InspectImageOptions, ListContainersOptions};
 use futures_util::StreamExt;
-use hidecore_core::domains::Site;
+use hidecore_core::domains::{PROJECT_LABEL, Site};
 use hidecore_core::guest::{BootConfig, Exposure, Protocol, PublishedPort};
 use hidecore_guest::containers;
 use tokio::sync::watch;
@@ -127,7 +127,16 @@ async fn refresh(
         let Ok(container) = docker.inspect_container(&id, None).await else {
             continue;
         };
-        sites.push(containers::site(&container, summary.created.unwrap_or(0)));
+        let labels = container.config.as_ref();
+        let labels = labels.and_then(|config| config.labels.as_ref());
+        let image = match &container.image {
+            Some(image) if labels.is_some_and(|labels| labels.contains_key(PROJECT_LABEL)) => {
+                labels_of(docker, image).await
+            }
+            _ => HashMap::new(),
+        };
+        let created = summary.created.unwrap_or(0);
+        sites.push(containers::site(&container, created, &image));
         let pid = container.state.and_then(|state| state.pid);
         for mount in container.mounts.unwrap_or_default() {
             if mount.typ.as_deref() == Some("bind")
@@ -173,6 +182,15 @@ async fn refresh(
         true
     });
     Ok(())
+}
+
+/// The labels of an image. None for one that is gone.
+async fn labels_of(docker: &Docker, image: &str) -> HashMap<String, String> {
+    let image = docker
+        .inspect_image(image, None::<InspectImageOptions>)
+        .await;
+    let config = image.ok().and_then(|image| image.config);
+    config.and_then(|config| config.labels).unwrap_or_default()
 }
 
 /// Whether `path` is one of the shares or inside one.

@@ -34,6 +34,7 @@ use crate::logs::{Lines, LogLine};
 use crate::machines;
 use crate::model::{
     Condition, Container, ContainerState, Details, Image, Network, Project, Usage, Volume, array,
+    leave_projects,
 };
 use crate::shell;
 use crate::time::Time;
@@ -763,6 +764,10 @@ impl Shared {
             let first = !std::mem::replace(&mut snapshot.loaded, true);
             let healed = snapshot.problem.take().is_some();
             let mut changed = first || healed;
+            if let Some(containers) = &mut lists.containers {
+                let images = lists.images.as_ref().unwrap_or(&snapshot.images);
+                leave_projects(containers, images);
+            }
             changed |= replace(&mut snapshot.containers, lists.containers);
             changed |= replace(&mut snapshot.images, lists.images);
             changed |= replace(&mut snapshot.volumes, lists.volumes);
@@ -1056,7 +1061,12 @@ fn of_project(name: &str) -> String {
 fn project(engine: &Engine, name: &str) -> io::Result<Project> {
     let query = [("all", "1"), ("filters", &of_project(name))];
     let list = engine.get("/containers/json", &query)?;
-    let containers: Vec<_> = array(&list).iter().map(Container::read).collect();
+    let mut containers: Vec<_> = array(&list).iter().map(Container::read).collect();
+    let images: Vec<_> = array(&engine.get("/images/json", &[])?)
+        .iter()
+        .map(Image::read)
+        .collect();
+    leave_projects(&mut containers, &images);
     Project::all(&containers)
         .pop()
         .ok_or_else(|| io::Error::other("it has no containers any more"))
