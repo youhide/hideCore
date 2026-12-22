@@ -257,7 +257,13 @@ How they work is decided in
       agent and environments.
 - [ ] Docker on a named pipe; Docker context set up.
 - [ ] Ports, shares and file events measured and fixed where WSL2 falls short.
-- [ ] Signed installer.
+- [ ] An installer, `hideCore-<version>-windows-x86_64-setup.exe`, as
+      hideTerm's: Inno Setup, for the current user, with no administrator
+      prompt of its own, in the Start menu, with a stable download name. A newer
+      one upgrades an installed copy, and the app updates itself in place. It
+      says so where WSL2 is missing: turning that on does need an administrator.
+      Removing it stops hideCore and keeps its data, as on macOS. The Release
+      workflow builds it. It needs a signature, or SmartScreen warns.
 
 ## Backlog
 
