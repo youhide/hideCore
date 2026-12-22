@@ -69,6 +69,11 @@ impl Config {
             Ok(rest) => format!("~/{}", rest.display()),
             Err(_) => self.ours.display().to_string(),
         };
+        // On Windows `ssh` takes both, and `\` is also how it escapes.
+        let path = match std::path::MAIN_SEPARATOR {
+            '/' => path,
+            separator => path.replace(separator, "/"),
+        };
         if path.contains(char::is_whitespace) {
             format!("Include \"{path}\"")
         } else {
