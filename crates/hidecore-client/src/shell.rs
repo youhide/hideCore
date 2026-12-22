@@ -3,7 +3,8 @@
 //! On macOS a terminal is asked with a `.command` file, a script that it runs
 //! in a new window. Elsewhere a terminal is started with the command to run.
 //! The user can choose which (`[app] terminal`). Otherwise it is hideTerm when
-//! it takes such files, and then whichever the system opens them with.
+//! it takes such files, and then whichever the system opens them with. On
+//! Linux the system's own choice comes before hideTerm.
 
 use std::io;
 use std::path::Path;
@@ -147,7 +148,7 @@ mod system {
 
 #[cfg(not(target_os = "macos"))]
 mod system {
-    use std::ffi::OsString;
+    use std::ffi::{OsStr, OsString};
     use std::io;
     use std::path::Path;
     use std::process::{Command, Stdio};
@@ -176,6 +177,7 @@ mod system {
     const TERMINALS: [(&str, &[&str]); 1] = [("cmd", &["/C", "start", "hideCore"])];
 
     pub fn terminals() -> Vec<String> {
+        let hideterm = super::hideterm::program().map(|_| super::hideterm::NAME.to_owned());
         let path = std::env::var_os("PATH").unwrap_or_default();
         let folders: Vec<_> = std::env::split_paths(&path).collect();
         TERMINALS
@@ -184,6 +186,7 @@ mod system {
             .filter(|(name, _)| !SYSTEM_CHOICE.contains(name))
             .filter(|(name, _)| folders.iter().any(|folder| folder.join(name).is_file()))
             .map(|(name, _)| (*name).to_owned())
+            .chain(hideterm)
             .collect()
     }
 
@@ -194,26 +197,51 @@ mod system {
         if let Ok(longer) = std::env::join_paths(std::env::split_paths(&path).chain([bin])) {
             path = longer;
         }
+        let hideterm = || Some((super::hideterm::program()?.into_os_string(), &["-e"][..]));
         let Some(terminal) = terminal else {
-            return start(&TERMINALS, container, &path);
+            // The system's choice comes first, and then hideTerm.
+            let named = TERMINALS.map(|(name, before)| (OsString::from(name), before));
+            let (system, others): (Vec<_>, Vec<_>) = named
+                .into_iter()
+                .partition(|(name, _)| SYSTEM_CHOICE.iter().any(|one| *one == name));
+            // Windows always has its own: hideTerm would never have a turn.
+            let all: Vec<_> = if cfg!(windows) {
+                hideterm().into_iter().chain(system).collect()
+            } else {
+                system.into_iter().chain(hideterm()).chain(others).collect()
+            };
+            return start(&all, container, &path);
         };
+        if terminal.eq_ignore_ascii_case(super::hideterm::NAME) {
+            let Some(hideterm) = hideterm() else {
+                return Err(io::Error::other(
+                    "no hideTerm that opens shells was found: it takes 0.1.18 or newer, from its \
+                     installer or package",
+                ));
+            };
+            return start(&[hideterm], container, &path);
+        }
         // One nobody here knows is asked as most are.
         let known = TERMINALS.iter().find(|(name, _)| *name == terminal);
         let chosen = known.map_or((terminal, &["-e"][..]), |(name, before)| (name, *before));
-        start(&[chosen], container, &path).map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => io::Error::other(format!("{terminal} was not found")),
-            _ => error,
+        start(&[(chosen.0.into(), chosen.1)], container, &path).map_err(|error| {
+            match error.kind() {
+                io::ErrorKind::NotFound => io::Error::other(format!("{terminal} was not found")),
+                _ => error,
+            }
         })
     }
 
     /// Starts the first of `terminals` that there is on `path`.
     pub fn start(
-        terminals: &[(&str, &[&str])],
+        terminals: &[(OsString, &[&str])],
         container: &str,
-        path: &OsString,
+        path: &OsStr,
     ) -> io::Result<()> {
         for (terminal, before) in terminals {
-            let started = Command::new(terminal)
+            let mut command = Command::new(terminal);
+            apart(&mut command);
+            let started = command
                 .args(*before)
                 .args(super::command(container))
                 .env("PATH", path)
@@ -235,6 +263,76 @@ mod system {
             io::ErrorKind::NotFound,
             "no terminal was found",
         ))
+    }
+
+    /// The terminal may go on as an application of its own: what ends this
+    /// one must not end it.
+    #[cfg(unix)]
+    fn apart(command: &mut Command) {
+        std::os::unix::process::CommandExt::process_group(command, 0);
+    }
+
+    #[cfg(windows)]
+    fn apart(command: &mut Command) {
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+        std::os::windows::process::CommandExt::creation_flags(command, CREATE_NEW_PROCESS_GROUP);
+    }
+}
+
+/// hideTerm runs a command that follows `-e` since 0.1.18. An older one
+/// opens a window and stays, also when it is asked for its version: so the
+/// version comes from whoever installed it, and one that nobody knows the
+/// version of is left alone.
+#[cfg(not(target_os = "macos"))]
+mod hideterm {
+    use std::path::PathBuf;
+
+    pub const NAME: &str = "hideTerm";
+
+    /// Where a hideTerm is that runs commands.
+    pub fn program() -> Option<PathBuf> {
+        let (version, program) = installed()?;
+        (runs_commands(&version) && program.is_file()).then_some(program)
+    }
+
+    pub fn runs_commands(version: &str) -> bool {
+        // What comes before a release is after a `~` in an rpm.
+        semver::Version::parse(&version.trim().replace('~', "-"))
+            .is_ok_and(|version| version >= semver::Version::new(0, 1, 18))
+    }
+
+    /// From its .deb or .rpm.
+    #[cfg(unix)]
+    fn installed() -> Option<(String, PathBuf)> {
+        let program = PathBuf::from("/usr/bin/hideterm");
+        if !program.is_file() {
+            return None;
+        }
+        let ask = |manager: &str, args: &[&str]| {
+            let output = std::process::Command::new(manager)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            let version = String::from_utf8(output.stdout).ok()?;
+            (output.status.success() && !version.trim().is_empty()).then_some(version)
+        };
+        let version = ask(
+            "dpkg-query",
+            &["--show", "--showformat=${Version}", "hideterm"],
+        )
+        .or_else(|| ask("rpm", &["--query", "--queryformat=%{VERSION}", "hideterm"]))?;
+        Some((version, program))
+    }
+
+    /// From its uninstall entry, which its installer writes for the user.
+    #[cfg(windows)]
+    fn installed() -> Option<(String, PathBuf)> {
+        const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{CA12B98E-CCC3-4D6F-B6C3-B1A2CD0146C2}_is1";
+        let entry = windows_registry::CURRENT_USER.open(ENTRY).ok()?;
+        let version = entry.get_string("DisplayVersion").ok()?;
+        let folder = entry.get_string("InstallLocation").ok()?;
+        Some((version, PathBuf::from(folder).join("hideterm.exe")))
     }
 }
 
@@ -294,12 +392,25 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     #[test]
+    fn only_a_hideterm_known_to_run_commands() {
+        use super::hideterm::runs_commands;
+        assert!(runs_commands("0.1.18"));
+        assert!(runs_commands("0.2.0~beta.1\n"));
+        assert!(!runs_commands("0.1.17"));
+        assert!(!runs_commands("0.1.18~beta.1"));
+        assert!(!runs_commands("0.1.18 or so"));
+        assert!(!runs_commands(""));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
     fn the_first_terminal_there_is() {
         let (folder, asked) = fake_docker("terminal");
         let path = [folder.join("tools"), folder.join("data's").join("bin")];
         let path = std::env::join_paths(path).unwrap();
-        let env: (&str, &[&str]) = ("env", &["-u", "HOME"]);
-        system::start(&[("no-such-terminal", &["-e"]), env], "db", &path).unwrap();
+        let env = ("env".into(), &["-u", "HOME"][..]);
+        let none = ("no-such-terminal".into(), &["-e"][..]);
+        system::start(&[none.clone(), env], "db", &path).unwrap();
         let begun = std::time::Instant::now();
         while !asked.exists() {
             assert!(begun.elapsed().as_secs() < 5, "docker was never asked");
@@ -307,7 +418,7 @@ mod tests {
         }
         let words = std::fs::read_to_string(&asked).unwrap();
         assert_eq!(words.lines().nth(5), Some("db"));
-        let none = system::start(&[("no-such-terminal", &[])], "db", &path);
+        let none = system::start(&[none], "db", &path);
         assert_eq!(none.unwrap_err().kind(), io::ErrorKind::NotFound);
         std::fs::remove_dir_all(folder).unwrap();
     }
