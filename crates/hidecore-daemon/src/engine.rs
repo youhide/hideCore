@@ -121,6 +121,7 @@ impl<B: Backend> Engine<B> {
                 running: machine.running,
             }))
             .collect(),
+            machines: self.machines.borrow().clone(),
             domains: self.domains.get().copied(),
             config: self.config.get().cloned(),
             vm: None,

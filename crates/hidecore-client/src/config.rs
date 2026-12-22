@@ -27,6 +27,10 @@ pub enum Change {
     Freeze(Option<FreezePolicy>),
     After(Option<Duration>),
     Shares(Option<Vec<String>>),
+    /// The folders that Linux machines see, each writable or with `:ro`.
+    MachineShares(Option<Vec<String>>),
+    /// Whether they go to sleep when nobody uses them.
+    MachineSleep(Option<bool>),
     Terminal(Option<String>),
     MenuBar(Option<bool>),
     /// A project's folders on the VM's disk; `None` takes the project out.
@@ -78,6 +82,8 @@ impl Change {
                 value(after.map(|after| duration(after).into())),
             ),
             Self::Shares(paths) => (vec!["shares", "paths"], list(paths)),
+            Self::MachineShares(paths) => (vec!["machines", "shares"], list(paths)),
+            Self::MachineSleep(on) => (vec!["machines", "sleep"], value(on.map(Value::from))),
             Self::Terminal(name) => (
                 vec!["app", "terminal"],
                 value(name.clone().map(Value::from)),
@@ -91,6 +97,7 @@ impl Change {
     fn list_now(&self, config: &Config) -> Vec<String> {
         match self {
             Self::Shares(_) => config.shares.paths.clone(),
+            Self::MachineShares(_) => config.machines.shares.clone(),
             Self::Hybrid(project, _) => {
                 let projects = &config.hybrid.projects;
                 projects.get(project).cloned().unwrap_or_default()
@@ -492,5 +499,19 @@ paths = [
             std::env::temp_dir().join(format!("hidecore-config-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         folder
+    }
+
+    #[test]
+    fn machines_have_folders_of_their_own() {
+        let read_only = Change::MachineShares(Some(vec!["~/Git".into(), "/Volumes:ro".into()]));
+        let text = edited("", read_only);
+        assert!(
+            text.contains("[machines]") && text.contains("\"/Volumes:ro\""),
+            "{text}"
+        );
+        let text = edited(&text, Change::MachineSleep(Some(false)));
+        assert!(text.contains("sleep = false"), "{text}");
+        let text = edited(&text, Change::MachineShares(None));
+        assert!(!text.contains("shares"), "{text}");
     }
 }

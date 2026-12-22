@@ -2,6 +2,7 @@
 
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::{Container, ContainerState};
+use hidecore_client::shell::Place;
 use hidecore_client::show::{self, ContainerColumn as Column};
 
 use crate::container::ContainerPane;
@@ -67,7 +68,7 @@ impl Kind for Containers {
     fn action(verb: Verb, item: &Container) -> Action {
         let id = item.id.clone();
         match verb {
-            Verb::Shell => Action::OpenShell(item.name.clone()),
+            Verb::Shell => Action::OpenShell(Place::Container(item.name.clone())),
             Verb::Start => Action::StartContainer(id),
             Verb::Resume => Action::UnpauseContainer(id),
             Verb::Stop => Action::StopContainer(id),

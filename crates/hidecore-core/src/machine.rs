@@ -298,7 +298,7 @@ impl std::fmt::Display for InUse {
             Self::Shells(shells) => write!(f, "{shells} shells"),
             Self::Left(name) => write!(f, "{name}"),
             Self::Port(port) => write!(f, "port {}", port.port),
-            Self::Kept => write!(f, "kept running"),
+            Self::Kept => write!(f, "your choice"),
         }
     }
 }

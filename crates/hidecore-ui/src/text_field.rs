@@ -80,6 +80,13 @@ impl TextField {
         self.placeholder = placeholder.into();
     }
 
+    /// Puts another text in the field, which is no edit of the user's.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.text = text.to_owned();
+        self.marked = None;
+        cx.notify();
+    }
+
     /// Empties the field.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if !self.text.is_empty() {

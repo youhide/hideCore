@@ -537,6 +537,14 @@ Point 8, tried in QEMU:
   with the VM.
 - Not there yet: SSH, and names, whose page is to say that a machine sleeps.
 
+## Machines in the app
+
+A section of their own, under Linux. The list is there also while the VM is
+stopped: the daemon remembers it. What a machine has chosen is changed beside it
+at once, and its folders say that they wait for a restart, with a button for it.
+Making one goes on while something else shows. The folders all machines see, each
+with whether they may write to it, and whether machines sleep are in Settings.
+
 ## What the owner chose
 
 On 2026-12-22, as proposed, and with the folders as a setting besides.
