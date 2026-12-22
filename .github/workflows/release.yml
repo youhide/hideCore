@@ -10,6 +10,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    branches: [cloud/packages-trial]
   workflow_dispatch:
 
 permissions:
