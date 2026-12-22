@@ -411,9 +411,10 @@ async fn relay_udp(stream: VsockStream, early: Vec<u8>, port: u16) -> std::io::R
     }
 }
 
-/// The Docker engine's socket, waiting for the engine: right after boot, the
-/// first client arrives before it is up.
+/// The Docker engine's socket, waiting for the engine and the network: right
+/// after boot, the first client arrives before they are up.
 async fn connect_docker() -> std::io::Result<tokio::net::UnixStream> {
+    network::ready().await;
     connect(&environment::docker_socket()).await
 }
 
