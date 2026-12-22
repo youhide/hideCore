@@ -15,10 +15,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::machine::{
-    Choices, Machine, NewMachine, Progress, Rest, Share, check_name, find,
+    Archive, Choices, Machine, NewMachine, Progress, Rest, Share, check_name, find,
 };
 use hidecore_guest::images::Images;
-use hidecore_guest::{copy, users};
+use hidecore_guest::{archive, copy, signed, users};
 use look::{Seen, Watched};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -336,9 +336,12 @@ impl Machines {
         fs::create_dir(&place)?;
         let made = (|| {
             let root = place.join("root");
-            let image = files_of(distro, release, &root, tell, gone)?;
+            let image = match distro.archive_here() {
+                Some(archive) => files_in(archive, &place, &root, tell, gone)?,
+                None => files_of(distro, release, &root, tell, gone)?,
+            };
             tell(Progress::Step {
-                text: format!("Making {} a system of its own", distro.title),
+                text: format!("Making {} a system of its own", distro.title_here()),
             });
             let id = system::new_id()?;
             system::before(&root, &new.name)?;
@@ -665,6 +668,39 @@ fn keep(kept: &mut BTreeMap<String, Arc<Kept>>, File { settings, later }: File) 
         settings,
     };
     kept.insert(machine.settings.name.clone(), Arc::new(machine));
+}
+
+/// Gets an archive, checks its signature and unpacks it into `root`. Returns
+/// which one it was.
+fn files_in(
+    archive: &Archive,
+    place: &Path,
+    root: &Path,
+    tell: &mut dyn FnMut(Progress),
+    gone: &AtomicBool,
+) -> io::Result<String> {
+    let stop = || gone.load(Ordering::SeqCst);
+    tell(Progress::Step {
+        text: format!("Getting {}", archive.title),
+    });
+    let file = place.join("archive");
+    let signed = archive::fetch(
+        archive.url,
+        signed::ARCH_LINUX_ARM,
+        archive.not_before,
+        &file,
+        &mut |done, total| tell(Progress::Bytes { done, total }),
+        &stop,
+    )
+    .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", archive.title)))?;
+    tell(Progress::Step {
+        text: format!("Unpacking {}", archive.title),
+    });
+    let opened = fs::File::open(&file)?;
+    // Its space comes back as soon as it is unpacked.
+    fs::remove_file(&file)?;
+    archive::unpack(opened, root, &stop)?;
+    Ok(format!("{} signed at {}", archive.url, signed.at))
 }
 
 /// Gets the distribution's image and unpacks it into `root`. Returns its

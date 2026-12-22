@@ -214,7 +214,8 @@ How they work is decided in
 - [x] A machine that nobody uses goes to sleep, and the next shell starts it:
       with the VM asleep too, 3 s on the Intel Mac.
 - [x] Machines in the app: a list, one up close, making and deleting them.
-- [ ] Arch on Apple silicon, which is another project's (ADR 0023, 2).
+- [ ] Arch on Apple silicon, which is another project's (ADR 0023, 2). *Works in
+      QEMU; not yet tried on a Mac.*
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands runnable from inside.
 - [x] Machines reachable by name (`ubuntu.hidecore.localhost`), and on port 80.

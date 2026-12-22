@@ -17,18 +17,38 @@ pub struct Distro {
     pub releases: &'static [&'static str],
     /// The repositories that have its images, in the order they are tried.
     pub repositories: &'static [&'static str],
-    /// The processors it has images for, as Rust calls them.
-    pub processors: &'static [&'static str],
+    /// What there is in place of images for Apple silicon.
+    pub archive: Option<Archive>,
+}
+
+/// A whole system in one file, with a signature beside it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Archive {
+    /// Whose it is, if not the distribution's own.
+    pub title: &'static str,
+    pub url: &'static str,
+    /// When the oldest one to take was signed, in seconds since the Unix epoch:
+    /// an older one was replaced by it.
+    pub not_before: u32,
 }
 
 impl Distro {
-    /// Whether there are machines of it on this computer.
-    pub fn is_here(&self) -> bool {
-        self.processors.contains(&std::env::consts::ARCH)
+    /// The archive its machines are made from on this computer, if they are
+    /// not made from an image.
+    pub fn archive_here(&self) -> Option<&Archive> {
+        self.archive_for(std::env::consts::ARCH)
+    }
+
+    fn archive_for(&self, processor: &str) -> Option<&Archive> {
+        self.archive.as_ref().filter(|_| processor == "aarch64")
+    }
+
+    /// What it is called on this computer.
+    pub fn title_here(&self) -> &'static str {
+        self.archive_here()
+            .map_or(self.title, |archive| archive.title)
     }
 }
-
-const BOTH: &[&str] = &["x86_64", "aarch64"];
 
 pub const DISTROS: [Distro; 5] = [
     Distro {
@@ -40,7 +60,7 @@ pub const DISTROS: [Distro; 5] = [
             "docker.io/library/ubuntu",
             "public.ecr.aws/docker/library/ubuntu",
         ],
-        processors: BOTH,
+        archive: None,
     },
     Distro {
         id: "debian",
@@ -50,7 +70,7 @@ pub const DISTROS: [Distro; 5] = [
             "docker.io/library/debian",
             "public.ecr.aws/docker/library/debian",
         ],
-        processors: BOTH,
+        archive: None,
     },
     Distro {
         id: "fedora",
@@ -60,19 +80,24 @@ pub const DISTROS: [Distro; 5] = [
             "registry.fedoraproject.org/fedora",
             "docker.io/library/fedora",
         ],
-        processors: BOTH,
+        archive: None,
     },
     Distro {
         id: "arch",
         title: "Arch Linux",
-        // It has no releases: this is what its images are called. It has none
-        // for arm64: Arch Linux ARM is another project (ADR 0023, 2).
+        // It has no releases: this is what its images are called.
         releases: &["latest"],
         repositories: &[
             "docker.io/archlinux/archlinux",
             "quay.io/archlinux/archlinux",
         ],
-        processors: &["x86_64"],
+        // Arch itself is for x86_64 only: this is another project's (ADR 0023,
+        // 2). It has no TLS.
+        archive: Some(Archive {
+            title: "Arch Linux ARM",
+            url: "http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz",
+            not_before: 1_785_933_702,
+        }),
     },
     Distro {
         id: "alpine",
@@ -82,7 +107,7 @@ pub const DISTROS: [Distro; 5] = [
             "docker.io/library/alpine",
             "public.ecr.aws/docker/library/alpine",
         ],
-        processors: BOTH,
+        archive: None,
     },
 ];
 
@@ -99,12 +124,6 @@ pub fn find(asked: &str) -> Result<(&'static Distro, &'static str), String> {
             let ids: Vec<_> = DISTROS.iter().map(|distro| distro.id).collect();
             format!("no distribution called {id}: there is {}", ids.join(", "))
         })?;
-    if !distro.is_here() {
-        return Err(format!(
-            "{} has no images for this computer's processor",
-            distro.title
-        ));
-    }
     let Some(release) = release else {
         return Ok((distro, distro.releases[0]));
     };
@@ -463,6 +482,16 @@ mod tests {
             "no Ubuntu 9: there is 26.04, 24.04"
         );
         assert!(find("windows").is_err());
+    }
+
+    #[test]
+    fn arch_is_another_projects_on_apple_silicon() {
+        let (arch, _) = find("arch").unwrap();
+        assert_eq!(arch.archive_for("x86_64"), None);
+        let archive = arch.archive_for("aarch64").unwrap();
+        assert_eq!(archive.title, "Arch Linux ARM");
+        let others = DISTROS.iter().filter(|distro| distro.id != "arch");
+        assert!(others.into_iter().all(|distro| distro.archive.is_none()));
     }
 
     #[test]

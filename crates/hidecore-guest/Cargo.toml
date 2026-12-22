@@ -9,6 +9,7 @@ publish.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bollard.workspace = true
+flate2 = "1.1"
 futures-util = { version = "0.3", default-features = false }
 hidecore-core.workspace = true
 hidecore-grpc.workspace = true
@@ -16,11 +17,15 @@ hidecore-stream.workspace = true
 libc.workspace = true
 prost.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "mount", "process", "pty", "stdio", "system", "termios", "thread", "time"] }
+rsa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tar = "0.4.47"
 tokio = { workspace = true, features = ["rt", "io-util", "macros", "net", "process", "signal", "sync", "time"] }
 tokio-vsock.workspace = true
+# Without TLS: what comes over it is signed.
+ureq = { version = "3.6", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile.workspace = true

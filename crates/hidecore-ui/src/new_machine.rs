@@ -241,8 +241,7 @@ impl NewMachine {
         let this = cx.weak_entity();
         let distros: Vec<_> = DISTROS
             .iter()
-            .filter(|distro| distro.is_here())
-            .map(|distro| (distro.id, distro.title))
+            .map(|distro| (distro.id, distro.title_here()))
             .collect();
         let choose = {
             let this = this.clone();
