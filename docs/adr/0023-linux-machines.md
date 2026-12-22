@@ -692,8 +692,8 @@ Point 7, tried in QEMU with a Linux host in the Mac's place:
   leave something behind in a machine's files. Users of its own for the Docker
   environment would hold it, and break what `--privileged` is for. What is sound is
   another VM for the machines that are allowed, which costs its memory a second time.
-  *Proposed instead: that the sentence shown where commands are allowed says it, "So can
-  a container started with `--privileged`".*
+  So the sentence shown where commands are allowed says it: "So can a container started
+  with `--privileged`."
 - A session has `BROWSER=xdg-open` unless the user's profile sets another, for programs
   that look for a browser themselves and see no desktop, as Python's do.
 - Tried on the Intel Mac: the user and never root, exit codes, words, pipes, 50 MB

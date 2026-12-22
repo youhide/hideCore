@@ -134,7 +134,8 @@ pub fn choose(client: &mut Client, name: &str, choices: Choices) -> io::Result<(
 
 /// What it means that a machine's programs may run commands here.
 pub const COMMANDS: &str = "A program in it that can run commands on this computer is a program \
-                            on this computer: it can do all that you can.";
+                            on this computer: it can do all that you can. So can a container \
+                            started with `--privileged`.";
 
 /// Whether the programs in a machine may run commands here, as the user.
 pub fn allow_commands(client: &mut Client, name: &str, on: bool) -> io::Result<()> {
