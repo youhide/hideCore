@@ -238,12 +238,20 @@ mod system {
         container: &str,
         path: &OsStr,
     ) -> io::Result<()> {
+        // A terminal that is open already runs the command with the `PATH` it
+        // has itself, so the program goes by its full path.
+        let name = format!("docker{}", std::env::consts::EXE_SUFFIX);
+        let docker = std::env::split_paths(path)
+            .map(|folder| folder.join(&name))
+            .find(|program| program.is_file())
+            .unwrap_or_else(|| name.into());
         for (terminal, before) in terminals {
             let mut command = Command::new(terminal);
             apart(&mut command);
             let started = command
                 .args(*before)
-                .args(super::command(container))
+                .arg(&docker)
+                .args(&super::command(container)[1..])
                 .env("PATH", path)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -408,7 +416,8 @@ mod tests {
         let (folder, asked) = fake_docker("terminal");
         let path = [folder.join("tools"), folder.join("data's").join("bin")];
         let path = std::env::join_paths(path).unwrap();
-        let env = ("env".into(), &["-u", "HOME"][..]);
+        // Without a `PATH`, as in a terminal that has another one.
+        let env = ("env".into(), &["-u", "PATH"][..]);
         let none = ("no-such-terminal".into(), &["-e"][..]);
         system::start(&[none.clone(), env], "db", &path).unwrap();
         let begun = std::time::Instant::now();
