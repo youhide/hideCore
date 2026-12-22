@@ -60,7 +60,9 @@ and permissions are asked for and remembered in hideCore's name.
 
 - `hidecore` must be the copy inside hideCore.app to start the daemon. The
   Homebrew cask links it from the app; whether `SMAppService` finds the
-  bundle through that link is checked when the cask exists (M3).
+  bundle through that link is checked when the cask exists (M3). *It does: see
+  the trial of 22 December 2026 in
+  [ADR 0022](0022-the-app-replaces-itself-whole.md).*
 - Starting the daemon from the external disk works through `SMAppService`.
   The first container that mounts a folder there waits while macOS asks
   the user to let hideCore read the disk; once allowed, macOS remembers it,
@@ -72,15 +74,17 @@ and permissions are asked for and remembered in hideCore's name.
   is not its own version, or none runs. The record outlives `hidecore stop`:
   a build changed while stopped is refused at first, launchd corrects the
   record when it tries again ten seconds later, and registering once more
-  then works. `hidecore start` does that by itself, in about 20 s. Whether an
-  update signed with the same Developer ID is refused at all is checked with
-  the first signed release.
+  then works. `hidecore start` does that by itself, in about 20 s. An update
+  signed with the same Developer ID is not refused: the update unregisters the
+  old agent and the new version registers its own, which starts at the first try.
 - That correction can fail for good. When launchd is refused, macOS deletes
   its record of the agent and makes a new one, and once, on 21 December 2026,
   the new one had no app (`fullPath is nil, container=(null)` from
   `backgroundtaskmanagementd`). No start works under that identifier again:
   not after unregistering, nor from another folder. Local builds went through
-  that correction every time, so they no longer have an agent.
+  that correction every time, so they no longer have an agent. *The signed app
+  registers under that same identifier, on that same Mac, at the first try: what
+  was lost was the ad hoc builds' record.*
 - Opening the app runs the bundle's `hidecore start` when no daemon of its
   version answers, so there is one way to start. A daemon that stops while
   the window is open stays stopped until the user asks for it.

@@ -1,7 +1,7 @@
 # 0022. The app updates by replacing itself, whole, when the user says so
 
-- **Status:** Accepted. The Mac's side is written and still to be run there. Linux:
-  see its own section.
+- **Status:** Accepted, and tried on both: see the trial below. Linux: see its own
+  section.
 - **Date:** 2026-12-22
 
 ## Context
@@ -119,6 +119,23 @@ release, and hideCore is to do the same. Three things are different here:
    works.
 13. A `config.toml` with a setting that an older version does not know stops
    that one too, with the setting's name. It is not changed.
+
+## The trial on a Mac
+
+On 22 December 2026, on the Intel Mac, with two versions signed with the
+Developer ID and notarized (0.0.1 and 0.0.2), and a server on the same Mac in
+place of GitHub:
+
+| Tried | What happened |
+|---|---|
+| A download with another checksum | Refused; nothing left behind |
+| The waiting bundle changed before the update | Refused; the containers never stopped |
+| The app killed with an update waiting | The engine and the containers went on; the next start removed what was left |
+| The app killed while the update stopped the engine | 0.0.1 whole under its name, and nothing running. Opened again, Docker answered after 9 s, with the volume and the port as before, and what was left was gone |
+| 0.0.1 to 0.0.2, with containers running | Docker answered again 49 s after the click, on a busy Mac. The container with a restart policy came back by itself, with its volume and its port; the other stayed stopped |
+| Installed by Homebrew, started through its link and removed | The agent starts through the link. The removal takes the engine, the agent, the app and the link away |
+
+launchd took the new version, signed with the same Developer ID, at the first try.
 
 ## Alternatives considered
 

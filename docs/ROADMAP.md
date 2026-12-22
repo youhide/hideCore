@@ -106,25 +106,29 @@ Prove the hard parts before building on them.
 - [ ] Optional takeover of `/var/run/docker.sock`, through the helper, and back.
 - [x] Menu-bar item: state, start and stop, pages and shells of what runs,
       the machines, quit. The app stays there when its window is closed.
+- [x] An About window: the version, who makes hideCore, and where to find and
+      support it.
 - [ ] Releases from the Mac: `scripts/release.sh` builds the universal app with
       the guest that the Guest workflow built and booted, signs all of it with
       Developer ID, the bundled Docker tools too, notarizes it and publishes.
       *Written; packaged and looked at signed ad hoc (300 MB to download,
-      535 MB installed). Not yet run with the key.*
+      535 MB installed). Signed and notarized twice with the key, as 0.0.1 and
+      0.0.2, for the updates' trial; nothing is published yet.*
 - [x] The licenses of what the app carries (Docker's tools, the kernel and the
       programs of the guest), in the app, and their sources on the release's
       page ([ADR 0025](adr/0025-licenses-are-read-from-what-is-packaged.md)).
       *The guest's part ran on the real image for x86_64, the app's on Docker's
       real Mac programs in a folder laid out as the app. The Guest workflow and
       the scripts on a Mac have yet to run with it.*
-- [ ] Homebrew cask `hidecore` in `youhide/homebrew-tap`, moved to each new
+- [x] Homebrew cask `hidecore` in `youhide/homebrew-tap`, moved to each new
       version by the tap's own `update.yml`, as `hideterm` is. *In the tap; it
-      shows with the first release.*
-- [ ] Updates as in hideTerm: the app checks GitHub's latest release and
+      shows with the first release. Installed, started and removed on a Mac from a
+      signed build, which stopped the engine and took its launch agent back.*
+- [x] Updates as in hideTerm: the app checks GitHub's latest release and
       replaces itself; the guest image updates with it
-      ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). *Written, and
-      tested on Linux with a pretended app; to be run on a Mac with two signed
-      releases.*
+      ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). *Tested on
+      Linux with a pretended app, and on a Mac from one signed version to the next,
+      with containers running. GitHub's part was a server on the same Mac.*
 - [x] [Website](https://youhide.github.io/hideCore/), in hideTerm's style, published
       whenever `site/` changes.
 
