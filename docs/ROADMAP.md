@@ -118,7 +118,8 @@ Prove the hard parts before building on them.
       real Mac programs in a folder laid out as the app. The Guest workflow and
       the scripts on a Mac have yet to run with it.*
 - [ ] Homebrew cask `hidecore` in `youhide/homebrew-tap`, moved to each new
-      version by the tap's own `update.yml`, as `hideterm` is.
+      version by the tap's own `update.yml`, as `hideterm` is. *In the tap; it
+      shows with the first release.*
 - [ ] Updates as in hideTerm: the app checks GitHub's latest release and
       replaces itself; the guest image updates with it
       ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). *Written, and

@@ -85,15 +85,20 @@ no private path may be in one.
 2. On the Mac, run `scripts/release.sh` in the Terminal panel, after the owner
    unlocks the login keychain there (`security unlock-keychain`). It builds the
    universal app, signs everything in it (Docker's tools too) with hideTerm's
-   Developer ID, notarizes and staples the app and the `.dmg`, pushes the tag
-   and publishes the release. `--draft` stops before the tag. The notary key is
-   the team's App Store Connect API key, named in `scripts/release.env` (kept
-   out of git).
-3. The `hidecore` cask lives in `youhide/homebrew-tap`; its `update.yml` moves
+   Developer ID, notarizes and staples the app and the `.dmg`, puts them in a
+   draft release and pushes the tag. `--draft` stops before the tag. The notary
+   key is the team's App Store Connect API key, named in `scripts/release.env`
+   (kept out of git).
+3. The tag starts `release.yml`, on Linux runners: it builds the `.deb`, `.rpm`
+   and AppImage for both processors, adds them and `SHA256SUMS` to the draft and
+   publishes it. If one fails, only the draft is there. Started by hand, it
+   builds the packages and publishes nothing: do that before a version whose
+   packaging changed.
+4. The `hidecore` cask lives in `youhide/homebrew-tap`; its `update.yml` moves
    it to the new version on its own, within six hours. Do not run it by hand.
+   Before it removes the app it runs `hidecore leave`.
 
-There is no release workflow: Linux and Windows have no engine to release yet.
-When they do, the tag's workflow builds them and publishes, as hideTerm's does.
+Windows has no engine to release yet.
 `SIGN_IDENTITY=- scripts/package-macos.sh VERSION GUEST_DIR` makes the package
 without the key; never open that app here: it has the real identifier.
 

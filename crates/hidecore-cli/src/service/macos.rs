@@ -57,6 +57,10 @@ pub fn stop(paths: &Paths) -> io::Result<bool> {
         unregister(paths)?;
         return Ok(true);
     }
+    // One the user has yet to allow would start as soon as they do.
+    if agent::status() == AgentStatus::RequiresApproval {
+        agent::unregister().map_err(io::Error::other)?;
+    }
     quit_daemon(paths)
 }
 
