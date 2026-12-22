@@ -14,9 +14,6 @@
 //! ```
 
 #[cfg(target_os = "linux")]
-mod image;
-
-#[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
     match run::run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -35,23 +32,17 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(target_os = "linux")]
 mod run {
-    use std::fs::{self, DirBuilder};
+    use std::fs;
     use std::io;
-    use std::os::unix::fs::{DirBuilderExt, symlink};
+    use std::os::unix::fs::symlink;
     use std::os::unix::process::CommandExt;
     use std::path::Path;
     use std::process::Command;
-    use std::time::UNIX_EPOCH;
 
+    use hidecore_appimage::copy;
+    use hidecore_appimage::image::Image;
     use hidecore_core::data;
     use hidecore_core::paths::Paths;
-
-    use crate::image::Image;
-
-    /// Where hideCore is in the image.
-    const INSIDE: &str = "usr/lib/hidecore";
-    /// Says which image the copy is of.
-    const FROM: &str = ".image";
 
     pub fn run() -> io::Result<()> {
         let file = std::env::current_exe()?;
@@ -70,7 +61,7 @@ mod run {
         // An older one leaves the newer alone.
         data::check(&paths.data_dir)?;
         let app = paths.data_dir.join("app");
-        install(&file, &app)?;
+        copy::install(&file, &app)?;
         link(&app, &paths.data_dir.join("bin"))?;
         let mut command = if arguments.is_empty() {
             Command::new(app.join("bin/hidecore-ui"))
@@ -78,44 +69,6 @@ mod run {
             Command::new(app.join("bin/hidecore"))
         };
         Err(command.args(arguments).exec())
-    }
-
-    /// Copies hideCore out of the image `file` to `app`, unless that is of the same
-    /// one. What runs from there runs on from the files it has open.
-    fn install(file: &Path, app: &Path) -> io::Result<()> {
-        let about = file.metadata()?;
-        let changed = about.modified()?.duration_since(UNIX_EPOCH);
-        let version = env!("CARGO_PKG_VERSION");
-        let changed = changed.map_or(0, |since| since.as_nanos());
-        let from = format!("{version} {} {changed}\n", about.len());
-        if fs::read_to_string(app.join(FROM)).is_ok_and(|have| have == from) {
-            return Ok(());
-        }
-        let folder = app.parent().expect("in the data folder");
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)?;
-        // Whole or not at all.
-        let (new, old) = (folder.join("app.new"), folder.join("app.old"));
-        for left in [&new, &old] {
-            remove(left)?;
-        }
-        Image::open(file)?.unpack(INSIDE, &new)?;
-        fs::write(new.join(FROM), from)?;
-        match fs::rename(app, &old) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-        fs::rename(&new, app)?;
-        remove(&old)
-    }
-
-    fn remove(folder: &Path) -> io::Result<()> {
-        match fs::remove_dir_all(folder) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
     }
 
     /// Puts `hidecore` beside the `docker` that comes along, for a terminal.

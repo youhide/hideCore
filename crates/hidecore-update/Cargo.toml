@@ -26,6 +26,14 @@ rustix = { workspace = true, features = ["fs"] }
 hidecore-client.workspace = true
 hidecore-core.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+hidecore-appimage.workspace = true
+hidecore-client.workspace = true
+hidecore-core.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+hidecore-appimage = { workspace = true, features = ["testing"] }
+
 [dev-dependencies]
 hidecore-update = { path = ".", features = ["testing"] }
 tempfile.workspace = true

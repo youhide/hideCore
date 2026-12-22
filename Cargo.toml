@@ -11,6 +11,7 @@ repository = "https://github.com/youhide/hideCore"
 publish = false
 
 [workspace.dependencies]
+hidecore-appimage = { path = "crates/hidecore-appimage" }
 hidecore-client = { path = "crates/hidecore-client" }
 hidecore-core = { path = "crates/hidecore-core" }
 hidecore-grpc = { path = "crates/hidecore-grpc" }

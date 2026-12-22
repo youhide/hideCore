@@ -1,6 +1,7 @@
 # 0022. The app updates by replacing itself, whole, when the user says so
 
-- **Status:** Accepted. The Mac's side is written and still to be run there.
+- **Status:** Accepted. The Mac's side is written and still to be run there. Linux:
+  see its own section.
 - **Date:** 2026-12-22
 
 ## Context
@@ -76,15 +77,47 @@ release, and hideCore is to do the same. Three things are different here:
    does. The cask has to say `auto_updates true`, so that `brew upgrade` leaves
    it alone.
 
+### On Linux
+
+8. **An AppImage replaces itself, in the same order.** The app is then the one
+   file that the user downloaded, and what runs is the copy that it made in
+   `~/.hidecore/app` ([ADR 0029](0029-linux-packages-carry-one-folder.md)), which
+   knows where its file is. The new file is made ready beside the old one; the
+   copy's `hidecore stop` ends the service and the engine; the two files are
+   exchanged in one step (`renameat2` with `RENAME_EXCHANGE`); the new one is
+   opened, and exchanges the copy for its own in one step, too. The file keeps
+   its name, also when that has the old version in it.
+9. Whether the disk has that exchange is tried with two small files before
+   anything is downloaded. Where it has not, where the user cannot write, and
+   where the file was moved, the app opens the release's page instead.
+10. **A `.deb` or an `.rpm` does not replace itself.** Its files belong to the
+    system, and only root and its package manager change them. The app tells of
+    the release and opens its page.
+11. **An AppImage has no signature that we check. It has GitHub's SHA-256,** from
+    the same answer that names the release, over HTTPS. It is compared after the
+    download, and again before anything stops.
+
+    | It protects from | It does not protect from |
+    |---|---|
+    | A download that broke, or was cut short | Somebody who can publish a release of hideCore, or change one: they publish the checksum with it |
+    | Somebody on the network, or a server that hands out the file for GitHub, who changes it on the way | GitHub itself, or somebody who has a certificate for it that the computer trusts |
+    | A file that changes while it waits | A program that runs as the user: it can change the app itself |
+
+    On a Mac the first two on the right would need our Developer ID as well. On
+    Linux a stolen GitHub account is enough. The first download of the AppImage
+    rests on the same, but an update also reaches those who got theirs before the
+    theft. A signature of our own would close that, with a key to keep and a way to
+    replace it: a decision of its own.
+
 ### Data, and going back
 
-8. The data folder says which version last used it and the number of its format
+12. The data folder says which version last used it and the number of its format
    (`~/.hidecore/data.json`). The number changes only when an older hideCore
    could not use the data any more, as when Docker changes its own. **A hideCore
    that finds a larger number does not start**, and says which version it takes:
    an old engine on newer data may damage it. With the same number, going back
    works.
-9. A `config.toml` with a setting that an older version does not know stops
+13. A `config.toml` with a setting that an older version does not know stops
    that one too, with the setting's name. It is not changed.
 
 ## Alternatives considered
@@ -104,11 +137,13 @@ release, and hideCore is to do the same. Three things are different here:
 - `hidecore-update` has the steps and no window. What is the Mac's is behind one
   small interface, so that the order, the interruptions and the failures are
   tested on Linux, against a server of releases on the same machine.
-- There is an update only where there is an engine: on Linux and Windows the
-  app does not look yet.
+- There is an update only where there is an engine: on Windows the app does not
+  look yet.
 - The download needs room for the package and for a second bundle, until the
   next start.
 - A release must have a file that ends in `-macos-universal.dmg` with
-  `hideCore.app` in it, signed with the same Developer ID as the last one.
+  `hideCore.app` in it, signed with the same Developer ID as the last one, and
+  files that end in `-x86_64.AppImage` and `-aarch64.AppImage`, which say in their
+  desktop entry which version they are (`X-AppImage-Version`).
 - The format number starts at 1 with the first release: earlier versions could
   not read it.

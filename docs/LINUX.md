@@ -22,8 +22,10 @@ The AppImage copies hideCore to `~/.hidecore/app` and runs from there. What come
 goes to the command line: `./hideCore-VERSION-x86_64.AppImage status`. From then on
 `~/.hidecore/bin/hidecore` is the same command.
 
-A new version is a new package. Containers go on while it is installed, and `hidecore start`, or
-opening the app, changes to it.
+The app tells of a new version. An AppImage downloads it and takes its place when you say so,
+which stops the containers; Docker starts again those with a restart policy. The file has to be in
+a folder you can write to, and keeps its name. A `.deb` or an `.rpm` is installed over the old one:
+containers go on meanwhile, and `hidecore start`, or opening the app, changes to it.
 
 ### Taking it away
 

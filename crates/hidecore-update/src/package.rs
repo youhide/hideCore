@@ -57,20 +57,37 @@ pub(crate) fn download(
     if size != package.size {
         return Err(broken(&"it was cut short"));
     }
-    let hash: String = hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    if hash != package.sha256 {
+    if hex(hash) != package.sha256 {
         return Err(broken(&"its checksum is not the one it was published with"));
     }
     out.flush()
 }
 
-/// Makes sure that the disk has every file of a folder, and not only the
-/// system's memory.
+fn hex(hash: Sha256) -> String {
+    let hash = hash.finalize();
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The SHA-256 of a file, as a release has it.
+#[cfg(target_os = "linux")]
+pub(crate) fn checksum(file: &Path) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    let mut file = File::open(file)?;
+    let mut buffer = vec![0; 128 * 1024];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => return Ok(hex(hash)),
+            read => hash.update(&buffer[..read]),
+        }
+    }
+}
+
+/// Makes sure that the disk has every file of a folder, or the one file that an
+/// app is, and not only the system's memory.
 pub(crate) fn flush(folder: &Path) -> io::Result<()> {
+    if folder.is_file() {
+        return File::open(folder)?.sync_all();
+    }
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let kind = entry.file_type()?;

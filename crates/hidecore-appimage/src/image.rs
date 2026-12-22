@@ -7,6 +7,10 @@ use std::path::{Component, Path, PathBuf};
 
 use backhand::{FilesystemReader, InnerNode};
 
+/// What says in an image which version it is, as other programs read it, too.
+const VERSION: &str = "X-AppImage-Version=";
+const ENTRY: &str = "/io.github.youhide.hidecore.desktop";
+
 pub struct Image {
     /// Where it begins: right after the program.
     pub offset: u64,
@@ -27,6 +31,29 @@ impl Image {
             offset,
             files: files.map_err(io::Error::other)?,
         })
+    }
+
+    /// The version it says it is of.
+    pub fn version(&self) -> io::Result<String> {
+        let unknown = || io::Error::other("it does not say which version it is");
+        let node = self
+            .files
+            .files()
+            .find(|node| node.fullpath == Path::new(ENTRY));
+        let Some(InnerNode::File(file)) = node.map(|node| &node.inner) else {
+            return Err(unknown());
+        };
+        let mut text = String::new();
+        let limit = 64 * 1024;
+        self.files
+            .file(file)
+            .reader()
+            .take(limit)
+            .read_to_string(&mut text)?;
+        let version = text.lines().find_map(|line| line.strip_prefix(VERSION));
+        version
+            .map(|version| version.trim().to_owned())
+            .ok_or_else(unknown)
     }
 
     /// Writes what is below the folder `inside` to `to`, which is made.
@@ -85,24 +112,39 @@ fn end_of_program(file: &mut File) -> io::Result<u64> {
     if header[..5] != *b"\x7fELF\x02" {
         return Err(io::Error::other("not a program for this computer"));
     }
+    // The program's processor is this one's, or it would not start.
+    if header[18..20] != machine().to_le_bytes() {
+        return Err(io::Error::other("it is for another processor"));
+    }
     let short = |at: usize| u64::from(u16::from_le_bytes([header[at], header[at + 1]]));
     let sections = u64::from_le_bytes(header[40..48].try_into().expect("eight bytes"));
     Ok(sections + short(58) * short(60))
 }
 
-#[cfg(test)]
-mod tests {
+/// This computer's processor, as programs name it.
+fn machine() -> u16 {
+    if cfg!(target_arch = "aarch64") {
+        183
+    } else {
+        62
+    }
+}
+
+/// AppImages with little in them.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use std::io::{Cursor, Write};
 
     use backhand::{FilesystemCompressor, FilesystemWriter, NodeHeader, compression::Compressor};
 
     use super::*;
 
-    /// A program of nothing but a header that says it has `sections`, and a
-    /// squashfs after it.
-    fn appimage(folder: &Path) -> PathBuf {
+    /// A program of nothing but a header that says it has two sections, and after it
+    /// a squashfs with a file `name` in hideCore's folder.
+    pub fn appimage(folder: &Path, name: &str, version: &str) -> PathBuf {
         let mut program = vec![0; 64 + 2 * 64];
         program[..5].copy_from_slice(b"\x7fELF\x02");
+        program[18..20].copy_from_slice(&machine().to_le_bytes());
         program[40] = 64;
         program[58] = 64;
         program[60] = 2;
@@ -112,34 +154,44 @@ mod tests {
         for path in ["usr", "usr/lib", "usr/lib/hidecore", "usr/share"] {
             files.push_dir(path, header(0o755)).unwrap();
         }
-        let big = vec![7; 300_000];
         let hidecore = "usr/lib/hidecore";
-        files
-            .push_file(Cursor::new(big), format!("{hidecore}/big"), header(0o755))
-            .unwrap();
-        files
-            .push_file(Cursor::new(b""), format!("{hidecore}/none"), header(0o644))
-            .unwrap();
+        let mut push = |what: Vec<u8>, path: String, mode| {
+            files
+                .push_file(Cursor::new(what), path, header(mode))
+                .unwrap();
+        };
+        push(vec![7; 300_000], format!("{hidecore}/big"), 0o755);
+        push(Vec::new(), format!("{hidecore}/none"), 0o644);
+        push(name.into(), format!("{hidecore}/name"), 0o644);
+        push(b"x".to_vec(), "usr/share/other".to_owned(), 0o644);
+        let entry = format!("[Desktop Entry]\nName=hideCore\n{VERSION}{version}\n");
+        push(entry.into_bytes(), ENTRY.to_owned(), 0o644);
         files
             .push_symlink("big", format!("{hidecore}/link"), header(0o777))
             .unwrap();
-        files
-            .push_file(Cursor::new(b"x"), "usr/share/other", header(0o644))
-            .unwrap();
         let mut image = Cursor::new(Vec::new());
         files.write(&mut image).unwrap();
-        let path = folder.join("a.AppImage");
+        let path = folder.join(format!("{name}.AppImage"));
         let mut file = File::create(&path).unwrap();
         file.write_all(&program).unwrap();
         file.write_all(image.get_ref()).unwrap();
+        file.set_permissions(fs::Permissions::from_mode(0o755))
+            .unwrap();
         path
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::appimage;
+    use super::*;
 
     #[test]
     fn a_folder_comes_out_as_it_was() {
         let folder = tempfile::tempdir().unwrap();
-        let image = Image::open(&appimage(folder.path())).unwrap();
+        let image = Image::open(&appimage(folder.path(), "a", "1.2.3")).unwrap();
         assert_eq!(image.offset, 192);
+        assert_eq!(image.version().unwrap(), "1.2.3");
         let to = folder.path().join("app");
         image.unpack("usr/lib/hidecore", &to).unwrap();
         let mode = |name| to.join(name).metadata().unwrap().permissions().mode() & 0o777;
@@ -157,11 +209,15 @@ mod tests {
     #[test]
     fn a_program_alone_is_no_appimage() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("a");
-        let whole = fs::read(appimage(folder.path())).unwrap();
-        fs::write(&path, &whole[..192]).unwrap();
-        assert!(Image::open(&path).is_err());
-        fs::write(&path, b"#!/bin/sh\n").unwrap();
+        let path = folder.path().join("b");
+        let mut whole = fs::read(appimage(folder.path(), "a", "1.2.3")).unwrap();
+        for wrong in [&whole[..192], b"#!/bin/sh\n"] {
+            fs::write(&path, wrong).unwrap();
+            assert!(Image::open(&path).is_err());
+        }
+        // Neither processor's.
+        whole[18] = 3;
+        fs::write(&path, whole).unwrap();
         assert!(Image::open(&path).is_err());
     }
 }

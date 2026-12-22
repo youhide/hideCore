@@ -68,8 +68,8 @@ time. None of the three things above survives that.
 
 ## Consequences
 
-- hideCore does not replace itself on Linux (ADR 0022 is for the Mac): a new
-  version is a new package.
+- An AppImage updates itself, and a `.deb` or an `.rpm` only tells of a new
+  version ([ADR 0022](0022-the-app-replaces-itself-whole.md)).
 - Someone who is not logged in while a package is removed keeps the unpacked
   system, a Docker context and a link among their services that lead nowhere. `docker context rm hidecore`
   takes the first away.

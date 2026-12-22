@@ -96,7 +96,9 @@ image=$work/image
 mkdir -p "$image/usr/lib"
 cp -a "$app" "$image/usr/lib/"
 cp -a "$share" "$image/usr/"
+# The version is what an update looks for in it (crates/hidecore-update).
 sed "s|^Exec=.*|Exec=hidecore|" "$here/$id.desktop" > "$image/$id.desktop"
+echo "X-AppImage-Version=$version" >> "$image/$id.desktop"
 cp "$image/$id.desktop" "$image/usr/share/applications/"
 cp assets/icons/hidecore.png "$image/$id.png"
 ln -s "$id.png" "$image/.DirIcon"

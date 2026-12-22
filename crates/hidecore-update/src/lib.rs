@@ -2,6 +2,8 @@
 //! the running app without stopping anything, and then puts it in its place in
 //! one step. The app says when, and shows how it goes; every call here blocks.
 
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod package;
@@ -90,7 +92,12 @@ impl Updater {
         macos::updater()
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    pub fn of_this_app() -> Option<Self> {
+        linux::updater()
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     pub fn of_this_app() -> Option<Self> {
         None
     }
@@ -125,8 +132,14 @@ impl Updater {
     }
 
     fn remove_leftovers(&self) {
-        let _ = fs::remove_dir_all(self.waiting());
+        self.remove_waiting();
         let _ = fs::remove_dir_all(&self.folder);
+    }
+
+    /// A folder or, for an AppImage, a file.
+    fn remove_waiting(&self) {
+        let waiting = self.waiting();
+        let _ = fs::remove_file(&waiting).or_else(|_| fs::remove_dir_all(&waiting));
     }
 
     /// Downloads a release, checks it and leaves it ready beside the app.
@@ -143,7 +156,7 @@ impl Updater {
         // The package has done its part either way.
         let _ = fs::remove_dir_all(&self.folder);
         if result.is_err() {
-            let _ = fs::remove_dir_all(self.waiting());
+            self.remove_waiting();
         }
         result
     }
@@ -207,7 +220,7 @@ fn cancelled(cancel: &AtomicBool) -> io::Result<()> {
     Ok(())
 }
 
-/// Gives each folder the other's name, in one step: there is never a moment
+/// Gives each folder or file the other's name, in one step: there is never a moment
 /// without an app.
 #[cfg(unix)]
 fn exchange(app: &Path, new: &Path) -> io::Result<()> {

@@ -2961,6 +2961,7 @@ version = "0.0.1"
 dependencies = [
  "backhand",
  "hidecore-core",
+ "rustix",
  "tempfile",
 ]
 
@@ -3158,6 +3159,7 @@ dependencies = [
 name = "hidecore-update"
 version = "0.0.1"
 dependencies = [
+ "hidecore-appimage",
  "hidecore-client",
  "hidecore-core",
  "hidecore-update",
