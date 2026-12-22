@@ -50,8 +50,8 @@ struct Packaged;
 
 impl Platform for Packaged {
     fn package(&self) -> &str {
-        // Which of a release's files does not matter: the page has them all.
-        ".deb"
+        // No file's name ends so: the release's page is where to get it.
+        "/"
     }
 
     fn obstacle(&self, _: &Path) -> Option<String> {

@@ -237,7 +237,11 @@ How they work is decided in
 - [x] Packages: `.deb`, `.rpm` and AppImage, for both processors, built when a
       version is tagged (ADR 0029). *x86_64 tried in QEMU:
       installed, used and removed on fresh Ubuntu 26.04 and Debian 13 (`.deb`,
-      AppImage) and Fedora 45 (`.rpm`). The aarch64 ones have not been built yet.*
+      AppImage) and Fedora 45 (`.rpm`). The aarch64 ones are built on GitHub
+      and have not run yet.*
+- [x] Updates: an AppImage replaces itself, and a package tells of a new
+      version (ADR 0022). *Tried from one version to the next on Ubuntu 26.04 in
+      QEMU, with containers running and a stand-in for GitHub.*
 
 ## M8: Windows host
 
