@@ -1,6 +1,6 @@
 # 0023. Linux machines: whole distributions in system containers
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 
 ## Context
@@ -416,11 +416,11 @@ the test that `hidecore migrate` has.
   shell for Ubuntu; the other four; ports and names; idle; SSH; export and
   import; Mac commands; the app.
 
-## For the owner to choose
+## What the owner chose
 
-Each has a proposal above, and nothing is written until these are settled.
+On 2026-12-22, as proposed, and with the folders as a setting besides.
 
-| | Proposal | The other way |
+| | Chosen | The other way |
 |---|---|---|
 | 1. The Mac's files in a machine, until Settings says otherwise | Home and `/Volumes`, writable | Nothing until a folder is named |
 | 2. The user's number inside | 1000 | 501, as on the Mac, without user services |
