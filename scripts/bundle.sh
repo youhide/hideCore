@@ -27,25 +27,15 @@ flags=()
 cargo build "${flags[@]}" -p hidecore-cli -p hidecore-daemon -p hidecore-ui --manifest-path "$root/Cargo.toml"
 
 target=${CARGO_TARGET_DIR:-$root/target}/$profile
+arch=$(uname -m | sed 's/arm64/aarch64/')
 app=$target/hideCore.app
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
-rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/guest" "$app/Contents/Library/LaunchAgents"
+. "$here/app.sh"
+start_app "$app" "$version"
 cp "$target/hidecore" "$target/hidecored" "$target/hidecore-ui" "$app/Contents/MacOS/"
-cp "$root/assets/icons/hidecore.icns" "$app/Contents/Resources/"
-# Clones on APFS: the base image costs no space or time.
-cp -c "$guest/kernel" "$guest/base.img" "$app/Contents/Resources/guest/"
-cp "$root/assets/macos/io.github.youhide.hidecore.daemon.plist" "$app/Contents/Library/LaunchAgents/"
-# The Docker command line, for Macs without one.
-"$here/fetch-docker-cli.sh" "$(uname -m | sed 's/arm64/aarch64/')" "$app/Contents/Resources/docker"
-sed "s/@VERSION@/$version/g" "$root/assets/macos/Info.plist" > "$app/Contents/Info.plist"
+add_guest "$app" "$arch" "$guest"
+"$here/fetch-docker-cli.sh" "$arch" "$app/Contents/Resources/docker"
 id=io.github.youhide.hidecore
 sed -i '' "s/<string>$id/<string>$id.dev/" "$app/Contents/Info.plist" "$app/Contents/Library/LaunchAgents/"*.plist
-plutil -lint -s "$app/Contents/Info.plist" "$app/Contents/Library/LaunchAgents/"*.plist
-
-# The daemon creates VMs: it needs the entitlement. The bundle's seal, with
-# the app's window in it, last.
-codesign --force --sign - --entitlements "$here/hidecore.entitlements" "$app/Contents/MacOS/hidecored"
-codesign --force --sign - "$app/Contents/MacOS/hidecore"
-codesign --force --sign - "$app"
+sign_app "$app" --sign -
 echo "$app"

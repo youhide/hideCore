@@ -103,10 +103,14 @@ Prove the hard parts before building on them.
       yet run from Docker Desktop.*
 - [ ] Optional takeover of `/var/run/docker.sock`, through the helper, and back.
 - [ ] Menu-bar item: state, start and stop, open a shell, quit.
-- [ ] Releases as hideTerm does them: `scripts/release.sh` on the Mac builds
-      the universal app, signs it with Developer ID (the bundled Docker
-      tools too: Docker ships them signed ad hoc or not at all), notarizes
-      it and drafts the release; the tag's workflow adds Linux and Windows and publishes.
+- [ ] Releases from the Mac: `scripts/release.sh` builds the universal app with
+      the guest that the Guest workflow built and booted, signs all of it with
+      Developer ID, the bundled Docker tools too, notarizes it and publishes.
+      *Written; packaged and looked at signed ad hoc (300 MB to download,
+      535 MB installed). Not yet run with the key.*
+- [ ] The licenses of what the app carries (Docker's tools, the kernel and the
+      programs of the guest), with where their sources are, in the app and on
+      the release's page. The first release waits for it.
 - [ ] Homebrew cask `hidecore` in `youhide/homebrew-tap`, moved to each new
       version by the tap's own `update.yml`, as `hideterm` is.
 - [ ] Updates as in hideTerm: the app checks GitHub's latest release and

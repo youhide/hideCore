@@ -44,7 +44,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 #[derive(Parser)]
-#[command(version, about = "hideCore's per-user daemon")]
+#[command(name = "hidecored", version, about = "hideCore's per-user daemon")]
 struct Args {
     /// The guest image: a folder with `kernel` and `base.img`. Defaults to
     /// the app bundle's.
@@ -142,13 +142,18 @@ mod run {
         stopped
     }
 
-    /// `Contents/Resources/guest` in the app bundle the daemon runs from.
+    /// This processor's in `Contents/Resources/guest` of the app bundle the
+    /// daemon runs from: a release has one for each.
     fn bundled_guest() -> io::Result<PathBuf> {
         let exe = std::env::current_exe()?;
         let guest = exe
             .parent()
             .and_then(Path::parent)
-            .map(|contents| contents.join("Resources").join("guest"))
+            .map(|contents| {
+                contents
+                    .join("Resources/guest")
+                    .join(std::env::consts::ARCH)
+            })
             .filter(|guest| guest.is_dir())
             .ok_or_else(|| {
                 io::Error::other("not in the app bundle: say where the guest is with --guest")

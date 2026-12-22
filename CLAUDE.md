@@ -67,13 +67,23 @@ shell runs in another security session, where it fails with
 
 ## Releasing
 
-Exactly as hideTerm (read its `CLAUDE.md`, "Releasing", and copy its
-`scripts/release.sh`, `scripts/package-*.sh`, `release.yml` and `update.rs`
-when M3 gets there): the macOS app is built, signed with the same Developer ID,
-notarized and drafted from the Mac; the tag's workflow builds Linux and
-Windows only and publishes; the `hidecore` cask lives in `youhide/homebrew-tap`
-and its `update.yml` moves it to new versions on its own schedule. The app
-updates itself from GitHub's latest release, as hideTerm does.
+1. Bump `version` in the root `Cargo.toml`, run the checks, commit, push, and
+   wait for the Guest workflow: a release carries the guest it built and booted
+   for both processors (`scripts/fetch-guest.sh`), never a local one.
+2. On the Mac, run `scripts/release.sh` in the Terminal panel, after the owner
+   unlocks the login keychain there (`security unlock-keychain`). It builds the
+   universal app, signs everything in it (Docker's tools too) with hideTerm's
+   Developer ID, notarizes and staples the app and the `.dmg`, pushes the tag
+   and publishes the release. `--draft` stops before the tag. The notary key is
+   the team's App Store Connect API key, named in `scripts/release.env` (kept
+   out of git).
+3. The `hidecore` cask lives in `youhide/homebrew-tap`; its `update.yml` moves
+   it to the new version on its own, within six hours. Do not run it by hand.
+
+There is no release workflow: Linux and Windows have no engine to release yet.
+When they do, the tag's workflow builds them and publishes, as hideTerm's does.
+`SIGN_IDENTITY=- scripts/package-macos.sh VERSION GUEST_DIR` makes the package
+without the key; never open that app here: it has the real identifier.
 
 ## Facts learned the hard way
 

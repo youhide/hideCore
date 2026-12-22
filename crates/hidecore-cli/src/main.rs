@@ -25,7 +25,11 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(version, about = "Docker and Linux machines, light and fast")]
+#[command(
+    name = "hidecore",
+    version,
+    about = "Docker and Linux machines, light and fast"
+)]
 struct Args {
     #[command(subcommand)]
     command: Command,
