@@ -28,6 +28,7 @@ pub enum Change {
     After(Option<Duration>),
     Shares(Option<Vec<String>>),
     Terminal(Option<String>),
+    MenuBar(Option<bool>),
     /// A project's folders on the VM's disk; `None` takes the project out.
     Hybrid(String, Option<Vec<String>>),
 }
@@ -81,6 +82,7 @@ impl Change {
                 vec!["app", "terminal"],
                 value(name.clone().map(Value::from)),
             ),
+            Self::MenuBar(on) => (vec!["app", "menu_bar"], value(on.map(Value::from))),
             Self::Hybrid(project, folders) => (vec!["hybrid", "projects", project], list(folders)),
         }
     }
@@ -416,6 +418,7 @@ paths = [
             Change::Freeze(Some(FreezePolicy::NoTraffic)),
             Change::After(Some(Duration::from_secs(90))),
             Change::Terminal(Some("iTerm".into())),
+            Change::MenuBar(Some(false)),
         ];
         let text = changes
             .into_iter()
@@ -428,6 +431,7 @@ paths = [
         assert_eq!(config.idle.freeze, FreezePolicy::NoTraffic);
         assert_eq!(config.idle.after, Duration::from_secs(90));
         assert_eq!(config.app.terminal.as_deref(), Some("iTerm"));
+        assert!(!config.app.menu_bar);
         assert_eq!(duration(Duration::from_secs(300)), "5m");
         assert_eq!(duration(Duration::from_secs(7200)), "2h");
     }

@@ -11,16 +11,18 @@ use hidecore_core::protocol::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::Notify;
 
 use crate::engine::{Backend, Engine};
 
-pub async fn serve<B: Backend>(listener: UnixListener, engine: Arc<Engine<B>>) {
+/// Tells `quit` when a client wants the daemon to end.
+pub async fn serve<B: Backend>(listener: UnixListener, engine: Arc<Engine<B>>, quit: Arc<Notify>) {
     loop {
         match listener.accept().await {
             Ok((client, _)) => {
-                let engine = engine.clone();
+                let (engine, quit) = (engine.clone(), quit.clone());
                 tokio::spawn(async move {
-                    if let Err(error) = session(client, &engine).await {
+                    if let Err(error) = session(client, &engine, &quit).await {
                         log!("control connection: {error}");
                     }
                 });
@@ -33,7 +35,11 @@ pub async fn serve<B: Backend>(listener: UnixListener, engine: Arc<Engine<B>>) {
     }
 }
 
-async fn session<B: Backend>(mut client: UnixStream, engine: &Arc<Engine<B>>) -> io::Result<()> {
+async fn session<B: Backend>(
+    mut client: UnixStream,
+    engine: &Arc<Engine<B>>,
+    quit: &Notify,
+) -> io::Result<()> {
     let mut decoder = FrameDecoder::new();
     let mut buffer = vec![0; 16 * 1024];
     let mut greeted = false;
@@ -66,6 +72,11 @@ async fn session<B: Backend>(mut client: UnixStream, engine: &Arc<Engine<B>>) ->
                 ClientMessage::Status => ServerMessage::Status(engine.status()),
                 ClientMessage::Start => result(engine.machine().await.map(drop)),
                 ClientMessage::Stop => result(engine.stop().await),
+                ClientMessage::Quit => {
+                    let sent = send(&mut client, &ServerMessage::Done).await;
+                    quit.notify_one();
+                    return sent;
+                }
                 ClientMessage::Watch => return watch(client, engine).await,
                 ClientMessage::Files { place, wake } => {
                     return files(client, engine, place, wake).await;
@@ -189,7 +200,7 @@ mod tests {
         let open = async |wake| {
             let (mut client, server) = UnixStream::pair().expect("a pair");
             let engine = engine.clone();
-            tokio::spawn(async move { session(server, &engine).await });
+            tokio::spawn(async move { session(server, &engine, &Notify::new()).await });
             for message in [
                 ClientMessage::Hello {
                     version: PROTOCOL_VERSION,
@@ -236,12 +247,38 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn quitting_is_answered_first_and_only_after_a_hello() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        let (mut client, server) = UnixStream::pair().expect("a pair");
+        let quit = Arc::new(Notify::new());
+        tokio::spawn({
+            let quit = quit.clone();
+            async move { session(server, &engine, &quit).await }
+        });
+        let mut decoder = FrameDecoder::new();
+        let mut ask = async |message| {
+            let frame = encode(&message).expect("encodes");
+            client.write_all(&frame).await.expect("writes");
+            next(&mut client, &mut decoder).await
+        };
+        let refused = ask(ClientMessage::Quit).await;
+        assert!(matches!(refused, ServerMessage::Error { .. }));
+        ask(ClientMessage::Hello {
+            version: PROTOCOL_VERSION,
+            client: "test".into(),
+        })
+        .await;
+        assert_eq!(ask(ClientMessage::Quit).await, ServerMessage::Done);
+        quit.notified().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_watcher_hears_each_change() {
         let engine = Engine::new(Arc::new(FakeBackend::default()));
         let (mut client, server) = UnixStream::pair().expect("a pair");
         let session = tokio::spawn({
             let engine = engine.clone();
-            async move { session(server, &engine).await }
+            async move { session(server, &engine, &Notify::new()).await }
         });
         for message in [
             ClientMessage::Hello {

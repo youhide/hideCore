@@ -38,9 +38,11 @@ and permissions are asked for and remembered in hideCore's name.
 - `hidecore start` registers the agent (launchd starts it now and at every
   login) and boots the VM; `hidecore stop` unregisters it, so a stopped
   hideCore stays stopped until the next `start`.
-- Development runs the same way: `scripts/bundle.sh` builds
-  `target/<profile>/hideCore.app` from a local build, signed ad hoc. A
-  `hidecored` started by hand still works, with the terminal's permissions.
+- Only an app whose signature lasts has the agent. macOS ties an agent to its
+  signature, and an ad hoc one is new with every build. The app that
+  `scripts/bundle.sh` builds from a local build has no agent file: its
+  `hidecore start` runs the daemon itself, `hidecore stop` ends it, and it
+  does not come back at login.
 - The daemon writes its own log (`~/.hidecore/logs/hidecored.log`) when it
   has no terminal: the bundle's agent file cannot name a home folder.
 
@@ -70,9 +72,15 @@ and permissions are asked for and remembered in hideCore's name.
   is not its own version, or none runs. The record outlives `hidecore stop`:
   a build changed while stopped is refused at first, launchd corrects the
   record when it tries again ten seconds later, and registering once more
-  then works. `hidecore start` does that by itself, in about 20 s. An ad hoc
-  signature is new with each build; whether an update signed with the same
-  Developer ID is refused at all is checked with the first signed release.
+  then works. `hidecore start` does that by itself, in about 20 s. Whether an
+  update signed with the same Developer ID is refused at all is checked with
+  the first signed release.
+- That correction can fail for good. When launchd is refused, macOS deletes
+  its record of the agent and makes a new one, and once, on 21 December 2026,
+  the new one had no app (`fullPath is nil, container=(null)` from
+  `backgroundtaskmanagementd`). No start works under that identifier again:
+  not after unregistering, nor from another folder. Local builds went through
+  that correction every time, so they no longer have an agent.
 - Opening the app runs the bundle's `hidecore start` when no daemon of its
   version answers, so there is one way to start. A daemon that stops while
   the window is open stays stopped until the user asks for it.

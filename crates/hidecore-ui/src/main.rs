@@ -15,6 +15,8 @@ mod files;
 mod icons;
 mod images;
 mod list;
+#[cfg(target_os = "macos")]
+mod menu_bar;
 mod networks;
 mod pane;
 mod projects;
@@ -80,34 +82,40 @@ macro_rules! command {
 
 fn main() {
     env_logger::init();
-    application()
-        .with_assets(icons::Assets)
-        .run(|cx: &mut App| {
-            cx.bind_keys([
-                KeyBinding::new("tab", FocusNext, None),
-                KeyBinding::new("shift-tab", FocusPrevious, None),
-                KeyBinding::new(command!("f"), Search, None),
-                KeyBinding::new(command!(","), OpenSettings, None),
-                KeyBinding::new(command!("w"), CloseWindow, None),
-                KeyBinding::new(command!("q"), Quit, None),
-            ]);
-            #[cfg(target_os = "macos")]
-            cx.bind_keys([
-                KeyBinding::new("cmd-h", Hide, None),
-                KeyBinding::new("alt-cmd-h", HideOthers, None),
-                KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
-            ]);
-            #[cfg(not(target_os = "macos"))]
-            cx.bind_keys([KeyBinding::new("ctrl-b", ToggleSidebar, None)]);
-            cx.on_action(|_: &Quit, cx| cx.quit());
-            cx.on_action(|_: &Hide, cx| cx.hide());
-            cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
-            cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-            prompt::init(cx);
-            remembered::init(cx);
-            window::open(cx);
-            cx.activate(true);
-        });
+    let application = application().with_assets(icons::Assets);
+    // Opened again, from the Finder or the Dock, while its window is away.
+    #[cfg(target_os = "macos")]
+    application.on_reopen(|cx| {
+        if let Some(window) = cx.windows().first() {
+            menu_bar::show_window(*window, cx);
+        }
+    });
+    application.run(|cx: &mut App| {
+        cx.bind_keys([
+            KeyBinding::new("tab", FocusNext, None),
+            KeyBinding::new("shift-tab", FocusPrevious, None),
+            KeyBinding::new(command!("f"), Search, None),
+            KeyBinding::new(command!(","), OpenSettings, None),
+            KeyBinding::new(command!("w"), CloseWindow, None),
+            KeyBinding::new(command!("q"), Quit, None),
+        ]);
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([
+            KeyBinding::new("cmd-h", Hide, None),
+            KeyBinding::new("alt-cmd-h", HideOthers, None),
+            KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
+        ]);
+        #[cfg(not(target_os = "macos"))]
+        cx.bind_keys([KeyBinding::new("ctrl-b", ToggleSidebar, None)]);
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &Hide, cx| cx.hide());
+        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        prompt::init(cx);
+        remembered::init(cx);
+        window::open(cx);
+        cx.activate(true);
+    });
 }
 
 /// The menu bar, which names what the sidebar does next.

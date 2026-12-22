@@ -16,6 +16,8 @@ use crate::engine;
 use crate::icons::{Icon, icon};
 use crate::images::Images;
 use crate::list::{List, ListEvent};
+#[cfg(target_os = "macos")]
+use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
 use crate::projects::Projects;
 use crate::remembered::Remembered;
@@ -131,6 +133,8 @@ pub struct MainWindow {
     welcome: Entity<Welcome>,
     /// Whether the welcome is over everything else.
     welcoming: bool,
+    #[cfg(target_os = "macos")]
+    menu_bar: Entity<MenuBar>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -183,11 +187,19 @@ impl MainWindow {
         let updates = cx.new(|cx| Updates::new(store.clone(), cx));
         let welcome = cx.new(|cx| Welcome::new(store.clone(), cx));
         let settings = cx.new(|cx| Settings::new(&store, updates.clone(), window, cx));
-        // The app is this one window: closing it quits. It is never removed
-        // on its own, which AppKit does not survive on a Mac with a Touch
-        // Bar (hideTerm's `close_window`).
-        window.on_window_should_close(cx, |_, cx| {
-            cx.quit();
+        #[cfg(target_os = "macos")]
+        let menu_bar = {
+            let window = window.window_handle();
+            cx.new(|cx| MenuBar::new(store.clone(), &settings, window, cx))
+        };
+        // The app is this one window: it is never removed on its own, which
+        // AppKit does not survive on a Mac with a Touch Bar (hideTerm's
+        // `close_window`).
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            if this.update(cx, |this, cx| this.close(cx)).is_err() {
+                cx.quit();
+            }
             false
         });
         let mut this = Self {
@@ -235,12 +247,24 @@ impl MainWindow {
             updates,
             welcome,
             welcoming: false,
+            #[cfg(target_os = "macos")]
+            menu_bar,
         };
         if !Remembered::get(cx).welcomed {
             Remembered::change(cx, |remembered| remembered.welcomed = true);
             this.welcome(true, window, cx);
         }
         this
+    }
+
+    /// Closing the window quits, unless the app stays in the menu bar.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        if self.menu_bar.read(cx).shows() {
+            menu_bar::put_away(cx);
+            return;
+        }
+        cx.quit();
     }
 
     /// Shows the welcome over everything else, or puts it away.
@@ -620,7 +644,7 @@ impl Render for MainWindow {
                 this.updates.update(cx, Updates::look_now);
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(|_: &CloseWindow, _, cx| cx.quit())
+            .on_action(cx.listener(|this, _: &CloseWindow, _, cx| this.close(cx)))
             .size_full()
             .child(chrome::Frame::of(window).around(content, window, colors))
     }

@@ -27,7 +27,8 @@ add_guest() {
 sign_app() {
     local app=$1 plists
     shift
-    plists=("$app/Contents/Info.plist" "$app"/Contents/Library/LaunchAgents/*.plist)
+    plists=("$app/Contents/Info.plist")
+    [[ -d $app/Contents/Library ]] && plists+=("$app"/Contents/Library/LaunchAgents/*.plist)
     plutil -lint -s "${plists[@]}"
     codesign --force "$@" "$app"/Contents/Resources/docker/bin/* \
         "$app"/Contents/Resources/docker/cli-plugins/* "$app/Contents/MacOS/hidecore"

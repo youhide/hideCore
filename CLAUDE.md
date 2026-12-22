@@ -140,8 +140,9 @@ Results and numbers: `docs/spikes/`.
   `scripts/run-signed.sh`) serves `~/.hidecore/run/docker.sock`, with the
   terminal's permissions. `scripts/bundle.sh guest/out/x86_64` builds
   `target/release/hideCore.app`, whose `Contents/MacOS/hidecore start` runs
-  the daemon as the app's launch agent and creates the `hidecore` Docker
-  context. Opening the app does the same. `CARGO_TARGET_DIR` moves `target/`.
+  the daemon and creates the `hidecore` Docker context. Opening the app does
+  the same. That app has no launch agent: only a release does (ADR 0013).
+  `CARGO_TARGET_DIR` moves `target/`.
 - A launch agent loaded with `launchctl` cannot read an external disk, not
   even its own binary there: macOS asks for that permission in an app's
   name, and such an agent has none. Through `SMAppService` the app is
@@ -165,14 +166,11 @@ Results and numbers: `docs/spikes/`.
   `::1`, but not on every address together. A private low port is bound there,
   held to `lo0`, and what came to another address is dropped (`ports.rs`).
 - launchd runs a registered agent only with the signature it registered:
-  after a new build or an update it fails with `EX_CONFIG` (`needs LWCR
-  update` in `launchctl print`). `hidecore start` registers it again when
-  the daemon does not answer as its own version; after a rebuild while
-  stopped that takes 20 s (ADR 0013). Rebuild with the daemon stopped: one
-  of the same version that still runs is left running. Do not swap or
-  re-sign binaries inside a bundle that was registered: the record macOS
-  keeps loses its app, and no start works under that identifier again.
-  Read `log show` for `smd`, `backgroundtaskmanagementd` and `xpcproxy`.
+  another signature fails with `EX_CONFIG` (`needs LWCR update` in
+  `launchctl print`), and the record macOS then makes anew can lose its app:
+  no start works under that identifier again (ADR 0013). So never register
+  an ad hoc build. Read `log show` for `smd`, `backgroundtaskmanagementd` and
+  `xpcproxy`.
 - `SPIKE_RUN="cmd args"` runs a command in the spike's
   guest.
 

@@ -27,8 +27,8 @@ pub fn command() -> Option<PathBuf> {
 fn beside(exe: &Path) -> Option<PathBuf> {
     let programs = exe.parent()?;
     let command = programs.join("hidecore");
-    let agents = programs.parent()?.join("Library/LaunchAgents");
-    (agents.is_dir() && command.is_file()).then_some(command)
+    let bundle = programs.parent()?.join("Info.plist");
+    (bundle.is_file() && command.is_file()).then_some(command)
 }
 
 /// Whether opening the app has to start a daemon: none runs, or one of
@@ -78,11 +78,7 @@ mod tests {
         fs::write(programs.join("hidecore"), "").unwrap();
         let app = programs.join("hidecore-ui");
         assert_eq!(beside(&app), None);
-        fs::create_dir_all(
-            root.path()
-                .join("hideCore.app/Contents/Library/LaunchAgents"),
-        )
-        .unwrap();
+        fs::write(root.path().join("hideCore.app/Contents/Info.plist"), "").unwrap();
         assert_eq!(beside(&app), Some(programs.join("hidecore")));
     }
 

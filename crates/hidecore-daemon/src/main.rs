@@ -84,12 +84,14 @@ mod run {
     use std::io;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
 
     use hidecore_core::config::Config;
     use hidecore_core::data;
     use hidecore_core::paths::Paths;
     use tokio::net::UnixListener;
     use tokio::signal::unix::{SignalKind, signal};
+    use tokio::sync::Notify;
 
     use crate::engine::Engine;
     use crate::macos::VzBackend;
@@ -121,7 +123,8 @@ mod run {
         );
         tokio::spawn(docker::serve(docker_socket, engine.clone()));
         tokio::spawn(docker::watch(docker_watch_socket, engine.clone()));
-        tokio::spawn(control::serve(control_socket, engine.clone()));
+        let quit = Arc::new(Notify::new());
+        tokio::spawn(control::serve(control_socket, engine.clone(), quit.clone()));
         let web = config
             .domains
             .enabled
@@ -136,6 +139,7 @@ mod run {
         tokio::select! {
             _ = term.recv() => {}
             _ = interrupt.recv() => {}
+            () = quit.notified() => {}
         }
         log!("stopping");
         let stopped = engine.stop().await;

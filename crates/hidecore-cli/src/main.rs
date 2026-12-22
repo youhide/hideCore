@@ -1,7 +1,7 @@
 //! `hidecore`: the command line, a thin client of `hidecored`'s control API.
 //!
 //! ```text
-//! hidecore start      the daemon as the app's launch agent, and the VM
+//! hidecore start      the daemon, as the app's launch agent, and the VM
 //! hidecore stop       both, until the next `start`
 //! hidecore status
 //! hidecore logs [-f] [--vm]
@@ -10,6 +10,15 @@
 //! hidecore migrate --from orbstack | docker-desktop
 //!                     images and volumes from another engine
 //! ```
+
+/// `println!` for a reader that may leave, as `hidecore status | head -1` does:
+/// it ends the program then, as the system's own commands end.
+#[cfg(target_os = "macos")]
+macro_rules! println {
+    ($($arg:tt)*) => {
+        $crate::print_line(format_args!($($arg)*))
+    };
+}
 
 #[cfg(target_os = "macos")]
 mod migrate;
@@ -93,13 +102,35 @@ fn main() -> ExitCode {
 }
 
 #[cfg(target_os = "macos")]
+fn print_line(line: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+
+    let mut out = std::io::stdout().lock();
+    if let Err(error) = writeln!(out, "{line}") {
+        end_unread(&error);
+    }
+}
+
+/// Nobody reads what this program says any more, or it cannot be said.
+#[cfg(target_os = "macos")]
+fn end_unread(error: &std::io::Error) -> ! {
+    if error.kind() == std::io::ErrorKind::BrokenPipe {
+        std::process::exit(0);
+    }
+    eprintln!("hidecore: writing the output: {error}");
+    std::process::exit(1);
+}
+
+#[cfg(target_os = "macos")]
 mod macos {
     use std::fs;
     use std::io::{self, BufRead, Read, Seek, Write};
+    use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
 
     use hidecore_platform::macos::agent::{self, AgentStatus};
-    use std::time::{Duration, Instant};
 
     use hidecore_client::control::Client;
     use hidecore_core::config::Config;
@@ -146,7 +177,8 @@ mod macos {
 
     fn start(paths: &Paths, home: &Path) -> io::Result<()> {
         let begun = Instant::now();
-        if !in_bundle()? {
+        let bundle = bundle()?;
+        if !bundle.join("Info.plist").is_file() {
             return Err(io::Error::other(
                 "not in hideCore.app: run the app's own hidecore \
                  (scripts/bundle.sh builds one), or run hidecored yourself",
@@ -156,14 +188,18 @@ mod macos {
         data::check(&paths.data_dir)?;
         // A daemon that answers as this version is left running.
         if !Client::is_current(&paths.control_socket) {
-            register(paths)?;
+            if has_agent()? {
+                register(paths)?;
+            } else {
+                run_daemon(paths, &bundle)?;
+            }
         }
         let mut client = Client::wait(&paths.control_socket, Duration::from_secs(30))?;
         client.ask(&ClientMessage::Start)?;
         let docker_config = context::docker_config(home);
         context::install(&docker_config, &paths.docker_socket)?;
         let offered = tools::offer(
-            &bundle()?.join("Resources/docker"),
+            &bundle.join("Resources/docker"),
             &docker_config,
             &paths.data_dir,
             std::env::var_os("PATH").as_deref(),
@@ -246,9 +282,34 @@ mod macos {
         Ok(())
     }
 
-    /// Whether this `hidecore` is the one in hideCore.app, next to the
-    /// agent's file.
-    fn in_bundle() -> io::Result<bool> {
+    /// Runs the daemon of an app without an agent: a local build, which has
+    /// no signature that lasts (ADR 0013). It outlives this program and its
+    /// terminal, and ends with the login.
+    fn run_daemon(paths: &Paths, bundle: &Path) -> io::Result<()> {
+        // One of another version.
+        quit_daemon(paths)?;
+        std::process::Command::new(bundle.join("MacOS/hidecored"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .current_dir("/")
+            .process_group(0)
+            .spawn()
+            .map(drop)
+    }
+
+    /// Ends a daemon that launchd does not run. `false` where none runs.
+    fn quit_daemon(paths: &Paths) -> io::Result<bool> {
+        let Some(mut client) = Client::connect(&paths.control_socket)? else {
+            return Ok(false);
+        };
+        client.ask(&ClientMessage::Quit)?;
+        wait_until_gone(paths)?;
+        Ok(true)
+    }
+
+    /// Whether the hideCore.app of this `hidecore` has a launch agent.
+    fn has_agent() -> io::Result<bool> {
         Ok(bundle()?
             .join("Library/LaunchAgents")
             .join(agent::AGENT_PLIST)
@@ -277,10 +338,8 @@ mod macos {
         if agent::status() == AgentStatus::Enabled {
             unregister(paths)?;
             println!("hideCore stopped.");
-        } else if let Some(mut client) = Client::connect(&paths.control_socket)? {
-            // A daemon started by hand: stop its VM, leave it to its owner.
-            client.ask(&ClientMessage::Stop)?;
-            println!("The VM stopped; the hidecored started by hand still runs.");
+        } else if quit_daemon(paths)? {
+            println!("hideCore stopped.");
         } else {
             println!("hideCore is not running.");
         }
@@ -351,8 +410,8 @@ mod macos {
             Err(error) => return Err(error),
         };
         let mut out = io::stdout().lock();
-        io::copy(&mut file, &mut out)?;
-        out.flush()?;
+        let written = io::copy(&mut file, &mut out).and_then(|_| out.flush());
+        written.unwrap_or_else(|error| crate::end_unread(&error));
         if !follow {
             return Ok(());
         }
@@ -365,8 +424,8 @@ mod macos {
             }
             let mut buffer = Vec::new();
             file.read_to_end(&mut buffer)?;
-            out.write_all(&buffer)?;
-            out.flush()?;
+            let written = out.write_all(&buffer).and_then(|()| out.flush());
+            written.unwrap_or_else(|error| crate::end_unread(&error));
         }
     }
 
@@ -426,12 +485,9 @@ mod macos {
             }
         }
         if agent::status() == AgentStatus::Enabled {
-            agent::unregister().map_err(io::Error::other)?;
-        }
-        if Client::connect(&paths.control_socket)?.is_some() {
-            return Err(io::Error::other(
-                "a hidecored started by hand still runs: stop it first",
-            ));
+            unregister(paths)?;
+        } else {
+            quit_daemon(paths)?;
         }
         let docker_config = context::docker_config(home);
         // Docker fails on a context that is gone.

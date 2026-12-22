@@ -33,6 +33,9 @@ pub enum ClientMessage {
     Status,
     Start,
     Stop,
+    /// Ends the daemon, which stops the engine first. Answered before it
+    /// does. For one that launchd does not run.
+    Quit,
     /// Answered with a status at once, and with another whenever the engine's
     /// state changes, until the client closes the connection, which carries
     /// nothing else from then on. Watching is not use: it neither starts the

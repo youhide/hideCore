@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds hideCore.app for this Mac from a local build, signed ad hoc: what
-# development runs, laid out as the release is (ADR 0013), so the daemon
-# runs as the app's launch agent here too.
+# development runs, laid out as the release is but for the launch agent: macOS
+# ties an agent to its signature, and an ad hoc one is new with every build
+# (ADR 0013). `hidecore start` runs this app's daemon itself.
 #
 # Usage: scripts/bundle.sh GUEST_DIR [debug|release]
 #   GUEST_DIR: a guest image, a folder with `kernel` and `base.img`.
@@ -10,8 +11,8 @@
 # target/, as it does for cargo.
 #
 # To macOS it is another app than an installed hideCore, with an identifier
-# of its own: macOS keeps one record of an app's launch agent and one of its
-# permissions, and the two would overwrite each other's.
+# of its own: macOS keeps one record of an app's permissions, and the two would
+# overwrite each other's.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -31,11 +32,14 @@ arch=$(uname -m | sed 's/arm64/aarch64/')
 app=$target/hideCore.app
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 . "$here/app.sh"
+# The daemon of the build before this one.
+[[ -x $app/Contents/MacOS/hidecore ]] && "$app/Contents/MacOS/hidecore" stop
 start_app "$app" "$version"
+rm -r "$app/Contents/Library"
 cp "$target/hidecore" "$target/hidecored" "$target/hidecore-ui" "$app/Contents/MacOS/"
 add_guest "$app" "$arch" "$guest"
 "$here/fetch-docker-cli.sh" "$arch" "$app/Contents/Resources/docker"
 id=io.github.youhide.hidecore
-sed -i '' "s/<string>$id/<string>$id.dev/" "$app/Contents/Info.plist" "$app/Contents/Library/LaunchAgents/"*.plist
+sed -i '' "s/<string>$id/<string>$id.dev/" "$app/Contents/Info.plist"
 sign_app "$app" --sign -
 echo "$app"

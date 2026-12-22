@@ -168,13 +168,25 @@ pub struct HybridConfig {
 
 /// What only the desktop app reads. It applies at once: the daemon has no
 /// part in it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AppConfig {
     /// The terminal that shells open in: an application's name on macOS, such
     /// as `"iTerm"`, and a program's elsewhere. `None`: the system's own
     /// choice.
     pub terminal: Option<String>,
+    /// macOS: an item in the menu bar, where the app stays when its window is
+    /// closed. Without it, closing the window quits the app.
+    pub menu_bar: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            terminal: None,
+            menu_bar: true,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

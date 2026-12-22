@@ -12,7 +12,7 @@ use crate::theme::Colors;
 use crate::widgets::{button, dot};
 
 /// The engine's state in a word, and its mood.
-fn state(snapshot: &Snapshot, start: &Start) -> (&'static str, Mood) {
+pub fn state(snapshot: &Snapshot, start: &Start) -> (&'static str, Mood) {
     match snapshot.engine {
         None if *start == Start::Going => ("Starting", Mood::Waiting),
         None if matches!(start, Start::Failed(_)) => ("Could not start", Mood::Bad),

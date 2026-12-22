@@ -20,7 +20,7 @@ hidecore-core.workspace = true
 hidecore-platform.workspace = true
 serde_json.workspace = true
 
-[dev-dependencies]
+[target.'cfg(target_os = "macos")'.dev-dependencies]
 tempfile.workspace = true
 
 [lints]

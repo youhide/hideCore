@@ -128,6 +128,13 @@ impl Settings {
         this
     }
 
+    /// Whether the app has an item in the menu bar. `None` until the file is
+    /// read, and while it makes no sense.
+    #[cfg(target_os = "macos")]
+    pub fn menu_bar(&self) -> Option<bool> {
+        Some(self.config.as_ref()?.as_ref().ok()?.app.menu_bar)
+    }
+
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
         self.filter = filter.to_owned();
         cx.notify();
@@ -482,6 +489,24 @@ impl Settings {
         let text = "Gives the pages of projects and containers a name each, such as \
                     web.shop.hidecore.localhost, with no port to publish. Only this computer \
                     reaches them.";
+        self.row(TITLE, text, None, control, cx)
+            .into_iter()
+            .collect()
+    }
+
+    fn menu_bar_row(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        const TITLE: &str = "Show in the menu bar";
+        if !cfg!(target_os = "macos") {
+            return Vec::new();
+        }
+        let on = config.app.menu_bar;
+        let control = toggle("menu-bar", TITLE, on, Colors::get(cx)).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                this.change(Change::MenuBar(on.then_some(false)), cx);
+            },
+        ));
+        let text = "hideCore stays there when its window is closed. Without it, closing the \
+                    window quits the app. The engine runs on either way.";
         self.row(TITLE, text, None, control, cx)
             .into_iter()
             .collect()
@@ -860,6 +885,7 @@ impl Render for Settings {
                     ("When idle", self.idle(&config, cx)),
                     ("Network", self.domains(&config, cx)),
                     ("Shells", self.shells(&config, cx)),
+                    ("Menu bar", self.menu_bar_row(&config, cx)),
                     ("Updates", self.new_versions(&config, cx)),
                     ("Shared folders", self.shares(&config, cx)),
                     ("Fast folders", self.hybrid(&config, window, cx)),

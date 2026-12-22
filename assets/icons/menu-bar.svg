@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="hideCore in the menu bar" width="36" height="36" viewBox="290 311 444 444">
+  <!-- The logo's three cells in one color: macOS takes only its shape. -->
+  <g fill="#000" fill-rule="evenodd" stroke="#000" stroke-width="12" stroke-linejoin="round">
+    <path d="M403.8 336 L493.8 388 V492 L403.8 544 L313.8 492 V388 Z"/>
+    <path d="M620.2 336 L710.2 388 V492 L620.2 544 L530.2 492 V388 Z"/>
+    <path d="M512 523 L602 575 V679 L512 731 L422 679 V575 Z M512 581 L472 604 V650 L512 673 L552 650 V604 Z"/>
+  </g>
+</svg>

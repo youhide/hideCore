@@ -11,7 +11,7 @@ commit. Major decisions, and the reasons for them, live in the
 |---|---|
 | The VM, its guest and the docker environment | Linux machines (M6) |
 | The daemon: the Docker socket, published ports, idle stop and freeze, file events | |
-| The control API's `status`, `start`, `stop` and `watch`, and the CLI on top | The desktop app and the menu-bar item (`hidecore-ui`, M4) |
+| The control API's `status`, `start`, `stop` and `watch`, and the CLI on top; the desktop app and its menu-bar item | |
 | Shares at the same paths, and hybrid folders | Copying hybrid folders back to the Mac |
 | Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | Domains and local HTTPS; container IPs, and the privileged helper they need (M5) |
 | | What each container costs, and memory given back while the VM runs |
@@ -111,8 +111,11 @@ crate: it lives in `guest/` (see [The guest](#the-guest)).
 ([ADR 0006](adr/0006-per-user-daemon-and-helper.md)). On macOS it is the app's
 launch agent, registered through `SMAppService`, so macOS asks for
 permissions in hideCore's name ([ADR 0013](adr/0013-the-daemon-is-the-app-s-launch-agent.md));
-`hidecore start` registers it and `hidecore stop` unregisters it. Opening the
-app runs its `hidecore start` when no daemon answers.
+`hidecore start` registers it and `hidecore stop` unregisters it. An app built
+here has no signature that lasts, and so no agent: its `hidecore start` runs
+the daemon itself. Opening the app runs its `hidecore start` when no daemon
+answers. Closing its window leaves the app in the menu bar, unless the user
+turned that off; quitting the app leaves the daemon running.
 
 It owns everything with state: the VM, the forwarded ports, the shares, the
 environments. Clients never talk to the guest directly.
@@ -132,7 +135,8 @@ environments. Clients never talk to the guest directly.
 
 Length-prefixed JSON frames over the control socket, the same shape as
 hideTerm's session protocol: a `hello` with a version check, then requests and
-replies. The requests are `status`, `start` and `stop`; `watch`, which sends
+replies. The requests are `status`, `start` and `stop`; `quit`, which ends a
+daemon that launchd does not run; `watch`, which sends
 the status again on every change; and `files`, which turns the connection into
 one to the guest's agent, to read a volume or an image
 ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)). Containers, logs and stats come from the
