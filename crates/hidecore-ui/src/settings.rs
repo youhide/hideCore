@@ -21,6 +21,7 @@ use crate::icons::Icon;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
+use crate::updates::Updates;
 use crate::widgets::{button, caption, icon_button, problem_bar, segmented, stepper, toggle};
 
 const RESTART: &str = "hidecore stop && hidecore start";
@@ -85,11 +86,17 @@ pub struct Settings {
     projects: BTreeMap<String, (Entity<TextField>, Subscription)>,
     /// Reads and writes, one after the other.
     work: Option<Task<()>>,
+    updates: Entity<Updates>,
     _subscriptions: [Subscription; 2],
 }
 
 impl Settings {
-    pub fn new(store: &Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        store: &Entity<Store>,
+        updates: Entity<Updates>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut this = Self {
             file: Paths::current().map(|paths| paths.config_file),
             config: None,
@@ -101,6 +108,7 @@ impl Settings {
             problem: None,
             projects: BTreeMap::new(),
             work: None,
+            updates,
             _subscriptions: [
                 cx.observe(store, |this: &mut Self, store, cx| {
                     this.daemon_runs = store.read(cx).snapshot().engine.is_some();
@@ -479,6 +487,45 @@ impl Settings {
             .collect()
     }
 
+    fn new_versions(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        let colors = Colors::get(cx);
+        let Some(version) = self.updates.read(cx).version() else {
+            return Vec::new();
+        };
+        let on = config.updates.check;
+        let control = toggle("check-updates", "Look for new versions", on, colors).on_click(
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.change(Change::Updates(on.then_some(false)), cx);
+            }),
+        );
+        let automatic = self.row(
+            "Look for new versions",
+            "Asks GitHub every hour, and tells you. Nothing is downloaded or changed until you \
+             say so.",
+            None,
+            control,
+            cx,
+        );
+        let updates = self.updates.clone();
+        let now = button("look-now", "Check Now", colors)
+            .on_click(move |_, _, cx| updates.update(cx, Updates::look_now));
+        let now = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .child(div().text_sm().child(version))
+            .child(now);
+        let about = self.row(
+            "This version",
+            "With its Docker, its Linux and its tools, which are updated together.",
+            None,
+            now,
+            cx,
+        );
+        [automatic, about].into_iter().flatten().collect()
+    }
+
     fn shells(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
         const TITLE: &str = "Terminal";
         let colors = Colors::get(cx);
@@ -658,9 +705,10 @@ impl Settings {
     fn render_notice(&self, config: &Config, cx: &App) -> Option<impl IntoElement + use<>> {
         let same = |applied: &Config| {
             // The app's own settings apply at once.
-            let app = config.app.clone();
+            let (app, updates) = (config.app.clone(), config.updates.clone());
             Config {
                 app,
+                updates,
                 ..applied.clone()
             } == *config
         };
@@ -796,6 +844,7 @@ impl Render for Settings {
                     ("When idle", self.idle(&config, cx)),
                     ("Network", self.domains(&config, cx)),
                     ("Shells", self.shells(&config, cx)),
+                    ("Updates", self.new_versions(&config, cx)),
                     ("Shared folders", self.shares(&config, cx)),
                     ("Fast folders", self.hybrid(&config, window, cx)),
                     ("Configuration file", self.file_row(cx)),

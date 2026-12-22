@@ -33,6 +33,7 @@ moving the boundary between crates, or defining a protocol.
 | [0019](0019-every-stream-has-its-own-flow-control.md) | Every stream to the guest has its own flow control | Accepted |
 | [0020](0020-the-agent-reads-volumes-and-images.md) | The guest's agent reads the files of volumes and images | Accepted |
 | [0021](0021-local-domains-are-names-under-localhost.md) | Local domains are names under `.localhost`, routed by the daemon | Accepted |
+| [0022](0022-the-app-replaces-itself-whole.md) | The app updates by replacing itself, whole, when the user says so | Accepted |
 
 ## Template
 

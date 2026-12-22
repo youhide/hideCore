@@ -107,6 +107,7 @@ mod macos {
 
     use hidecore_client::control::Client;
     use hidecore_core::config::Config;
+    use hidecore_core::data;
     use hidecore_core::model::{EngineState, EnvironmentKind};
     use hidecore_core::paths::Paths;
     use hidecore_core::protocol::{ClientMessage, ServerMessage};
@@ -154,6 +155,8 @@ mod macos {
                  (scripts/bundle.sh builds one), or run hidecored yourself",
             ));
         }
+        // The daemon would say so only in its log.
+        data::check(&paths.data_dir)?;
         // A daemon that answers as this version is left running.
         if !Client::is_current(&paths.control_socket) {
             register(paths)?;

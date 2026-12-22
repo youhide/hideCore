@@ -1,0 +1,34 @@
+[package]
+name = "hidecore-update"
+description = "Finds a newer hideCore, checks it and puts it in the place of this one."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# A platform for tests, whose app is a folder with a version in it.
+testing = []
+
+[dependencies]
+rustls.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+hidecore-client.workspace = true
+hidecore-core.workspace = true
+
+[dev-dependencies]
+hidecore-update = { path = ".", features = ["testing"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -114,7 +114,10 @@ Prove the hard parts before building on them.
 - [ ] Homebrew cask `hidecore` in `youhide/homebrew-tap`, moved to each new
       version by the tap's own `update.yml`, as `hideterm` is.
 - [ ] Updates as in hideTerm: the app checks GitHub's latest release and
-      replaces itself; the guest image updates with it.
+      replaces itself; the guest image updates with it
+      ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). *Written, and
+      tested on Linux with a pretended app; to be run on a Mac with two signed
+      releases.*
 - [ ] Website, in hideTerm's style. *Written (`site/`); publishing it waits for
       GitHub Pages to be turned on.*
 

@@ -86,6 +86,7 @@ mod run {
     use std::path::{Path, PathBuf};
 
     use hidecore_core::config::Config;
+    use hidecore_core::data;
     use hidecore_core::paths::Paths;
     use tokio::net::UnixListener;
     use tokio::signal::unix::{SignalKind, signal};
@@ -104,6 +105,8 @@ mod run {
         };
         private_dir(&paths.data_dir)?;
         private_dir(&paths.run_dir)?;
+        // An older hideCore must not touch what a newer one changed (ADR 0022).
+        data::claim(&paths.data_dir)?;
         log_to_file(&paths.data_dir.join("logs").join("hidecored.log"))?;
 
         let host = hidecore_platform::detect();

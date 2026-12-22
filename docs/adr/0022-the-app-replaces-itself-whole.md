@@ -1,0 +1,114 @@
+# 0022. The app updates by replacing itself, whole, when the user says so
+
+- **Status:** Accepted. The Mac's side is written and still to be run there.
+- **Date:** 2026-12-22
+
+## Context
+
+hideCore.app holds the window, the daemon, the CLI, the Docker tools and the
+guest image. They speak protocols of their own version to each other, so they
+can only change together. hideTerm updates itself from GitHub's latest
+release, and hideCore is to do the same. Three things are different here:
+
+- An update stops the VM, and with it the containers.
+- The daemon is a launch agent that macOS knows by its signature
+  ([ADR 0013](0013-the-daemon-is-the-app-s-launch-agent.md)). Replacing files
+  inside a registered bundle broke that record for good.
+- The data outlives the app: a disk of images and volumes.
+
+## Decision
+
+### Looking
+
+1. The app asks GitHub for the latest release ten seconds after it opens, every
+   hour, and after the computer wakes. `updates.check = false` stops that, and
+   the menu and Settings can ask at any time. Drafts, prereleases and versions
+   that are not newer do not count. Nothing about the user is sent.
+
+### Two steps, each asked for
+
+2. **Download** gets the new version ready and stops nothing: the containers go
+   on. It is checked before anybody is asked to stop them:
+   - its size and SHA-256, as GitHub gives them with the release;
+   - on macOS, that the whole bundle is signed by the team that signed the
+     running app, with the same identifier. The checksum tells a broken
+     download, and the signature a false one;
+   - that it is the version the release said.
+3. **Update and Reopen** does the rest. If containers or builds run, the app
+   first names them and says that they stop; Docker starts again those with a
+   restart policy. It never happens by itself, not even when nothing runs.
+
+### The order
+
+4. a. Check the new bundle once more: it may have waited for days.
+   b. Run the old bundle's `hidecore stop`: it powers the VM off, unregisters
+      the agent and waits for the daemon to be gone.
+   c. **Exchange the two bundles in one step**, the new one under the app's
+      name and the old one under the other (`renamex_np` with `RENAME_SWAP`).
+   d. Open the new app, which registers its agent and starts it, as at any
+      start. The old one quits.
+
+   No file inside a bundle is ever replaced, and no registered bundle is
+   touched.
+
+5. **At every moment there is a whole app under the app's name.** The new
+   bundle is made beside it, on the same disk, written out to the disk before
+   the exchange, under a name that is not an app's, so that macOS does not take
+   it for a second hideCore. What an interruption leaves behind is removed at the
+   next start:
+
+   | It ends | What is there |
+   |---|---|
+   | while downloading, unpacking or checking | the old app, running |
+   | after the stop | the old app; opening it starts everything again |
+   | after the exchange | the new app; opening it starts everything again |
+
+   If the stop or the exchange fails, the old daemon is started again and the
+   app says what happened.
+
+### Where it cannot
+
+6. An app in a folder the user cannot write, or on a disk without that
+   exchange, a development build and a copy that macOS runs from a hidden place
+   (one opened from the downloaded image) do not replace themselves. They tell
+   of the release and open its page.
+7. **An app that Homebrew installed updates itself all the same**, as hideTerm
+   does. The cask has to say `auto_updates true`, so that `brew upgrade` leaves
+   it alone.
+
+### Data, and going back
+
+8. The data folder says which version last used it and the number of its format
+   (`~/.hidecore/data.json`). The number changes only when an older hideCore
+   could not use the data any more, as when Docker changes its own. **A hideCore
+   that finds a larger number does not start**, and says which version it takes:
+   an old engine on newer data may damage it. With the same number, going back
+   works.
+9. A `config.toml` with a setting that an older version does not know stops
+   that one too, with the setting's name. It is not changed.
+
+## Alternatives considered
+
+- **Install while everything runs, and restart later,** as hideTerm: between
+  the two, launchd could start a new daemon under the old one's record.
+- **Two renames instead of an exchange:** a crash between them leaves no app
+  under its name.
+- **A helper program that waits for the app to quit:** one more thing that can
+  fail out of sight. macOS lets a running app's folder be renamed.
+- **Sparkle:** a framework and a feed of its own, to do what these few steps do.
+- **A checksum file in the release:** GitHub gives a digest with each file.
+- **Replacing only what changed:** see the context.
+
+## Consequences
+
+- `hidecore-update` has the steps and no window. What is the Mac's is behind one
+  small interface, so that the order, the interruptions and the failures are
+  tested on Linux, against a server of releases on the same machine.
+- There is an update only where there is an engine: on Linux and Windows the
+  app does not look yet.
+- The download needs room for the package and for a second bundle, until the
+  next start.
+- A release must have a file that ends in `-macos-universal.dmg` with
+  `hideCore.app` in it, signed with the same Developer ID as the last one.
+- The format number starts at 1 with the first release: earlier versions could
+  not read it.

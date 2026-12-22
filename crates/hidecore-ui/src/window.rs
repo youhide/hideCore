@@ -23,9 +23,13 @@ use crate::sidebar::Sidebar;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
+use crate::updates::Updates;
 use crate::volumes::Volumes;
 use crate::widgets::{caption, icon_button, pressable};
-use crate::{CloseWindow, FocusNext, FocusPrevious, OpenSettings, Search, ToggleSidebar, chrome};
+use crate::{
+    CheckForUpdates, CloseWindow, FocusNext, FocusPrevious, OpenSettings, Search, ToggleSidebar,
+    chrome,
+};
 
 const SIDEBAR_WIDTH: f32 = 210.;
 const TITLE: &str = "hideCore";
@@ -121,6 +125,7 @@ pub struct MainWindow {
     activity: Entity<Activity>,
     commands: Entity<Commands>,
     settings: Entity<Settings>,
+    updates: Entity<Updates>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -170,7 +175,8 @@ impl MainWindow {
         let builds = cx.new(|cx| List::new(store.clone(), cx));
         let activity = cx.new(|cx| Activity::new(store.clone(), window, cx));
         let commands = cx.new(|_| Commands::new());
-        let settings = cx.new(|cx| Settings::new(&store, window, cx));
+        let updates = cx.new(|cx| Updates::new(store.clone(), cx));
+        let settings = cx.new(|cx| Settings::new(&store, updates.clone(), window, cx));
         // The app is this one window: closing it quits. It is never removed
         // on its own, which AppKit does not survive on a Mac with a Touch
         // Bar (hideTerm's `close_window`).
@@ -212,6 +218,7 @@ impl MainWindow {
             activity,
             commands,
             settings,
+            updates,
         }
     }
 
@@ -481,6 +488,29 @@ impl Render for MainWindow {
                 .h(px(chrome::BAR_HEIGHT))
                 .child(chrome::caption_buttons(window, captions, |_, cx| cx.quit()))
         });
+        let views = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.render_bar(pane.is_none(), window, cx))
+                    .child(div().flex_1().min_h_0().child(section)),
+            )
+            .children(pane.map(|pane| {
+                div()
+                    .flex_none()
+                    .w(gpui::relative(0.56))
+                    .h_full()
+                    .border_l_1()
+                    .border_color(colors.border)
+                    .child(pane)
+            }));
         let content = div()
             .size_full()
             .relative()
@@ -495,28 +525,12 @@ impl Render for MainWindow {
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(self.render_bar(pane.is_none(), window, cx))
-                            .child(div().flex_1().min_h_0().child(section)),
-                    )
-                    .children(pane.map(|pane| {
-                        div()
-                            .flex_none()
-                            .w(gpui::relative(0.56))
-                            .h_full()
-                            .border_l_1()
-                            .border_color(colors.border)
-                            .child(pane)
-                    })),
+                    .child(views)
+                    .child(self.updates.clone()),
             )
             .children(captions)
             .children(self.sidebar.floats().then(|| {
@@ -549,6 +563,9 @@ impl Render for MainWindow {
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.select(Section::Settings, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {
+                this.updates.update(cx, Updates::look_now);
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(|_: &CloseWindow, _, cx| cx.quit())
