@@ -5,9 +5,8 @@ use gpui::{
     AnyElement, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription,
     Window, div, prelude::*,
 };
-use hidecore_client::live::Action;
+use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::show;
-use hidecore_core::guest::Protocol;
 use hidecore_core::machine::{Choices, Machine};
 
 use crate::choices::{Changed, ChoicesEditor};
@@ -116,21 +115,16 @@ impl MachinePane {
         cx.notify();
     }
 
-    fn render_ports(machine: &Machine, colors: Colors) -> Option<gpui::Div> {
+    fn render_ports(machine: &Machine, snapshot: &Snapshot, colors: Colors) -> Option<gpui::Div> {
         if machine.ports.is_empty() {
             return None;
         }
         let ports = machine.ports.iter().map(|port| -> AnyElement {
             let text = show::machine_port(port);
-            if port.taken || port.protocol == Protocol::Udp {
-                return div().child(text).into_any_element();
+            match show::machine_port_address(machine, port, snapshot) {
+                Some(url) => pane::link(text, url, colors),
+                None => div().child(text).into_any_element(),
             }
-            let scheme = if matches!(port.port, 443 | 8443) {
-                "https"
-            } else {
-                "http"
-            };
-            pane::link(text, format!("{scheme}://localhost:{}", port.port), colors)
         });
         let taken = machine.ports.iter().any(|port| port.taken).then(|| {
             div().text_xs().text_color(colors.muted).child(
@@ -177,8 +171,12 @@ impl Render for MachinePane {
             .into_iter()
             .filter(|(_, value)| !value.is_empty())
             .map(|(name, value)| pair(name, value, colors));
-        let groups = Self::render_ports(&machine, colors)
+        let snapshot = self.store.read(cx).snapshot();
+        let address = show::machine_address(&machine, snapshot);
+        let groups = address
+            .map(|url| pane::address(url, colors))
             .into_iter()
+            .chain(Self::render_ports(&machine, snapshot, colors))
             .chain([
                 div().child(self.editor.clone()),
                 group("Machine", colors).children(facts),

@@ -4,7 +4,7 @@
 #![cfg(target_os = "linux")]
 
 use hidecore_client::testing::Daemon;
-use hidecore_core::domains::{self, Route, Site};
+use hidecore_core::domains::{self, Place, Route, Site};
 use hidecore_guest::containers;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -73,7 +73,10 @@ async fn pages_of_containers_that_publish_nothing() {
         sites.push(containers::site(&container, 0));
     }
     let leads = |name: &str| match domains::route(&sites, name) {
-        Route::To { id, port } => (id, port),
+        Route::To {
+            place: Place::Container(id),
+            port,
+        } => (id, port),
         other => panic!("{name}: {other:?}"),
     };
     for (name, answer) in [("web.shop", "s"), ("web.blog", "b"), ("shop", "s")] {

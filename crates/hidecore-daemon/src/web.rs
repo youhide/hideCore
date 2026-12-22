@@ -1,9 +1,9 @@
 //! The names under `hidecore.localhost` (ADR 0021): one listener for all of
-//! them on the loopback, which leads each connection to its container by the
-//! `Host` of its first request, and only passes bytes from there.
+//! them on the loopback, which leads each connection to its container or Linux
+//! machine by the `Host` of its first request, and only passes bytes from there.
 //!
-//! It shares its port with a container that publishes the same one: what is
-//! not for a name goes there.
+//! It shares its port with a container that publishes the same one, or a
+//! machine that listens on it: what is not for a name goes there.
 
 use std::future::poll_fn;
 use std::io;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use hidecore_core::domains::{self, Route, SUFFIX, Site, address};
+use hidecore_core::domains::{self, Place, Route, SUFFIX, Site, Up, address};
 use hidecore_core::guest::{AgentMessage, Exposure, STREAM_PORT, StreamTarget};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{FrameDecoder, encode};
@@ -53,8 +53,8 @@ struct Picture {
 pub struct Web {
     pub port: u16,
     picture: watch::Sender<Picture>,
-    /// Where a container publishes the same port.
-    published: watch::Sender<Option<Exposure>>,
+    /// Who has the same port in the guest, and for whom.
+    published: watch::Sender<Option<(Exposure, StreamTarget)>>,
 }
 
 /// Starts to listen, on `port` or where it can. `None` when it cannot at all.
@@ -124,10 +124,10 @@ impl Web {
         });
     }
 
-    pub fn publish(&self, exposure: Option<Exposure>) {
+    pub fn publish(&self, behind: Option<(Exposure, StreamTarget)>) {
         self.published.send_if_modified(|current| {
-            let changed = *current != exposure;
-            *current = exposure;
+            let changed = *current != behind;
+            *current = behind;
             changed
         });
     }
@@ -137,7 +137,7 @@ async fn serve<B: Backend>(web: Arc<Web>, mut listeners: Vec<TcpListener>, engin
     let mut published = web.published.subscribe();
     let mut everywhere = false;
     loop {
-        let wanted = *published.borrow_and_update() == Some(Exposure::Everywhere);
+        let wanted = is_everywhere(&published.borrow_and_update());
         if wanted != everywhere || listeners.is_empty() {
             // The old ones first: they have the port. Closing them would cut
             // whoever still waits in line.
@@ -165,6 +165,10 @@ async fn serve<B: Backend>(web: Arc<Web>, mut listeners: Vec<TcpListener>, engin
             }
         }
     }
+}
+
+fn is_everywhere(published: &Option<(Exposure, StreamTarget)>) -> bool {
+    matches!(published, Some((Exposure::Everywhere, _)))
 }
 
 async fn accept(listeners: &[TcpListener]) -> io::Result<TcpStream> {
@@ -249,12 +253,12 @@ impl Web {
         engine: &Arc<Engine<B>>,
     ) -> io::Result<()> {
         client.set_nodelay(true)?;
-        let published = *self.published.borrow();
+        let published = self.published.borrow().clone();
         // From the network: only what a container published there.
         if !ports::came_to_loopback(&client) {
             return match published {
-                Some(Exposure::Everywhere) => {
-                    ports::carry(client, Vec::new(), self.port, engine).await
+                Some((Exposure::Everywhere, behind)) => {
+                    ports::carry(client, Vec::new(), behind, engine).await
                 }
                 _ => Ok(()),
             };
@@ -277,8 +281,8 @@ impl Web {
         let only_head = head.starts_with(b"HEAD ");
         let page = match whom {
             For::Name(name) => match self.find(&name, engine).await? {
-                Found::Route(Route::To { id, port }) => {
-                    match self.lead(client, head, id, port, engine).await? {
+                Found::Route(Route::To { place, port }) => {
+                    match self.lead(client, head, place, port, engine).await? {
                         None => return Ok(()),
                         Some((back, problem)) => {
                             client = back;
@@ -286,33 +290,59 @@ impl Web {
                         }
                     }
                 }
-                Found::Route(Route::Choose(names)) => Page::choose(&name, &names, self.port),
+                Found::Route(Route::Choose(names)) => {
+                    // Machines have no labels.
+                    let machines = engine.machines();
+                    let is_one = machines.borrow().iter().any(|machine| machine.name == name);
+                    Page::choose(&name, &names, !is_one || engine.has_name(&name), self.port)
+                }
                 Found::Route(Route::NoPort(site)) => Page::no_port(&name, &site),
+                Found::Route(Route::Quiet(name)) => {
+                    let machines = engine.machines();
+                    let machines = machines.borrow();
+                    let machine = machines.iter().find(|machine| machine.name == name);
+                    Page::quiet(&name, machine.is_none_or(|machine| machine.choices.ports))
+                }
+                Found::Route(Route::Resting { name, up, .. }) => Page::resting(&name, up),
                 Found::Route(Route::Index) => {
-                    Page::index(&domains::names(&self.picture.borrow().sites), self.port)
+                    let sites = self.sites(&self.picture.borrow(), engine);
+                    Page::index(&domains::names(&sites), self.port)
                 }
                 Found::Route(Route::Nobody) => Page::nobody(&name, self.port),
                 Found::Asleep => Page::asleep(&name),
             },
-            _ if published.is_some() => {
-                return ports::carry(client, head, self.port, engine).await;
-            }
-            For::Other => Page::other(self.port),
-            For::Unknown => return Ok(()),
+            other => match (published, other) {
+                (Some((_, behind)), _) => {
+                    return ports::carry(client, head, behind, engine).await;
+                }
+                (None, For::Unknown) => return Ok(()),
+                (None, _) => Page::other(self.port),
+            },
         };
         send(client, &page, only_head).await
+    }
+
+    /// The containers that run, and every machine.
+    fn sites<B: Backend>(&self, picture: &Picture, engine: &Engine<B>) -> Vec<Site> {
+        let machines = engine.machines();
+        let machines = machines.borrow();
+        let machines = machines.iter().map(Site::from);
+        picture.sites.iter().cloned().chain(machines).collect()
     }
 
     /// Finds where a name leads, waking the VM only for what would run then:
     /// a tab left open on a stopped project must not keep it up.
     async fn find<B: Backend>(&self, name: &str, engine: &Arc<Engine<B>>) -> io::Result<Found> {
         let mut pictures = self.picture.subscribe();
+        let mut machines = engine.machines();
         let state = *engine.state().borrow();
         if matches!(state, EngineState::Stopped | EngineState::Stopping) {
             let picture = pictures.borrow().clone();
-            let route = domains::route(&picture.sites, name);
+            let route = domains::route(&self.sites(&picture, engine), name);
             match route {
-                Route::Index => return Ok(Found::Route(route)),
+                Route::Index | Route::Resting { returns: false, .. } => {
+                    return Ok(Found::Route(route));
+                }
                 Route::Nobody if picture.known => return Ok(Found::Asleep),
                 _ => drop(engine.machine().await?),
             }
@@ -322,30 +352,43 @@ impl Web {
         loop {
             let picture = pictures.borrow_and_update().clone();
             let settled = picture.since.unwrap_or(begin) + SETTLE;
-            let route = domains::route(&picture.sites, name);
-            let sure = matches!(route, Route::To { .. } | Route::Index);
+            machines.borrow_and_update();
+            let route = domains::route(&self.sites(&picture, engine), name);
+            let sure = matches!(
+                route,
+                Route::To { .. } | Route::Index | Route::Resting { returns: false, .. }
+            );
             if (sure && picture.since.is_some()) || Instant::now() >= settled {
                 return Ok(Found::Route(route));
             }
-            if let Ok(Err(_)) = timeout_at(settled, pictures.changed()).await {
+            let changed = async {
+                tokio::select! {
+                    changed = pictures.changed() => changed,
+                    changed = machines.changed() => changed,
+                }
+            };
+            if let Ok(Err(_)) = timeout_at(settled, changed).await {
                 return Ok(Found::Route(route));
             }
         }
     }
 
-    /// Carries the connection to the container. Gives it back with the reason
+    /// Carries the connection to where the name leads. Gives it back with the reason
     /// when nothing answers there.
     async fn lead<B: Backend>(
         &self,
         client: TcpStream,
         head: Vec<u8>,
-        id: String,
+        place: Place,
         port: u16,
         engine: &Arc<Engine<B>>,
     ) -> io::Result<Option<(TcpStream, String)>> {
         let _activity = engine.activity();
         let mut guest = engine.connect(STREAM_PORT).await?;
-        let target = StreamTarget::Container { id, port };
+        let target = match place {
+            Place::Container(id) => StreamTarget::Container { id, port },
+            Place::Machine(machine) => StreamTarget::MachinePages { machine, port },
+        };
         guest
             .write_all(&encode(&target).map_err(io::Error::other)?)
             .await?;
@@ -395,15 +438,20 @@ impl Page {
         }
     }
 
-    fn choose(name: &str, names: &[String], port: u16) -> Self {
+    /// `label` is whether one could say which is meant.
+    fn choose(name: &str, names: &[String], label: bool, port: u16) -> Self {
+        let label = if label {
+            format!(
+                " The label <code>{}</code> says which one is meant.",
+                domains::PORT_LABEL
+            )
+        } else {
+            String::new()
+        };
         Self {
             status: "300 Multiple Choices",
             title: format!("Which one of {name}?"),
-            body: format!(
-                "<p>It has several. The label <code>{}</code> says which one is meant.</p>{}",
-                domains::PORT_LABEL,
-                links(names, port)
-            ),
+            body: format!("<p>It has several.{label}</p>{}", links(names, port)),
         }
     }
 
@@ -423,7 +471,45 @@ impl Page {
         Self {
             status: "502 Bad Gateway",
             title: format!("{name} does not answer"),
-            body: format!("<p>In the container, {}.</p>", escape(problem)),
+            body: format!("<p>The reason: {}.</p>", escape(problem)),
+        }
+    }
+
+    /// `ports` is whether the machine's are to be reached at all.
+    fn quiet(machine: &str, ports: bool) -> Self {
+        let body = if ports {
+            "<p>The machine runs, and no server in it listens on a port for them. Once one does, \
+             it is here.</p>"
+                .to_owned()
+        } else {
+            format!(
+                "<p>The machine's ports are turned off. <code>hidecore machine set {} ports \
+                 on</code> turns them on.</p>",
+                escape(machine)
+            )
+        };
+        Self {
+            status: "502 Bad Gateway",
+            title: format!("Nothing in {machine} has pages"),
+            body,
+        }
+    }
+
+    /// Asking for a machine does not start it: a tab left open would keep it
+    /// up for ever.
+    fn resting(machine: &str, up: Up) -> Self {
+        let (is, why) = match up {
+            Up::Off => ("off", ""),
+            _ => ("asleep", "Nobody used it for a while. "),
+        };
+        Self {
+            status: "503 Service Unavailable",
+            title: format!("{machine} is {is}"),
+            body: format!(
+                "<p>{why}Start it in the app, or with <code>hidecore machine start {}</code>. One \
+                 that is always to run can be told so there.</p>",
+                escape(machine)
+            ),
         }
     }
 
@@ -516,6 +602,7 @@ mod tests {
     use hidecore_core::guest::{
         AGENT_PORT, GUEST_PROTOCOL_VERSION, HostMessage, Protocol, PublishedPort,
     };
+    use hidecore_core::machine;
 
     use super::*;
     use crate::engine::Machine;
@@ -555,6 +642,7 @@ mod tests {
         boots: AtomicUsize,
         sites: Mutex<Vec<Site>>,
         ports: Mutex<Vec<PublishedPort>>,
+        machines: Mutex<Vec<machine::Machine>>,
         feeds: Mutex<Vec<StdUnixStream>>,
     }
 
@@ -566,7 +654,7 @@ mod tests {
                 ports: self.ports.lock().unwrap().clone(),
                 mounts: Vec::new(),
                 sites: self.sites.lock().unwrap().clone(),
-                machines: Vec::new(),
+                machines: self.machines.lock().unwrap().clone(),
             };
             let frame = encode(&message).unwrap();
             let mut feeds = self.feeds.lock().unwrap();
@@ -632,6 +720,14 @@ mod tests {
                     format!("{id}:{port}")
                 }
                 StreamTarget::Port { port } => format!("published:{port}"),
+                StreamTarget::MachinePages { machine, port } => {
+                    let answer = encode(&AgentMessage::Done).unwrap();
+                    stream.write_all(&answer).await?;
+                    format!("{machine}:{port}")
+                }
+                StreamTarget::MachinePort { machine, port, .. } => {
+                    format!("listened on:{machine}:{port}")
+                }
                 other => panic!("{other:?}"),
             };
             let (mut ours, theirs) = tokio::io::duplex(64 * 1024);
@@ -757,6 +853,24 @@ mod tests {
             self.say(&request(host)).await
         }
 
+        fn machines(&self, machines: Vec<machine::Machine>) {
+            *self.guest.machines.lock().unwrap() = machines;
+            self.guest.feed();
+        }
+
+        /// Asks until the answer begins as it should: news takes a moment.
+        async fn until(&self, host: &str, start: &str) -> String {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let answer = self.get(host).await;
+                if answer.starts_with(start) {
+                    return answer;
+                }
+                assert!(Instant::now() < deadline, "{host}: {answer}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+
         fn boots(&self) -> usize {
             self.guest.boots.load(Ordering::SeqCst)
         }
@@ -852,6 +966,61 @@ mod tests {
             assert!(Instant::now() < deadline);
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_machine_has_a_name_too() {
+        let world = World::new(vec![site("web", 3000, false)]);
+        world.get("web.hidecore.localhost").await;
+        let listens = |name: &str, ports: &[u16]| machine::Machine {
+            name: name.into(),
+            distro: "alpine".into(),
+            release: "3.25".into(),
+            running: true,
+            ports: ports
+                .iter()
+                .map(|&port| machine::Port {
+                    port,
+                    protocol: Protocol::Tcp,
+                    taken: false,
+                })
+                .collect(),
+            shells: 0,
+            left: Vec::new(),
+            rest: machine::Rest::Off,
+            choices: machine::Choices::default(),
+        };
+        let asleep = machine::Machine {
+            running: false,
+            rest: machine::Rest::Asleep,
+            ..listens("ubuntu", &[])
+        };
+        // The very port the names have.
+        let shared = world.port;
+        world.machines(vec![listens("dev", &[80, shared]), asleep.clone()]);
+        world.until("dev.hidecore.localhost", "dev:80\n").await;
+        let its_own = format!("{shared}.dev.hidecore.localhost");
+        world.until(&its_own, &format!("dev:{shared}\n")).await;
+        // What is for no name is the machine's, as on any other port.
+        let listened = format!("listened on:dev:{shared}\n");
+        world.until("localhost", &listened).await;
+        let index = world.get("hidecore.localhost").await;
+        assert!(index.contains("dev.hidecore.localhost"), "{index}");
+        let machines = world.engine.machines().borrow().clone();
+        assert!(!machines[0].ports[1].taken, "{machines:?}");
+        assert!(world.engine.has_name("web"));
+        assert!(!world.engine.has_name("dev"), "that is a machine's");
+
+        let page = world.get("3000.ubuntu.hidecore.localhost").await;
+        assert!(page.starts_with("HTTP/1.1 503 "), "{page}");
+        assert!(page.contains("ubuntu is asleep"), "{page}");
+
+        // Asking for one that sleeps does not start the VM.
+        world.engine.stop().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        world.get("ubuntu.hidecore.localhost").await;
+        world.get("dev.hidecore.localhost").await;
+        assert_eq!(world.boots(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]

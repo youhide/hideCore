@@ -269,6 +269,27 @@ async fn forward(mut stream: VsockStream, machines: Arc<Machines>) -> std::io::R
                 relay_udp(stream, early, udp).await?;
             }
         },
+        StreamTarget::MachinePages { machine, port } => {
+            let reach = move || machines.reach_tcp(&machine, port);
+            let found = tokio::task::spawn_blocking(reach)
+                .await
+                .map_err(std::io::Error::other)?;
+            let answer = match &found {
+                Ok(_) => AgentMessage::Done,
+                Err(error) => AgentMessage::Error {
+                    message: error.to_string(),
+                },
+            };
+            let frame = encode(&answer).map_err(std::io::Error::other)?;
+            AsyncWriteExt::write_all(&mut stream, &frame).await?;
+            AsyncWriteExt::flush(&mut stream).await?;
+            if let Ok(tcp) = found {
+                tcp.set_nonblocking(true)?;
+                let tcp = tokio::net::TcpStream::from_std(tcp)?;
+                tcp.set_nodelay(true)?;
+                hidecore_stream::relay(tcp, early_first(early, stream)).await?;
+            }
+        }
         StreamTarget::Files { place } => {
             let (ours, theirs) = tokio::net::UnixStream::pair()?;
             let reading = tokio::spawn(read_files(place, theirs));

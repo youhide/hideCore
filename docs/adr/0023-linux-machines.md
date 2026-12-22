@@ -260,8 +260,9 @@ A unit that must stay out of the home needs `ProtectHome=` or
   ([ADR 0019](0019-every-stream-has-its-own-flow-control.md)). Also one that
   listens on the machine's own `127.0.0.1`: the agent connects from inside its
   network. If the number is taken on the Mac, the first keeps it, and the app
-  says so. What the system itself opens (DNS, DHCP, time) is left out, and so
-  is port 80, which the names have. `--no-ports` turns it off.
+  says so. What the system itself opens (DNS, DHCP, time) is left out. Port 80
+  belongs to the names, which pass on what is not for one of them. `--no-ports`
+  turns it off.
 - **How the agent knows:** it reads the machine's table of listening sockets.
   Nothing can start to listen without using the processor, so it reads the
   table only when the machine's cgroup has, once a second at most.
@@ -535,7 +536,7 @@ Point 8, tried in QEMU:
 - A machine that ran when the VM stopped, one that sleeps and one that was turned
   off are told apart: of those to be kept running, only the last does not start
   with the VM.
-- Not there yet: SSH, and names, whose page is to say that a machine sleeps.
+- Not there yet: SSH.
 
 ## Machines in the app
 
@@ -544,6 +545,17 @@ stopped: the daemon remembers it. What a machine has chosen is changed beside it
 at once, and its folders say that they wait for a restart, with a button for it.
 Making one goes on while something else shows. The folders all machines see, each
 with whether they may write to it, and whether machines sleep are in Settings.
+
+## Names of machines
+
+- A machine's ports are those it listens on, so a name leads to a server from about
+  a second after that starts, and there is no label to say which is meant.
+- A request for one that sleeps or is off gets a page that says so, and starts
+  neither the machine nor the VM. One that is to be kept running is waited for.
+- A port that has pages keeps a machine awake also when something else has its
+  number on the Mac: the name leads to it.
+- In Alpine OpenRC did not start what needs the network, nginx for one, as no
+  service had set it up. It is told that the network is there.
 
 ## What the owner chose
 

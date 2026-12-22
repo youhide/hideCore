@@ -29,7 +29,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 10;
+pub const GUEST_PROTOCOL_VERSION: u32 = 11;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -58,6 +58,9 @@ pub enum StreamTarget {
         port: u16,
         protocol: Protocol,
     },
+    /// A TCP port a machine listens on. The agent says first whether it
+    /// answers, as for [`Self::Container`].
+    MachinePages { machine: String, port: u16 },
     /// Makes a machine. The agent answers with [`crate::machine::Progress`]
     /// frames until it is there or failed. If the host leaves, it is given up.
     NewMachine { machine: NewMachine },

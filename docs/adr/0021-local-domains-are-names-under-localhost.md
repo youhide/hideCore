@@ -47,6 +47,7 @@ being told.
    | `shop.hidecore.localhost` | the Compose project `shop`: its web service |
    | `api.shop.hidecore.localhost` | the service `api` of `shop` |
    | `cache.hidecore.localhost` | the container `cache` |
+   | `ubuntu.hidecore.localhost` | the Linux machine `ubuntu` ([ADR 0023](0023-linux-machines.md)) |
 
    **A service is always under its project**, so the `web` of two projects are
    two names. There is no `web.hidecore.localhost`, unless a container is called
@@ -54,7 +55,8 @@ being told.
 2. Names are compared in lower case, with `_` and `.` as `-`: Docker allows what
    a host name does not. If two still are the same, a project comes before a
    container, then the older before the newer, and the app says which one has
-   it. Of a service with replicas, the first that runs answers; each has its
+   it. Machines come after containers, and a new one cannot have a name that is
+   taken. Of a service with replicas, the first that runs answers; each has its
    container's name too.
 
 ### Who answers
@@ -71,7 +73,7 @@ being told.
    and is still reached by a published port.
 5. **A published port 80 keeps working.** The daemon owns that listener already:
    what is not a request for our suffix goes to the container that published it,
-   with the bytes that were read. A client that waits for the server to speak
+   or else to a Linux machine that listens on it, with the bytes that were read. A client that waits for the server to speak
    first is passed on after a moment.
 6. **If port 80 cannot be had,** because another program has it or the system
    refuses, the daemon uses a high port that can be set, and the app shows
@@ -175,7 +177,7 @@ being told.
   `domains.enabled = false` all of them. It starts on.
 - All names share one site for the browser: a cookie set for `hidecore.localhost`
   would reach every project. One without a domain does not leave its name.
-- Linux machines (M6) can have web pages by name this way. `ssh ubuntu` cannot,
+- Linux machines have web pages by name this way. `ssh ubuntu` cannot,
   since SSH does not send a name: that is for an SSH configuration.
 - ADR 0006 no longer needs the helper for domains, only for the Docker socket's
   link and for routes.

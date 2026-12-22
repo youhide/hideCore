@@ -1,7 +1,11 @@
-//! Which container a name under [`SUFFIX`] leads to, and which of its ports
-//! (ADR 0021). The daemon routes by this and the app shows addresses by it.
+//! Which container or Linux machine a name under [`SUFFIX`] leads to, and which
+//! of its ports (ADRs 0021 and 0023, 5). The daemon routes by this and the app
+//! shows addresses by it.
 
 use serde::{Deserialize, Serialize};
+
+use crate::guest::Protocol;
+use crate::machine::{Machine, Rest};
 
 /// What every name ends in. The system answers all of them with the loopback.
 pub const SUFFIX: &str = "hidecore.localhost";
@@ -16,9 +20,15 @@ const NOT_WEB: [u16; 26] = [
     5671, 5672, 6379, 8443, 9042, 9092, 11211, 27017,
 ];
 
-/// A container, as far as its names go.
+/// Whether a TCP port may have pages.
+pub fn is_web(port: u16) -> bool {
+    !NOT_WEB.contains(&port)
+}
+
+/// A container or a machine, as far as its names go.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Site {
+    /// Docker's, or a machine's name.
     pub id: String,
     pub name: String,
     /// Its Compose project and service.
@@ -30,8 +40,29 @@ pub struct Site {
     pub ports: Vec<u16>,
     /// The value of [`PORT_LABEL`].
     pub label: Option<String>,
-    /// Whether Docker starts it again by itself when the engine starts.
+    /// Whether it starts again by itself when the engine does.
     pub returns: bool,
+    /// For a machine, how it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<Up>,
+}
+
+/// Whether a machine runs. One that does not still has its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Up {
+    Running,
+    Asleep,
+    Off,
+}
+
+/// What a connection is led to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// By its ID.
+    Container(String),
+    /// By its name.
+    Machine(String),
 }
 
 /// Where its pages are.
@@ -45,7 +76,34 @@ enum Pages {
     Hidden,
 }
 
+impl From<&Machine> for Site {
+    fn from(machine: &Machine) -> Self {
+        let up = match machine.rest {
+            _ if machine.running => Up::Running,
+            Rest::Asleep => Up::Asleep,
+            Rest::Off | Rest::WithTheVm => Up::Off,
+        };
+        let tcp = machine.ports.iter();
+        let tcp = tcp.filter(|port| port.protocol == Protocol::Tcp);
+        Self {
+            id: machine.name.clone(),
+            name: machine.name.clone(),
+            ports: tcp.map(|port| port.port).collect(),
+            returns: machine.returns(),
+            machine: Some(up),
+            ..Self::default()
+        }
+    }
+}
+
 impl Site {
+    fn place(&self) -> Place {
+        match self.machine {
+            None => Place::Container(self.id.clone()),
+            Some(_) => Place::Machine(self.id.clone()),
+        }
+    }
+
     fn labelled(&self) -> Option<u16> {
         self.label.as_ref()?.trim().parse().ok()
     }
@@ -56,7 +114,7 @@ impl Site {
             .ports
             .iter()
             .copied()
-            .filter(|port| !NOT_WEB.contains(port))
+            .filter(|port| is_web(*port))
             .collect();
         ports.sort_unstable();
         ports.dedup();
@@ -98,13 +156,22 @@ impl Site {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     To {
-        id: String,
+        place: Place,
         port: u16,
     },
     /// Several could be meant: their names, without the suffix.
     Choose(Vec<String>),
     /// The container called this says nothing of a port with pages.
     NoPort(String),
+    /// The machine called this runs, and listens on no port with pages.
+    Quiet(String),
+    /// The machine called this does not run.
+    Resting {
+        name: String,
+        up: Up,
+        /// Whether it runs again when the engine does.
+        returns: bool,
+    },
     /// The suffix alone.
     Index,
     /// Nothing that runs has this name.
@@ -141,8 +208,10 @@ pub fn route(sites: &[Site], name: &str) -> Route {
         .iter()
         .filter(|site| site.pages() != Pages::Hidden)
         .collect();
-    // The oldest first: a name does not move when another container starts.
-    sites.sort_by(|one, other| (one.created, &one.name).cmp(&(other.created, &other.name)));
+    // The oldest first: a name does not move when another container starts. The
+    // machines after all of them.
+    let order = |site: &Site| (site.machine.is_some(), site.created);
+    sites.sort_by(|one, other| (order(one), &one.name).cmp(&(order(other), &other.name)));
     let parts: Vec<_> = name.split('.').collect();
     if let Some(found) = find(&sites, &parts) {
         return found;
@@ -151,12 +220,14 @@ pub fn route(sites: &[Site], name: &str) -> Route {
     if let [port, rest @ ..] = &parts[..]
         && let Ok(port) = port.parse::<u16>()
         && let Some(site) = one(&sites, rest)
-        && site.web_ports().contains(&port)
     {
-        return Route::To {
-            id: site.id.clone(),
-            port,
-        };
+        if site.web_ports().contains(&port) {
+            let place = site.place();
+            return Route::To { place, port };
+        }
+        if site.machine.is_some_and(|up| up != Up::Running) {
+            return site_route(site);
+        }
     }
     Route::Nobody
 }
@@ -196,15 +267,23 @@ fn services<'a>(sites: &[&'a Site], project: &str) -> Vec<&'a Site> {
 }
 
 fn site_route(site: &Site) -> Route {
+    if let Some(up @ (Up::Asleep | Up::Off)) = site.machine {
+        return Route::Resting {
+            name: site.name.clone(),
+            up,
+            returns: site.returns,
+        };
+    }
     match site.pages() {
         Pages::At(port) => Route::To {
-            id: site.id.clone(),
+            place: site.place(),
             port,
         },
         Pages::OneOf(ports) => {
             let name = site.own_name();
             Route::Choose(ports.iter().map(|port| format!("{port}.{name}")).collect())
         }
+        _ if site.machine.is_some() => Route::Quiet(site.name.clone()),
         Pages::Unknown | Pages::Hidden => Route::NoPort(site.own_name()),
     }
 }
@@ -262,17 +341,17 @@ pub fn names(sites: &[Site]) -> Vec<String> {
     names
 }
 
-/// The name that leads to the container `id`, without the suffix. `None` when
-/// it has no pages, or another has its name.
-pub fn name_of(sites: &[Site], id: &str) -> Option<String> {
-    let site = sites.iter().find(|site| site.id == id)?;
+/// The name that leads to `place`, without the suffix. `None` when it has no
+/// pages, or another has its name.
+pub fn name_of(sites: &[Site], place: &Place) -> Option<String> {
+    let site = sites.iter().find(|site| site.place() == *place)?;
     // A replica that is not the first has its container's name only.
     [site.own_name(), label(&site.name)]
         .into_iter()
         .find(|name| match route(sites, name) {
-            Route::To { id: found, .. } => found == id,
+            Route::To { place: found, .. } => found == *place,
             Route::Choose(names) => names.iter().any(
-                |port| matches!(route(sites, port), Route::To { id: found, .. } if found == id),
+                |port| matches!(route(sites, port), Route::To { place: found, .. } if found == *place),
             ),
             _ => false,
         })
@@ -321,9 +400,13 @@ mod tests {
 
     fn to(name: &str, port: u16) -> Route {
         Route::To {
-            id: format!("id-{name}"),
+            place: container(name),
             port,
         }
+    }
+
+    fn container(name: &str) -> Place {
+        Place::Container(format!("id-{name}"))
     }
 
     #[test]
@@ -374,8 +457,11 @@ mod tests {
         assert_eq!(route(&sites, "9001.minio"), to("minio", 9001));
         assert_eq!(route(&sites, "9002.minio"), Route::Nobody);
         assert_eq!(route(&sites, "node"), Route::NoPort("node".into()));
-        assert_eq!(name_of(&sites, "id-minio").as_deref(), Some("minio"));
-        assert_eq!(name_of(&sites, "id-node"), None);
+        assert_eq!(
+            name_of(&sites, &container("minio")).as_deref(),
+            Some("minio")
+        );
+        assert_eq!(name_of(&sites, &container("node")), None);
 
         sites[0].label = Some("9001".into());
         assert_eq!(route(&sites, "minio"), to("minio", 9001));
@@ -410,7 +496,7 @@ mod tests {
         };
         let sites = [new, old];
         assert_eq!(route(&sites, "my-app"), to("my.app", 80));
-        assert_eq!(name_of(&sites, "id-my_app"), None);
+        assert_eq!(name_of(&sites, &container("my_app")), None);
 
         // A project before a container, and the first replica of a service.
         let mut second = service("shop", "web", &[80]);
@@ -418,8 +504,55 @@ mod tests {
         second.name = "shop-web-2".into();
         let sites = [second, service("shop", "web", &[80]), site("shop", &[80])];
         assert_eq!(route(&sites, "shop"), to("shop-web-1", 80));
-        assert_eq!(name_of(&sites, "id-second").as_deref(), Some("shop-web-2"));
-        assert_eq!(name_of(&sites, "id-shop"), None);
+        assert_eq!(
+            name_of(&sites, &container("second")).as_deref(),
+            Some("shop-web-2")
+        );
+        assert_eq!(name_of(&sites, &container("shop")), None);
+    }
+
+    #[test]
+    fn a_machine_comes_after_a_container() {
+        let machine = |name: &str, up, ports: &[u16]| Site {
+            id: name.into(),
+            machine: Some(up),
+            ..site(name, ports)
+        };
+        let to_machine = |name: &str, port| Route::To {
+            place: Place::Machine(name.into()),
+            port,
+        };
+        let sites = [
+            machine("dev", Up::Running, &[22, 80, 5173]),
+            machine("two", Up::Running, &[3000, 5173, 5432]),
+            machine("web", Up::Running, &[80]),
+            machine("idle", Up::Running, &[5432]),
+            machine("ubuntu", Up::Asleep, &[]),
+            Site {
+                created: 9,
+                ..site("web", &[3000])
+            },
+        ];
+        assert_eq!(route(&sites, "dev"), to_machine("dev", 80));
+        assert_eq!(route(&sites, "5173.dev"), to_machine("dev", 5173));
+        assert_eq!(route(&sites, "22.dev"), Route::Nobody);
+        let both = Route::Choose(vec!["3000.two".into(), "5173.two".into()]);
+        assert_eq!(route(&sites, "two"), both);
+        assert_eq!(route(&sites, "idle"), Route::Quiet("idle".into()));
+        let resting = Route::Resting {
+            name: "ubuntu".into(),
+            up: Up::Asleep,
+            returns: false,
+        };
+        assert_eq!(route(&sites, "ubuntu"), resting);
+        assert_eq!(route(&sites, "3000.ubuntu"), resting);
+        // The container has the name, however new it is.
+        assert_eq!(route(&sites, "web"), to("web", 3000));
+        let name = |name: &str| name_of(&sites, &Place::Machine(name.into()));
+        assert_eq!(name("web"), None);
+        assert_eq!(name("dev").as_deref(), Some("dev"));
+        assert_eq!(name("ubuntu"), None);
+        assert_eq!(names(&sites), ["dev", "two", "web"]);
     }
 
     #[test]

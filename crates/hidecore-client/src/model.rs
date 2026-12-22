@@ -142,6 +142,7 @@ impl Container {
             label: self.labels.get(PORT_LABEL).cloned(),
             // Only the daemon asks.
             returns: false,
+            machine: None,
         }
     }
 

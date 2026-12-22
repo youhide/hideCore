@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use hidecore_core::domains::{self, Site};
+use hidecore_core::domains::{self, Place, Route, Site};
 use hidecore_core::guest::Protocol;
 use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
 
@@ -179,13 +179,14 @@ pub fn what_stops(snapshot: &Snapshot) -> Option<String> {
 /// The names of what runs, for the addresses.
 fn sites(snapshot: &Snapshot) -> Vec<Site> {
     let up = snapshot.containers.iter().filter(|one| one.state.is_up());
-    up.map(Container::site).collect()
+    let machines = snapshot.machines.iter().map(Site::from);
+    up.map(Container::site).chain(machines).collect()
 }
 
 /// Where a browser finds a container's pages, published or not. `None` for one
 /// that has none, or does not run.
 pub fn address(container: &Container, snapshot: &Snapshot) -> Option<String> {
-    let name = domains::name_of(&sites(snapshot), &container.id)?;
+    let name = domains::name_of(&sites(snapshot), &Place::Container(container.id.clone()))?;
     Some(domains::address(&name, snapshot.domains?))
 }
 
@@ -275,6 +276,41 @@ pub fn machine_port(port: &MachinePort) -> String {
     };
     let taken = if port.taken { " (taken)" } else { "" };
     format!("{}{protocol}{taken}", port.port)
+}
+
+/// Where a browser finds a machine's pages. `None` for one that has none, does
+/// not run, or whose name a container has.
+pub fn machine_address(machine: &Machine, snapshot: &Snapshot) -> Option<String> {
+    let place = Place::Machine(machine.name.clone());
+    let name = domains::name_of(&sites(snapshot), &place)?;
+    Some(domains::address(&name, snapshot.domains?))
+}
+
+/// Where a browser finds what a machine has on a port: here on the same number,
+/// or by its name if something else has that.
+pub fn machine_port_address(
+    machine: &Machine,
+    port: &MachinePort,
+    snapshot: &Snapshot,
+) -> Option<String> {
+    if port.protocol == Protocol::Udp {
+        return None;
+    }
+    if !port.taken {
+        let scheme = if matches!(port.port, 443 | 8443) {
+            "https"
+        } else {
+            "http"
+        };
+        return Some(format!("{scheme}://localhost:{}", port.port));
+    }
+    let name = format!("{}.{}", port.port, machine.name);
+    let route = domains::route(&sites(snapshot), &name);
+    let leads =
+        matches!(route, Route::To { place: Place::Machine(found), .. } if found == machine.name);
+    leads
+        .then(|| domains::address(&name, snapshot.domains.unwrap_or(80)))
+        .filter(|_| snapshot.domains.is_some())
 }
 
 /// Those of a machine, one after the other.
@@ -1080,5 +1116,32 @@ mod tests {
             ..Snapshot::default()
         };
         assert_eq!(what_stops(&snapshot).unwrap(), "the machine dev-2");
+
+        let mut all = all;
+        all[2].ports = vec![
+            port(80, Protocol::Tcp, true),
+            port(3000, Protocol::Tcp, false),
+            port(5432, Protocol::Tcp, true),
+            port(1194, Protocol::Udp, false),
+        ];
+        let mut snapshot = Snapshot {
+            machines: all.to_vec().into(),
+            domains: Some(80),
+            ..Snapshot::default()
+        };
+        let address = machine_address(&all[2], &snapshot);
+        assert_eq!(address.as_deref(), Some("http://dev-2.hidecore.localhost"));
+        assert_eq!(machine_address(&all[1], &snapshot), None, "it is asleep");
+        let ports = |snapshot: &Snapshot| -> Vec<Option<String>> {
+            let ports = all[2].ports.iter();
+            ports
+                .map(|port| machine_port_address(&all[2], port, snapshot))
+                .collect()
+        };
+        let by_name = Some("http://80.dev-2.hidecore.localhost".to_owned());
+        let here = Some("http://localhost:3000".to_owned());
+        assert_eq!(ports(&snapshot), [by_name, here.clone(), None, None]);
+        snapshot.domains = None;
+        assert_eq!(ports(&snapshot), [None, here, None, None]);
     }
 }

@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::config::{FreezePolicy, IdleConfig};
+use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::machine;
 use hidecore_core::model::{EngineState, Environment, EnvironmentKind, Status, VmUsage};
@@ -77,6 +78,8 @@ pub struct Engine<B: Backend> {
     mounts: watch::Sender<Mounts>,
     /// The Linux machines, as the feed last said (ADR 0023).
     machines: watch::Sender<Vec<machine::Machine>>,
+    /// The containers that run, for the names they have.
+    sites: std::sync::Mutex<Vec<Site>>,
     /// Held to write while a machine is put to sleep, and to read while a
     /// session begins in one.
     pub(crate) sleep: RwLock<()>,
@@ -97,6 +100,7 @@ impl<B: Backend> Engine<B> {
             containers: AtomicU32::new(0),
             mounts: watch::Sender::new(Mounts::default()),
             machines: watch::Sender::new(Vec::new()),
+            sites: Default::default(),
             sleep: RwLock::default(),
             domains: OnceLock::new(),
             config: OnceLock::new(),
@@ -302,6 +306,17 @@ impl<B: Backend> Engine<B> {
         if used {
             self.touch();
         }
+    }
+
+    pub fn note_sites(&self, sites: Vec<Site>) {
+        *self.sites.lock().expect("never poisoned") = sites;
+    }
+
+    /// Whether a container or a project has a name under `hidecore.localhost`
+    /// that a new machine would have.
+    pub fn has_name(&self, name: &str) -> bool {
+        let sites = self.sites.lock().expect("never poisoned");
+        self.domains.get().is_some() && domains::route(&sites, name) != Route::Nobody
     }
 
     /// Follows them.
