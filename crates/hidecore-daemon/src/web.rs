@@ -8,15 +8,15 @@
 use std::future::poll_fn;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::Poll;
 use std::time::Duration;
 
-use hidecore_core::domains::{self, Place, Route, SUFFIX, Site, Up, address};
+use hidecore_core::domains::{self, Place, Route, SUFFIX, Site, Up, address, secure_address};
 use hidecore_core::guest::{AgentMessage, Exposure, STREAM_PORT, StreamTarget};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{FrameDecoder, encode};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout, timeout_at};
@@ -29,9 +29,9 @@ const FALLBACK: u16 = 7080;
 
 /// How long a client may say nothing before it is taken for one that waits
 /// for the server to speak first, when there is a server to pass it to.
-const SILENCE: Duration = Duration::from_millis(300);
+pub const SILENCE: Duration = Duration::from_millis(300);
 /// The same, with nobody to pass it to.
-const PATIENCE: Duration = Duration::from_secs(10);
+pub const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The most read of a request to find its `Host`.
 const HEAD: usize = 16 * 1024;
@@ -50,30 +50,78 @@ struct Picture {
     known: bool,
 }
 
-pub struct Web {
+/// Who has the same port in the guest, and for whom.
+pub type Behind = Option<(Exposure, StreamTarget)>;
+
+/// A port of the loopback that is ours, and shared with who has the same one in the
+/// guest.
+pub struct Door {
     pub port: u16,
+    published: watch::Sender<Behind>,
+}
+
+pub struct Web {
+    door: Arc<Door>,
+    /// The one for HTTPS (ADR 0027), if there is one.
+    pub secure: OnceLock<Arc<Door>>,
     picture: watch::Sender<Picture>,
-    /// Who has the same port in the guest, and for whom.
-    published: watch::Sender<Option<(Exposure, StreamTarget)>>,
 }
 
 /// Starts to listen, on `port` or where it can. `None` when it cannot at all.
 pub fn start<B: Backend>(engine: &Arc<Engine<B>>, port: Option<u16>) -> Option<Arc<Web>> {
-    let ports = port.map_or(vec![80, FALLBACK], |port| vec![port]);
-    for port in ports {
-        match listen(port, false) {
-            Ok(listeners) => {
-                let port = listeners[0].local_addr().ok()?.port();
-                log!("names: on {}", address("", port));
-                let web = Arc::new(Web::new(port));
-                let _ = engine.domains.set(port);
-                tokio::spawn(serve(web.clone(), listeners, engine.clone()));
-                return Some(web);
+    let (door, listeners) = Door::open(port, 80, FALLBACK).ok()?;
+    log!("names: on {}", address("", door.port));
+    let _ = engine.domains.set(door.port);
+    let web = Arc::new(Web {
+        door: door.clone(),
+        secure: OnceLock::new(),
+        picture: watch::Sender::new(Picture::default()),
+    });
+    let (this, engine) = (web.clone(), engine.clone());
+    tokio::spawn(serve(door, listeners, move |client| {
+        this.clone().take(client, engine.clone());
+    }));
+    Some(web)
+}
+
+impl Door {
+    /// Listens on `port`, or on the usual one, or on another where that one cannot be
+    /// had.
+    pub fn open(
+        port: Option<u16>,
+        usual: u16,
+        fallback: u16,
+    ) -> io::Result<(Arc<Self>, Vec<TcpListener>)> {
+        let mut result = Err(io::ErrorKind::AddrNotAvailable.into());
+        for port in port.map_or(vec![usual, fallback], |port| vec![port]) {
+            match listen(port, false) {
+                Ok(listeners) => {
+                    let door = Self {
+                        port: listeners[0].local_addr()?.port(),
+                        published: watch::Sender::new(None),
+                    };
+                    return Ok((Arc::new(door), listeners));
+                }
+                Err(error) => {
+                    log!("names: cannot listen on port {port}: {error}");
+                    result = Err(error);
+                }
             }
-            Err(error) => log!("names: cannot listen on port {port}: {error}"),
         }
+        result
     }
-    None
+
+    pub fn publish(&self, behind: Behind) {
+        self.published.send_if_modified(|current| {
+            let changed = *current != behind;
+            *current = behind;
+            changed
+        });
+    }
+
+    pub fn behind(&self) -> Behind {
+        self.published.borrow().clone()
+    }
 }
 
 /// The listeners for IPv4 and, where there is any, IPv6.
@@ -95,12 +143,12 @@ fn listen(port: u16, everywhere: bool) -> io::Result<Vec<TcpListener>> {
 }
 
 impl Web {
-    fn new(port: u16) -> Self {
-        Self {
-            port,
-            picture: watch::Sender::new(Picture::default()),
-            published: watch::Sender::new(None),
-        }
+    /// Those there are.
+    pub fn doors(&self) -> impl Iterator<Item = &Door> {
+        [Some(&self.door), self.secure.get()]
+            .into_iter()
+            .flatten()
+            .map(|door| &**door)
     }
 
     /// The guest starts to say what runs.
@@ -123,18 +171,11 @@ impl Web {
             picture.sites.retain(|site| site.returns);
         });
     }
-
-    pub fn publish(&self, behind: Option<(Exposure, StreamTarget)>) {
-        self.published.send_if_modified(|current| {
-            let changed = *current != behind;
-            *current = behind;
-            changed
-        });
-    }
 }
 
-async fn serve<B: Backend>(web: Arc<Web>, mut listeners: Vec<TcpListener>, engine: Arc<Engine<B>>) {
-    let mut published = web.published.subscribe();
+/// Accepts what comes to a door, for as long as the daemon runs.
+pub async fn serve(door: Arc<Door>, mut listeners: Vec<TcpListener>, take: impl Fn(TcpStream)) {
+    let mut published = door.published.subscribe();
     let mut everywhere = false;
     loop {
         let wanted = is_everywhere(&published.borrow_and_update());
@@ -142,13 +183,13 @@ async fn serve<B: Backend>(web: Arc<Web>, mut listeners: Vec<TcpListener>, engin
             // The old ones first: they have the port. Closing them would cut
             // whoever still waits in line.
             while let Some(Ok(client)) = waiting(&listeners).await {
-                web.clone().take(client, engine.clone());
+                take(client);
             }
             listeners.clear();
-            match listen(web.port, wanted) {
+            match listen(door.port, wanted) {
                 Ok(new) => (listeners, everywhere) = (new, wanted),
                 Err(error) => {
-                    log!("names: port {}: {error}", web.port);
+                    log!("names: port {}: {error}", door.port);
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
@@ -157,9 +198,9 @@ async fn serve<B: Backend>(web: Arc<Web>, mut listeners: Vec<TcpListener>, engin
         tokio::select! {
             _ = published.changed() => {}
             accepted = accept(&listeners) => match accepted {
-                Ok(client) => web.clone().take(client, engine.clone()),
+                Ok(client) => take(client),
                 Err(error) => {
-                    log!("names: port {}: {error}", web.port);
+                    log!("names: port {}: {error}", door.port);
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             }
@@ -167,7 +208,7 @@ async fn serve<B: Backend>(web: Arc<Web>, mut listeners: Vec<TcpListener>, engin
     }
 }
 
-fn is_everywhere(published: &Option<(Exposure, StreamTarget)>) -> bool {
+fn is_everywhere(published: &Behind) -> bool {
     matches!(published, Some((Exposure::Everywhere, _)))
 }
 
@@ -253,7 +294,7 @@ impl Web {
         engine: &Arc<Engine<B>>,
     ) -> io::Result<()> {
         client.set_nodelay(true)?;
-        let published = self.published.borrow().clone();
+        let published = self.door.behind();
         // From the network: only what a container published there.
         if !ports::came_to_loopback(&client) {
             return match published {
@@ -279,44 +320,26 @@ impl Web {
             };
         };
         let only_head = head.starts_with(b"HEAD ");
+        let at = At::Plain(self.door.port);
         let page = match whom {
-            For::Name(name) => match self.find(&name, engine).await? {
-                Found::Route(Route::To { place, port }) => {
-                    match self.lead(client, head, place, port, engine).await? {
-                        None => return Ok(()),
-                        Some((back, problem)) => {
-                            client = back;
-                            Page::silent(&name, &problem)
-                        }
+            For::Name(name) => match self.look_up(&name, at, engine).await? {
+                Ok((place, port)) => match self.reach(place, port, engine).await? {
+                    Ok(guest) => {
+                        let _activity = engine.activity();
+                        let client = ports::with_early(head, client);
+                        let relayed = hidecore_stream::relay(client, guest).await;
+                        return ports::finished(relayed);
                     }
-                }
-                Found::Route(Route::Choose(names)) => {
-                    // Machines have no labels.
-                    let machines = engine.machines();
-                    let is_one = machines.borrow().iter().any(|machine| machine.name == name);
-                    Page::choose(&name, &names, !is_one || engine.has_name(&name), self.port)
-                }
-                Found::Route(Route::NoPort(site)) => Page::no_port(&name, &site),
-                Found::Route(Route::Quiet(name)) => {
-                    let machines = engine.machines();
-                    let machines = machines.borrow();
-                    let machine = machines.iter().find(|machine| machine.name == name);
-                    Page::quiet(&name, machine.is_none_or(|machine| machine.choices.ports))
-                }
-                Found::Route(Route::Resting { name, up, .. }) => Page::resting(&name, up),
-                Found::Route(Route::Index) => {
-                    let sites = self.sites(&self.picture.borrow(), engine);
-                    Page::index(&domains::names(&sites), self.port)
-                }
-                Found::Route(Route::Nobody) => Page::nobody(&name, self.port),
-                Found::Asleep => Page::asleep(&name),
+                    Err(problem) => Page::silent(&name, &problem),
+                },
+                Err(page) => page,
             },
             other => match (published, other) {
                 (Some((_, behind)), _) => {
                     return ports::carry(client, head, behind, engine).await;
                 }
                 (None, For::Unknown) => return Ok(()),
-                (None, _) => Page::other(self.port),
+                (None, _) => Page::other(at),
             },
         };
         send(client, &page, only_head).await
@@ -373,16 +396,49 @@ impl Web {
         }
     }
 
-    /// Carries the connection to where the name leads. Gives it back with the reason
-    /// when nothing answers there.
-    async fn lead<B: Backend>(
+    /// Where a name leads, or the page that says why it does not.
+    pub async fn look_up<B: Backend>(
         &self,
-        client: TcpStream,
-        head: Vec<u8>,
+        name: &str,
+        at: At,
+        engine: &Arc<Engine<B>>,
+    ) -> io::Result<Result<(Place, u16), Page>> {
+        let route = match self.find(name, engine).await? {
+            Found::Route(route) => route,
+            Found::Asleep => return Ok(Err(Page::asleep(name))),
+        };
+        Ok(Err(match route {
+            Route::To { place, port } => return Ok(Ok((place, port))),
+            Route::Choose(names) => {
+                // Machines have no labels.
+                let machines = engine.machines();
+                let is_one = machines.borrow().iter().any(|machine| machine.name == name);
+                Page::choose(name, &names, !is_one || engine.has_name(name), at)
+            }
+            Route::NoPort(site) => Page::no_port(name, &site),
+            Route::Quiet(name) => {
+                let machines = engine.machines();
+                let machines = machines.borrow();
+                let machine = machines.iter().find(|machine| machine.name == name);
+                Page::quiet(&name, machine.is_none_or(|machine| machine.choices.ports))
+            }
+            Route::Resting { name, up, .. } => Page::resting(&name, up),
+            Route::Index => {
+                let sites = self.sites(&self.picture.borrow(), engine);
+                Page::index(&domains::names(&sites), at)
+            }
+            Route::Nobody => Page::nobody(name, at),
+        }))
+    }
+
+    /// Connects to a port of a container or a machine. The guest's end of a tunnel
+    /// ([`hidecore_stream`]), or why nothing answers there.
+    pub async fn reach<B: Backend>(
+        &self,
         place: Place,
         port: u16,
         engine: &Arc<Engine<B>>,
-    ) -> io::Result<Option<(TcpStream, String)>> {
+    ) -> io::Result<Result<impl AsyncRead + AsyncWrite + Unpin + Send + use<B>, String>> {
         let _activity = engine.activity();
         let mut guest = engine.connect(STREAM_PORT).await?;
         let target = match place {
@@ -407,29 +463,48 @@ impl Web {
                 read => decoder.push(&buffer[..read]),
             }
         };
-        if let AgentMessage::Error { message } = answer {
-            return Ok(Some((client, message)));
+        Ok(match answer {
+            AgentMessage::Error { message } => Err(message),
+            _ => Ok(ports::with_early(decoder.into_remaining(), guest)),
+        })
+    }
+}
+
+/// How the client came, for the links on a page: over which of the two, and the port.
+#[derive(Clone, Copy, Debug)]
+pub enum At {
+    Plain(u16),
+    Secure(u16),
+}
+
+impl At {
+    fn address(self, name: &str) -> String {
+        match self {
+            Self::Plain(port) => address(name, port),
+            Self::Secure(port) => secure_address(name, port),
         }
-        let guest = ports::with_early(decoder.into_remaining(), guest);
-        ports::finished(hidecore_stream::relay(ports::with_early(head, client), guest).await)?;
-        Ok(None)
+    }
+
+    fn port(self) -> u16 {
+        let (Self::Plain(port) | Self::Secure(port)) = self;
+        port
     }
 }
 
 /// What hideCore itself answers.
-struct Page {
-    status: &'static str,
+pub struct Page {
+    pub status: &'static str,
     title: String,
     /// HTML.
     body: String,
 }
 
 impl Page {
-    fn index(names: &[String], port: u16) -> Self {
+    fn index(names: &[String], at: At) -> Self {
         let body = if names.is_empty() {
             "<p>Nothing with pages runs now. What does gets a name here by itself.</p>".to_owned()
         } else {
-            links(names, port)
+            links(names, at)
         };
         Self {
             status: "200 OK",
@@ -439,7 +514,7 @@ impl Page {
     }
 
     /// `label` is whether one could say which is meant.
-    fn choose(name: &str, names: &[String], label: bool, port: u16) -> Self {
+    fn choose(name: &str, names: &[String], label: bool, at: At) -> Self {
         let label = if label {
             format!(
                 " The label <code>{}</code> says which one is meant.",
@@ -451,7 +526,7 @@ impl Page {
         Self {
             status: "300 Multiple Choices",
             title: format!("Which one of {name}?"),
-            body: format!("<p>It has several.{label}</p>{}", links(names, port)),
+            body: format!("<p>It has several.{label}</p>{}", links(names, at)),
         }
     }
 
@@ -467,7 +542,7 @@ impl Page {
         }
     }
 
-    fn silent(name: &str, problem: &str) -> Self {
+    pub fn silent(name: &str, problem: &str) -> Self {
         Self {
             status: "502 Bad Gateway",
             title: format!("{name} does not answer"),
@@ -513,11 +588,11 @@ impl Page {
         }
     }
 
-    fn nobody(name: &str, port: u16) -> Self {
+    fn nobody(name: &str, at: At) -> Self {
         Self {
             status: "404 Not Found",
             title: format!("Nothing that runs is called {name}"),
-            body: format!("<p><a href=\"{}\">What runs now</a></p>", address("", port)),
+            body: format!("<p><a href=\"{}\">What runs now</a></p>", at.address("")),
         }
     }
 
@@ -531,15 +606,15 @@ impl Page {
         }
     }
 
-    fn other(port: u16) -> Self {
+    fn other(at: At) -> Self {
         Self {
             status: "404 Not Found",
-            title: format!("Nothing publishes port {port}"),
-            body: format!("<p><a href=\"{}\">What runs now</a></p>", address("", port)),
+            title: format!("Nothing publishes port {}", at.port()),
+            body: format!("<p><a href=\"{}\">What runs now</a></p>", at.address("")),
         }
     }
 
-    fn html(&self) -> String {
+    pub fn html(&self) -> String {
         let title = escape(&self.title);
         format!(
             "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
@@ -554,11 +629,11 @@ impl Page {
     }
 }
 
-fn links(names: &[String], port: u16) -> String {
+fn links(names: &[String], at: At) -> String {
     let links = names.iter().map(|name| {
         format!(
             "<li><a href=\"{}\">{}.{SUFFIX}</a></li>",
-            escape(&address(name, port)),
+            escape(&at.address(name)),
             escape(name)
         )
     });
@@ -593,7 +668,7 @@ async fn send(mut client: TcpStream, page: &Page, only_head: bool) -> io::Result
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream as StdUnixStream;
     use std::sync::Mutex;
@@ -638,7 +713,7 @@ mod tests {
     /// A guest that says what the test wants, and whose containers answer
     /// with where the connection went and what came.
     #[derive(Default)]
-    struct Guest {
+    pub(crate) struct Guest {
         boots: AtomicUsize,
         sites: Mutex<Vec<Site>>,
         ports: Mutex<Vec<PublishedPort>>,
@@ -732,6 +807,11 @@ mod tests {
             };
             let (mut ours, theirs) = tokio::io::duplex(64 * 1024);
             let relay = hidecore_stream::relay(theirs, ports::with_early(early, stream));
+            // One that speaks HTTP.
+            if who.ends_with(":8000") {
+                let serve = crate::https::tests::serve(ours, who);
+                return tokio::join!(relay, serve).0;
+            }
             let serve = async {
                 ours.write_all(format!("{who}\n").as_bytes()).await?;
                 let (mut reader, mut writer) = tokio::io::split(ours);
@@ -742,13 +822,13 @@ mod tests {
         }
     }
 
-    struct FakeMachine {
+    pub(crate) struct FakeMachine {
         guest: Arc<Guest>,
         up: Arc<Mutex<bool>>,
         runtime: tokio::runtime::Handle,
     }
 
-    struct FakeBackend {
+    pub(crate) struct FakeBackend {
         guest: Arc<Guest>,
         runtime: tokio::runtime::Handle,
     }
@@ -799,14 +879,15 @@ mod tests {
         }
     }
 
-    struct World {
+    pub(crate) struct World {
         guest: Arc<Guest>,
-        engine: Arc<Engine<FakeBackend>>,
+        pub engine: Arc<Engine<FakeBackend>>,
+        pub web: Arc<Web>,
         port: u16,
     }
 
     impl World {
-        fn new(sites: Vec<Site>) -> Self {
+        pub fn new(sites: Vec<Site>) -> Self {
             let guest = Arc::new(Guest {
                 sites: Mutex::new(sites),
                 ..Guest::default()
@@ -816,11 +897,16 @@ mod tests {
                 runtime: tokio::runtime::Handle::current(),
             });
             let web = start(&engine, Some(0)).expect("listens");
-            let port = web.port;
-            tokio::spawn(ports::forward(engine.clone(), Some(web), Arc::default()));
+            let port = web.door.port;
+            tokio::spawn(ports::forward(
+                engine.clone(),
+                Some(web.clone()),
+                Arc::default(),
+            ));
             Self {
                 guest,
                 engine,
+                web,
                 port,
             }
         }
@@ -876,9 +962,13 @@ mod tests {
         }
 
         fn publish(&self, exposure: Option<Exposure>) {
+            self.publish_on(self.port, exposure);
+        }
+
+        pub fn publish_on(&self, port: u16, exposure: Option<Exposure>) {
             *self.guest.ports.lock().unwrap() = exposure
                 .map(|exposure| PublishedPort {
-                    port: self.port,
+                    port,
                     protocol: Protocol::Tcp,
                     exposure,
                 })
@@ -892,7 +982,7 @@ mod tests {
         format!("GET /a?b HTTP/1.1\r\nHost: {host}\r\nX: y\r\n\r\nbody")
     }
 
-    fn site(name: &str, port: u16, returns: bool) -> Site {
+    pub(crate) fn site(name: &str, port: u16, returns: bool) -> Site {
         Site {
             id: format!("id-{name}"),
             name: name.into(),

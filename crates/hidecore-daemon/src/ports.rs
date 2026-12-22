@@ -188,9 +188,11 @@ impl Listeners {
         ports: &[PublishedPort],
         machines: &mut [Machine],
     ) {
-        let shared = self.web.as_ref().map(|web| web.port);
-        let is_shared =
-            |port: &PublishedPort| port.protocol == Protocol::Tcp && Some(port.port) == shared;
+        let web = self.web.clone();
+        let doors: Vec<_> = web.iter().flat_map(|web| web.doors()).collect();
+        let is_shared = |port: &PublishedPort| {
+            port.protocol == Protocol::Tcp && doors.iter().any(|door| door.port == port.port)
+        };
         // What was asked for goes first.
         let published = ports.iter().filter(|port| !is_shared(port));
         let mut wanted: Vec<Way> = published
@@ -209,21 +211,22 @@ impl Listeners {
                 machine: Some(machine.name.clone()),
             }));
         }
-        // The names have one of them (ADR 0021), and pass on what is not for a
+        // The names have some of them (ADR 0021), and pass on what is not for a
         // name: to the container that publishes it, or else to a machine.
-        let mut behind_names = None;
-        if let Some(web) = &self.web {
-            let published = ports.iter().filter(|port| is_shared(port));
+        let mut behind_names = Vec::new();
+        for door in &doors {
+            let is_its = |port: &PublishedPort| is_shared(port) && port.port == door.port;
+            let published = ports.iter().filter(|port| is_its(port));
             let published = published.max_by_key(|port| port.exposure).map(|port| Way {
                 port: *port,
                 machine: None,
             });
             let way = published.or_else(|| {
                 let mut machines = wanted.iter().filter(|way| way.machine.is_some());
-                machines.find(|way| is_shared(&way.port)).cloned()
+                machines.find(|way| is_its(&way.port)).cloned()
             });
-            web.publish(way.as_ref().map(|way| (way.port.exposure, way.target())));
-            behind_names = way;
+            door.publish(way.as_ref().map(|way| (way.port.exposure, way.target())));
+            behind_names.extend(way);
         }
         wanted.retain(|way| !is_shared(&way.port));
         self.failed.retain(|way| wanted.contains(way));

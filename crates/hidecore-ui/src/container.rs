@@ -176,9 +176,10 @@ impl ContainerPane {
 
     fn render_overview(&self, container: &Container, cx: &mut Context<Self>) -> AnyElement {
         let colors = Colors::get(cx);
-        let address = show::address(container, self.store.read(cx).snapshot());
+        let snapshot = self.store.read(cx).snapshot();
+        let address = show::address(container, snapshot);
         let mut groups: Vec<_> = address
-            .map(|url| pane::address(url, colors))
+            .map(|url| pane::address(url, snapshot, colors))
             .into_iter()
             .collect();
         if !container.ports.is_empty() {

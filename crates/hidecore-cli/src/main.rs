@@ -189,7 +189,7 @@ mod macos {
     use hidecore_client::control::Client;
     use hidecore_core::config::Config;
     use hidecore_core::data;
-    use hidecore_core::model::{EngineState, EnvironmentKind};
+    use hidecore_core::model::{EngineState, EnvironmentKind, Https};
     use hidecore_core::paths::Paths;
     use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
@@ -431,6 +431,13 @@ mod macos {
                 let (size, about) = (Size(bytes).to_string(), part.about());
                 println!("  {:16}{size:>8}  {about}", part.name());
             }
+        }
+        match &status.https {
+            Some(Https::On { port }) => {
+                println!("The names answer over HTTPS too, on port {port}.");
+            }
+            Some(Https::Failed { why }) => println!("The names do not answer over HTTPS: {why}"),
+            None => {}
         }
         for environment in &status.environments {
             let kind = match &environment.kind {

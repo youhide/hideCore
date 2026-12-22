@@ -234,7 +234,7 @@ impl Render for ProjectPane {
                 let snapshot = self.store.read(cx).snapshot();
                 let address = show::project_address(&project.name, snapshot);
                 let mut groups: Vec<_> = address
-                    .map(|url| pane::address(url, colors))
+                    .map(|url| pane::address(url, snapshot, colors))
                     .into_iter()
                     .collect();
                 groups.push(

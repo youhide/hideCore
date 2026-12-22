@@ -15,6 +15,7 @@ use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
 use hidecore_core::config::{ByteSize, Config, FreezePolicy};
 use hidecore_core::machine::Share;
+use hidecore_core::model::Https;
 use hidecore_core::paths::Paths;
 use hidecore_platform::Host;
 
@@ -79,6 +80,8 @@ pub struct Settings {
     config: Option<Result<Config, String>>,
     /// What the daemon started with.
     applied: Option<Config>,
+    /// How the names over HTTPS do, for who asked for them.
+    https: Option<Https>,
     host: Host,
     /// Those that a shell can open in.
     terminals: Vec<String>,
@@ -114,6 +117,7 @@ impl Settings {
             file: Paths::current().map(|paths| paths.config_file),
             config: None,
             applied: None,
+            https: None,
             host: hidecore_platform::detect(),
             terminals: Vec::new(),
             filter: String::new(),
@@ -124,10 +128,12 @@ impl Settings {
             acknowledgements: None,
             _subscriptions: [
                 cx.observe(store, |this: &mut Self, store, cx| {
-                    let config = store.read(cx).snapshot().config.as_deref();
+                    let snapshot = store.read(cx).snapshot();
+                    let https = snapshot.https.clone();
+                    let config = snapshot.config.as_deref();
                     let applied = config.and_then(|text| Config::parse(text).ok());
-                    if this.applied != applied {
-                        this.applied = applied;
+                    if (&this.applied, &this.https) != (&applied, &https) {
+                        (this.applied, this.https) = (applied, https);
                         cx.notify();
                     }
                 }),
@@ -510,9 +516,24 @@ impl Settings {
         let text = "Gives the pages of projects, containers and machines a name each, such as \
                     web.shop.hidecore.localhost, with no port to publish. Only this computer \
                     reaches them.";
-        self.row(TITLE, text, None, control, cx)
-            .into_iter()
-            .collect()
+        let row = self.row(TITLE, text, None, control, cx);
+        let colors = Colors::get(cx);
+        // Only for who set it up, in the file.
+        let https = self.https.as_ref();
+        let https = https.map(|https| match https {
+            Https::On { .. } => "They answer over HTTPS too, with your certificate.".to_owned(),
+            Https::Failed { why } => format!("Not over HTTPS: {why}"),
+        });
+        let https = https.filter(|_| row.is_some()).map(|text| {
+            line().child(
+                div()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(colors.muted)
+                    .child(text),
+            )
+        });
+        row.into_iter().chain(https).collect()
     }
 
     fn menu_bar_row(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {

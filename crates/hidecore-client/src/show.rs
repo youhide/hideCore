@@ -8,6 +8,7 @@ use std::fmt;
 use hidecore_core::domains::{self, Place, Route, Site};
 use hidecore_core::guest::Protocol;
 use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
+use hidecore_core::model::Https;
 
 use crate::builds::{Build, BuildState};
 use crate::files::{Entry, FileKind};
@@ -194,6 +195,15 @@ pub fn address(container: &Container, snapshot: &Snapshot) -> Option<String> {
 pub fn project_address(project: &str, snapshot: &Snapshot) -> Option<String> {
     let name = domains::project_name(&sites(snapshot), project)?;
     Some(domains::address(&name, snapshot.domains?))
+}
+
+/// The same address over HTTPS, where that is on (ADR 0027).
+pub fn over_https(address: &str, snapshot: &Snapshot) -> Option<String> {
+    let Some(Https::On { port }) = snapshot.https else {
+        return None;
+    };
+    let name = domains::name_in(address.strip_prefix("http://")?)?;
+    Some(domains::secure_address(&name, port))
 }
 
 /// A column to order containers by.
@@ -1148,6 +1158,12 @@ mod tests {
         let by_name = Some("http://80.dev-2.hidecore.localhost".to_owned());
         let here = Some("http://localhost:3000".to_owned());
         assert_eq!(ports(&snapshot), [by_name, here.clone(), None, None]);
+        let shop = "http://shop.hidecore.localhost:7080";
+        assert_eq!(over_https(shop, &snapshot), None);
+        snapshot.https = Some(Https::On { port: 443 });
+        let secure = over_https(shop, &snapshot);
+        assert_eq!(secure.as_deref(), Some("https://shop.hidecore.localhost"));
+        assert_eq!(over_https("http://localhost:80", &snapshot), None);
         snapshot.domains = None;
         assert_eq!(ports(&snapshot), [None, here, None, None]);
     }

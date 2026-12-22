@@ -289,7 +289,7 @@ impl Render for MachinePane {
         let snapshot = self.store.read(cx).snapshot();
         let address = show::machine_address(&machine, snapshot);
         let groups = address
-            .map(|url| pane::address(url, colors))
+            .map(|url| pane::address(url, snapshot, colors))
             .into_iter()
             .chain(Self::render_ports(&machine, snapshot, colors))
             .chain([

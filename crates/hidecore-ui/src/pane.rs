@@ -210,11 +210,15 @@ pub fn link(text: impl Into<SharedString>, url: String, colors: Colors) -> AnyEl
         .into_any_element()
 }
 
-/// The group with the address of its pages.
-pub fn address(url: String, colors: Colors) -> Div {
+/// The group with the address of its pages, and the one over HTTPS where that is on.
+pub fn address(url: String, snapshot: &Snapshot, colors: Colors) -> Div {
+    let secure = show::over_https(&url, snapshot);
+    let secure = secure.map(|url| div().flex().child(link(url.clone(), url, colors)));
     let text = url.trim_start_matches("http://").to_owned();
     let link = link(text, url, colors);
-    group("Address", colors).child(div().flex().child(link))
+    group("Address", colors)
+        .child(div().flex().child(link))
+        .children(secure)
 }
 
 pub fn now() -> i64 {

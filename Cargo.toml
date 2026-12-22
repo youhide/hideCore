@@ -34,6 +34,9 @@ gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit"] }
 h2 = "0.4.21"
 http = "1"
+http-body-util = "0.1.5"
+hyper = "1.13"
+hyper-util = { version = "0.1.22", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
 libc = "0.2"
@@ -45,6 +48,7 @@ notify = "9.0.1"
 objc2-virtualization = "0.3"
 prost = "0.14.6"
 nix = "0.31"
+rcgen = { version = "0.14.12", default-features = false, features = ["pem", "ring"] }
 rsa = { version = "0.10", default-features = false, features = ["pkcs1v15"] }
 rustix = "1"
 tray-icon = { version = "0.28", default-features = false }
@@ -62,6 +66,7 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tempfile = "3"
 thiserror = "2"
 tokio = "1"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 tokio-vsock = "0.7"
 toml = "1"
 toml_edit = "0.25.22"

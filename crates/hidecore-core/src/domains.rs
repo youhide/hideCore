@@ -73,7 +73,7 @@ pub enum Up {
 }
 
 /// What a connection is led to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
     /// By its ID.
     Container(String),
@@ -386,10 +386,20 @@ pub fn project_name(sites: &[Site], project: &str) -> Option<String> {
 
 /// The address of a name, for a daemon that listens on `port`.
 pub fn address(name: &str, port: u16) -> String {
+    address_at("http", 80, name, port)
+}
+
+/// The same over HTTPS (ADR 0027).
+pub fn secure_address(name: &str, port: u16) -> String {
+    address_at("https", 443, name, port)
+}
+
+fn address_at(scheme: &str, usual: u16, name: &str, port: u16) -> String {
     let dot = if name.is_empty() { "" } else { "." };
-    match port {
-        80 => format!("http://{name}{dot}{SUFFIX}"),
-        port => format!("http://{name}{dot}{SUFFIX}:{port}"),
+    if port == usual {
+        format!("{scheme}://{name}{dot}{SUFFIX}")
+    } else {
+        format!("{scheme}://{name}{dot}{SUFFIX}:{port}")
     }
 }
 

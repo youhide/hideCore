@@ -55,6 +55,9 @@ pub struct Status {
     /// The port of the names under `hidecore.localhost`. `None` without them.
     #[serde(default)]
     pub domains: Option<u16>,
+    /// The same over HTTPS, if the user set it up.
+    #[serde(default)]
+    pub https: Option<Https>,
     /// The text of `config.toml` as the daemon read it at its start: what is
     /// in use, whatever the file says since.
     #[serde(default)]
@@ -63,6 +66,19 @@ pub struct Status {
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]
     pub vm: Option<VmUsage>,
+}
+
+/// Whether the names answer over HTTPS too (ADR 0027).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Https {
+    On {
+        port: u16,
+    },
+    /// It was asked for, and this is in the way.
+    Failed {
+        why: String,
+    },
 }
 
 /// What the VM's own process uses of the host, everything in it included.
