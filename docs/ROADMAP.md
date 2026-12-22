@@ -197,6 +197,9 @@ The sidebar, grouped:
 
 ## M6: v0.4, Linux machines
 
+How they work is proposed in
+[ADR 0023](adr/0023-linux-machines.md); no code before it is accepted.
+
 - [ ] `hidecore machine create ubuntu`, `hidecore shell ubuntu`.
 - [ ] Images for Ubuntu, Debian, Fedora, Arch and Alpine.
 - [ ] systemd inside, the user's name and home, the Mac's files at the same

@@ -1,0 +1,418 @@
+# 0023. Linux machines: whole distributions in system containers
+
+- **Status:** Proposed
+- **Date:** 2026-12-22
+
+## Context
+
+M6 brings Linux machines: an Ubuntu or a Fedora next to Docker, with its own
+packages, services and shell, that knows the user and sees the Mac's files.
+[ADR 0005](0005-one-vm-many-environments.md) made room for them as more
+environments in the one VM, and left open whether our own code or an existing
+tool runs them, to be decided by measurement.
+
+A machine is not a bigger container. It has an init system, lives for months,
+and people treat it as a computer: they `sudo`, install services, restart it.
+The docker environment ([ADR 0011](0011-the-guest-system-image.md))
+is root in the VM, which is fine for a program we ship and not for a system
+the user changes at will.
+
+### What was tried
+
+The guest's own kernel (6.18.70, x86_64, as CI built it) and base image were
+booted in QEMU, and five distributions run on them as described below, by less than a
+hundred lines of test code that are not part of hideCore. QEMU emulated the processor,
+so only sizes and yes-or-no answers count, not times.
+
+| | Init | On disk | Reaches | Memory: the machine's cgroup | Memory the VM lost |
+|---|---|---|---|---|---|
+| Ubuntu 26.04 | systemd 259 | 207 MB | `running` | 17 MB | 13 MB |
+| Debian stable | systemd | 217 MB | `running` | 18 MB | 16 MB |
+| Fedora 45 | systemd 262 | 235 MB | `running` | 21 MB | 9 MB |
+| Arch | systemd 262 | 471 MB | `running` | 31 MB | not read |
+| Alpine | OpenRC | 30 MB | its runlevel, with no service in it | 1 MB | none to see |
+
+"Running" is with the units masked that the Decision names. The memory is of a
+machine that has just started and does nothing; about half is file cache. The
+last column is how much `MemAvailable` fell, once each, so read it as a size
+and not to the megabyte. A login session with a user manager adds about 12 MB.
+Idle, the Ubuntu one used 0.1% of one emulated processor.
+
+Also seen to work in the Ubuntu machine: `sudo`, user units and their journal,
+SSH and SFTP without a port, `iptables`, an own `ip_forward`, `dockerd` as a
+service with overlayfs and a published port, `reboot` and `poweroff` told apart
+from outside, and a clean stop in 0.8 s.
+
+Not tried: Apple's file sharing, arm64, real services under OpenRC, the bridge
+next to Docker's own, and anything on a Mac.
+
+## Decision
+
+### 1. What a machine is
+
+- **A system container of its own user namespace.** It gets every namespace the
+  docker environment has, and a user and a network one besides. Its root is
+  nobody in the VM: each machine has a range of 1,048,576 user IDs, so
+  `sudo`, services and containers inside it are other users than in the VM, in
+  Docker and in the other machines. The range is that large because rootless
+  containers inside a machine need IDs of their own.
+- **Its files are a plain folder on the data disk**, with the IDs the
+  distribution gave them, mounted through an ID map. Nothing is rewritten when
+  a machine is made, moved or exported.
+- **Our own launcher runs it**, the one of ADR 0011 with these additions. The
+  machine's own `/sbin/init` is its PID 1; nothing of ours runs inside.
+
+| Shared with the VM | Its own |
+|---|---|
+| The kernel, the processors, the memory and its ceiling | Root filesystem, users, packages, services |
+| The data disk's free space | Processes, hostname, IPC, cgroups, `/dev`, `/tmp` |
+| The Mac's folders that it was given | Network: interfaces, address, ports, firewall |
+
+**What root in it can do.** Everything in the machine. Not in the VM: it could
+not mount the data disk, write the kernel's settings or see other processes.
+To the Mac's files that it was given, it does what the user could do.
+
+**What this is not.** A machine is no place for hostile code. A hole in the
+kernel leads to the VM, and with it to Docker's data and every folder shared
+with the VM. No hole at all is needed for the user's home: who can write to
+`~/.zshrc` runs on the Mac when the next terminal opens. That is why which
+folders a machine sees is set for each one (4), and why the app says this where
+it is set.
+
+*Considered:*
+
+- *Root in the VM, as the docker environment.* Simpler by the ID maps. One
+  `mount /dev/vdb` and a machine has everybody's data.
+- *LXC, Incus or systemd-nspawn.* They do this well. They also bring a daemon
+  and a database, a C library with its own configuration, or systemd in the
+  base image, to do for us what those few lines did in the test. Their memory was not
+  measured: there was nothing left for them to solve.
+- *Layers over a shared image*, as containers have. It saves space from the
+  second machine on. It ties the machine to an image store for life, and
+  Docker inside could not use overlayfs, which refuses to write on top of
+  another overlay.
+
+*To check in the VM:* an escape list run as a test: the data disk, other
+machines' files, `/proc/sysrq-trigger`, kernel settings, module loading, BPF.
+
+### 2. Where the images come from
+
+- **The distributions' own container images, from public registries. We host
+  nothing.** Every one but Arch is published for both processors.
+
+  | | Source, in this order | arm64 |
+  |---|---|---|
+  | Ubuntu, Debian, Alpine | Docker Hub's official images; Amazon's mirror of them | yes |
+  | Fedora | Fedora's registry; Docker Hub | yes |
+  | Arch | Arch's repository on Docker Hub; the one on Quay | no: see below |
+
+- **Then the distribution's own package manager adds what a container image
+  leaves out**: the init system, D-Bus, `sudo`, an SSH server, `iproute2`. It
+  runs inside the new machine's namespaces, never in the VM. Here, on a fast
+  line and without the image itself, that took 3 s (Alpine) to 19 s (Ubuntu).
+- **How they are checked:** a tag is resolved over TLS to a digest, and every
+  byte is checked against it. Packages are checked by the package manager, with
+  the keys in the image. The digest and the date are kept with the machine.
+- **What is kept:** the compressed layers, in containerd's store in the VM,
+  under a namespace of our own so that `docker images` does not list them. They
+  make the second Ubuntu quick, and go when no machine was made of them for a
+  month. The unpacked files belong to the machine alone.
+- **Releases** are a short list in hideCore: the supported ones of each
+  distribution, the newest long-term one by default. A new release needs a new
+  hideCore, or `--image`, which takes any reference of the same distribution.
+- **Arch on Apple silicon.** Arch itself is x86_64 only. Arch Linux ARM is
+  another project: one tarball of 829 MB, last made in August 2026, over
+  plain HTTP, [signed](https://archlinuxarm.org/about/downloads) with the
+  [key of its packages](https://archlinuxarm.org/about/package-signing). We
+  take it with that key pinned in hideCore, refuse it without a good signature,
+  and say in the app whose it is.
+
+*Considered:*
+
+- *The images of linuxcontainers.org.* Ready with an init, for both processors,
+  Arch included. They are made for that project's own tools, by it and not by
+  the distributions; it has
+  [closed them to others](https://discuss.linuxcontainers.org/t/important-notice-for-lxd-users-image-server/18479)
+  before, and we did not find its terms for a product like ours.
+- *Cloud images.* Whole and signed, and made for virtual machines: hundreds of
+  megabytes more, a kernel, cloud-init, and often a disk image to take apart.
+- *Images made for WSL.* Root filesystems with systemd, from the distributions,
+  but not all of them and not all for arm64, set up for Windows. For M8 they
+  are worth another look.
+- *Building and hosting our own.* Quickest to start, and then their security
+  updates are our job for ever.
+
+*To check in the VM:* that containerd's transfer service can pull and unpack
+into another namespace for us; all five on arm64.
+
+### 3. The init system
+
+- **systemd by its [container interface](https://systemd.io/CONTAINER_INTERFACE/):**
+  `container=hidecore`, the machine's ID in `container_uuid`, mounts shared, a
+  notification socket that says when it is up, and `SIGRTMIN+3` to stop it.
+- **cgroup:** version 2 only, with a cgroup namespace. The machine's root owns
+  its own cgroup and gets every controller, so `MemoryMax=` in a unit works.
+- **`/dev`** is a small tmpfs with `null`, `zero`, `full`, `random`, `urandom`,
+  `tty`, `fuse` and `net/tun` from the VM, and a `devpts`, `shm`, `mqueue` and
+  console of its own. No disk, no `kmsg`. `/sys` is read-only, by which udev
+  and what depends on it stay out by themselves.
+- **Masked:** `systemd-modules-load` (our kernel has no modules, and the unit
+  fails), `systemd-firstboot` (Arch's image stops at boot, probably to ask its
+  questions on a console nobody reads), `console-getty`, `systemd-networkd` and
+  its wait, `systemd-resolved`, and the SSH server's own unit: Debian starts it
+  as soon as it is installed.
+- **Alpine:** busybox's `init` with OpenRC, without the terminals `inittab`
+  starts, and with the few boot services a container can run. It is stopped
+  with `poweroff` inside.
+- **`reboot` inside restarts the machine and `poweroff` turns it off.** The
+  kernel ends PID 1 with a different signal for each.
+- **The kernel** needed nothing new for all of the above. `ufw` and `firewalld`
+  want netfilter matches we leave out (`comment`, `multiport`, `limit`, `LOG`).
+  They go in if they cost the boot nothing that can be measured. Snaps need
+  loop devices and squashfs, and stay out.
+
+*Considered:* our own init with the services started by us, as in the docker
+environment. Then a machine is a container with a shell: `systemctl` and every
+tutorial fail.
+
+*To check in the VM:* OpenRC with real services; how long each takes to start,
+which the emulated processor could not say.
+
+### 4. The user and the Mac's files
+
+- **The Mac's user name, with UID and GID 1000 inside, which the ID map makes
+  the Mac's own outside** (501 and 20). The user's files on the Mac are the
+  user's in the machine, and the other way round.
+- **Not 501 inside, as on the Mac.** Linux distributions take numbers below
+  1000 for services. Under systemd 259 such a user got no user manager and no
+  journal of its own, which breaks `systemctl --user`. The Mac's group 20 would
+  read as `dialout` or `games`.
+- An image that has a user 1000 already (Ubuntu's) loses it first.
+- **Home is `/home/<name>`, in the machine.** The Mac's home is at
+  `/Users/<name>`. One home for both would have two systems write the same
+  `.bashrc`, `.cargo/bin` and caches, with programs neither can run for the
+  other.
+- **The shell** is the distribution's: `bash`, which Alpine gets installed.
+  `--shell` or `chsh` change it.
+- **`sudo` asks for no password.** The user has none: whoever controls the
+  Mac's account controls the machine.
+- **The Mac's folders are at the same paths.** By default, the user's home and
+  `/Volumes`, writable. Not `/tmp`, `/private` and `/var/folders`, which the
+  docker environment does have: a machine's `/tmp` is its own.
+- **Each machine has its own list:** `--share PATH[:ro]`, or `--no-share`. Only
+  from the Mac, never from inside. It can only hold what the VM is given.
+- `hidecore shell` opens in the Mac's current folder if the machine sees it.
+- File events work by [ADR 0015](0015-file-events-reach-containers.md): the
+  folders of a machine count as those of a container that runs. A whole home is
+  too much to watch, so only folders are followed that a process in the machine
+  has a watch on.
+
+*To check in the VM, before any code:* what Apple's server makes of all this.
+It [works as the user who runs the VM and ignores changes of
+owner](https://developer.apple.com/documentation/virtualization/vzvirtiofilesystemdevice),
+and developers [report](https://developer.apple.com/forums/thread/779419) that
+a file seems to belong to whoever asks. An ID-mapped mount of the share itself
+needs [the server's consent](https://lwn.net/Articles/988657/), which Apple's
+is not known to give; the plan above does not need one, since the share is
+bound as it is and the machine's map has the Mac's IDs in it. Then: who owns
+files made by the user, by root and by a service; Git's ownership check; and
+how the watches of a process can be listed.
+
+### 5. The network
+
+- **An address of its own on a bridge in the VM,** set from outside before the
+  init starts: no DHCP client, and nothing in the machine to configure. The
+  agent picks a private range that neither the VM's network nor Docker uses,
+  keeps it, and hides it behind the VM's address. Machines reach each other,
+  and what containers publish.
+- **DNS** is the VM's `resolv.conf`, read-only, as in the docker environment.
+- **A port a machine listens on is on the Mac's `localhost` at once,** on the
+  same number, on the loopback only, through the daemon's forwarder
+  ([ADR 0019](0019-every-stream-has-its-own-flow-control.md)). Also one that
+  listens on the machine's own `127.0.0.1`: the agent connects from inside its
+  network. If the number is taken on the Mac, the first keeps it, and the app
+  says so. What the system itself opens (DNS, DHCP, time) is left out, and so
+  is port 80, which the names have. `--no-ports` turns it off.
+- **How the agent knows:** it reads the machine's table of listening sockets.
+  Nothing can start to listen without using the processor, so it reads the
+  table only when the machine's cgroup has, once a second at most.
+- **Names:** `ubuntu.hidecore.localhost`, by the rule of
+  [ADR 0021](0021-local-domains-are-names-under-localhost.md): port 80, then
+  8080, then the only one, or else a page that names them, each at
+  `3000.ubuntu.hidecore.localhost`. The order for one name is a project, a
+  container, a machine. Creating a machine refuses a name that is taken.
+
+*Considered:* the VM's own network, as the docker environment has. No bridge
+and no table to read, but two machines could not both have a web server, and
+a `ufw enable` in one would close all of them.
+
+*To check in the VM:* that Docker leaves the bridge's traffic alone. `dockerd`
+sets the forwarding policy to drop, and has `--ip-forward-no-drop` against it;
+IPv6; a VPN on the Mac.
+
+### 6. Shells and SSH
+
+- **`hidecore shell ubuntu [command…]`** goes through the daemon and the agent,
+  as `docker exec` does, and needs no SSH. The agent asks the machine's systemd
+  for the session, with PAM, so it is a real one: a user manager,
+  `XDG_RUNTIME_DIR`, `loginctl`. On Alpine it runs `login`. It creates nothing:
+  an unknown name is an error that says how to make one.
+- **SSH without a port.** `hidecore ssh-proxy ubuntu` is a `ProxyCommand`. For
+  each connection the agent starts the distribution's `sshd -i` in the machine,
+  in a unit of its own, with the connection as its input and output. Nothing
+  listens, in the machine or on the Mac.
+- **The configuration** is `~/.hidecore/ssh/config`, written by us, with a host
+  `ubuntu.hidecore` for each machine. `ssh` reads it through one `Include` line
+  at the top of `~/.ssh/config`. That file is the user's: the app and
+  `hidecore ssh setup` offer to add the line, and show it.
+- **Keys:** an Ed25519 pair of hideCore's own in `~/.hidecore/ssh`, readable by
+  the user only, made with the first machine. The public half reaches the
+  machine through a folder the agent mounts there, so the user's
+  `authorized_keys` stay theirs. The machine's host key is made when the machine
+  is, and is in our `known_hosts` from the start: there is no first-time
+  question, and a changed key is an error.
+- **Editors:** those that run the system's `ssh` need no more than this: a
+  shell, `tar`, `curl` and forwarding, which are there.
+
+*Considered:*
+
+- *An SSH server in the agent, for all machines.* No package to install. Then
+  SFTP, agent forwarding and every corner that editors use are ours to get
+  right.
+- *`sshd` on a forwarded port.* Works with every client, and opens a door that
+  any program on the Mac can knock on.
+- *The user's own public key.* It may need a passphrase or a touch, and there
+  may be none.
+
+*To check:* VS Code, Zed and a JetBrains IDE, on Ubuntu and on Alpine, where
+musl is a known obstacle for some; whether JetBrains follows `Include`. Whether
+a session from `sshd -i` ends when the window is closed.
+
+### 7. Mac commands from inside
+
+- **What it opens:** a program in the machine that can run commands on the Mac
+  is a program on the Mac. No list of allowed commands changes that for one
+  that takes arguments.
+- **So it is off.** It is turned on for one machine, from the Mac, in the app or
+  with `hidecore machine set ubuntu mac-commands on`, which says the sentence
+  above. Then `mac <command>` runs it as the user, in the same folder, with its
+  input, output and exit code. Never as root.
+- **One thing is on: opening a web address.** `xdg-open https://…` opens the
+  Mac's browser, which is how command-line tools sign in. Only `http` and
+  `https`, and not more than a few a minute.
+- Nobody is asked for each command: a question that comes often is answered
+  without reading.
+
+*Considered:* on by default. It is the more pleasant demonstration. For a home
+that is writable the difference is smaller than it looks (1), but not for a
+machine made with `--no-share`.
+
+*To check:* that the request can only come from the machine it claims, since
+the agent hands it over.
+
+### 8. When it stops
+
+[ADR 0010](0010-memory-comes-back-by-stopping.md) keeps the VM while a machine
+runs. A machine always runs `init`, so "runs" would mean for ever, and one
+forgotten shell would cost the Mac the VM's memory until it restarts.
+
+- **A machine is in use while** any of these is true:
+  1. a shell or an SSH connection is open;
+  2. something started from a shell is left running, also after it was closed:
+     `tmux`, a server in the background;
+  3. it listens on a port that reaches the Mac;
+  4. a connection to one of its ports is open.
+- **Otherwise it stops after `idle.after`,** the same five minutes, and with
+  the last machine and container so does the VM. It is a clean shutdown.
+- **The next shell or SSH connection starts it.** A request for its name does
+  not, and gets a page that says it is asleep: a tab left open must not wake it
+  (ADR 0021).
+- **`--keep-running`** is for what the rule cannot see, a cron job or a service
+  without a port. Such a machine starts with the VM, and keeps it up.
+- **What the user sees:** Running, Asleep or Off, and for one that runs, why:
+  "In use: port 5432 (postgres)". Off is what `poweroff` or
+  `hidecore machine stop` leave, and only the user ends it.
+- Before a freeze ([ADR 0010](0010-memory-comes-back-by-stopping.md), point 2),
+  a machine counts as a container does.
+
+*Considered:*
+
+- *Never stop one by itself.* Nothing to explain, and the promise of an idle
+  Mac is gone for whoever makes a machine.
+- *Low processor use as idle.* A database that waits looks as idle as an empty
+  machine.
+- *Freezing the machine's cgroup.* No processor time, and all of its memory.
+
+*To check:* that a stop and a start stay short enough not to be noticed. If a
+start takes more than two seconds on the Intel Mac, the default is discussed
+again.
+
+### 9. Disk
+
+- **One data disk for all.** A machine is a folder in it, with its settings
+  beside its files. The app shows what each one takes. There are no limits per
+  machine: a full disk is full for everyone, and the app warns before.
+- **Deleting** asks for the name to be typed, stops the machine, renames the
+  folder, which makes it gone at once, and frees the space in the background.
+  The disk image shrinks on the Mac as it does for Docker.
+- **Export** is a `tar` compressed with zstd, on the Mac, of a machine that was
+  stopped for it: the files with the distribution's own IDs, ACLs, attributes
+  and holes, and the settings in one file besides. `docker import` reads it
+  too.
+- **Import** unpacks inside the namespaces of the machine it makes, so a
+  crafted archive reaches nothing outside. It also takes a plain root
+  filesystem in a `tar`. The Mac's folders are not in either, and an import
+  starts with the default list, not with one from the file.
+- **A copy** (`hidecore machine copy`) is a stop and a copy of the folder. ext4
+  has no cheap one.
+
+*To check:* time and size for a machine of 10 GB; the holes and attributes, by
+the test that `hidecore migrate` has.
+
+### 10. On Linux and Windows
+
+- **Holds without a VM (M7):** the images, the init, the user namespace, the
+  names, shells, SSH, the rule for idle, export. The user keeps their own UID.
+- **Does not:**
+  - ID-mapped mounts of a disk need root. Without it, the files are written
+    with shifted IDs from `/etc/subuid`, and export shifts them back.
+  - The bridge needs root too. Without it, a user-mode network carries the
+    traffic.
+  - cgroups come from the user's own systemd, by delegation.
+  - Mac commands become commands on the host, with the same rule.
+  - Stopping an idle machine frees its own few megabytes and no VM.
+  - SELinux and AppArmor on the host have a say, and Ubuntu restricts user
+    namespaces to programs with a profile.
+- **Windows (M8):** the same as on macOS, inside our WSL distribution, if its
+  kernel has what ours has.
+
+## Consequences
+
+- An idle machine costs tens of megabytes, as ADR 0005 hoped, and none when it
+  sleeps. On Intel Macs the VM still keeps the most it ever used until it stops.
+- Creating one needs the network, and takes as long as the distribution's
+  mirror does.
+- The launcher grows two namespaces, ID maps and a second kind of init. The
+  docker environment stays as it is; moving it into a user namespace is a
+  decision of its own.
+- `EnvironmentKind::Machine` is there already. The guest protocol and the
+  control API get the machine's life cycle, a session with a terminal, and the
+  ports that it listens on.
+- The base image gets GNU `tar` for export and import.
+- hideCore depends on registries it does not run, as Docker does.
+- Work goes in this order, each step usable: create, start, stop, delete and
+  shell for Ubuntu; the other four; ports and names; idle; SSH; export and
+  import; Mac commands; the app.
+
+## For the owner to choose
+
+Each has a proposal above, and nothing is written until these are settled.
+
+| | Proposal | The other way |
+|---|---|---|
+| 1. The Mac's files in a new machine | Home and `/Volumes`, writable | Nothing until a folder is named |
+| 2. The user's number inside | 1000 | 501, as on the Mac, without user services |
+| 3. Commands on the Mac from a machine | Off, only web addresses open | On |
+| 4. A machine nobody uses | Stops after five minutes | Runs until told to stop |
+| 5. hideCore's Docker inside a machine | Not there, a switch for each machine: its socket is root in the docker environment | There from the start |
+| 6. Arch on Apple silicon | From Arch Linux ARM, checked by its signature | Not offered |
