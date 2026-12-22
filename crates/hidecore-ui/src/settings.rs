@@ -399,15 +399,23 @@ impl Settings {
     fn machine(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
         let (vm, default) = (&config.vm, Config::default().vm);
         let cpus = vm.cpus.map_or(self.host.cpus as u64, u64::from);
-        // As the daemon decides it: half of the machine's.
-        let memory = vm.memory.map_or(self.host.memory / 2, |size| size.0);
+        // On Linux the containers share the computer, as any program does.
+        let linux = self.host.linux.is_some();
+        // As the daemon decides it: half of the machine's for a VM.
+        let most = self.host.memory / if linux { 1 } else { 2 };
+        let memory = vm.memory.map_or(most, |size| size.0);
         let top = self.host.memory;
-        let mut rows =
-            vec![
+        let mut rows = vec![
             self.stepped(
                 (
                     "Processors",
-                    "How many the Linux VM may use. All of this machine's, unless you say less.",
+                    if linux {
+                        "How much of them everything in it may use together. All, unless you \
+                         say less."
+                    } else {
+                        "How many the Linux VM may use. All of this machine's, unless you say \
+                         less."
+                    },
                 ),
                 (cpus.to_string(), vm.cpus.is_none()),
                 (1..=self.host.cpus as u64, cpus),
@@ -417,18 +425,28 @@ impl Settings {
             self.stepped(
                 (
                     "Memory",
-                    "The most the VM may hold: a ceiling, not a reservation. Half of this \
-                     machine's, unless you say otherwise.",
+                    if linux {
+                        "The most everything in it may hold together. No limit, unless you say \
+                         one."
+                    } else {
+                        "The most the VM may hold: a ceiling, not a reservation. Half of this \
+                         machine's, unless you say otherwise."
+                    },
                 ),
                 (gib(memory), vm.memory.is_none()),
                 (
-                    MEMORY.into_iter().map(|size| size * GIB).filter(move |size| *size <= top),
+                    MEMORY
+                        .into_iter()
+                        .map(|size| size * GIB)
+                        .filter(move |size| *size <= top),
                     memory,
                 ),
                 |size| Change::Memory(size.map(ByteSize)),
                 cx,
             ),
-            self.stepped(
+        ];
+        if !linux {
+            rows.push(self.stepped(
                 (
                     "Disk",
                     "How large the data disk may grow. It takes only the space it uses, and one \
@@ -438,8 +456,8 @@ impl Settings {
                 (DISK.into_iter().map(|size| size * GIB), vm.disk.0),
                 |size| Change::Disk(size.map(ByteSize)),
                 cx,
-            ),
-        ];
+            ));
+        }
         // Only Macs with Apple silicon have it.
         if self.host.mac.is_some() && self.host.arch == hidecore_platform::Arch::Arm64 {
             let on = vm.rosetta;
@@ -468,16 +486,25 @@ impl Settings {
             let policy = (policy != FreezePolicy::NoContainers).then_some(policy);
             let _ = this.update(cx, |this, cx| this.change(Change::Freeze(policy), cx));
         };
-        let what = match idle.freeze {
-            FreezePolicy::NoContainers => {
+        let what = match (idle.freeze, cfg!(target_os = "linux")) {
+            (FreezePolicy::NoContainers, false) => {
                 "Stops the VM when no container runs, and gives its memory back. The next use of \
                  Docker starts it."
             }
-            FreezePolicy::NoTraffic => {
+            (FreezePolicy::NoContainers, true) => {
+                "Stops the engine when no container runs, and gives its memory back. The next \
+                 use of Docker starts it."
+            }
+            (FreezePolicy::NoTraffic, false) => {
                 "Stops the VM when no container runs. With containers that nothing talks to, it \
                  pauses: no CPU, their memory kept."
             }
-            FreezePolicy::Never => "Keeps the VM running, with its memory.",
+            (FreezePolicy::NoTraffic, true) => {
+                "Stops the engine when no container runs. With containers that nothing talks to, \
+                 it pauses: no CPU, their memory kept."
+            }
+            (FreezePolicy::Never, false) => "Keeps the VM running, with its memory.",
+            (FreezePolicy::Never, true) => "Keeps the engine running, with its memory.",
         };
         let after = idle.after.as_secs();
         [
@@ -1037,7 +1064,14 @@ impl Render for Settings {
             None => (None, Vec::new()),
             Some(Ok(config)) => {
                 let groups = [
-                    ("Linux VM", self.machine(&config, cx)),
+                    (
+                        if cfg!(target_os = "linux") {
+                            "Engine"
+                        } else {
+                            "Linux VM"
+                        },
+                        self.machine(&config, cx),
+                    ),
                     ("When idle", self.idle(&config, cx)),
                     ("Network", self.domains(&config, cx)),
                     ("Shells", self.shells(&config, cx)),

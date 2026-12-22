@@ -73,7 +73,7 @@ fn groups(paths: Option<&Paths>) -> Vec<Group> {
                     "hidecore logs --follow",
                     "What the daemon says, as it says it.",
                 ),
-                entry("hidecore logs --vm", "The console of the Linux VM."),
+                entry("hidecore logs --vm", "What Linux and Docker say in it."),
                 entry("hidecore config", "Opens config.toml in your editor."),
                 entry("hidecore stop", "Stops everything until the next start."),
             ],

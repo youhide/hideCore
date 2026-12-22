@@ -19,6 +19,13 @@ use crate::time::Time;
 /// Bytes, as Docker writes them.
 pub struct Size(pub u64);
 
+/// What the engine runs in, after "the": on Linux there is no VM (ADR 0028).
+pub const HOST: &str = if cfg!(target_os = "linux") {
+    "engine"
+} else {
+    "Linux VM"
+};
+
 impl fmt::Display for Size {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const UNITS: [&str; 4] = ["kB", "MB", "GB", "TB"];

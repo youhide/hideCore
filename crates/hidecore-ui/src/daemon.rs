@@ -18,17 +18,25 @@ pub enum Start {
     Failed(String),
 }
 
-/// The bundle's `hidecore`. `None` for an app that is not in a bundle, as
+/// The `hidecore` this app came with. `None` for an app by itself, as
 /// `cargo run` starts it: whoever runs that runs a daemon too.
 pub fn command() -> Option<PathBuf> {
     beside(&std::env::current_exe().ok()?.canonicalize().ok()?)
 }
 
+/// What says that the programs are in a whole hideCore: its `hidecore` starts
+/// only that.
+const WHOLE: &str = if cfg!(target_os = "linux") {
+    "guest/hidecore-guest"
+} else {
+    "Info.plist"
+};
+
 fn beside(exe: &Path) -> Option<PathBuf> {
     let programs = exe.parent()?;
     let command = programs.join("hidecore");
-    let bundle = programs.parent()?.join("Info.plist");
-    (bundle.is_file() && command.is_file()).then_some(command)
+    let whole = programs.parent()?.join(WHOLE);
+    (whole.is_file() && command.is_file()).then_some(command)
 }
 
 /// Whether opening the app has to start a daemon: none runs, or one of
@@ -78,7 +86,9 @@ mod tests {
         fs::write(programs.join("hidecore"), "").unwrap();
         let app = programs.join("hidecore-ui");
         assert_eq!(beside(&app), None);
-        fs::write(root.path().join("hideCore.app/Contents/Info.plist"), "").unwrap();
+        let whole = root.path().join("hideCore.app/Contents").join(WHOLE);
+        fs::create_dir_all(whole.parent().unwrap()).unwrap();
+        fs::write(whole, "").unwrap();
         assert_eq!(beside(&app), Some(programs.join("hidecore")));
     }
 

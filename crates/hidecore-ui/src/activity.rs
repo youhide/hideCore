@@ -428,7 +428,8 @@ impl Activity {
     fn render_vm(&self, vm: Taken, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = Colors::get(cx);
         let text = format!(
-            "With everything in it, the Linux VM takes {} of memory and {} of a processor.",
+            "With everything in it, the {} takes {} of memory and {} of a processor.",
+            show::HOST,
             Size(vm.memory),
             show::percent(vm.cpus),
         );
@@ -725,7 +726,7 @@ impl Render for Activity {
             Some(EngineState::Stopped | EngineState::Stopping) => {
                 Some(("hideCore is asleep", "Nothing runs, so nothing is used."))
             }
-            Some(EngineState::Starting) => Some(("Waking up", "The Linux VM is starting.")),
+            Some(EngineState::Starting) => Some(("Waking up", "The engine is starting.")),
             _ => None,
         };
         if let Some((title, text)) = resting {
@@ -738,6 +739,7 @@ impl Render for Activity {
         };
         let of = match memory {
             0 => String::new(),
+            _ if cfg!(target_os = "linux") => format!("of {} on this computer", Size(memory)),
             _ => format!("of {} in the VM", Size(memory)),
         };
         div()

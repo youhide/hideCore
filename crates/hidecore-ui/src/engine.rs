@@ -3,7 +3,7 @@
 
 use gpui::{AnyElement, App, ClickEvent, Entity, SharedString, div, prelude::*, px};
 use hidecore_client::live::{Action, Snapshot};
-use hidecore_client::show::Mood;
+use hidecore_client::show::{HOST, Mood};
 use hidecore_core::model::EngineState;
 
 use crate::daemon::{self, Start};
@@ -88,7 +88,7 @@ pub fn instead_of_list(store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
             "It wakes up by itself when something uses Docker.".to_owned(),
             snapshot.engine == Some(EngineState::Stopped),
         ),
-        Some(EngineState::Starting) => ("Waking up", "The Linux VM is starting.".to_owned(), false),
+        Some(EngineState::Starting) => ("Waking up", format!("The {HOST} is starting."), false),
         Some(EngineState::Running | EngineState::Frozen) => (
             "Asking Docker",
             snapshot.problem.clone().unwrap_or_default(),
@@ -112,7 +112,11 @@ fn not_running(store: &Entity<Store>, cx: &App) -> AnyElement {
         Start::Going => {
             return message(
                 "Starting hideCore",
-                "The first time, macOS may ask what it is allowed to do.",
+                if cfg!(target_os = "macos") {
+                    "The first time, macOS may ask what it is allowed to do."
+                } else {
+                    "The first time takes a little longer."
+                },
                 colors,
             )
             .into_any_element();

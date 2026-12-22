@@ -287,9 +287,14 @@ impl Welcome {
         let (title, text) = match (snapshot.engine, store.start()) {
             (None, Start::Going) => (
                 "Starting hideCore",
-                "macOS may say that hideCore runs in the background: that is how Docker works \
-                 with this window closed."
-                    .to_owned(),
+                if cfg!(target_os = "linux") {
+                    "It becomes a service of your login: that is how Docker works with this \
+                     window closed."
+                } else {
+                    "macOS may say that hideCore runs in the background: that is how Docker \
+                     works with this window closed."
+                }
+                .to_owned(),
             ),
             (None, Start::Failed(problem)) => ("hideCore could not start", problem.clone()),
             (None, Start::NotAsked) => (
@@ -298,8 +303,12 @@ impl Welcome {
             ),
             (Some(EngineState::Starting), _) => (
                 "Starting Linux",
-                "The first start also makes the disk that images and volumes are kept in."
-                    .to_owned(),
+                if cfg!(target_os = "linux") {
+                    "The first start also unpacks the system that Docker runs in."
+                } else {
+                    "The first start also makes the disk that images and volumes are kept in."
+                }
+                .to_owned(),
             ),
             (Some(EngineState::Running), _) if !snapshot.loaded => (
                 "Starting Docker",
