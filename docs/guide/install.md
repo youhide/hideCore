@@ -79,7 +79,8 @@ chmod +x hideCore-x86_64.AppImage
 What comes after its name goes to the command line: `./hideCore-x86_64.AppImage status`. Once it has
 been opened, `~/.hidecore/bin/hidecore` is the same command.
 
-On Ubuntu the first start asks for a password, once: it lets AppArmor know hideCore.
+On Ubuntu the first start asks for a password, once: it lets AppArmor know hideCore. A system without
+`pkexec`, as some servers are, cannot ask: hideCore then prints what to do as root instead.
 
 ## What Linux needs
 
@@ -90,6 +91,10 @@ Current distributions have all of this:
 - systemd, for the user: hideCore is a service of yours, not of the system.
 - `newuidmap` and `newgidmap`. The packages bring them. For an AppImage, install `uidmap` on Debian and
   Ubuntu, or `shadow-utils` on Fedora.
+- For the window, the libraries `libxcb` and `libxkbcommon-x11`, and Vulkan's. The packages bring them,
+  and most desktops have them. For an AppImage, on Debian and Ubuntu
+  `sudo apt install libxcb1 libxkbcommon-x11-0 libvulkan1`, and on Fedora
+  `sudo dnf install libxcb libxkbcommon-x11 vulkan-loader`. The command line works without.
 - A range of IDs for your user in `/etc/subuid` and `/etc/subgid`. Most systems give one to each new user.
 
 It was tried on Debian 12 and 13, Ubuntu 26.04 and Fedora 45, on Intel and AMD
