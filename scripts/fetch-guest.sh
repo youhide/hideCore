@@ -4,6 +4,7 @@
 # tested, for the processor of this Mac and for the other. DEST/sources gets
 # the sources that go with the release.
 # Usage: scripts/fetch-guest.sh DEST
+#   GUEST_BRANCH  the branch it was built for, main unless given
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,7 +24,7 @@ while read -r id commit; do
         break
     fi
 # GitHub's own filter for successful runs can leave out the newest.
-done < <(gh run list -w guest.yml --branch main -L 40 --json databaseId,headSha,conclusion \
+done < <(gh run list -w guest.yml --branch "${GUEST_BRANCH:-main}" -L 40 --json databaseId,headSha,conclusion \
     -q '.[] | select(.conclusion == "success") | "\(.databaseId) \(.headSha)"')
 if [[ -z $run ]]; then
     echo "the Guest workflow has no finished run for these sources: wait for it, or start it with" >&2

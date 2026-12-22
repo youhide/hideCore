@@ -1,12 +1,16 @@
 name: Release
 
 # scripts/release.sh, run on the Mac, builds the macOS app, puts it in a draft
-# release and pushes a tag like v0.1.0. That tag runs this, and nothing else
-# does: it builds hideCore for Linux, adds the packages to the draft and
-# publishes it. No macOS runner: one costs ten times a Linux one.
+# release and pushes a tag like v0.1.0. That tag runs this: it builds hideCore
+# for Linux, adds the packages to the draft and publishes it. No macOS runner:
+# one costs ten times a Linux one.
+#
+# Run by hand, it only builds the packages, as artifacts of the run, to try them
+# before a release. The guest is then the one built for the same branch.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -36,11 +40,17 @@ jobs:
       - name: The guest of these sources
         env:
           GH_TOKEN: ${{ github.token }}
+          GUEST_BRANCH: ${{ github.ref_type == 'tag' && 'main' || github.ref_name }}
         run: scripts/fetch-guest.sh target/release-guest
 
-      # It fails if the tag is not the version in Cargo.toml.
       - name: Packages
-        run: scripts/package-linux.sh "${GITHUB_REF_NAME#v}" target/release-guest ${{ matrix.arch }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [[ $GITHUB_REF_TYPE == tag && ${GITHUB_REF_NAME#v} != "$version" ]]; then
+            echo "::error::the tag $GITHUB_REF_NAME does not match the version in Cargo.toml, $version"
+            exit 1
+          fi
+          scripts/package-linux.sh "$version" target/release-guest ${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v7
         with:
@@ -54,6 +64,7 @@ jobs:
 
   publish:
     name: Publish
+    if: github.ref_type == 'tag'
     needs: linux
     runs-on: ubuntu-latest
     permissions:
