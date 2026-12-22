@@ -211,8 +211,9 @@ How they work is decided in
 - [x] The ports a machine listens on, on the Mac's `localhost`, and the Mac's
       changes for what a program in a machine watches: Vite and chokidar reload
       about 40 ms after an edit on the Mac.
-- [ ] A machine that nobody uses goes to sleep, and the next shell starts it.
-      *Works in QEMU; not yet tried on a Mac.*
+- [x] A machine that nobody uses goes to sleep, and the next shell starts it:
+      with the VM asleep too, 3 s on the Intel Mac.
+- [x] Machines in the app: a list, one up close, making and deleting them.
 - [ ] Arch on Apple silicon, which is another project's (ADR 0023, 2).
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands runnable from inside.
