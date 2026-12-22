@@ -22,8 +22,9 @@ while read -r id commit; do
         run=$id
         break
     fi
-done < <(gh run list -w guest.yml --branch main --status success -L 20 \
-    --json databaseId,headSha -q '.[] | "\(.databaseId) \(.headSha)"')
+# GitHub's own filter for successful runs can leave out the newest.
+done < <(gh run list -w guest.yml --branch main -L 40 --json databaseId,headSha,conclusion \
+    -q '.[] | select(.conclusion == "success") | "\(.databaseId) \(.headSha)"')
 if [[ -z $run ]]; then
     echo "the Guest workflow has no finished run for these sources: wait for it, or start it with" >&2
     echo "  gh workflow run guest.yml" >&2
