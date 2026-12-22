@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Puts the guest images of this commit in DEST/x86_64 and DEST/aarch64, as
 # the Guest workflow built them and booted them: a release carries what was
-# tested, for the processor of this Mac and for the other.
+# tested, for the processor of this Mac and for the other. DEST/sources gets
+# the sources that go with the release.
 # Usage: scripts/fetch-guest.sh DEST
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -33,11 +34,15 @@ echo "The guest of run $run ($commit)"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 gh run download "$run" --dir "$work"
+rm -rf "$dest/sources"
+mkdir -p "$dest/sources"
 for pair in x86_64:x86_64 arm64:aarch64; do
     from=$work/guest-${pair%:*}
     to=$dest/${pair#*:}
-    [[ -s $from/kernel && -s $from/base.img ]] || { echo "run $run has no whole $from" >&2; exit 1; }
+    [[ -s $from/kernel && -s $from/base.img && -s $from/licenses.json ]] || { echo "run $run has no whole $from" >&2; exit 1; }
     rm -rf "$to"
     mkdir -p "$to"
     mv "$from"/* "$to/"
+    # The same for both, but for what only one of them has.
+    cp -R "$work/sources-${pair%:*}/." "$dest/sources/"
 done

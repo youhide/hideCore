@@ -67,7 +67,9 @@ cp -c "dist/hideCore-$version-macos-universal.dmg" dist/hideCore-macos.dmg
 gh release delete "$tag" --yes 2>/dev/null || true
 kind=()
 [[ $version == *-* ]] && kind=(--prerelease)
-gh release create "$tag" dist/*.dmg --draft ${kind[@]+"${kind[@]}"} \
+# The sources go with the programs, in the same place: that is what the GPL asks
+# of who hands them on (ADR 0025).
+gh release create "$tag" dist/*.dmg "dist/hideCore-$version-sources.tar" --draft ${kind[@]+"${kind[@]}"} \
     --title "hideCore $version" --generate-notes --target "$(git rev-parse HEAD)"
 if $draft; then
     echo "$tag is a draft, seen only by you. It has no tag yet."

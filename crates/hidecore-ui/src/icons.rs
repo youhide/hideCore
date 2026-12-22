@@ -43,6 +43,7 @@ icons! {
     Volume => "database",
     ArrowDown => "arrow-down",
     ArrowUp => "arrow-up",
+    Back => "back",
     CaptionClose => "caption-close",
     CaptionMaximize => "caption-maximize",
     CaptionMinimize => "caption-minimize",

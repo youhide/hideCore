@@ -1,0 +1,22 @@
+The sources of what hideCore carries under licenses that ask for them, for the
+version in this archive's name. hideCore's own are at
+https://github.com/youhide/hideCore, at the tag of the same version.
+
+linux/      The guest's kernel, with hideCore's patches and options, and the
+            script that builds it: build-kernel.sh, run as guest/README.md says.
+alpine/     Alpine Linux's packages in the guest: for each, the recipe it was
+            built with (APKBUILD) and every file the recipe names. `abuild -r`
+            builds one on Alpine.
+linked/     The libraries inside Docker's static programs (dockerd, runc and
+            docker-init), as Debian 13 has them, and docker-init itself (tini).
+            glibc's revision cannot be read from the programs: this is the last
+            one from before Docker's release.
+go/         The Go modules under such licenses, and all those of dockerd and
+            runc, so that both can be linked again with a changed glibc or
+            libseccomp. Each is a zip as proxy.golang.org has it, named
+            after its path and version.
+crates/     The Rust crates in hideCore's programs under such licenses, as
+            crates.io has them.
+
+Which program is under which license, with every text, is in the app: Settings,
+Help, Acknowledgements.

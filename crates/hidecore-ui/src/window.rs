@@ -21,7 +21,7 @@ use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
 use crate::projects::Projects;
 use crate::remembered::Remembered;
-use crate::settings::Settings;
+use crate::settings::{Settings, SettingsEvent};
 use crate::sidebar::Sidebar;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
@@ -107,7 +107,7 @@ impl Section {
             Self::Builds => "Search builds",
             Self::Activity => "Search containers",
             Self::Commands => "Search commands",
-            Self::Settings => "Search settings",
+            Self::Settings => crate::settings::SEARCH_HINT,
         }
     }
 }
@@ -228,6 +228,13 @@ impl MainWindow {
                 cx.subscribe_in(&welcome, window, |this, _, event, window, cx| {
                     this.welcome(*event == WelcomeEvent::Show, window, cx);
                 }),
+                cx.subscribe(&settings, |this, _, event, cx| {
+                    let SettingsEvent::SearchFor(hint) = *event;
+                    this.search.update(cx, |search, cx| {
+                        search.clear(cx);
+                        search.set_placeholder(hint);
+                    });
+                }),
                 // Its line shows how a copy goes while it is closed.
                 cx.observe(&welcome, |_, _, cx| cx.notify()),
                 // The foot of the sidebar tells the engine's state.
@@ -345,7 +352,7 @@ impl MainWindow {
         });
         match section {
             Section::Volumes => self.volumes.update(cx, |volumes, cx| volumes.opened(cx)),
-            Section::Settings => self.settings.update(cx, |settings, cx| settings.read(cx)),
+            Section::Settings => self.settings.update(cx, |settings, cx| settings.opened(cx)),
             _ => {}
         }
         cx.notify();

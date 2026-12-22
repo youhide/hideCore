@@ -35,6 +35,7 @@ moving the boundary between crates, or defining a protocol.
 | [0021](0021-local-domains-are-names-under-localhost.md) | Local domains are names under `.localhost`, routed by the daemon | Accepted |
 | [0022](0022-the-app-replaces-itself-whole.md) | The app updates by replacing itself, whole, when the user says so | Accepted |
 | [0024](0024-on-a-share-the-owner-is-whoever-asks.md) | On a share the owner is whoever asks, by a patch to the guest's kernel | Accepted |
+| [0025](0025-licenses-are-read-from-what-is-packaged.md) | Licenses are read from what is packaged, and the sources go with each release | Accepted |
 
 ## Template
 
