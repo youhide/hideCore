@@ -186,6 +186,9 @@ Results and numbers: `docs/spikes/`.
   `xpcproxy`.
 - `SPIKE_RUN="cmd args"` runs a command in the spike's
   guest.
+- In edition 2024 a temporary inside `format!` is dropped before the call it is
+  an argument of: `read_link(format!("/proc/self/fd/{}", open()?.as_raw_fd()))`
+  reads a closed descriptor. Bind the file to a `let` first.
 
 ## Not verified yet
 
@@ -198,8 +201,8 @@ Results and numbers: `docs/spikes/`.
 See `docs/ROADMAP.md`. M0 lacks only the baseline numbers, which the owner
 takes on both Macs (`bench/README.md`). M1 and M2 are done: Docker, the
 launch agent, the context, ports, bind mounts, the CLI and other
-architectures. The desktop app (M4) is built but for the machines in it, and
-Linux machines (M6) run on the Intel Mac. The first signed release is what
+architectures. The desktop app (M4) is built, and Linux machines (M6)
+run on the Intel Mac, in the app, by name and over `ssh`. The first signed release is what
 comes next: the M5 runs hideCore only once it is a complete app (menus,
 dashboard, updates), so the cold start within a second (2.1–2.5 s on Intel)
 and Rosetta are checked there.

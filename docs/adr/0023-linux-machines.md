@@ -606,6 +606,8 @@ five distributions:
 - `~/.ssh/config` gets its one line only from `hidecore ssh setup`, which asks, or
   from the button in the app. The line goes to the top, since after a `Host` it
   would be for that one only, and a file that is a link stays one.
+- On the Intel Mac macOS's own `ssh` does all of it, also with the app in a folder
+  with spaces. It wakes a machine and the VM in 3.7 s.
 - Not tried yet: VS Code, Zed and a JetBrains IDE.
 
 ## What the owner chose

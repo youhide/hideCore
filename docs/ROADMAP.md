@@ -155,10 +155,9 @@ The sidebar, grouped:
 
 - [x] Projects first: a Compose project as one item, with its services,
       merged logs, domains and actions.
-- [ ] Containers, images, volumes, networks, builds and machines: search,
+- [x] Containers, images, volumes, networks, builds and machines: search,
       sort, start, stop, restart, delete, and a detail pane (ports with a
       link to `localhost`, mounts, environment, labels, inspect).
-      *Machines are there too, not yet tried on a Mac.*
 - [x] Live logs and stats, for each container and for all together in
       Activity, with what the VM itself costs the Mac. *The real cost of each
       container is its own item, in M5.*
@@ -219,8 +218,8 @@ How they work is decided in
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands runnable from inside.
 - [x] Machines reachable by name (`ubuntu.hidecore.localhost`), and on port 80.
-- [ ] `ssh ubuntu.hidecore`, and `scp`, `git` and editors over it. *Works in QEMU;
-      not yet tried on a Mac.*
+- [x] `ssh ubuntu.hidecore`, and `scp`, `sftp`, `git` and tunnels over it.
+- [ ] VS Code, Zed and a JetBrains IDE in a machine, over `ssh`.
 
 ## M7: Linux host
 
