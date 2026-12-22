@@ -681,6 +681,16 @@ Point 7, tried in QEMU with a Linux host in the Mac's place:
   is not put over anything the user has there.
 - What this does not hold back: a machine that is allowed can lend its way to
   whoever it likes, as any program on the Mac can.
+- Nor does it hold back a container started with `--privileged`. That one can become
+  root of the VM, which was tried, and the VM's root can enter any machine: while one
+  is allowed, such a container can run commands on the Mac too. Other containers and
+  machines cannot.
+- Tried on the Intel Mac: the user and never root, exit codes, words, pipes, 50 MB
+  through one, a terminal with its size and Ctrl-C, zsh as the login shell, the same
+  folder, and an address in the browser. What runs ends when it is no longer allowed,
+  when its window is closed and when the machine stops. Not tried yet: fish, a
+  command-line tool's own sign-in, a folder that macOS asks about, and the switch in
+  the app.
 
 ## What the owner chose
 

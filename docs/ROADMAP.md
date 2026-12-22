@@ -217,7 +217,7 @@ How they work is decided in
       QEMU; not yet tried on a Mac.*
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands from inside, for a machine that is allowed them.
-      *The commands work in QEMU; not yet tried on a Mac.*
+      *Done on the Intel Mac; not yet tried with a tool's own sign-in.*
 - [x] Machines reachable by name (`ubuntu.hidecore.localhost`), and on port 80.
 - [x] `ssh ubuntu.hidecore`, and `scp`, `sftp`, `git` and tunnels over it.
 - [ ] VS Code, Zed and a JetBrains IDE in a machine, over `ssh`.
