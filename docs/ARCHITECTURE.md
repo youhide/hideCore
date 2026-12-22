@@ -333,6 +333,9 @@ smarter is built.
 
 ## Security
 
+What each part can reach, what was tried and what is proposed is in
+[SECURITY.md](SECURITY.md).
+
 - No unauthenticated Docker API on TCP, ever. Sockets and pipes are reachable by
   the user only.
 - The daemon runs unprivileged. The helper, still a design, does a fixed list

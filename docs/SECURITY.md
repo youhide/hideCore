@@ -1,0 +1,108 @@
+# What can reach what
+
+The surface of hideCore on a Mac: what a container, a Linux machine, a web page and
+another user can each get to, and what keeps them from the rest. It was read through
+and tried before the first release (2026-12-22), in QEMU with a Linux host in the
+Mac's place unless it says otherwise.
+
+## Whom hideCore trusts
+
+- **The user, and every program that runs as the user.** Who can open the Docker socket
+  can mount the home folder, so it can do what the user can.
+- **The VM's root,** as far as the VM goes. It is not trusted with the Mac.
+- **Not** what runs in a container or a machine, a web page, an image, or what the network
+  answers.
+
+## The sockets on the Mac
+
+`~/.hidecore/run` has three: Docker's, one that only watches, and the control socket. The
+folder is the user's alone (0700), and each socket too (0600).
+
+- They cannot be reached from the VM through a shared folder: a socket is of the kernel that
+  made it. One in a shared folder of a machine refused the machine's user and root.
+- **`-v /var/run/docker.sock:/var/run/docker.sock` gives a container all of the user's
+  folders,** as with every Docker.
+- `~/.hidecore` is covered in the machines. A container that is given the whole home folder
+  has it. The keys in it are for the machines' `ssh`, which answers only through the control
+  socket, so they open nothing from there.
+
+## From a container
+
+| To | |
+| --- | --- |
+| The agent, and the Mac over vsock | No. Docker's rules refuse the socket, and with `--privileged --network host` nothing answers: the agent takes only the host, and the Mac listens for nothing. |
+| The Mac's folders | Those it is given. |
+| Containers and machines | Containers as in Docker. A machine by its address, with all that listens there on more than its loopback. |
+| The Mac's own network services, and the network | Yes, through the VM's address, as with other engines on a Mac. |
+| Another project's name | Not any more: see [below](#found-and-fixed). |
+| With `--privileged` | The VM's root: every container, volume and machine, and from a machine that may run commands on the Mac, the Mac ([ADR 0023](adr/0023-linux-machines.md)). |
+
+## From a machine
+
+| To | |
+| --- | --- |
+| The agent, and the Mac over vsock | No, its root neither. |
+| The Mac's folders | Those of its settings, read-only where they say so, also for its root. By default the home folder, to write: a program there can change what runs on the Mac, such as the shell's settings. For code you do not trust, make it with `--no-share`. |
+| Commands on the Mac | Only one that is allowed. Web addresses in the browser, five a minute, from every one. |
+| The Mac's `localhost` | Each port it listens on is there too, if nothing else has it. So it can stand where a server of the Mac's is not running just then. `--no-ports` keeps it out. |
+| Containers and machines | Machines, and the ports that containers publish; not the containers' own addresses. |
+
+## From a web page
+
+Any site the user has open can send requests to `localhost`, and so to published
+ports, to the machines' ports and to the names under `hidecore.localhost`. It cannot read
+the answers, unless the server there allows it. A development server should not take a
+request for the user's word.
+
+- **Port 80 leads by `Host`,** and only a name under our suffix leads anywhere by itself. A
+  site that makes its own name lead to `127.0.0.1` gets what the user published on port 80, or
+  a page that says nothing of what runs.
+- What hideCore answers itself has no scripts, and every name in it is escaped.
+- From the network the port answers only what a container published for every address.
+- **All names are one site to the browser.** A page of one project can set a cookie for all of
+  `hidecore.localhost`, and `SameSite` does not keep them apart. Two projects that do not trust
+  each other belong in two browser profiles.
+
+## Files that the agent reads
+
+The app looks into volumes and images through the agent, which has all of the VM.
+
+- Each path is opened by the kernel inside its root (`openat2`), wherever links point, and never
+  on another file system. FIFOs and devices are not opened. The same holds for the files of a
+  machine, which its root may have prepared.
+- A copy on the Mac goes only into folders that the copy made. Names with `/`, `..` and the
+  like end it; set-user bits are dropped; links are copied as links.
+
+## Updates
+
+Over HTTPS only, for a version that is newer, with the size and the checksum that GitHub
+gives, and signed by the same developer with the same identifier, which is checked again right
+before the exchange. None is put in place unless the user says so.
+
+## Found and fixed
+
+1. **The daemon could run out of files.** launchd gives a program 256, and it never asked for
+   more: with that limit the Docker socket stopped answering at the 118th connection.
+   It now allows itself 10,240, and a machine gets at most 256 ports on the Mac.
+2. **An image could take a project's name.** With the labels of a project in it, `docker run`
+   alone moved `shop.hidecore.localhost` to the new container, with the browser's cookies for
+   that name, and the app took the container for one of the project: removing the project
+   removed it too. Now the labels of an image put nothing in a project
+   ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)).
+3. **A shell's name was used as it came.** Docker allows only plain names, but the VM's root can
+   answer in Docker's place, and the name went into the path of a file on the Mac.
+   Others are refused now.
+
+## Proposed
+
+- **Mark what is copied to the Mac from a volume or an image** as downloaded
+  (`com.apple.quarantine`), so that macOS checks an app or a script from there before it runs, as
+  for one from a browser. Today it is as with `docker cp`: nothing asks. It would ask for the
+  user's own scripts too, which is why it is not simply done.
+- **A machine for code that is not trusted,** as one choice when it is made: no folders and no
+  ports, instead of two options to know of.
+
+## Not tried
+
+The daemon's limit as launchd really sets it, and Apple's file server with a socket in a shared
+folder: both on a Mac. No one from outside the project has looked at any of this.
