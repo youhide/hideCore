@@ -16,6 +16,7 @@ pub mod domains;
 pub mod files;
 pub mod guest;
 pub mod licenses;
+pub mod machine;
 pub mod model;
 pub mod paths;
 pub mod protocol;

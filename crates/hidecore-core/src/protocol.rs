@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::files::Place;
+use crate::machine::{Machine, NewMachine, Progress, Session};
 use crate::model::Status;
 
 /// Bumped whenever a message changes incompatibly.
@@ -51,6 +52,28 @@ pub enum ClientMessage {
         #[serde(default)]
         wake: bool,
     },
+    /// The machines there are, without waking the VM: as it last said.
+    Machines,
+    /// Makes a machine. Answered with [`ServerMessage::Progress`] until it is
+    /// done or failed. The connection closed before that gives it up.
+    NewMachine {
+        machine: NewMachine,
+    },
+    StartMachine {
+        name: String,
+    },
+    StopMachine {
+        name: String,
+    },
+    DeleteMachine {
+        name: String,
+    },
+    /// Runs a program in a machine, which is started if it does not run.
+    /// Answered with [`ServerMessage::Done`]; from then on the connection
+    /// carries [`crate::machine::Piece`]s.
+    Session {
+        session: Session,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +84,12 @@ pub enum ServerMessage {
         server: String,
     },
     Status(Status),
+    Machines {
+        machines: Vec<Machine>,
+    },
+    Progress {
+        progress: Progress,
+    },
     /// The request was carried out.
     Done,
     Error {

@@ -200,7 +200,10 @@ The sidebar, grouped:
 How they work is decided in
 [ADR 0023](adr/0023-linux-machines.md).
 
-- [ ] `hidecore machine create ubuntu`, `hidecore shell ubuntu`.
+- [ ] `hidecore machine create ubuntu`, `hidecore shell ubuntu`. *Written, and
+      tried on the guest's kernel in QEMU: made, started, stopped, restarted from
+      inside, deleted, Docker running in one, and the CLI and the daemon end to
+      end. Missing: a Mac, with its shared folders and its start times.*
 - [ ] Images for Ubuntu, Debian, Fedora, Arch and Alpine.
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands runnable from inside.

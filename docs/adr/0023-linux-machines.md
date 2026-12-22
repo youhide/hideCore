@@ -184,9 +184,11 @@ which the emulated processor could not say.
 
 ### 4. The user and the Mac's files
 
-- **The Mac's user name, with UID and GID 1000 inside, which the ID map makes
-  the Mac's own outside** (501 and 20). The user's files on the Mac are the
-  user's in the machine, and the other way round.
+- **The Mac's user name, with UID and GID 1000 inside.** On the Mac's folders
+  whoever asks is the owner
+  ([ADR 0024](0024-on-a-share-the-owner-is-whoever-asks.md)), so the user's
+  files there are the user's in the machine, and the ID map needs no exception
+  for the Mac's own 501 and 20.
 - **Not 501 inside, as on the Mac.** Linux distributions take numbers below
   1000 for services. Under systemd 259 such a user got no user manager and no
   journal of its own, which breaks `systemctl --user`. The Mac's group 20 would
@@ -230,9 +232,12 @@ which the emulated processor could not say.
 - `chmod` and `chown` go by the owner Linux kept, and so fail for the user after
   root has looked. `git init` failed that way in half of the tries.
 
-So the guest's kernel gets a small patch: on our shares the owner always is
-whoever asks, and the Mac alone decides what is allowed. The machine's user, its
-root and its services each see themselves as the owner. ID-mapped mounts of the
+So the guest's kernel has a small patch
+([ADR 0024](0024-on-a-share-the-owner-is-whoever-asks.md)): on our shares the
+owner always is whoever asks, and the Mac alone decides what is allowed. The
+machine's user, its root and its services each see themselves as the owner. The
+shares are `nosuid` and `nodev`, in a machine too: a program on the Mac's
+folders cannot lend a machine its owner's powers. ID-mapped mounts of the
 share, which need [the server's consent](https://lwn.net/Articles/988657/), are
 not needed.
 
@@ -430,6 +435,27 @@ the test that `hidecore migrate` has.
 - Work goes in this order, each step usable: create, start, stop, delete and
   shell for Ubuntu; the other four; ports and names; idle; SSH; export and
   import; Mac commands; the app.
+
+## What the first step showed
+
+Create, start, stop, delete and shell for Ubuntu, on the guest's kernel in QEMU
+(emulated, so its times say nothing about a Mac):
+
+- containerd's transfer service pulls and unpacks into our own namespace, and
+  `docker images` does not list what it pulled.
+- Docker leaves the bridge alone: forwarding is on before `dockerd` starts, so
+  it does not set the policy to drop. A machine reaches another one and the
+  ports containers publish, and a container reaches a machine. A container's own
+  address stays closed to machines, by Docker's rule for its other networks.
+- Docker runs in a machine as in any Ubuntu, with overlayfs and the systemd
+  cgroup driver, and publishes ports.
+- A machine's root could not make a disk's device or mount one, write the
+  kernel's settings, raise its own memory limit, make the read-only mounts
+  writable, or reach the agent. Vsock has no namespaces: what keeps the agent out
+  of reach is a kernel without its loopback (`CONFIG_VSOCKETS_LOOPBACK`), which
+  must stay so.
+- `systemd-run` expands `$` in what it is given: it is told not to, which needs
+  systemd 254. Debian 12 has an older one.
 
 ## What the owner chose
 

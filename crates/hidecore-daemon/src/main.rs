@@ -29,6 +29,9 @@ mod engine;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod files;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod machines;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(unix)]
@@ -88,6 +91,7 @@ mod run {
 
     use hidecore_core::config::Config;
     use hidecore_core::data;
+    use hidecore_core::machine::Share;
     use hidecore_core::paths::Paths;
     use tokio::net::UnixListener;
     use tokio::signal::unix::{SignalKind, signal};
@@ -95,7 +99,7 @@ mod run {
 
     use crate::engine::Engine;
     use crate::macos::VzBackend;
-    use crate::{Args, control, docker, files, ports, web};
+    use crate::{Args, control, docker, files, machines, ports, web};
 
     pub async fn run(args: Args) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -126,7 +130,23 @@ mod run {
         tokio::spawn(docker::serve(docker_socket, engine.clone()));
         tokio::spawn(docker::watch(docker_watch_socket, engine.clone()));
         let quit = Arc::new(Notify::new());
-        tokio::spawn(control::serve(control_socket, engine.clone(), quit.clone()));
+        let shares = config.machines.shares.iter().map(|share| {
+            let share = Share::parse(share);
+            Share {
+                path: paths.expand(&share.path).to_string_lossy().into_owned(),
+                ..share
+            }
+        });
+        tokio::spawn(control::serve(
+            control_socket,
+            engine.clone(),
+            quit.clone(),
+            shares.collect(),
+        ));
+        tokio::spawn(machines::remember(
+            engine.clone(),
+            paths.data_dir.join("machines.json"),
+        ));
         let web = config
             .domains
             .enabled

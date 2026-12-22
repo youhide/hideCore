@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::config::{FreezePolicy, IdleConfig};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
+use hidecore_core::machine;
 use hidecore_core::model::{EngineState, Environment, EnvironmentKind, Status, VmUsage};
 use tokio::net::UnixStream;
 use tokio::sync::{Mutex, watch};
@@ -63,6 +64,8 @@ pub struct Engine<B: Backend> {
     containers: AtomicU32,
     /// The host folders and files those containers mount (ADR 0015).
     mounts: watch::Sender<Vec<String>>,
+    /// The Linux machines, as the feed last said (ADR 0023).
+    machines: watch::Sender<Vec<machine::Machine>>,
     /// The port the names of containers are on (ADR 0021).
     pub domains: OnceLock<u16>,
     /// The text of `config.toml` the daemon started with.
@@ -79,6 +82,7 @@ impl<B: Backend> Engine<B> {
             used: std::sync::Mutex::new(Instant::now()),
             containers: AtomicU32::new(0),
             mounts: watch::Sender::new(Vec::new()),
+            machines: watch::Sender::new(Vec::new()),
             domains: OnceLock::new(),
             config: OnceLock::new(),
         })
@@ -88,11 +92,20 @@ impl<B: Backend> Engine<B> {
         let state = *self.state.borrow();
         Status {
             state,
-            environments: vec![Environment {
+            environments: [Environment {
                 name: "docker".into(),
                 kind: EnvironmentKind::Docker,
                 running: state == EngineState::Running,
-            }],
+            }]
+            .into_iter()
+            .chain(self.machines.borrow().iter().map(|machine| Environment {
+                name: machine.name.clone(),
+                kind: EnvironmentKind::Machine {
+                    distro: machine.distro.clone(),
+                },
+                running: machine.running,
+            }))
+            .collect(),
             domains: self.domains.get().copied(),
             config: self.config.get().cloned(),
             vm: None,
@@ -259,8 +272,38 @@ impl<B: Backend> Engine<B> {
         });
     }
 
+    /// The machines the guest has: one that starts or stops counts as use.
+    pub fn note_machines(&self, machines: Vec<machine::Machine>) {
+        let changed = self.machines.send_if_modified(|current| {
+            let changed = *current != machines;
+            *current = machines;
+            changed
+        });
+        if changed {
+            self.touch();
+        }
+    }
+
+    /// Follows them.
+    pub fn machines(&self) -> watch::Receiver<Vec<machine::Machine>> {
+        self.machines.subscribe()
+    }
+
+    /// Nothing runs in a VM that is not there. The machines still are.
     fn forget_containers(&self) {
         self.note_containers(0, Vec::new());
+        let mut machines = self.machines.borrow().clone();
+        for machine in &mut machines {
+            machine.running = false;
+        }
+        self.note_machines(machines);
+    }
+
+    /// How many containers and machines run.
+    fn running(&self) -> usize {
+        let machines = self.machines.borrow();
+        let machines = machines.iter().filter(|machine| machine.running).count();
+        machines + self.containers.load(Ordering::SeqCst) as usize
     }
 
     /// Follows the host folders and files the containers mount.
@@ -281,8 +324,8 @@ impl<B: Backend> Engine<B> {
         Some(self.used.lock().expect("never poisoned").elapsed())
     }
 
-    /// Stops the machine once nothing has used it for `idle.after` and no
-    /// container runs; freezes it instead, with containers running, when the
+    /// Stops the VM once nothing has used it for `idle.after` and no container
+    /// or Linux machine runs; freezes it instead, with some running, when the
     /// policy says so. For as long as the daemon runs.
     pub async fn watch_idle(self: Arc<Self>, idle: IdleConfig) {
         if idle.freeze == FreezePolicy::Never {
@@ -297,8 +340,7 @@ impl<B: Backend> Engine<B> {
             if !self.quiet_for().is_some_and(|quiet| quiet >= idle.after) {
                 continue;
             }
-            let containers = self.containers.load(Ordering::SeqCst);
-            let result = if containers == 0 {
+            let result = if self.running() == 0 {
                 self.stop_if_idle(idle.after).await
             } else if idle.freeze == FreezePolicy::NoTraffic {
                 self.freeze_if_idle(idle.after).await
@@ -317,13 +359,13 @@ impl<B: Backend> Engine<B> {
     async fn stop_if_idle(&self, after: Duration) -> io::Result<()> {
         let mut slot = self.machine.lock().await;
         if !self.quiet_for().is_some_and(|quiet| quiet >= after)
-            || self.containers.load(Ordering::SeqCst) > 0
+            || self.running() > 0
             || *self.state.borrow() != EngineState::Running
         {
             return Ok(());
         }
         log!(
-            "nothing used the VM for {} s and no container runs: stopping it",
+            "nothing used the VM for {} s and nothing runs in it: stopping it",
             after.as_secs()
         );
         self.stop_locked(&mut slot).await
@@ -472,6 +514,7 @@ pub(crate) mod tests {
     use std::sync::atomic::AtomicBool;
 
     use hidecore_core::guest::{GUEST_PROTOCOL_VERSION, STREAM_PORT, StreamTarget};
+    use hidecore_core::machine::Progress;
     use hidecore_core::protocol::{FrameDecoder, encode};
 
     use super::*;
@@ -556,7 +599,14 @@ pub(crate) mod tests {
                         running.store(false, Ordering::SeqCst);
                         AgentMessage::Done
                     }
-                    HostMessage::SetClock { .. } => AgentMessage::Done,
+                    HostMessage::StartMachine { name, .. } if name == "none" => {
+                        AgentMessage::Error {
+                            message: "no machine called none".into(),
+                        }
+                    }
+                    HostMessage::SetClock { .. } | HostMessage::StartMachine { .. } => {
+                        AgentMessage::Done
+                    }
                     _ => AgentMessage::Pong,
                 };
                 let _ = stream.write_all(&encode(&reply).expect("encodes"));
@@ -575,10 +625,19 @@ pub(crate) mod tests {
                 return;
             }
             decoder.push(&buffer[..read]);
-            if let Ok(Some(StreamTarget::Docker | StreamTarget::Files { .. })) =
-                decoder.next_message()
-            {
-                break;
+            match decoder.next_message() {
+                Ok(Some(StreamTarget::Docker | StreamTarget::Files { .. })) => break,
+                Ok(Some(StreamTarget::Session { .. })) => {
+                    let _ = stream.write_all(&encode(&AgentMessage::Done).expect("encodes"));
+                    break;
+                }
+                Ok(Some(StreamTarget::NewMachine { machine })) => {
+                    for progress in [Progress::Step { text: machine.name }, Progress::Done] {
+                        let _ = stream.write_all(&encode(&progress).expect("encodes"));
+                    }
+                    return;
+                }
+                _ => {}
             }
         }
         let early = std::mem::take(&mut decoder).into_remaining();
@@ -644,6 +703,20 @@ pub(crate) mod tests {
         engine.note_containers(1, Vec::new());
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Running);
+        // And so does a Linux machine.
+        let machine = |running| machine::Machine {
+            name: "ubuntu".into(),
+            distro: "ubuntu".into(),
+            release: "26.04".into(),
+            running,
+        };
+        engine.note_machines(vec![machine(true)]);
+        engine.note_containers(0, Vec::new());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(engine.status().state, EngineState::Running);
+        engine.stop().await.expect("stops");
+        assert_eq!(*engine.machines().borrow(), [machine(false)]);
+        assert_eq!(engine.status().environments[1].name, "ubuntu");
 
         let engine = Engine::new(backend.clone());
         tokio::spawn(engine.clone().watch_idle(idle(FreezePolicy::NoTraffic)));

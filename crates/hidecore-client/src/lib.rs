@@ -9,6 +9,7 @@
 //! - [`docker`]: a Docker engine's API;
 //! - [`shell`]: a shell in a container, in the user's terminal;
 //! - [`files`]: the files of volumes and images;
+//! - [`machines`]: Linux machines, and a program in one;
 //! - [`live`]: what runs now, kept up to date without keeping the VM awake
 //!   (ADR 0018).
 
@@ -22,6 +23,7 @@ pub mod docker;
 pub mod files;
 pub mod live;
 pub mod logs;
+pub mod machines;
 pub mod migrate;
 pub mod model;
 pub mod shell;

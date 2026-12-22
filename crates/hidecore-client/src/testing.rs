@@ -21,6 +21,16 @@ use serde_json::Value;
 use crate::docker::Engine;
 use crate::live::Sockets;
 
+fn engine_at(docker: &Path) -> places::Engine {
+    let folder = docker.parent().expect("a folder of its own");
+    places::Engine {
+        docker: docker.to_owned(),
+        containerd: folder.join("exec/containerd/containerd.sock"),
+        root: fs::File::open("/").expect("a root").into(),
+        here: Path::to_path_buf,
+    }
+}
+
 /// A `dockerd` of the test's own.
 pub struct Daemon {
     dir: tempfile::TempDir,
@@ -52,6 +62,11 @@ impl Daemon {
             thread::sleep(Duration::from_millis(100));
         }
         daemon
+    }
+
+    /// As the guest's agent sees it.
+    pub fn places(&self) -> places::Engine {
+        engine_at(&self.socket())
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -270,13 +285,7 @@ impl Fake {
     }
 
     fn files(&self, place: &Place, client: UnixStream) -> io::Result<()> {
-        let folder = self.docker.parent().expect("a folder of its own");
-        let engine = places::Engine {
-            docker: self.docker.clone(),
-            containerd: folder.join("exec/containerd/containerd.sock"),
-            root: fs::File::open("/")?.into(),
-            here: Path::to_path_buf,
-        };
+        let engine = engine_at(&self.docker);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;

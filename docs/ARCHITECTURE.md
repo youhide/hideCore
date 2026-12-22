@@ -139,9 +139,11 @@ hideTerm's session protocol: a `hello` with a version check, then requests and
 replies. The requests are `status`, which also says what the VM's process
 costs the Mac and the `config.toml` the daemon started with, `start` and `stop`; `quit`, which ends a
 daemon that launchd does not run; `watch`, which sends
-the status again on every change; and `files`, which turns the connection into
+the status again on every change; `files`, which turns the connection into
 one to the guest's agent, to read a volume or an image
-([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)). Containers, logs and stats come from the
+([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)); and those of
+Linux machines: list, make, start, stop, delete, and `session`, which turns the
+connection into a program's input and output. Containers, logs and stats come from the
 Docker API itself, on a second socket, `docker-watch.sock`, whose connections
 neither start the VM nor keep it from stopping, so an app left open does not
 either.
@@ -190,9 +192,10 @@ network:
 
 - **Control:** connections to the agent (frames as in the control API) for the
   clock, file events and power off. One of them is a feed that says which
-  containers run, the ports they publish and the folders they mount.
-- **Streams:** every forwarded connection (the Docker socket, a published port;
-  later a shell) opens its own vsock connection, starting with a small header
+  containers run, the ports they publish and the folders they mount, and which
+  machines there are.
+- **Streams:** every forwarded connection (the Docker socket, a published port,
+  a shell in a machine) opens its own vsock connection, starting with a small header
   that names its target. The Docker socket and TCP ports then have flow control
   of their own, so a client that stops reading holds up nobody else
   ([ADR 0019](adr/0019-every-stream-has-its-own-flow-control.md)).
@@ -215,9 +218,15 @@ Each environment is an isolated system container with its own root filesystem,
 namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
 
 - **docker** (always present): runs `dockerd` and `containerd`.
-- **Linux machines** (later): Ubuntu, Debian, Arch, Fedora, Alpine… with
-  systemd, the user's own name and home, and the Mac's files mounted at the
-  same paths.
+- **Linux machines** ([ADR 0023](adr/0023-linux-machines.md)): Ubuntu so far,
+  with systemd, a user with the Mac user's name, and the Mac's files at the same
+  paths. Each is a folder on the data disk, `/mnt/data/machines/NAME`, with the
+  distribution's files and a `machine.json`. Three processes of the agent's
+  binary run one (`machine/launch.rs`): *outside* has the VM's rights and gives
+  the machine its user IDs, cgroup, files and network interface; *inside* is
+  root only in the machine's user namespace and builds what it sees; *init*
+  becomes its `/sbin/init`. A shell is a unit of the machine's own systemd, so
+  it is a login like any other (`machine/session.rs`).
 
 Environments share the kernel, the memory and the data disk, so a new one costs
 seconds and megabytes, not a new VM.
@@ -259,6 +268,9 @@ seconds and megabytes, not a new VM.
   client address on the Mac, carrying its datagrams both ways, closed after
   two quiet minutes. Nothing listens on other interfaces unless the
   container asked for it.
+- **Linux machines** are on a bridge of their own in the VM, `hidecore0`, on a
+  network that nothing else there uses, behind the VM's address. They reach each
+  other and the ports that containers publish.
 - **Domains** (M5): `<project>.hidecore.localhost`,
   `<service>.<project>.hidecore.localhost` and
   `<container>.hidecore.localhost` always are the loopback, so there is no DNS
@@ -318,7 +330,9 @@ smarter is built.
   are checked against published checksums. The app's signature covers the
   guest image in its bundle.
 - Linux machines and containers share the guest kernel: they are isolated from
-  each other like containers, not like VMs. Untrusted workloads need a
+  each other like containers, not like VMs. A machine's root is nobody in the VM,
+  and gets no disk, no kernel settings and no way to the agent: the kernel is
+  built without vsock's loopback, which would be one. Untrusted workloads need a
   separate VM (microVM isolation is in the backlog).
 
 ## Testing

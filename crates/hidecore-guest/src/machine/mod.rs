@@ -1,0 +1,662 @@
+//! Linux machines, from the agent's side (ADR 0023): made, started, stopped
+//! and deleted. Each is a folder on the data disk with its files and what it
+//! was made with.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, BufRead, BufReader};
+use std::os::fd::AsFd;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixDatagram;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant, SystemTime};
+
+use hidecore_core::machine::{Machine, NewMachine, Progress, Share, check_name, find};
+use hidecore_guest::images::Images;
+use hidecore_guest::{copy, users};
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use crate::environment;
+use crate::init::{AGENT, DATA};
+use crate::reaper::{reaper, signal};
+use launch::{AGAIN, Launch, id_outside};
+
+pub mod launch;
+mod net;
+pub mod session;
+mod system;
+
+/// Where the machines that run have their state, on the VM's `/run`.
+const STATE: &str = "/run/machines";
+
+/// Where their cgroups live.
+const CGROUPS: &str = "/sys/fs/cgroup/machines";
+
+/// The cgroup, in a machine's, of what the agent runs in it.
+const HELPERS: &str = "hidecore";
+
+const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// How long a machine's system has to come up.
+const UP: Duration = Duration::from_secs(90);
+
+/// How long it has to shut down before it is ended.
+const DOWN: Duration = Duration::from_secs(20);
+
+/// The same while the VM powers off: the host waits 20 s in all.
+pub const DOWN_WITH_THE_VM: Duration = Duration::from_secs(12);
+
+/// What a machine keeps beside its files, in `machine.json`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Settings {
+    name: String,
+    distro: String,
+    release: String,
+    /// The image it was made of, by its digest.
+    image: String,
+    /// Its machine ID, as systemd has it.
+    id: String,
+    /// Which range of user IDs and which address it has, not the same as any
+    /// other machine's.
+    number: u32,
+    /// Its own list of the host's folders.
+    shares: Option<Vec<Share>>,
+}
+
+struct Kept {
+    settings: Settings,
+    /// Held while it starts or stops, so that one waits for the other.
+    run: Mutex<Option<Running>>,
+    /// Whether it runs, for who does not want to wait.
+    up: AtomicBool,
+}
+
+struct Running {
+    /// The machine's PID 1.
+    init: i32,
+    /// Set before the agent stops it, so that its end is no surprise.
+    stopping: Arc<AtomicBool>,
+    ended: Arc<Ended>,
+}
+
+#[derive(Default)]
+struct Ended {
+    yet: Mutex<bool>,
+    now: Condvar,
+}
+
+impl Ended {
+    fn tell(&self) {
+        *self.yet.lock().expect("never poisoned") = true;
+        self.now.notify_all();
+    }
+
+    fn within(&self, time: Duration) -> bool {
+        let yet = self.yet.lock().expect("never poisoned");
+        let wait = self.now.wait_timeout_while(yet, time, |yet| !*yet);
+        *wait.expect("never poisoned").0
+    }
+}
+
+pub struct Machines {
+    kept: Mutex<BTreeMap<String, Arc<Kept>>>,
+    /// The names that are being made, so that two do not make the same.
+    making: Mutex<Vec<(String, u32)>>,
+    changed: watch::Sender<Vec<Machine>>,
+}
+
+impl Default for Machines {
+    fn default() -> Self {
+        Self {
+            kept: Mutex::default(),
+            making: Mutex::default(),
+            changed: watch::Sender::new(Vec::new()),
+        }
+    }
+}
+
+fn folder() -> PathBuf {
+    Path::new(DATA).join("machines")
+}
+
+fn no_such(name: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("no machine called {name}: hidecore machine create {name} makes one"),
+    )
+}
+
+impl Machines {
+    /// Reads what is on the data disk, and clears away what an earlier run
+    /// left half made or half deleted.
+    pub fn load(&self) -> io::Result<()> {
+        fs::create_dir_all(CGROUPS)?;
+        crate::init::delegate_controllers(Path::new(CGROUPS))?;
+        // Open to every user, as on any Linux: what they do there is their own
+        // machine's. There is no udev in the VM to say so.
+        for device in ["/dev/fuse", "/dev/net/tun"] {
+            if Path::new(device).exists() {
+                fs::set_permissions(device, fs::Permissions::from_mode(0o666))?;
+            }
+        }
+        fs::create_dir_all(folder())?;
+        // Nobody in the VM looks in: a machine's setuid programs are no
+        // business of any other's.
+        fs::set_permissions(folder(), fs::Permissions::from_mode(0o700))?;
+        let mut left = Vec::new();
+        let mut kept = self.kept.lock().expect("never poisoned");
+        for entry in fs::read_dir(folder())? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                left.push(path);
+                continue;
+            }
+            let settings = fs::read(path.join("machine.json"))
+                .and_then(|text| serde_json::from_slice(&text).map_err(io::Error::other));
+            match settings {
+                Ok(settings) => keep(&mut kept, settings),
+                // Its files stay for who can do something with them.
+                Err(error) => log!("machine in {}: {error}", path.display()),
+            }
+        }
+        drop(kept);
+        std::thread::spawn(move || left.iter().for_each(|path| remove(path)));
+        self.tell();
+        Ok(())
+    }
+
+    /// Every machine, now and whenever one changes.
+    pub fn watch(&self) -> watch::Receiver<Vec<Machine>> {
+        self.changed.subscribe()
+    }
+
+    fn tell(&self) {
+        let kept = self.kept.lock().expect("never poisoned");
+        let machines = kept.values().map(|one| Machine {
+            name: one.settings.name.clone(),
+            distro: one.settings.distro.clone(),
+            release: one.settings.release.clone(),
+            running: one.up.load(Ordering::SeqCst),
+        });
+        self.changed.send_replace(machines.collect());
+    }
+
+    fn get(&self, name: &str) -> io::Result<Arc<Kept>> {
+        let kept = self.kept.lock().expect("never poisoned");
+        kept.get(name).cloned().ok_or_else(|| no_such(name))
+    }
+
+    /// Makes a machine, which does not run then. Ends early once `gone` says
+    /// that nobody waits for it.
+    pub fn make(
+        &self,
+        new: &NewMachine,
+        tell: &mut dyn FnMut(Progress),
+        gone: &Arc<AtomicBool>,
+    ) -> io::Result<()> {
+        check_name(&new.name).map_err(io::Error::other)?;
+        let asked = format!("{}:{}", new.distro, new.release);
+        let (distro, release) = find(&asked).map_err(io::Error::other)?;
+        let number = self.reserve(&new.name)?;
+        let made = self.make_reserved(new, distro, release, number, tell, gone);
+        let mut making = self.making.lock().expect("never poisoned");
+        making.retain(|(name, _)| *name != new.name);
+        drop(making);
+        let settings = made?;
+        keep(&mut self.kept.lock().expect("never poisoned"), settings);
+        self.tell();
+        Ok(())
+    }
+
+    /// Takes a name and a number that no machine has.
+    fn reserve(&self, name: &str) -> io::Result<u32> {
+        let kept = self.kept.lock().expect("never poisoned");
+        let mut making = self.making.lock().expect("never poisoned");
+        if kept.contains_key(name) || making.iter().any(|(one, _)| one == name) {
+            return Err(io::Error::other(format!(
+                "there is a machine called {name}"
+            )));
+        }
+        let number = (0..net::MOST)
+            .find(|number| {
+                kept.values().all(|one| one.settings.number != *number)
+                    && making.iter().all(|(_, one)| one != number)
+            })
+            .ok_or_else(|| io::Error::other("there are too many machines"))?;
+        making.push((name.to_owned(), number));
+        Ok(number)
+    }
+
+    fn make_reserved(
+        &self,
+        new: &NewMachine,
+        distro: &hidecore_core::machine::Distro,
+        release: &str,
+        number: u32,
+        tell: &mut dyn FnMut(Progress),
+        gone: &Arc<AtomicBool>,
+    ) -> io::Result<Settings> {
+        // Not a name a machine can have, until it is whole.
+        let place = folder().join(format!(".new-{}", new.name));
+        remove(&place);
+        fs::create_dir(&place)?;
+        let made = (|| {
+            let root = place.join("root");
+            let image = files_of(distro, release, &root, tell, gone)?;
+            tell(Progress::Step {
+                text: format!("Making {} a system of its own", distro.title),
+            });
+            let id = system::new_id()?;
+            system::before(&root, &new.name)?;
+            let script = system::script(distro.id);
+            self.run_script(&new.name, number, &root, script, gone)?;
+            system::after(&root, new, &id)?;
+            let settings = Settings {
+                name: new.name.clone(),
+                distro: new.distro.clone(),
+                release: new.release.clone(),
+                image,
+                id,
+                number,
+                shares: new.shares.clone(),
+            };
+            let text = serde_json::to_vec_pretty(&settings).map_err(io::Error::other)?;
+            fs::write(place.join("machine.json"), text)?;
+            rustix::fs::sync();
+            if gone.load(Ordering::SeqCst) {
+                return Err(io::Error::other("given up"));
+            }
+            fs::rename(&place, folder().join(&new.name))?;
+            Ok(settings)
+        })();
+        if made.is_err() {
+            remove(&place);
+        }
+        made
+    }
+
+    /// Runs a script as root in a machine that has no init yet, with the
+    /// network and without any of the host's folders.
+    fn run_script(
+        &self,
+        name: &str,
+        number: u32,
+        root: &Path,
+        script: String,
+        gone: &Arc<AtomicBool>,
+    ) -> io::Result<()> {
+        let launch = Launch {
+            name: name.to_owned(),
+            number,
+            root: root.to_owned(),
+            shares: Vec::new(),
+            address: net::Address::new(net::bridge()?, number),
+            system: None,
+            script,
+        };
+        let file = prepare(&launch)?;
+        let mut command = launcher(&file);
+        let mut spawned = reaper().spawn(command.stderr(Stdio::piped()))?;
+        let output = spawned.stderr.take().expect("a pipe");
+        // Read on a thread, to notice meanwhile that nobody waits any more.
+        let reading = std::thread::spawn(move || {
+            const LAST: usize = 12;
+            let mut last = std::collections::VecDeque::new();
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if last.len() == LAST {
+                    last.pop_front();
+                }
+                last.push_back(line);
+            }
+            Vec::from(last)
+        });
+        let exit = loop {
+            match spawned.exit.recv_timeout(Duration::from_millis(200)) {
+                Ok(exit) => break exit,
+                Err(mpsc::RecvTimeoutError::Timeout) if gone.load(Ordering::SeqCst) => {
+                    clear(name)?;
+                    return Err(io::Error::other("given up"));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(error) => return Err(io::Error::other(error)),
+            }
+        };
+        clear(name)?;
+        let last = reading.join().unwrap_or_default();
+        if exit.code == Some(0) {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "its packages could not be installed ({exit}):\n{}",
+            last.join("\n")
+        )))
+    }
+
+    /// Starts a machine and waits until its system is up. One that runs is
+    /// left as it is.
+    pub fn start(self: &Arc<Self>, name: &str, shares: Vec<Share>) -> io::Result<()> {
+        let kept = self.get(name)?;
+        let mut run = kept.run.lock().expect("never poisoned");
+        if run.is_some() {
+            return Ok(());
+        }
+        let begin = Instant::now();
+        *run = Some(self.start_locked(&kept, shares)?);
+        kept.up.store(true, Ordering::SeqCst);
+        drop(run);
+        log!("machine {name}: up in {} ms", begin.elapsed().as_millis());
+        self.tell();
+        Ok(())
+    }
+
+    fn start_locked(self: &Arc<Self>, kept: &Arc<Kept>, shares: Vec<Share>) -> io::Result<Running> {
+        let settings = &kept.settings;
+        let name = &settings.name;
+        let launch = Launch {
+            name: name.clone(),
+            number: settings.number,
+            root: folder().join(name).join("root"),
+            shares: settings.shares.clone().unwrap_or_else(|| shares.clone()),
+            address: net::Address::new(net::bridge()?, settings.number),
+            system: Some(settings.id.clone()),
+            script: String::new(),
+        };
+        let file = prepare(&launch)?;
+        let shared = Path::new(STATE).join(name).join("shared");
+        let notify = UnixDatagram::bind(shared.join("notify"))?;
+        fs::set_permissions(shared.join("notify"), fs::Permissions::from_mode(0o666))?;
+
+        let mut spawned = reaper().spawn(&mut launcher(&file))?;
+        let mut told = BufReader::new(spawned.stdout.take().expect("a pipe"));
+        let mut line = String::new();
+        told.read_line(&mut line)?;
+        let init = line
+            .strip_prefix("init ")
+            .and_then(|pid| pid.trim().parse().ok())
+            .ok_or_else(|| io::Error::other(format!("{name} did not start: see the VM's log")))?;
+
+        let running = Running {
+            init,
+            stopping: Arc::default(),
+            ended: Arc::default(),
+        };
+        let (stopping, ended) = (running.stopping.clone(), running.ended.clone());
+        let (this, machine) = (self.clone(), kept.clone());
+        std::thread::spawn(move || {
+            let exit = spawned.exit.recv();
+            ended.tell();
+            if stopping.load(Ordering::SeqCst) {
+                return;
+            }
+            let again = exit.is_ok_and(|exit| exit.code == Some(i32::from(AGAIN)));
+            this.ended_by_itself(&machine, &stopping, again.then_some(shares));
+        });
+
+        if let Err(error) = wait_until_up(&notify, &running.ended) {
+            let said = fs::read_to_string(shared.join("console")).unwrap_or_default();
+            let said: Vec<_> = said.lines().rev().take(10).collect();
+            let said: Vec<_> = said.into_iter().rev().collect();
+            running.stopping.store(true, Ordering::SeqCst);
+            clear(name)?;
+            return Err(io::Error::other(format!(
+                "{name} did not come up ({error}):\n{}",
+                said.join("\n")
+            )));
+        }
+        Ok(running)
+    }
+
+    /// The machine was turned off or restarted from inside, or broke.
+    fn ended_by_itself(
+        self: &Arc<Self>,
+        kept: &Arc<Kept>,
+        whose: &Arc<AtomicBool>,
+        again: Option<Vec<Share>>,
+    ) {
+        let name = &kept.settings.name;
+        let mut run = kept.run.lock().expect("never poisoned");
+        // It may be another run's by now.
+        if !run
+            .as_ref()
+            .is_some_and(|run| Arc::ptr_eq(&run.stopping, whose))
+        {
+            return;
+        }
+        *run = None;
+        if let Err(error) = clear(name) {
+            log!("machine {name}: {error}");
+        }
+        let started = again.map(|shares| self.start_locked(kept, shares));
+        match started {
+            Some(Ok(running)) => {
+                log!("machine {name}: restarted from inside");
+                *run = Some(running);
+            }
+            Some(Err(error)) => log!("machine {name}: {error}"),
+            None => log!("machine {name}: turned off from inside"),
+        }
+        kept.up.store(run.is_some(), Ordering::SeqCst);
+        drop(run);
+        self.tell();
+    }
+
+    /// Shuts a machine down, and ends it if it does not within `grace`.
+    pub fn stop(&self, name: &str) -> io::Result<()> {
+        let kept = self.get(name)?;
+        let mut run = kept.run.lock().expect("never poisoned");
+        self.stop_locked(&kept, &mut run, DOWN)
+    }
+
+    fn stop_locked(
+        &self,
+        kept: &Kept,
+        run: &mut MutexGuard<Option<Running>>,
+        grace: Duration,
+    ) -> io::Result<()> {
+        let Some(running) = run.take() else {
+            return Ok(());
+        };
+        let name = &kept.settings.name;
+        running.stopping.store(true, Ordering::SeqCst);
+        signal(running.init, crate::sys::HALT);
+        if !running.ended.within(grace) {
+            log!("machine {name}: did not shut down in {grace:?}: ending it");
+        }
+        kept.up.store(false, Ordering::SeqCst);
+        let cleared = clear(name);
+        self.tell();
+        cleared
+    }
+
+    /// Shuts all of them down at once, for a VM that powers off.
+    pub fn stop_all(&self, grace: Duration) {
+        let all: Vec<_> = {
+            let kept = self.kept.lock().expect("never poisoned");
+            kept.values().cloned().collect()
+        };
+        std::thread::scope(|scope| {
+            for kept in &all {
+                scope.spawn(move || {
+                    let mut run = kept.run.lock().expect("never poisoned");
+                    if let Err(error) = self.stop_locked(kept, &mut run, grace) {
+                        log!("machine {}: {error}", kept.settings.name);
+                    }
+                });
+            }
+        });
+    }
+
+    /// Stops a machine and deletes it. It is gone at once; its space comes
+    /// back in the background.
+    pub fn delete(&self, name: &str) -> io::Result<()> {
+        let kept = self.get(name)?;
+        let mut run = kept.run.lock().expect("never poisoned");
+        self.stop_locked(&kept, &mut run, DOWN)?;
+        let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let nanos = since.unwrap_or_default().as_nanos();
+        let place = folder().join(format!(".deleted-{name}-{nanos}"));
+        fs::rename(folder().join(name), &place)?;
+        self.kept.lock().expect("never poisoned").remove(name);
+        drop(run);
+        self.tell();
+        std::thread::spawn(move || remove(&place));
+        Ok(())
+    }
+
+    /// The PID 1 of a machine that runs, and its number.
+    fn running(&self, name: &str) -> io::Result<(i32, u32)> {
+        let kept = self.get(name)?;
+        let run = kept.run.lock().expect("never poisoned");
+        let running = run
+            .as_ref()
+            .ok_or_else(|| io::Error::other(format!("{name} does not run")))?;
+        Ok((running.init, kept.settings.number))
+    }
+}
+
+fn keep(kept: &mut BTreeMap<String, Arc<Kept>>, settings: Settings) {
+    let machine = Kept {
+        run: Mutex::default(),
+        up: AtomicBool::new(false),
+        settings,
+    };
+    kept.insert(machine.settings.name.clone(), Arc::new(machine));
+}
+
+/// Gets the distribution's image and unpacks it into `root`. Returns its
+/// digest.
+fn files_of(
+    distro: &hidecore_core::machine::Distro,
+    release: &str,
+    root: &Path,
+    tell: &mut dyn FnMut(Progress),
+    gone: &Arc<AtomicBool>,
+) -> io::Result<String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        tell(Progress::Step {
+            text: format!("Getting {} {release}", distro.title),
+        });
+        let images = Images::of(&environment::engine()?);
+        let mut errors = Vec::new();
+        let mut found = None;
+        for repository in distro.repositories {
+            let reference = format!("{repository}:{release}");
+            let given_up = async {
+                while !gone.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            };
+            let pulled = tokio::select! {
+                pulled = images.pull(&reference, |done, total| {
+                    tell(Progress::Bytes { done, total });
+                }) => pulled,
+                () = given_up => return Err(io::Error::other("given up")),
+            };
+            match pulled {
+                Ok(()) => {
+                    found = Some(reference);
+                    break;
+                }
+                Err(error) => errors.push(error.to_string()),
+            }
+        }
+        let reference = found.ok_or_else(|| {
+            io::Error::other(format!("its image could not be had: {}", errors.join("; ")))
+        })?;
+        let files = images.open(&reference).await?;
+        let copied = copy::tree(files.root.as_fd(), root, &|| gone.load(Ordering::SeqCst));
+        files.close().await;
+        copied?;
+        if let Err(error) = images.forget_old().await {
+            log!("old images: {error}");
+        }
+        images.digest(&reference).await
+    })
+}
+
+/// Clears what an earlier run left and writes down how to run this one.
+/// Returns the file.
+fn prepare(launch: &Launch) -> io::Result<PathBuf> {
+    clear(&launch.name)?;
+    let state = Path::new(STATE).join(&launch.name);
+    fs::create_dir_all(state.join("shared"))?;
+    let console = state.join("shared/console");
+    fs::write(&console, "")?;
+    let root = id_outside(launch.number, 0);
+    std::os::unix::fs::chown(&console, Some(root), Some(root))?;
+    let file = state.join("launch.json");
+    fs::write(&file, serde_json::to_vec(launch).map_err(io::Error::other)?)?;
+    Ok(file)
+}
+
+fn launcher(file: &Path) -> Command {
+    let mut command = Command::new(AGENT);
+    command
+        .arg("machine-outside")
+        .arg(file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped());
+    command
+}
+
+/// Ends whatever is left of a machine's run.
+fn clear(name: &str) -> io::Result<()> {
+    let cgroup = Path::new(CGROUPS).join(name);
+    environment::kill_cgroup(&cgroup)?;
+    environment::remove_cgroup(&cgroup)?;
+    match fs::remove_dir_all(Path::new(STATE).join(name)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Waits for the machine's init to say that all it starts by itself has
+/// started.
+fn wait_until_up(notify: &UnixDatagram, ended: &Ended) -> io::Result<()> {
+    notify.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let deadline = Instant::now() + UP;
+    let mut message = [0; 4096];
+    while Instant::now() < deadline {
+        match notify.recv(&mut message) {
+            Ok(len) => {
+                let text = String::from_utf8_lossy(&message[..len]);
+                if text.lines().any(|line| line == "READY=1") {
+                    return Ok(());
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
+            Err(error) => return Err(error),
+        }
+        if ended.within(Duration::ZERO) {
+            return Err(io::Error::other("its system ended"));
+        }
+    }
+    Err(io::Error::other(format!("nothing for {} s", UP.as_secs())))
+}
+
+/// Deletes a folder of ours with all that is in it.
+fn remove(path: &Path) {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            log!("deleting {}: {error}", path.display());
+        }
+        _ => {}
+    }
+}
+
+/// The user's name in new machines, from the host's.
+fn user_of(new: &NewMachine) -> String {
+    users::name_for(&new.user)
+}

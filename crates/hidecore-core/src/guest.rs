@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domains::Site;
 use crate::files::Place;
+use crate::machine::{Machine, NewMachine, Session, Share};
 
 /// The vsock port the agent listens on.
 pub const AGENT_PORT: u32 = 1024;
@@ -28,7 +29,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 8;
+pub const GUEST_PROTOCOL_VERSION: u32 = 9;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -50,6 +51,13 @@ pub enum StreamTarget {
     Container { id: String, port: u16 },
     /// The files of a volume or an image, in the frames of [`crate::files`].
     Files { place: Place },
+    /// Makes a machine. The agent answers with [`crate::machine::Progress`]
+    /// frames until it is there or failed. If the host leaves, it is given up.
+    NewMachine { machine: NewMachine },
+    /// A program in a machine that runs. The agent says first, with
+    /// [`AgentMessage::Done`] or an error, whether it could start it; then the
+    /// stream carries [`crate::machine::Piece`]s.
+    Session { session: Session },
 }
 
 /// The largest datagram a UDP stream carries: IPv4's limit.
@@ -104,6 +112,20 @@ pub enum HostMessage {
     /// containers or their published ports change, until the connection
     /// closes.
     Subscribe,
+    /// Starts a machine and waits until its system is up. `shares` are the
+    /// host's folders for one without a list of its own.
+    StartMachine {
+        name: String,
+        shares: Vec<Share>,
+    },
+    /// Shuts a machine down.
+    StopMachine {
+        name: String,
+    },
+    /// Stops a machine and deletes it with its files.
+    DeleteMachine {
+        name: String,
+    },
     /// Runs a program in the guest system and returns its output: for
     /// diagnostics and tests, never for the daemon's own work.
     Run {
@@ -133,7 +155,7 @@ pub enum AgentMessage {
         stdout: String,
         stderr: String,
     },
-    /// How many containers run, every port they publish, every host folder or
+    /// What there is, for [`HostMessage::Subscribe`]: how many containers run, every port they publish, every host folder or
     /// file they mount (within the shares), sorted, and the containers.
     Containers {
         running: u32,
@@ -141,6 +163,8 @@ pub enum AgentMessage {
         mounts: Vec<String>,
         /// The containers that run, for their names (ADR 0021).
         sites: Vec<Site>,
+        /// Every machine, whether it runs or not.
+        machines: Vec<Machine>,
     },
     /// The request was carried out.
     Done,
@@ -488,6 +512,7 @@ mod tests {
             running: 1,
             mounts: vec!["/Users/someone/project".into()],
             sites: Vec::new(),
+            machines: Vec::new(),
             ports: vec![PublishedPort {
                 port: 8080,
                 protocol: Protocol::Tcp,
@@ -497,7 +522,7 @@ mod tests {
         let json = serde_json::to_string(&ports).expect("serializes");
         assert_eq!(
             json,
-            r#"{"type":"containers","running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[]}"#
+            r#"{"type":"containers","running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"machines":[]}"#
         );
         assert_eq!(
             serde_json::from_str::<AgentMessage>(&json).expect("parses"),

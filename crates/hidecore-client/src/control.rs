@@ -105,8 +105,13 @@ impl Client {
         }
     }
 
+    /// What already came of what a connection carries after its frames.
+    pub(crate) fn take_early(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.decoder).into_remaining()
+    }
+
     /// The daemon's next message; an error message is an error.
-    fn next(&mut self) -> io::Result<ServerMessage> {
+    pub(crate) fn next(&mut self) -> io::Result<ServerMessage> {
         let mut buffer = [0; 16 * 1024];
         loop {
             if let Some(reply) = self

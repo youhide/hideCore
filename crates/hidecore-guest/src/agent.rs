@@ -7,6 +7,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, KernelRecord, MAX_DATAGRAM,
     MemInfo, STREAM_PORT, StreamTarget, datagram_header,
 };
+use hidecore_core::machine::{Machine, NewMachine, Progress, Session};
 use hidecore_core::protocol::{FrameDecoder, encode};
 use hidecore_guest::{containers, files};
 use rustix::process::getpid;
@@ -22,8 +24,9 @@ use rustix::system::uname;
 use rustix::time::{ClockId, Timespec, clock_settime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
-use tokio_vsock::{VMADDR_CID_ANY, VsockAddr, VsockListener, VsockStream};
+use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener, VsockStream};
 
+use crate::machine::{DOWN_WITH_THE_VM, Machines};
 use crate::reaper::{Service, reaper, supervise};
 use crate::{binfmt, environment, events, init, network, ports};
 
@@ -34,6 +37,7 @@ struct Agent {
     services: Mutex<Vec<Service>>,
     /// Memory held by [`HostMessage::Allocate`] until [`HostMessage::Free`].
     held: Mutex<Vec<Vec<u8>>>,
+    machines: Arc<Machines>,
 }
 
 pub fn main() -> ExitCode {
@@ -89,6 +93,9 @@ fn start_system(agent: &Agent) {
             command
         }));
         std::thread::spawn(report_docker_up);
+        if let Err(error) = agent.machines.load() {
+            log!("machines: {error}");
+        }
     }
 }
 
@@ -140,12 +147,15 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
     let streams = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, STREAM_PORT))?;
     log!("listening on vsock ports {AGENT_PORT} and {STREAM_PORT}");
     let running = ports::watch();
+    let machines = agent.machines.clone();
     tokio::spawn(async move {
         loop {
             match streams.accept().await {
+                Ok((_, peer)) if !is_host(peer) => log!("stream from {peer:?}: refused"),
                 Ok((stream, _)) => {
+                    let machines = machines.clone();
                     tokio::spawn(async move {
-                        if let Err(error) = forward(stream).await {
+                        if let Err(error) = forward(stream, machines).await {
                             log!("stream: {error}");
                         }
                     });
@@ -156,6 +166,10 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
     });
     loop {
         let (stream, peer) = requests.accept().await?;
+        if !is_host(peer) {
+            log!("connection from {peer:?}: refused");
+            continue;
+        }
         let agent = agent.clone();
         let running = running.clone();
         tokio::spawn(async move {
@@ -166,8 +180,14 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
     }
 }
 
+/// Vsock has no namespaces, so a container or a machine could ask too. The
+/// kernel gives them no way here, and this does not depend on it.
+fn is_host(peer: VsockAddr) -> bool {
+    peer.cid() == VMADDR_CID_HOST
+}
+
 /// One stream: its target, then bytes both ways until either side closes.
-async fn forward(mut stream: VsockStream) -> std::io::Result<()> {
+async fn forward(mut stream: VsockStream, machines: Arc<Machines>) -> std::io::Result<()> {
     let mut decoder = FrameDecoder::new();
     let mut buffer = vec![0; 4096];
     let target = loop {
@@ -220,8 +240,91 @@ async fn forward(mut stream: VsockStream) -> std::io::Result<()> {
             hidecore_stream::relay(ours, early_first(early, stream)).await?;
             reading.await.map_err(std::io::Error::other)??;
         }
+        StreamTarget::NewMachine { machine } => make_machine(stream, machine, machines).await?,
+        StreamTarget::Session { session } => begin(stream, early, session, machines).await?,
     }
     Ok(())
+}
+
+/// Makes a machine and says how it goes. Whoever asked leaves to give it up.
+async fn make_machine(
+    stream: VsockStream,
+    machine: NewMachine,
+    machines: Arc<Machines>,
+) -> std::io::Result<()> {
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let gone = Arc::new(AtomicBool::new(false));
+    let making = tokio::spawn({
+        let gone = gone.clone();
+        async move {
+            // The images are in Docker's containerd, which may be on its way.
+            let up = connect_docker().await.map(drop);
+            let _ = tokio::task::spawn_blocking(move || {
+                let mut say = |progress| {
+                    let _ = tell.send(progress);
+                };
+                let made = up.and_then(|()| machines.make(&machine, &mut say, &gone));
+                say(match made {
+                    Ok(()) => Progress::Done,
+                    Err(error) => Progress::Failed {
+                        message: error.to_string(),
+                    },
+                });
+            })
+            .await;
+        }
+    });
+    let mut more = [0];
+    let result = loop {
+        tokio::select! {
+            progress = told.recv() => {
+                let Some(progress) = progress else { break Ok(()) };
+                let frame = encode(&progress).map_err(std::io::Error::other)?;
+                if let Err(error) = writer.write_all(&frame).await {
+                    break Err(error);
+                }
+            }
+            read = reader.read(&mut more) => {
+                if !matches!(read, Ok(1..)) {
+                    break Ok(());
+                }
+            }
+        }
+    };
+    gone.store(true, Ordering::SeqCst);
+    let _ = making.await;
+    result
+}
+
+/// Runs a program in a machine, for as long as it and whoever asked are there.
+async fn begin(
+    mut stream: VsockStream,
+    early: Vec<u8>,
+    session: Session,
+    machines: Arc<Machines>,
+) -> std::io::Result<()> {
+    let begun = tokio::task::spawn_blocking(move || machines.session(&session))
+        .await
+        .map_err(std::io::Error::other)?;
+    let answer = match &begun {
+        Ok(_) => AgentMessage::Done,
+        Err(error) => AgentMessage::Error {
+            message: error.to_string(),
+        },
+    };
+    let frame = encode(&answer).map_err(std::io::Error::other)?;
+    AsyncWriteExt::write_all(&mut stream, &frame).await?;
+    AsyncWriteExt::flush(&mut stream).await?;
+    let Ok(begun) = begun else { return Ok(()) };
+    let (ours, theirs) = tokio::net::UnixStream::pair()?;
+    let theirs = theirs.into_std()?;
+    theirs.set_nonblocking(false)?;
+    let carrying = tokio::task::spawn_blocking(move || begun.carry(theirs));
+    let relayed = hidecore_stream::relay(ours, early_first(early, stream)).await;
+    // The program may have ended with the client gone, or the other way round.
+    let _ = carrying.await;
+    relayed
 }
 
 /// Opens a place and answers what the app asks about its files, until it
@@ -346,7 +449,7 @@ async fn connection(
                 Err(error) => return Err(std::io::Error::other(error)),
             };
             if message == HostMessage::Subscribe {
-                return feed(stream, running).await;
+                return feed(stream, running, agent.machines.watch()).await;
             }
             let power_off = message == HostMessage::PowerOff;
             let reply = if power_off {
@@ -382,18 +485,25 @@ async fn connection(
 async fn feed(
     mut stream: VsockStream,
     mut running: watch::Receiver<ports::Running>,
+    mut machines: watch::Receiver<Vec<Machine>>,
 ) -> std::io::Result<()> {
     loop {
         let current = running.borrow_and_update().clone();
+        let all = machines.borrow_and_update().clone();
         let message = AgentMessage::Containers {
             running: current.containers,
             ports: current.ports,
             mounts: current.mounts,
             sites: current.sites,
+            machines: all,
         };
         let frame = encode(&message).map_err(std::io::Error::other)?;
         AsyncWriteExt::write_all(&mut stream, &frame).await?;
-        if running.changed().await.is_err() {
+        let changed = tokio::select! {
+            changed = running.changed() => changed,
+            changed = machines.changed() => changed,
+        };
+        if changed.is_err() {
             return Ok(());
         }
     }
@@ -403,10 +513,20 @@ async fn feed(
 /// network.
 fn stop_services(agent: &Agent) {
     let services = std::mem::take(&mut *agent.services.lock().expect("never poisoned"));
-    for service in services.iter().rev() {
-        // Docker gives its containers 15 s; the host waits 20 s in all.
-        service.stop(Duration::from_secs(15));
-    }
+    std::thread::scope(|scope| {
+        // The machines meanwhile: they need nothing of Docker's.
+        let machines = scope.spawn(|| agent.machines.stop_all(DOWN_WITH_THE_VM));
+        for (index, service) in services.iter().enumerate().rev() {
+            if index == 0 {
+                // The network, which the machines may say goodbye through.
+                let _ = machines.join();
+                service.stop(Duration::from_secs(5));
+                return;
+            }
+            // Docker gives its containers 15 s; the host waits 20 s in all.
+            service.stop(Duration::from_secs(15));
+        }
+    });
 }
 
 fn handle(message: HostMessage, agent: &Agent) -> std::io::Result<AgentMessage> {
@@ -427,6 +547,18 @@ fn handle(message: HostMessage, agent: &Agent) -> std::io::Result<AgentMessage> 
         }
         HostMessage::FileChanges { paths } => {
             events::raise(&paths)?;
+            AgentMessage::Done
+        }
+        HostMessage::StartMachine { name, shares } => {
+            agent.machines.start(&name, shares)?;
+            AgentMessage::Done
+        }
+        HostMessage::StopMachine { name } => {
+            agent.machines.stop(&name)?;
+            AgentMessage::Done
+        }
+        HostMessage::DeleteMachine { name } => {
+            agent.machines.delete(&name)?;
             AgentMessage::Done
         }
         HostMessage::Ping => AgentMessage::Pong,

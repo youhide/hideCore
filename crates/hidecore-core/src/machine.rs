@@ -1,0 +1,332 @@
+//! Linux machines (ADR 0023): which there can be, what they are made with, and
+//! how a session in one travels.
+
+use serde::{Deserialize, Serialize};
+
+/// A distribution hideCore makes machines of.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Distro {
+    /// As it is asked for: `ubuntu`.
+    pub id: &'static str,
+    pub title: &'static str,
+    /// Its supported releases, by the tags of its images. The first is what
+    /// one gets without asking.
+    pub releases: &'static [&'static str],
+    /// The repositories that have its images, in the order they are tried.
+    pub repositories: &'static [&'static str],
+}
+
+/// The others come with their own ways to start (ADR 0023, 3).
+pub const DISTROS: [Distro; 1] = [Distro {
+    id: "ubuntu",
+    title: "Ubuntu",
+    releases: &["26.04", "24.04"],
+    // Docker Hub limits how much an address may pull.
+    repositories: &[
+        "docker.io/library/ubuntu",
+        "public.ecr.aws/docker/library/ubuntu",
+    ],
+}];
+
+/// Finds what `ubuntu` or `ubuntu:24.04` asks for.
+pub fn find(asked: &str) -> Result<(&'static Distro, &'static str), String> {
+    let (id, release) = match asked.split_once(':') {
+        Some((id, release)) => (id, Some(release)),
+        None => (asked, None),
+    };
+    let distro = DISTROS
+        .iter()
+        .find(|distro| distro.id == id)
+        .ok_or_else(|| {
+            let ids: Vec<_> = DISTROS.iter().map(|distro| distro.id).collect();
+            format!("no distribution called {id}: there is {}", ids.join(", "))
+        })?;
+    let Some(release) = release else {
+        return Ok((distro, distro.releases[0]));
+    };
+    let release = distro
+        .releases
+        .iter()
+        .find(|one| **one == release)
+        .ok_or_else(|| {
+            format!(
+                "no {} {release}: there is {}",
+                distro.title,
+                distro.releases.join(", ")
+            )
+        })?;
+    Ok((distro, release))
+}
+
+/// Whether a machine can be called `name`: it is its host name, and a part of
+/// `<name>.hidecore.localhost`.
+pub fn check_name(name: &str) -> Result<(), String> {
+    const LONGEST: usize = 40;
+    let allowed = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+    if name == "docker" {
+        return Err("docker is the environment of hideCore's own Docker".to_owned());
+    }
+    if name.is_empty()
+        || name.len() > LONGEST
+        || !name.bytes().all(allowed)
+        || name.starts_with('-')
+        || name.ends_with('-')
+    {
+        return Err(format!(
+            "a machine cannot be called {name:?}: use up to {LONGEST} lower-case letters, digits \
+             and dashes"
+        ));
+    }
+    Ok(())
+}
+
+/// A folder of the host's that a machine sees at the same path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Share {
+    pub path: String,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+impl Share {
+    /// Reads `PATH` or `PATH:ro`.
+    pub fn parse(text: &str) -> Self {
+        let (path, read_only) = match text.strip_suffix(":ro") {
+            Some(path) => (path, true),
+            None => (text, false),
+        };
+        Self {
+            path: path.to_owned(),
+            read_only,
+        }
+    }
+}
+
+/// What a new machine is made with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewMachine {
+    pub name: String,
+    pub distro: String,
+    pub release: String,
+    /// The user it gets, with the name they have on the host.
+    pub user: String,
+    /// The host's time zone, such as `America/Sao_Paulo`.
+    pub zone: Option<String>,
+    /// Its own list of the host's folders. `None`: it follows the setting,
+    /// also when that changes.
+    pub shares: Option<Vec<Share>>,
+}
+
+/// A machine, as clients see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machine {
+    pub name: String,
+    pub distro: String,
+    pub release: String,
+    pub running: bool,
+}
+
+/// How a long request goes, until [`Self::Done`] or [`Self::Failed`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Progress {
+    /// What happens now, for the user: `Getting Ubuntu 26.04`.
+    Step {
+        text: String,
+    },
+    /// Bytes of that step, where they can be counted.
+    Bytes {
+        done: u64,
+        total: u64,
+    },
+    Done,
+    Failed {
+        message: String,
+    },
+}
+
+/// What to run in a machine, as its user.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    pub machine: String,
+    /// The program and its arguments. Empty: the user's shell.
+    pub command: Vec<String>,
+    /// The folder to begin in, if the machine has it. The user's home
+    /// otherwise.
+    pub folder: Option<String>,
+    /// The terminal it runs in. `None`: its input, output and errors are three
+    /// plain streams.
+    pub terminal: Option<Terminal>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Terminal {
+    /// `$TERM`.
+    pub kind: String,
+    pub size: Size,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    pub columns: u16,
+    pub rows: u16,
+}
+
+/// A piece of a running session, in either direction. On the wire: a byte that
+/// says which, a big-endian `u32` with the length, and that many bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// To the program. An empty one is the end of its input.
+    Input(Vec<u8>),
+    /// The terminal has another size now.
+    Resize(Size),
+    Output(Vec<u8>),
+    /// Only without a terminal, which has one stream for both.
+    Errors(Vec<u8>),
+    /// The program ended, with this code: the last piece.
+    Exit(i32),
+}
+
+/// The most bytes in one [`Piece`].
+pub const MAX_PIECE: usize = 64 << 10;
+
+const PIECE_HEADER: usize = 5;
+
+impl Piece {
+    pub fn encode(&self) -> Vec<u8> {
+        let number;
+        let (kind, bytes): (u8, &[u8]) = match self {
+            Self::Input(bytes) => (0, bytes),
+            Self::Resize(size) => {
+                let [a, b] = size.columns.to_be_bytes();
+                let [c, d] = size.rows.to_be_bytes();
+                number = [a, b, c, d];
+                (1, &number)
+            }
+            Self::Output(bytes) => (2, bytes),
+            Self::Errors(bytes) => (3, bytes),
+            Self::Exit(code) => {
+                number = code.to_be_bytes();
+                (4, &number)
+            }
+        };
+        debug_assert!(bytes.len() <= MAX_PIECE);
+        let mut frame = Vec::with_capacity(PIECE_HEADER + bytes.len());
+        frame.push(kind);
+        frame.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        frame.extend_from_slice(bytes);
+        frame
+    }
+}
+
+/// Collects bytes and splits them into [`Piece`]s.
+#[derive(Debug, Default)]
+pub struct Pieces {
+    buffer: Vec<u8>,
+}
+
+impl Pieces {
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    /// The next whole piece, or `None` until more bytes arrive. After an error
+    /// the connection is out of step.
+    pub fn next_piece(&mut self) -> Result<Option<Piece>, String> {
+        let Some(&[kind, a, b, c, d]) = self.buffer.first_chunk::<PIECE_HEADER>() else {
+            return Ok(None);
+        };
+        let len = u32::from_be_bytes([a, b, c, d]) as usize;
+        if len > MAX_PIECE {
+            return Err(format!("a piece of {len} bytes"));
+        }
+        if self.buffer.len() < PIECE_HEADER + len {
+            return Ok(None);
+        }
+        let bytes = self.buffer[PIECE_HEADER..PIECE_HEADER + len].to_vec();
+        self.buffer.drain(..PIECE_HEADER + len);
+        let number = || <[u8; 4]>::try_from(&bytes[..]).map_err(|_| "a cut number".to_owned());
+        Ok(Some(match kind {
+            0 => Piece::Input(bytes),
+            1 => {
+                let [a, b, c, d] = number()?;
+                Piece::Resize(Size {
+                    columns: u16::from_be_bytes([a, b]),
+                    rows: u16::from_be_bytes([c, d]),
+                })
+            }
+            2 => Piece::Output(bytes),
+            3 => Piece::Errors(bytes),
+            4 => Piece::Exit(i32::from_be_bytes(number()?)),
+            kind => return Err(format!("a piece of an unknown kind, {kind}")),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_asked_for() {
+        let (ubuntu, release) = find("ubuntu").unwrap();
+        assert_eq!((ubuntu.title, release), ("Ubuntu", "26.04"));
+        assert_eq!(find("ubuntu:24.04").unwrap().1, "24.04");
+        assert_eq!(
+            find("ubuntu:9").unwrap_err(),
+            "no Ubuntu 9: there is 26.04, 24.04"
+        );
+        assert!(find("windows").is_err());
+    }
+
+    #[test]
+    fn names_are_host_names() {
+        for good in ["ubuntu", "a", "dev-2"] {
+            assert_eq!(check_name(good), Ok(()));
+        }
+        let long = "a".repeat(41);
+        for bad in [
+            "", "docker", "Ubuntu", "-a", "a-", "a.b", "../x", "a b", &long,
+        ] {
+            assert!(check_name(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn folders_can_be_read_only() {
+        let share = Share::parse("~/Git:ro");
+        assert_eq!((share.path.as_str(), share.read_only), ("~/Git", true));
+        assert!(!Share::parse("/Volumes").read_only);
+    }
+
+    #[test]
+    fn a_session_comes_out_as_it_went_in() {
+        let size = Size {
+            columns: 300,
+            rows: 80,
+        };
+        let sent = [
+            Piece::Input(b"ls\n".to_vec()),
+            Piece::Resize(size),
+            Piece::Output(vec![7; MAX_PIECE]),
+            Piece::Errors(b"no".to_vec()),
+            Piece::Input(Vec::new()),
+            Piece::Exit(-1),
+        ];
+        let bytes: Vec<u8> = sent.iter().flat_map(Piece::encode).collect();
+        let mut pieces = Pieces::default();
+        let mut got = Vec::new();
+        for part in bytes.chunks(1000) {
+            pieces.push(part);
+            while let Some(piece) = pieces.next_piece().unwrap() {
+                got.push(piece);
+            }
+        }
+        assert_eq!(got, sent);
+        pieces.push(&[9, 0, 0, 0, 0]);
+        assert!(pieces.next_piece().is_err());
+        let mut large = Pieces::default();
+        large.push(&[0, 1, 0, 0, 0]);
+        assert!(large.next_piece().is_err());
+    }
+}

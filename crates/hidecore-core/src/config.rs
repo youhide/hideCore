@@ -22,6 +22,7 @@ pub struct Config {
     pub shares: SharesConfig,
     pub hybrid: HybridConfig,
     pub domains: DomainsConfig,
+    pub machines: MachinesConfig,
     pub updates: UpdatesConfig,
     pub app: AppConfig,
 }
@@ -145,6 +146,29 @@ impl Default for SharesConfig {
             } else {
                 vec!["~".into()]
             },
+        }
+    }
+}
+
+/// Linux machines (ADR 0023).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachinesConfig {
+    /// The host's folders that machines see, for those without a list of their
+    /// own: each writable, or read-only with `:ro` at the end. `~` stands for
+    /// the user's home. The VM must have them too (`[shares]`).
+    pub shares: Vec<String>,
+}
+
+impl Default for MachinesConfig {
+    fn default() -> Self {
+        let shares: &[&str] = if cfg!(target_os = "macos") {
+            &["~", "/Volumes"]
+        } else {
+            &["~"]
+        };
+        Self {
+            shares: shares.iter().map(|path| (*path).to_owned()).collect(),
         }
     }
 }
@@ -400,6 +424,9 @@ mod tests {
             [shares]
             paths = ["~", "/Volumes/Work"]
 
+            [machines]
+            shares = ["~/Git:ro"]
+
             [hybrid.projects]
             "~/Git/shop" = ["node_modules", "packages/web/node_modules"]
 
@@ -415,6 +442,7 @@ mod tests {
         assert_eq!(config.idle.freeze, FreezePolicy::NoTraffic);
         assert_eq!(config.idle.after, Duration::from_secs(90));
         assert_eq!(config.shares.paths, ["~", "/Volumes/Work"]);
+        assert_eq!(config.machines.shares, ["~/Git:ro"]);
         assert_eq!(config.app.terminal.as_deref(), Some("iTerm"));
         assert_eq!(
             config.hybrid.projects["~/Git/shop"],

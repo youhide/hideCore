@@ -9,17 +9,23 @@
 //! hidecore delete     every container, image and volume, and the VM
 //! hidecore migrate --from orbstack | docker-desktop
 //!                     images and volumes from another engine
+//! hidecore machine create | list | start | stop | delete
+//!                     Linux machines
+//! hidecore shell NAME [COMMAND…]
+//!                     a shell or a program in one
 //! ```
 
 /// `println!` for a reader that may leave, as `hidecore status | head -1` does:
 /// it ends the program then, as the system's own commands end.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 macro_rules! println {
     ($($arg:tt)*) => {
         $crate::print_line(format_args!($($arg)*))
     };
 }
 
+#[cfg(unix)]
+mod machines;
 #[cfg(target_os = "macos")]
 mod migrate;
 #[cfg(target_os = "macos")]
@@ -79,29 +85,62 @@ enum Command {
         #[arg(long)]
         anonymous_volumes: bool,
     },
+    /// Linux machines: systems of their own that see this computer's folders.
+    #[cfg(unix)]
+    #[command(subcommand)]
+    Machine(machines::MachineCommand),
+    /// A shell in a Linux machine, or a program: hidecore shell ubuntu make.
+    #[cfg(unix)]
+    Shell {
+        machine: String,
+        /// The program and its arguments. The user's shell without one.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
 }
 
 fn main() -> ExitCode {
     let args = Args::parse();
-    #[cfg(target_os = "macos")]
-    {
-        match macos::run(args.command) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("hidecore: {error}");
-                ExitCode::FAILURE
-            }
+    #[cfg(unix)]
+    let result = run(args.command);
+    #[cfg(not(unix))]
+    let result = later(&args.command);
+    match result {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("hidecore: {error}");
+            ExitCode::FAILURE
         }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = args;
-        eprintln!("hidecore: runs on macOS for now: Linux comes in M7, Windows in M8");
-        ExitCode::FAILURE
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
+fn run(command: Command) -> std::io::Result<ExitCode> {
+    let paths = hidecore_core::paths::Paths::current();
+    let paths = paths.ok_or_else(|| std::io::Error::other("no home folder"))?;
+    let home = paths
+        .data_dir
+        .parent()
+        .expect("the data folder is in the home folder");
+    match command {
+        Command::Machine(command) => machines::run(command, &paths, home)?,
+        Command::Shell { machine, command } => return machines::shell(machine, command, &paths),
+        #[cfg(target_os = "macos")]
+        command => macos::run(command, &paths, home)?,
+        #[cfg(not(target_os = "macos"))]
+        command => return later(&command),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn later(_: &Command) -> std::io::Result<ExitCode> {
+    Err(std::io::Error::other(
+        "runs on macOS for now: Linux comes in M7, Windows in M8",
+    ))
+}
+
+#[cfg(unix)]
 fn print_line(line: std::fmt::Arguments<'_>) {
     use std::io::Write;
 
@@ -112,7 +151,7 @@ fn print_line(line: std::fmt::Arguments<'_>) {
 }
 
 /// Nobody reads what this program says any more, or it cannot be said.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn end_unread(error: &std::io::Error) -> ! {
     if error.kind() == std::io::ErrorKind::BrokenPipe {
         std::process::exit(0);
@@ -145,30 +184,25 @@ mod macos {
 
     use crate::{Command, migrate, tools};
 
-    pub fn run(command: Command) -> io::Result<()> {
-        let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
-        let home = paths
-            .data_dir
-            .parent()
-            .expect("the data folder is in the home folder")
-            .to_path_buf();
+    pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
         match command {
-            Command::Start => start(&paths, &home),
-            Command::Stop => stop(&paths),
-            Command::Status => status(&paths, &home),
-            Command::Logs { follow, vm } => logs(&paths, follow, vm),
-            Command::Config => config(&paths),
-            Command::Delete { yes } => delete(&paths, &home, yes),
+            Command::Start => start(paths, home),
+            Command::Stop => stop(paths),
+            Command::Status => status(paths, home),
+            Command::Logs { follow, vm } => logs(paths, follow, vm),
+            Command::Config => config(paths),
+            Command::Delete { yes } => delete(paths, home, yes),
             Command::Migrate {
                 from,
                 dry_run,
                 anonymous_volumes,
             } => {
-                let (name, socket) = find_source(&from, &context::docker_config(&home), &home)?;
+                let (name, socket) = find_source(&from, &context::docker_config(home), home)?;
                 let source = Side::connect(&name, &socket)?;
                 let target = Side::connect("hideCore", &paths.docker_socket)?;
                 migrate::run(&source, &target, dry_run, anonymous_volumes)
             }
+            Command::Machine(_) | Command::Shell { .. } => unreachable!("run before"),
         }
     }
 

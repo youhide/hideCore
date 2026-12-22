@@ -2,6 +2,11 @@
 //! run them on Linux, against a real Docker.
 #![cfg(target_os = "linux")]
 
+pub(crate) mod containerd;
 pub mod containers;
+pub mod copy;
 pub mod files;
+pub mod images;
 pub mod places;
+pub mod root;
+pub mod users;

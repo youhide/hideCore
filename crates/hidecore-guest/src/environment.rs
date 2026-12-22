@@ -293,7 +293,7 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
 
 /// Kills every process in the cgroup at `dir` and below, and waits until
 /// they are gone.
-fn kill_cgroup(dir: &Path) -> io::Result<()> {
+pub fn kill_cgroup(dir: &Path) -> io::Result<()> {
     if !dir.exists() {
         return Ok(());
     }
@@ -313,7 +313,7 @@ fn kill_cgroup(dir: &Path) -> io::Result<()> {
 
 /// Removes the cgroup at `dir` and those below it, deepest first. Fails if a
 /// process is still in one.
-fn remove_cgroup(dir: &Path) -> io::Result<()> {
+pub fn remove_cgroup(dir: &Path) -> io::Result<()> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),

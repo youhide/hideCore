@@ -85,8 +85,10 @@ async fn follow<B: Backend>(engine: &Arc<Engine<B>>, listeners: &mut Listeners) 
                 ports,
                 mounts,
                 sites,
+                machines,
             }) => {
                 engine.note_containers(running, mounts);
+                engine.note_machines(machines);
                 // While it stops, its containers do too: the last picture
                 // before that says what comes back.
                 if let Some(web) = &listeners.web

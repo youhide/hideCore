@@ -1,10 +1,12 @@
-//! The guest's only unsafe code (ADR 0011): entering new namespaces, and
-//! tying a child's life to its parent's.
+//! The guest's only unsafe code (ADRs 0011 and 0023): entering new namespaces,
+//! tying a child's life to its parent's, and what rustix has no call for.
 
 #![allow(unsafe_code)]
 
 use std::io;
+use std::os::fd::{AsRawFd, BorrowedFd};
 
+use rustix::process::Signal;
 use rustix::thread::UnshareFlags;
 
 /// Moves the calling process into new namespaces of the kinds in `flags`.
@@ -37,3 +39,53 @@ pub fn die_with_parent(command: &mut tokio::process::Command) {
         });
     }
 }
+
+/// The same for a command of the standard library's.
+pub fn end_with_parent(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+
+    // SAFETY: as in [`die_with_parent`].
+    unsafe {
+        command.pre_exec(|| {
+            rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))
+                .map_err(io::Error::from)
+        });
+    }
+}
+
+/// Makes a mount that is not attached yet show its files with the owners that
+/// the user namespace `users` maps them to.
+pub fn map_owners(mount: BorrowedFd, users: BorrowedFd) -> io::Result<()> {
+    let attributes = libc::mount_attr {
+        attr_set: libc::MOUNT_ATTR_IDMAP,
+        attr_clr: 0,
+        propagation: 0,
+        userns_fd: users.as_raw_fd() as u64,
+    };
+    // SAFETY: the path is a C string and the attributes are a `mount_attr` of
+    // the size that is passed; both outlive the call, which keeps neither. The
+    // descriptors are borrowed, so they are open.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_mount_setattr,
+            mount.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_EMPTY_PATH,
+            &raw const attributes,
+            size_of::<libc::mount_attr>(),
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// The signal that asks systemd, as PID 1, to shut down: `SIGRTMIN+3`, by the
+/// numbers glibc has, whatever our own libc keeps for itself.
+pub const HALT: Signal = {
+    // SAFETY: 37 is a real-time signal of Linux's, not 0. No handler for it is
+    // set here: it is only sent.
+    unsafe { Signal::from_raw_unchecked(37) }
+};

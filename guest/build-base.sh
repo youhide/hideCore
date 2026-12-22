@@ -40,7 +40,8 @@ esac
 apk.static --quiet --root "$root" --arch "$alpine_arch" --initdb --no-cache --no-scripts \
   --keys-dir "/usr/share/apk/keys/$alpine_arch" \
   --repository "$mirror/main" --repository "$mirror/community" \
-  add alpine-baselayout busybox busybox-binsh ca-certificates-bundle e2fsprogs git iptables musl \
+  add alpine-baselayout busybox busybox-binsh ca-certificates-bundle e2fsprogs git iproute2-minimal \
+  iptables musl \
   openssh-client-default "$foreign"
 cp -r "/usr/share/apk/keys/$alpine_arch/." "$root/etc/apk/keys/"
 # busybox's applets, from the list its package ships.

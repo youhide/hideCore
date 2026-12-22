@@ -1,0 +1,239 @@
+//! `hidecore machine` and `hidecore shell`.
+
+use std::io::{self, IsTerminal, Write};
+use std::path::Path;
+use std::process::ExitCode;
+
+use clap::Subcommand;
+use hidecore_client::control::Client;
+use hidecore_client::machines::{self, Running};
+use hidecore_client::show;
+use hidecore_core::machine::{DISTROS, Piece, Progress, Session, Size, Terminal};
+use hidecore_core::paths::Paths;
+use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
+use signal_hook::consts::SIGWINCH;
+use signal_hook::iterator::Signals;
+
+#[derive(Subcommand)]
+pub enum MachineCommand {
+    /// Makes a machine and starts it.
+    Create {
+        /// Its name, which is also its host name.
+        name: String,
+        /// ubuntu, or one of its releases: ubuntu:24.04.
+        #[arg(long)]
+        distro: Option<String>,
+        /// A folder it sees at the same path, instead of those in the
+        /// settings. `:ro` after it: only to read. Can be repeated.
+        #[arg(long, value_name = "PATH[:ro]")]
+        share: Vec<String>,
+        /// It sees none of this computer's folders.
+        #[arg(long, conflicts_with = "share")]
+        no_share: bool,
+    },
+    /// The machines there are.
+    #[command(visible_alias = "ls")]
+    List,
+    Start {
+        name: String,
+    },
+    /// Shuts a machine down.
+    Stop {
+        name: String,
+    },
+    /// Deletes a machine and everything in it.
+    #[command(visible_alias = "rm")]
+    Delete {
+        name: String,
+        /// Do not ask first.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+fn connect(paths: &Paths) -> io::Result<Client> {
+    Client::connect(&paths.control_socket)?
+        .ok_or_else(|| io::Error::other("hideCore is not running: hidecore start"))
+}
+
+pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()> {
+    let mut client = connect(paths)?;
+    match command {
+        MachineCommand::Create {
+            name,
+            distro,
+            share,
+            no_share,
+        } => {
+            let shares = share
+                .iter()
+                .map(|share| machines::share(share, home))
+                .collect::<io::Result<Vec<_>>>()?;
+            let own = no_share || !shares.is_empty();
+            let new = machines::new(&name, distro.as_deref(), own.then_some(shares), home)?;
+            let mut line = Line::default();
+            let made = machines::create(&mut client, new, |progress| line.show(&progress));
+            line.end();
+            made?;
+            println!("Starting {name}");
+            // The other connection was the making's.
+            machines::start(&mut connect(paths)?, &name)?;
+            println!("{name} is running. A shell in it: hidecore shell {name}");
+        }
+        MachineCommand::List => {
+            let machines = machines::list(&mut client)?;
+            if machines.is_empty() {
+                println!("No machines yet: hidecore machine create ubuntu makes one.");
+                return Ok(());
+            }
+            let names = machines.iter().map(|machine| machine.name.len());
+            let width = names.max().unwrap_or(0).max(4);
+            println!("{:width$}  {:14}  STATE", "NAME", "SYSTEM");
+            for machine in &machines {
+                let title = DISTROS
+                    .iter()
+                    .find(|distro| distro.id == machine.distro)
+                    .map_or(&*machine.distro, |distro| distro.title);
+                println!(
+                    "{:width$}  {:14}  {}",
+                    machine.name,
+                    format!("{title} {}", machine.release),
+                    if machine.running {
+                        "running"
+                    } else {
+                        "stopped"
+                    }
+                );
+            }
+        }
+        MachineCommand::Start { name } => machines::start(&mut client, &name)?,
+        MachineCommand::Stop { name } => machines::stop(&mut client, &name)?,
+        MachineCommand::Delete { name, yes } => {
+            if !yes && !sure(&name)? {
+                println!("Nothing deleted.");
+                return Ok(());
+            }
+            machines::delete(&mut client, &name)?;
+            println!("{name} is gone.");
+        }
+    }
+    Ok(())
+}
+
+fn sure(name: &str) -> io::Result<bool> {
+    print!("This deletes {name} and every file in it.\nType its name to go on: ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(answer.trim() == name)
+}
+
+/// The step that is under way, with its bytes on the same line where somebody
+/// watches.
+#[derive(Default)]
+struct Line {
+    step: String,
+    open: bool,
+}
+
+impl Line {
+    fn show(&mut self, progress: &Progress) {
+        match progress {
+            Progress::Step { text } => {
+                self.end();
+                self.step.clone_from(text);
+                print!("{text}");
+                self.open = true;
+            }
+            Progress::Bytes { done, total } if io::stdout().is_terminal() && *total > 0 => {
+                let (done, total) = (show::Size(*done), show::Size(*total));
+                print!("\r\x1b[K{} ({done} of {total})", self.step);
+            }
+            _ => {}
+        }
+        let _ = io::stdout().flush();
+    }
+
+    fn end(&mut self) {
+        if std::mem::take(&mut self.open) {
+            println!("");
+        }
+    }
+}
+
+/// `hidecore shell`: ends as the program in the machine does.
+pub fn shell(machine: String, command: Vec<String>, paths: &Paths) -> io::Result<ExitCode> {
+    let input = io::stdin();
+    let terminal = input.is_terminal() && io::stdout().is_terminal();
+    let folder = std::env::current_dir().ok();
+    let session = Session {
+        machine,
+        command,
+        folder: folder.map(|folder| folder.to_string_lossy().into_owned()),
+        terminal: terminal.then(|| Terminal {
+            kind: std::env::var("TERM").unwrap_or_default(),
+            size: size(),
+        }),
+    };
+    // Before the size is read there, so that no change is missed.
+    let mut signals = Signals::new([SIGWINCH])?;
+    let running = Running::begin(connect(paths)?, session)?;
+    let raw = terminal.then(Raw::begin).transpose()?;
+    let sender = std::sync::Arc::new(running.sender()?);
+    // Both end with the program.
+    std::thread::spawn({
+        let sender = sender.clone();
+        move || sender.carry(input)
+    });
+    if terminal {
+        std::thread::spawn(move || {
+            for _ in signals.forever() {
+                if sender.send(&Piece::Resize(size())).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    let ended = running.carry(&mut io::stdout(), &mut io::stderr());
+    drop(raw);
+    match ended {
+        Ok(code) => Ok(ExitCode::from(u8::try_from(code).unwrap_or(1))),
+        // As a program ends whose reader left.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(ExitCode::SUCCESS),
+        Err(error) => Err(error),
+    }
+}
+
+fn size() -> Size {
+    let size = tcgetwinsize(io::stdout()).ok();
+    let size = size.filter(|size| size.ws_col > 0 && size.ws_row > 0);
+    size.map_or(
+        Size {
+            columns: 80,
+            rows: 24,
+        },
+        |size| Size {
+            columns: size.ws_col,
+            rows: size.ws_row,
+        },
+    )
+}
+
+/// The terminal gives every key to the machine's, until this is dropped.
+struct Raw(Termios);
+
+impl Raw {
+    fn begin() -> io::Result<Self> {
+        let before = tcgetattr(io::stdin())?;
+        let mut raw = before.clone();
+        raw.make_raw();
+        tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
+        Ok(Self(before))
+    }
+}
+
+impl Drop for Raw {
+    fn drop(&mut self) {
+        let _ = tcsetattr(io::stdin(), OptionalActions::Drain, &self.0);
+    }
+}

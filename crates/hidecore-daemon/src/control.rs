@@ -4,7 +4,8 @@ use std::io;
 use std::sync::Arc;
 
 use hidecore_core::files::Place;
-use hidecore_core::guest::{STREAM_PORT, StreamTarget};
+use hidecore_core::guest::{HostMessage, STREAM_PORT, StreamTarget};
+use hidecore_core::machine::Share;
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{
     ClientMessage, FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode,
@@ -14,15 +15,24 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Notify;
 
 use crate::engine::{Backend, Engine};
+use crate::machines;
 
-/// Tells `quit` when a client wants the daemon to end.
-pub async fn serve<B: Backend>(listener: UnixListener, engine: Arc<Engine<B>>, quit: Arc<Notify>) {
+/// Tells `quit` when a client wants the daemon to end. `shares` are the host's
+/// folders for machines without a list of their own.
+pub async fn serve<B: Backend>(
+    listener: UnixListener,
+    engine: Arc<Engine<B>>,
+    quit: Arc<Notify>,
+    shares: Vec<Share>,
+) {
+    let shares: Arc<[Share]> = shares.into();
     loop {
         match listener.accept().await {
             Ok((client, _)) => {
                 let (engine, quit) = (engine.clone(), quit.clone());
+                let shares = shares.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = session(client, &engine, &quit).await {
+                    if let Err(error) = session(client, &engine, &quit, &shares).await {
                         log!("control connection: {error}");
                     }
                 });
@@ -39,6 +49,7 @@ async fn session<B: Backend>(
     mut client: UnixStream,
     engine: &Arc<Engine<B>>,
     quit: &Notify,
+    shares: &[Share],
 ) -> io::Result<()> {
     let mut decoder = FrameDecoder::new();
     let mut buffer = vec![0; 16 * 1024];
@@ -81,6 +92,25 @@ async fn session<B: Backend>(
                 ClientMessage::Files { place, wake } => {
                     return files(client, engine, place, wake).await;
                 }
+                ClientMessage::Machines => ServerMessage::Machines {
+                    machines: engine.machines().borrow().clone(),
+                },
+                ClientMessage::NewMachine { machine } => {
+                    return machines::make(client, engine, machine).await;
+                }
+                ClientMessage::StartMachine { name } => {
+                    let shares = shares.to_vec();
+                    result(machines::ask(engine, HostMessage::StartMachine { name, shares }).await)
+                }
+                ClientMessage::StopMachine { name } => {
+                    result(machines::ask(engine, HostMessage::StopMachine { name }).await)
+                }
+                ClientMessage::DeleteMachine { name } => {
+                    result(machines::ask(engine, HostMessage::DeleteMachine { name }).await)
+                }
+                ClientMessage::Session { session } => {
+                    return machines::session(client, engine, session, shares).await;
+                }
             };
             send(&mut client, &reply).await?;
         }
@@ -91,12 +121,19 @@ async fn session<B: Backend>(
 /// client slow to read gets the latest state, not every one in between.
 async fn watch<B: Backend>(mut client: UnixStream, engine: &Arc<Engine<B>>) -> io::Result<()> {
     let mut state = engine.state();
+    let mut machines = engine.machines();
     let mut more = [0];
     loop {
         state.borrow_and_update();
+        machines.borrow_and_update();
         send(&mut client, &ServerMessage::Status(engine.status())).await?;
         tokio::select! {
             changed = state.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            changed = machines.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }
@@ -162,7 +199,7 @@ async fn files<B: Backend>(
     }
 }
 
-async fn send(client: &mut UnixStream, message: &ServerMessage) -> io::Result<()> {
+pub async fn send(client: &mut UnixStream, message: &ServerMessage) -> io::Result<()> {
     client
         .write_all(&encode(message).map_err(io::Error::other)?)
         .await
@@ -179,6 +216,8 @@ fn result(outcome: io::Result<()>) -> ServerMessage {
 
 #[cfg(test)]
 mod tests {
+    use hidecore_core::machine::{NewMachine, Progress, Session};
+
     use super::*;
     use crate::engine::tests::FakeBackend;
 
@@ -194,29 +233,84 @@ mod tests {
         }
     }
 
+    /// Asks one thing on a connection of its own.
+    async fn ask(
+        engine: &Arc<Engine<Arc<FakeBackend>>>,
+        message: &ClientMessage,
+    ) -> (UnixStream, FrameDecoder, ServerMessage) {
+        let (mut client, server) = UnixStream::pair().expect("a pair");
+        let engine = engine.clone();
+        tokio::spawn(async move { session(server, &engine, &Notify::new(), &[]).await });
+        let hello = ClientMessage::Hello {
+            version: PROTOCOL_VERSION,
+            client: "test".into(),
+        };
+        for message in [&hello, message] {
+            let frame = encode(message).expect("encodes");
+            client.write_all(&frame).await.expect("writes");
+        }
+        let mut decoder = FrameDecoder::new();
+        next(&mut client, &mut decoder).await;
+        let reply = next(&mut client, &mut decoder).await;
+        (client, decoder, reply)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn machines_are_made_and_entered_through_the_guest() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        // Listing them does not start the VM.
+        let (_, _, reply) = ask(&engine, &ClientMessage::Machines).await;
+        assert_eq!(reply, ServerMessage::Machines { machines: vec![] });
+        assert_eq!(engine.status().state, EngineState::Stopped);
+
+        let machine = NewMachine {
+            name: "ubuntu".into(),
+            distro: "ubuntu".into(),
+            release: "26.04".into(),
+            user: "ana".into(),
+            zone: None,
+            shares: None,
+        };
+        let new = ClientMessage::NewMachine { machine };
+        let (mut client, mut decoder, reply) = ask(&engine, &new).await;
+        let step = Progress::Step {
+            text: "ubuntu".into(),
+        };
+        assert_eq!(reply, ServerMessage::Progress { progress: step });
+        assert_eq!(
+            next(&mut client, &mut decoder).await,
+            ServerMessage::Progress {
+                progress: Progress::Done
+            }
+        );
+
+        let enter = |machine: &str| ClientMessage::Session {
+            session: Session {
+                machine: machine.into(),
+                command: vec![],
+                folder: None,
+                terminal: None,
+            },
+        };
+        let (mut client, _, reply) = ask(&engine, &enter("ubuntu")).await;
+        assert_eq!(reply, ServerMessage::Done);
+        client.write_all(b"ping").await.expect("writes");
+        let mut echoed = [0; 4];
+        client.read_exact(&mut echoed).await.expect("reads");
+        assert_eq!(&echoed, b"ping");
+        assert!(engine.quiet_for().is_none(), "a shell is use");
+
+        let (_, _, reply) = ask(&engine, &enter("none")).await;
+        let message = "no machine called none".to_owned();
+        assert_eq!(reply, ServerMessage::Error { message });
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn files_come_from_the_guest_and_do_not_wake_it() {
         let engine = Engine::new(Arc::new(FakeBackend::default()));
         let open = async |wake| {
-            let (mut client, server) = UnixStream::pair().expect("a pair");
-            let engine = engine.clone();
-            tokio::spawn(async move { session(server, &engine, &Notify::new()).await });
-            for message in [
-                ClientMessage::Hello {
-                    version: PROTOCOL_VERSION,
-                    client: "test".into(),
-                },
-                ClientMessage::Files {
-                    place: Place::Volume { name: "db".into() },
-                    wake,
-                },
-            ] {
-                let frame = encode(&message).expect("encodes");
-                client.write_all(&frame).await.expect("writes");
-            }
-            let mut decoder = FrameDecoder::new();
-            next(&mut client, &mut decoder).await;
-            let reply = next(&mut client, &mut decoder).await;
+            let place = Place::Volume { name: "db".into() };
+            let (client, _, reply) = ask(&engine, &ClientMessage::Files { place, wake }).await;
             (client, reply)
         };
         let (_, asleep) = open(false).await;
@@ -253,7 +347,7 @@ mod tests {
         let quit = Arc::new(Notify::new());
         tokio::spawn({
             let quit = quit.clone();
-            async move { session(server, &engine, &quit).await }
+            async move { session(server, &engine, &quit, &[]).await }
         });
         let mut decoder = FrameDecoder::new();
         let mut ask = async |message| {
@@ -278,7 +372,7 @@ mod tests {
         let (mut client, server) = UnixStream::pair().expect("a pair");
         let session = tokio::spawn({
             let engine = engine.clone();
-            async move { session(server, &engine, &Notify::new()).await }
+            async move { session(server, &engine, &Notify::new(), &[]).await }
         });
         for message in [
             ClientMessage::Hello {
@@ -321,7 +415,7 @@ mod tests {
         let (mut client, server) = UnixStream::pair().expect("a pair");
         tokio::spawn({
             let engine = engine.clone();
-            async move { session(server, &engine, &Notify::new()).await }
+            async move { session(server, &engine, &Notify::new(), &[]).await }
         });
         let mut decoder = FrameDecoder::new();
         let mut ask = async |message| {

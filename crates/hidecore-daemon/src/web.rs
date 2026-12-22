@@ -565,6 +565,7 @@ mod tests {
                 ports: self.ports.lock().unwrap().clone(),
                 mounts: Vec::new(),
                 sites: self.sites.lock().unwrap().clone(),
+                machines: Vec::new(),
             };
             let frame = encode(&message).unwrap();
             let mut feeds = self.feeds.lock().unwrap();
