@@ -22,7 +22,8 @@ dmg=$dist/hideCore-$version-macos-universal.dmg
 . "$here/app.sh"
 
 mkdir -p "$dist"
-work=$(mktemp -d)
+# Beside the result: the Mac's own disk may be another, and smaller.
+work=$(mktemp -d "$dist/.work.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 stage=$work/stage
 app=$stage/hideCore.app

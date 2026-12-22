@@ -92,7 +92,12 @@ fn start_system(agent: &Agent) {
             command.args(["environment", "docker"]);
             command
         }));
-        std::thread::spawn(report_docker_up);
+        std::thread::spawn(|| {
+            report_docker_up();
+            // Not in the way of what the VM was woken for.
+            std::thread::sleep(Duration::from_secs(60));
+            init::trim_data();
+        });
         if let Err(error) = agent.machines.load() {
             log!("machines: {error}");
         }

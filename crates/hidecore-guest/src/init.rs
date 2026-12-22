@@ -12,6 +12,7 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use hidecore_core::guest::BootConfig;
 use rustix::mount::{
@@ -225,8 +226,13 @@ fn mount_data(device: &str) -> io::Result<bool> {
                 "-q",
                 "-L",
                 "hidecore-data",
+                // The disk is a sparse file: what is written once stays on the
+                // Mac. A journal of the usual size would fill 1 GB of it, and
+                // zeros need no writing where nothing ever was.
+                "-J",
+                "size=128",
                 "-E",
-                "nodiscard",
+                "nodiscard,assume_storage_prezeroed=1",
                 device,
             ]))?;
         if exit.code != Some(0) {
@@ -253,6 +259,34 @@ fn mount_data(device: &str) -> io::Result<bool> {
     fs::create_dir_all(DATA)?;
     mount_fs(device, DATA, "ext4", MountFlags::NOATIME, "discard")?;
     Ok(true)
+}
+
+/// How often [`trim_data`] has work to do.
+const TRIM_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Tells the Mac once a day which blocks of the data disk nothing uses, so that
+/// the image gives them back. Mounted with `discard`, ext4 says so whenever it
+/// frees some, but forgets what it had yet to say when the VM powers off.
+pub fn trim_data() {
+    let last = Path::new(DATA).join(".trimmed");
+    let recent = fs::metadata(&last)
+        .and_then(|file| file.modified())
+        // A clock that went back is no reason to wait.
+        .is_ok_and(|then| then.elapsed().is_ok_and(|since| since < TRIM_EVERY));
+    if recent {
+        return;
+    }
+    let begin = std::time::Instant::now();
+    let trimmed = crate::reaper::reaper()
+        .output(std::process::Command::new("/sbin/fstrim").arg(DATA))
+        .and_then(|(exit, _, stderr)| match exit.code {
+            Some(0) => fs::write(&last, ""),
+            _ => Err(io::Error::other(format!("{exit}: {}", stderr.trim()))),
+        });
+    match trimmed {
+        Ok(()) => log!("data disk trimmed in {} ms", begin.elapsed().as_millis()),
+        Err(error) => log!("trimming the data disk: {error}"),
+    }
 }
 
 /// Whether a disk has never been written: its first MiB is zeros. Anything

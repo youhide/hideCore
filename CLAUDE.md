@@ -108,7 +108,9 @@ Results and numbers: `docs/spikes/`.
 - Test memory with incompressible data: zero pages cost macOS almost nothing
   and hide the real cost.
 - ext4 mounted with `discard` on a sparse raw image does shrink the image on
-  APFS: deleting a file in the guest gives the space back at once.
+  APFS: deleting a file in the guest gives the space back at once. What ext4
+  has yet to tell when the VM powers off is lost: the agent runs `fstrim` once
+  a day. Its journal stays on the Mac at full size, so it is 128 MB.
 - Pausing takes 8–20 ms and resuming about 1 ms; the guest's clock must be
   set after a resume.
 - The guest kernel is built up from `allnoconfig` (`guest/kernel/`): about
