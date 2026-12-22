@@ -136,10 +136,12 @@ async fn session<B: Backend>(
 async fn watch<B: Backend>(mut client: UnixStream, engine: &Arc<Engine<B>>) -> io::Result<()> {
     let mut state = engine.state();
     let mut machines = engine.machines();
+    let mut lost_ports = engine.lost_ports();
     let mut more = [0];
     loop {
         state.borrow_and_update();
         machines.borrow_and_update();
+        lost_ports.borrow_and_update();
         send(&mut client, &ServerMessage::Status(engine.status())).await?;
         tokio::select! {
             changed = state.changed() => {
@@ -148,6 +150,11 @@ async fn watch<B: Backend>(mut client: UnixStream, engine: &Arc<Engine<B>>) -> i
                 }
             }
             changed = machines.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            changed = lost_ports.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }

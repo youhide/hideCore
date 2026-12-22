@@ -40,7 +40,7 @@ impl Kind for Containers {
         item.name.clone()
     }
 
-    fn cell(item: &Container, column: Column, _: &Snapshot, now: i64) -> Cell {
+    fn cell(item: &Container, column: Column, snapshot: &Snapshot, now: i64) -> Cell {
         match column {
             Column::Name => Cell::Text(item.name.clone()),
             Column::State => {
@@ -48,7 +48,7 @@ impl Kind for Containers {
                 Cell::State(text, mood)
             }
             Column::Image => Cell::MutedEnd(show::image(&item.image).to_owned()),
-            Column::Ports => Cell::Muted(show::published(item)),
+            Column::Ports => Cell::Muted(show::published(item, &snapshot.lost_ports)),
             Column::Created => Cell::Muted(show::ago(item.created, now)),
         }
     }

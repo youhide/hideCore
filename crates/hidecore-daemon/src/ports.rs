@@ -18,7 +18,7 @@
 //! stream to the guest, which carries its datagrams both ways and closes
 //! after [`UDP_IDLE`] without any.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -29,7 +29,7 @@ use hidecore_core::guest::{
     STREAM_PORT, StreamTarget, datagram_header,
 };
 use hidecore_core::machine::Machine;
-use hidecore_core::model::EngineState;
+use hidecore_core::model::{EngineState, Lost, LostPort};
 use hidecore_core::protocol::encode;
 use socket2::{Domain, Socket, Type};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -60,7 +60,7 @@ pub async fn forward<B: Backend>(
     let mut state = engine.state();
     let mut listeners = Listeners {
         open: HashMap::new(),
-        failed: HashSet::new(),
+        failed: HashMap::new(),
         web,
     };
     loop {
@@ -175,8 +175,15 @@ struct Listeners {
     /// It has a port of its own, and hands over what is not for it.
     web: Option<Arc<Web>>,
     open: HashMap<Way, Vec<JoinHandle<()>>>,
-    /// Those that could not be opened, to try again and to say so once.
-    failed: HashSet<Way>,
+    /// Those that could not be opened, or not on every address, to try again and
+    /// to say so once.
+    failed: HashMap<Way, Missing>,
+}
+
+/// Where a port could not be opened.
+struct Missing {
+    addresses: Vec<SocketAddr>,
+    why: Lost,
 }
 
 impl Listeners {
@@ -229,7 +236,7 @@ impl Listeners {
             behind_names.extend(way);
         }
         wanted.retain(|way| !is_shared(&way.port));
-        self.failed.retain(|way| wanted.contains(way));
+        self.failed.retain(|way, _| wanted.contains(way));
         let mut closing = Vec::new();
         self.open.retain(|way, tasks| {
             // A container's port takes it from a machine.
@@ -249,28 +256,35 @@ impl Listeners {
             let _ = task.await;
         }
         for way in &wanted {
-            if self.open.contains_key(way) {
+            let is_open = self.open.contains_key(way);
+            let before = self.failed.remove(way);
+            if is_open && before.is_none() {
                 continue;
             }
+            let again = before.is_some();
+            let addresses =
+                before.map_or_else(|| addresses(&way.port).into(), |missing| missing.addresses);
             let ours = self
                 .open
                 .keys()
-                .any(|other| same_number(&other.port, &way.port));
-            let again = self.failed.contains(way);
-            if way.machine.is_some() && (ours || !is_free(way.port)) {
-                if self.failed.insert(way.clone()) {
+                .any(|other| other != way && same_number(&other.port, &way.port));
+            if way.machine.is_some() && !is_open && (ours || !is_free(way.port)) {
+                if !again {
                     log!("port {} of a machine: something else has it", way.port.port);
                 }
+                let why = Lost::Taken;
+                self.failed.insert(way.clone(), Missing { addresses, why });
                 continue;
             }
-            let tasks = open(way, engine, !again);
-            if tasks.is_empty() {
-                self.failed.insert(way.clone());
-            } else {
-                self.failed.remove(way);
-                self.open.insert(way.clone(), tasks);
+            let (tasks, missing) = open(way, &addresses, is_open, engine, !again);
+            if !tasks.is_empty() {
+                self.open.entry(way.clone()).or_default().extend(tasks);
+            }
+            if let Some(missing) = missing {
+                self.failed.insert(way.clone(), missing);
             }
         }
+        engine.note_lost_ports(self.lost());
         for machine in machines {
             for port in &mut machine.ports {
                 port.taken = !self.open.keys().chain(&behind_names).any(|way| {
@@ -282,14 +296,40 @@ impl Listeners {
     }
 }
 
+impl Listeners {
+    /// The containers' ports among those that could not be opened. A machine's
+    /// are marked in the machine.
+    fn lost(&self) -> Vec<LostPort> {
+        let containers = self.failed.iter().filter(|(way, _)| way.machine.is_none());
+        let mut lost: Vec<_> = containers
+            .map(|(way, missing)| LostPort {
+                port: way.port.port,
+                protocol: way.port.protocol,
+                why: missing.why.clone(),
+            })
+            .collect();
+        lost.sort_by_key(|lost| (lost.port, lost.protocol));
+        lost.dedup_by_key(|lost| (lost.port, lost.protocol));
+        lost
+    }
+}
+
 fn same_number(one: &PublishedPort, other: &PublishedPort) -> bool {
     (one.port, one.protocol) == (other.port, other.protocol)
 }
 
-/// Listens on the Mac for one port, as far as it can.
-fn open<B: Backend>(way: &Way, engine: &Arc<Engine<B>>, say: bool) -> Vec<JoinHandle<()>> {
+/// Listens for one port on `addresses`, as far as it can, and says where it could
+/// not. `is_open` is whether it is on another address already.
+fn open<B: Backend>(
+    way: &Way,
+    addresses: &[SocketAddr],
+    is_open: bool,
+    engine: &Arc<Engine<B>>,
+    say: bool,
+) -> (Vec<JoinHandle<()>>, Option<Missing>) {
     let mut tasks = Vec::new();
-    for address in addresses(&way.port) {
+    let mut errors = Vec::new();
+    for &address in addresses {
         let task = match way.port.protocol {
             Protocol::Tcp => listen(address)
                 .map(|listener| tokio::spawn(accept(listener, way.clone(), engine.clone()))),
@@ -298,21 +338,41 @@ fn open<B: Backend>(way: &Way, engine: &Arc<Engine<B>>, say: bool) -> Vec<JoinHa
         };
         match task {
             Ok(task) => tasks.push(task),
-            Err(error)
-                if say
-                    && cfg!(target_os = "linux")
-                    && error.kind() == io::ErrorKind::PermissionDenied =>
-            {
-                log!(
-                    "cannot listen on {address}: this computer keeps the low ports from its \
-                     users (net.ipv4.ip_unprivileged_port_start)"
-                );
+            Err(error) => {
+                if say {
+                    log!("cannot listen on {address}: {error}");
+                }
+                errors.push((address, error));
             }
-            Err(error) if say => log!("cannot listen on {address}: {error}"),
-            Err(_) => {}
         }
     }
-    tasks
+    let missing = missing(errors, is_open || !tasks.is_empty());
+    (tasks, missing)
+}
+
+/// What the errors of a port mean. A computer without IPv6 has none of its
+/// addresses to give, which is no loss where the port is open on another.
+fn missing(errors: Vec<(SocketAddr, io::Error)>, is_open: bool) -> Option<Missing> {
+    let why = |error: &io::Error| match error.kind() {
+        io::ErrorKind::AddrInUse => Lost::Taken,
+        io::ErrorKind::PermissionDenied => Lost::Kept,
+        _ => Lost::Other {
+            error: error.to_string(),
+        },
+    };
+    let mut missing: Vec<_> = errors
+        .iter()
+        .map(|(address, error)| (*address, why(error)))
+        .collect();
+    let known = missing
+        .iter()
+        .position(|(_, why)| !matches!(why, Lost::Other { .. }));
+    if known.is_some() || is_open {
+        missing.retain(|(_, why)| !matches!(why, Lost::Other { .. }));
+    }
+    let why = missing.first()?.1.clone();
+    let addresses = missing.into_iter().map(|(address, _)| address).collect();
+    Some(Missing { addresses, why })
 }
 
 /// Whether nothing on this computer has a port. Of two sockets that listen, one
@@ -625,5 +685,35 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod lost {
+    use super::*;
+
+    fn errors(kinds: &[(&str, io::ErrorKind)]) -> Vec<(SocketAddr, io::Error)> {
+        let one = |(address, kind): &(&str, io::ErrorKind)| {
+            (address.parse().expect("an address"), (*kind).into())
+        };
+        kinds.iter().map(one).collect()
+    }
+
+    #[test]
+    fn why_a_port_is_not_there() {
+        use io::ErrorKind::{AddrInUse, AddrNotAvailable, PermissionDenied};
+        let (four, six) = ("127.0.0.1:80", "[::1]:80");
+        // It answers on the other, and the clients of this one reach nobody.
+        let half = missing(errors(&[(four, AddrInUse)]), true).expect("missing");
+        assert_eq!(half.why, Lost::Taken);
+        assert_eq!(half.addresses, [four.parse().unwrap()]);
+        // No IPv6 here.
+        assert!(missing(errors(&[(six, AddrNotAvailable)]), true).is_none());
+        let both = errors(&[(six, AddrNotAvailable), (four, PermissionDenied)]);
+        let both = missing(both, false).expect("missing");
+        assert_eq!((both.why, both.addresses.len()), (Lost::Kept, 1));
+        let neither = missing(errors(&[(four, AddrNotAvailable)]), false);
+        assert!(matches!(neither.expect("missing").why, Lost::Other { .. }));
+        assert!(missing(Vec::new(), true).is_none());
     }
 }

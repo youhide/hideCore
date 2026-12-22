@@ -202,6 +202,7 @@ mod tests {
             machines: Vec::new(),
             domains: None,
             https: None,
+            lost_ports: Vec::new(),
             config: None,
             vm: None,
         })

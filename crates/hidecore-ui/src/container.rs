@@ -183,9 +183,11 @@ impl ContainerPane {
             .into_iter()
             .collect();
         if !container.ports.is_empty() {
+            let lost = |port| show::lost(port, &snapshot.lost_ports);
             let ports = container.ports.iter().map(|port| {
                 let text = show::port(port);
-                match port.host.filter(|_| port.protocol == "tcp") {
+                let host = port.host.filter(|_| port.protocol == "tcp");
+                match host.filter(|_| lost(port).is_none()) {
                     Some(host) => {
                         let scheme = if matches!(port.container, 443 | 8443) {
                             "https"
@@ -198,8 +200,14 @@ impl ContainerPane {
                     None => div().child(text).into_any_element(),
                 }
             });
+            let why = container.ports.iter().filter_map(lost).map(|lost| {
+                let why = show::why_lost(lost);
+                div().text_xs().text_color(colors.bad).child(why)
+            });
             groups.push(
-                group("Ports", colors).child(div().flex().flex_wrap().gap_4().children(ports)),
+                group("Ports", colors)
+                    .child(div().flex().flex_wrap().gap_4().children(ports))
+                    .children(why),
             );
         }
         let details = self

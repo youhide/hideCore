@@ -94,7 +94,7 @@ What it costs, and what we do about it:
 |---|---|
 | Ubuntu refuses user namespaces to programs it does not know | The package installs an AppArmor profile for our one program. An AppImage asks for it once, through polkit |
 | `uidmap` may be missing | The package depends on it; `hidecore start` says so by name |
-| Ports below 1024 | Names answer on 7080, as they already do where 80 is taken. A container that publishes 80 runs, and the log names the setting that keeps the port from it. We do not change that setting |
+| Ports below 1024 | Names answer on 7080, as they already do where 80 is taken. A container that publishes 80 runs, and the app and `hidecore status` name the setting that keeps the port from it. We do not change that setting |
 | Files of a container's other users belong to numbers the user does not own | The same as with any Docker on Linux, one step further: root's files are the user's, which is the better half |
 | 65,536 IDs, fewer than machines are given now | To be decided with machines (see Consequences) |
 | No `io` or `cpuset` limits as systems come | Docker warns and ignores them; nothing of ours needs them |
@@ -168,8 +168,8 @@ freezes idle containers uses `cgroup.freeze`.
 - Docker looks for a free port in the box, not on the computer. For those it
   chooses itself the box has a range of its own, next to the one the computer
   gives outgoing connections: with the usual one, a port was taken outside in
-  the trials and could not be had. For a port that the user names, the log says
-  so, as on macOS.
+  the trials and could not be had. For a port that the user names, the app and
+  `hidecore status` say so, as on macOS.
 - Container data belongs to IDs of the user's range, so a plain `rm -rf` of the
   data folder fails. `hidecore delete` has to do it from inside.
 - A hole in the kernel's user namespaces is a hole in the box. It leads to the

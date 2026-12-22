@@ -45,7 +45,7 @@ impl Kind for Projects {
         item.name.clone()
     }
 
-    fn cell(item: &Project, column: Column, _: &Snapshot, _: i64) -> Cell {
+    fn cell(item: &Project, column: Column, snapshot: &Snapshot, _: i64) -> Cell {
         match column {
             Column::Name => Cell::Text(item.name.clone()),
             Column::State => {
@@ -53,7 +53,7 @@ impl Kind for Projects {
                 Cell::State(text, mood)
             }
             Column::Services => Cell::Muted(show::services(item).count().to_string()),
-            Column::Ports => Cell::Muted(show::project_ports(item)),
+            Column::Ports => Cell::Muted(show::project_ports(item, &snapshot.lost_ports)),
         }
     }
 
@@ -171,6 +171,7 @@ impl ProjectPane {
         let colors = Colors::get(cx);
         let (state, mood) = show::state(container);
         let name = service_name(container, &self.name);
+        let ports = show::published(container, &self.store.read(cx).snapshot().lost_ports);
         let id = container.id.clone();
         let label = format!("{name}, {state}. Show the container");
         pressable(SharedString::from(id.clone()), label, colors)
@@ -187,12 +188,7 @@ impl ProjectPane {
             }))
             .child(dot(mood, colors))
             .child(div().flex_1().min_w_0().truncate().child(name))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(colors.muted)
-                    .child(show::published(container)),
-            )
+            .child(div().text_xs().text_color(colors.muted).child(ports))
             .child(
                 div()
                     .w(px(80.))

@@ -17,7 +17,9 @@ use hidecore_core::costs::Costs;
 use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::machine;
-use hidecore_core::model::{EngineState, Environment, EnvironmentKind, Https, Status, VmUsage};
+use hidecore_core::model::{
+    EngineState, Environment, EnvironmentKind, Https, LostPort, Status, VmUsage,
+};
 use tokio::net::UnixStream;
 use tokio::sync::{Mutex, RwLock, watch};
 
@@ -83,6 +85,8 @@ pub struct Engine<B: Backend> {
     mounts: watch::Sender<Mounts>,
     /// The Linux machines, as the feed last said (ADR 0023).
     machines: watch::Sender<Vec<machine::Machine>>,
+    /// The containers' ports that could not be opened here.
+    lost_ports: watch::Sender<Vec<LostPort>>,
     /// The containers that run, for the names they have.
     sites: std::sync::Mutex<Vec<Site>>,
     /// Held to write while a machine is put to sleep, and to read while a
@@ -109,6 +113,7 @@ impl<B: Backend> Engine<B> {
             containers: AtomicU32::new(0),
             mounts: watch::Sender::new(Mounts::default()),
             machines: watch::Sender::new(Vec::new()),
+            lost_ports: watch::Sender::new(Vec::new()),
             sites: Default::default(),
             sleep: RwLock::default(),
             domains: OnceLock::new(),
@@ -139,6 +144,7 @@ impl<B: Backend> Engine<B> {
             machines: self.machines.borrow().clone(),
             domains: self.domains.get().copied(),
             https: self.https.get().cloned(),
+            lost_ports: self.lost_ports.borrow().clone(),
             config: self.config.get().cloned(),
             vm: None,
         }
@@ -395,6 +401,19 @@ impl<B: Backend> Engine<B> {
     /// Follows them.
     pub fn machines(&self) -> watch::Receiver<Vec<machine::Machine>> {
         self.machines.subscribe()
+    }
+
+    pub fn note_lost_ports(&self, lost: Vec<LostPort>) {
+        self.lost_ports.send_if_modified(|current| {
+            let changed = *current != lost;
+            *current = lost;
+            changed
+        });
+    }
+
+    /// Follows them.
+    pub fn lost_ports(&self) -> watch::Receiver<Vec<LostPort>> {
+        self.lost_ports.subscribe()
     }
 
     /// Nothing runs in a VM that is not there. The machines still are.

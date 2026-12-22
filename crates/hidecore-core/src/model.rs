@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::guest::Protocol;
 use crate::machine::Machine;
 
 /// Where the engine host (the VM on macOS) is in its life.
@@ -58,6 +59,9 @@ pub struct Status {
     /// The same over HTTPS, if the user set it up.
     #[serde(default)]
     pub https: Option<Https>,
+    /// The ports of containers that nothing answers on here.
+    #[serde(default)]
+    pub lost_ports: Vec<LostPort>,
     /// The text of `config.toml` as the daemon read it at its start: what is
     /// in use, whatever the file says since.
     #[serde(default)]
@@ -66,6 +70,27 @@ pub struct Status {
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]
     pub vm: Option<VmUsage>,
+}
+
+/// A port that a container publishes and this computer did not give it, or not
+/// on every address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LostPort {
+    pub port: u16,
+    pub protocol: Protocol,
+    pub why: Lost,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Lost {
+    /// Another program has it.
+    Taken,
+    /// The system keeps it from its users, as Linux does below 1024.
+    Kept,
+    Other {
+        error: String,
+    },
 }
 
 /// Whether the names answer over HTTPS too (ADR 0027).

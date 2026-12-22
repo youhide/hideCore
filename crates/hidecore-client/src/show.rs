@@ -8,7 +8,7 @@ use std::fmt;
 use hidecore_core::domains::{self, Place, Route, Site};
 use hidecore_core::guest::Protocol;
 use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
-use hidecore_core::model::Https;
+use hidecore_core::model::{Https, Lost, LostPort};
 
 use crate::builds::{Build, BuildState};
 use crate::files::{Entry, FileKind};
@@ -145,13 +145,48 @@ pub fn port(port: &Port) -> String {
     }
 }
 
-/// The published ports, the ones a list has room for.
-pub fn published(container: &Container) -> String {
+/// What became of a published port, if it could not be opened here.
+pub fn lost<'a>(port: &Port, lost: &'a [LostPort]) -> Option<&'a LostPort> {
+    let protocol = |one: &LostPort| match one.protocol {
+        Protocol::Tcp => "tcp",
+        Protocol::Udp => "udp",
+    };
+    lost.iter()
+        .find(|one| Some(one.port) == port.host && protocol(one) == port.protocol)
+}
+
+/// Why, and what can be done, in a sentence.
+pub fn why_lost(lost: &LostPort) -> String {
+    let port = match lost.protocol {
+        Protocol::Tcp => lost.port.to_string(),
+        Protocol::Udp => format!("{}/udp", lost.port),
+    };
+    match &lost.why {
+        Lost::Taken => format!(
+            "Port {port} is taken by another program on this computer. It opens here as soon as \
+             that one lets it go."
+        ),
+        Lost::Kept => format!(
+            "This computer keeps port {port} from its users. To allow it: sudo sysctl \
+             net.ipv4.ip_unprivileged_port_start={}",
+            lost.port
+        ),
+        Lost::Other { error } => format!("Port {port} could not be opened: {error}."),
+    }
+}
+
+/// The published ports, the ones a list has room for: `8080 → 80`, or `80 → 80
+/// (taken)`.
+pub fn published(container: &Container, lost_ports: &[LostPort]) -> String {
     let ports: Vec<_> = container
         .ports
         .iter()
         .filter(|port| port.host.is_some())
-        .map(port)
+        .map(|one| match lost(one, lost_ports).map(|lost| &lost.why) {
+            None => port(one),
+            Some(Lost::Taken) => format!("{} (taken)", port(one)),
+            Some(_) => format!("{} (closed)", port(one)),
+        })
         .collect();
     ports.join(", ")
 }
@@ -261,7 +296,7 @@ fn searched(container: &Container) -> [String; 5] {
         container.name.clone(),
         container.image.clone(),
         container.project().unwrap_or_default().to_owned(),
-        published(container),
+        published(container, &[]),
         state(container).0,
     ]
 }
@@ -444,8 +479,9 @@ pub enum ProjectColumn {
 }
 
 /// The published ports of a whole project.
-pub fn project_ports(project: &Project) -> String {
-    let ports: Vec<_> = project.containers.iter().map(published).collect();
+pub fn project_ports(project: &Project, lost: &[LostPort]) -> String {
+    let containers = project.containers.iter();
+    let ports: Vec<_> = containers.map(|one| published(one, lost)).collect();
     let ports: Vec<_> = ports.iter().filter(|ports| !ports.is_empty()).collect();
     ports
         .iter()
@@ -476,7 +512,7 @@ pub fn projects(
             ProjectColumn::State => other.running().cmp(&one.running()),
             ProjectColumn::Services => one.containers.len().cmp(&other.containers.len()),
             ProjectColumn::Ports => {
-                let (one, other) = (project_ports(one), project_ports(other));
+                let (one, other) = (project_ports(one, &[]), project_ports(other, &[]));
                 (one.is_empty(), one).cmp(&(other.is_empty(), other))
             }
         },
@@ -1173,5 +1209,31 @@ mod tests {
         assert_eq!(over_https("http://localhost:80", &snapshot), None);
         snapshot.domains = None;
         assert_eq!(ports(&snapshot), [None, here, None, None]);
+    }
+
+    #[test]
+    fn a_port_that_is_not_there_says_so() {
+        let port = |host, container, protocol: &str| Port {
+            host: Some(host),
+            container,
+            protocol: protocol.to_owned(),
+        };
+        let lost_ports = [
+            LostPort {
+                port: 80,
+                protocol: Protocol::Tcp,
+                why: Lost::Kept,
+            },
+            LostPort {
+                port: 5432,
+                protocol: Protocol::Tcp,
+                why: Lost::Taken,
+            },
+        ];
+        let why = |port: &Port| lost(port, &lost_ports).map(why_lost).unwrap_or_default();
+        assert!(why(&port(80, 80, "tcp")).ends_with("ip_unprivileged_port_start=80"));
+        assert!(why(&port(5432, 5432, "tcp")).starts_with("Port 5432 is taken"));
+        assert_eq!(why(&port(5432, 5432, "udp")), "");
+        assert_eq!(why(&port(8080, 80, "tcp")), "");
     }
 }

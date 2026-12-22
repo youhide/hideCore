@@ -359,6 +359,7 @@ impl Fake {
                                 environments: Vec::new(),
                                 domains: Some(80),
                                 https: None,
+                                lost_ports: Vec::new(),
                                 config: Some(String::new()),
                                 vm: None,
                             }))?;
@@ -370,6 +371,7 @@ impl Fake {
                         environments: Vec::new(),
                         domains: Some(80),
                         https: None,
+                        lost_ports: Vec::new(),
                         config: Some(String::new()),
                         vm: None,
                     }))?,

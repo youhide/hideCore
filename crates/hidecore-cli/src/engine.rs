@@ -15,7 +15,7 @@ use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_client::activity;
 use hidecore_client::context;
 use hidecore_client::migrate::{Side, find_source};
-use hidecore_client::show::Size;
+use hidecore_client::show::{Size, why_lost};
 
 use crate::{Command, migrate, service, tools};
 
@@ -158,6 +158,9 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
                 "stopped"
             }
         );
+    }
+    for lost in &status.lost_ports {
+        println!("{}", why_lost(lost));
     }
     let docker_config = context::docker_config(home);
     println!("Docker socket: {}", paths.docker_socket.display());
