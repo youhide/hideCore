@@ -188,6 +188,13 @@ being told.
 - macOS 15.7 on Intel, as the user, ports 80 and 443: `127.0.0.1` and `::1` are
   denied; `0.0.0.0` and `::` are allowed, also bound to the loopback interface,
   and then answer on `127.0.0.1` and `::1`.
+- In the VM on that Mac: two projects with a `web` on the same port, the label,
+  the page of what runs; port 80 shared with a container, for the loopback and
+  for every interface, where the names do not answer on the Mac's network
+  address; a server that speaks first; a WebSocket, which hears an edit made on
+  the Mac 38 ms later. A client that keeps asking for a stopped project does not
+  keep the VM up nor boot it again, and one asking for a container with
+  `restart: unless-stopped` boots it.
 - Open: macOS 26, where Safari, Node and `ping` should find the names, and
   Safari should see a secure context.
 - Open: that another machine on the network is refused. The check of point 14

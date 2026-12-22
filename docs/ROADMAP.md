@@ -140,8 +140,8 @@ The sidebar, grouped:
   Commands (the CLI and Docker context, copyable), Devices (once USB
   passthrough lands, see the backlog), Settings.
 
-- [ ] Projects first: a Compose project as one item, with its services,
-      merged logs, domains and actions. *All but domains, which come with M5.*
+- [x] Projects first: a Compose project as one item, with its services,
+      merged logs, domains and actions.
 - [ ] Containers, images, volumes, networks, builds and machines: search,
       sort, start, stop, restart, delete, and a detail pane (ports with a
       link to `localhost`, mounts, environment, labels, inspect).
@@ -149,14 +149,14 @@ The sidebar, grouped:
 - [ ] Live logs, stats, and the real cost of each container. *Logs and Docker's
       own numbers are there, for each container and for all together in
       Activity; what the VM itself costs the Mac is not.*
-- [ ] Volumes and images browsable as files, opening in Finder. *Read only:
-      folders, text files, and copies saved on the Mac
-      ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)). Tested on
-      Linux with a real Docker, not in the VM yet.*
+- [x] Volumes and images browsable as files, read only: folders, text files,
+      and copies saved on the Mac and shown in Finder
+      ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)).
 - [ ] Shells open in hideTerm when it is installed, with the container's name
       and color; in the default terminal otherwise. *The default terminal
-      works, or another chosen in Settings. On macOS hideTerm gets them once its `Info.plist` says that it
-      opens `.command` files; it has no way to be asked yet.*
+      works, or another chosen in Settings. hideTerm opens them from 0.1.18 on:
+      on macOS hideCore finds it by itself, not tried together yet; Linux and
+      Windows come next (`hideterm -e`).*
 - [x] Settings writing `config.toml` without losing its comments. *Changes
       apply when the daemon starts again, and the window says so.*
 - [ ] Onboarding: the first start explains the Docker context and macOS's
@@ -171,10 +171,9 @@ The sidebar, grouped:
 
 ## M5: v0.3, networking and visibility
 
-- [ ] `<project>.hidecore.localhost`, `<service>.<project>.hidecore.localhost`
+- [x] `<project>.hidecore.localhost`, `<service>.<project>.hidecore.localhost`
       and `<container>.hidecore.localhost`, without `-p`
-      ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)). *Written
-      and tested on Linux in parts, against a real Docker; not in the VM yet.*
+      ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)).
 - [ ] Containers reachable by IP from the Mac.
 - [ ] Local HTTPS for those domains, through a local CA the user installs.
 - [ ] What each container really costs the Mac in memory and CPU.
