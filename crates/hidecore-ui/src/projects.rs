@@ -231,14 +231,20 @@ impl Render for ProjectPane {
                     .iter()
                     .map(|container| self.service(container, cx))
                     .collect();
-                let mut groups = vec![
+                let snapshot = self.store.read(cx).snapshot();
+                let address = show::project_address(&project.name, snapshot);
+                let mut groups: Vec<_> = address
+                    .map(|url| pane::address(url, colors))
+                    .into_iter()
+                    .collect();
+                groups.push(
                     div()
                         .flex()
                         .flex_col()
                         .mx(px(-12.))
                         .text_sm()
                         .children(services),
-                ];
+                );
                 if let Some(folder) = project.folder.clone() {
                     let folder = pane::pair("Folder", folder, colors);
                     groups.push(pane::group("Project", colors).child(folder));

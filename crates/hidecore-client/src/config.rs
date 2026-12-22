@@ -22,6 +22,7 @@ pub enum Change {
     Memory(Option<ByteSize>),
     Disk(Option<ByteSize>),
     Rosetta(Option<bool>),
+    Domains(Option<bool>),
     Freeze(Option<FreezePolicy>),
     After(Option<Duration>),
     Shares(Option<Vec<String>>),
@@ -57,6 +58,7 @@ impl Change {
                 value(size.map(|size| size.to_string().into())),
             ),
             Self::Rosetta(on) => (vec!["vm", "rosetta"], value(on.map(Value::from))),
+            Self::Domains(on) => (vec!["domains", "enabled"], value(on.map(Value::from))),
             Self::Freeze(policy) => (
                 vec!["idle", "freeze"],
                 value(policy.map(|policy| {

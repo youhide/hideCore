@@ -2439,6 +2439,7 @@ dependencies = [
 name = "hidecore-client"
 version = "0.0.1"
 dependencies = [
+ "bollard",
  "hidecore-client",
  "hidecore-core",
  "hidecore-grpc",

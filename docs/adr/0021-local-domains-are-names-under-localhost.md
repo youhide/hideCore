@@ -121,13 +121,12 @@ being told.
     without arguments: write it and remove it. Until then the documentation has
     the command. The same holds for Windows and a Linux without
     systemd-resolved, each with its own file or rule.
-14. **Port 80 on macOS** is open to every user, but, by
-    [reports](https://caddy.community/t/how-is-caddy-able-to-bind-to-port-80-and-443-on-macos-without-root/15293), only on the
-    address of all interfaces, not on `127.0.0.1` alone. So the daemon listens
-    there, with the socket bound to the loopback interface, and also closes any
-    connection that did not arrive on a loopback address. If the first cannot be
-    had, point 6 applies: we do not listen on the network. On Linux it takes
-    a capability or a `sysctl` that the package sets.
+14. **Port 80 on macOS** is open to every user, but only on the address of all
+    interfaces, not on `127.0.0.1` alone. So the daemon listens there with the
+    socket bound to the loopback interface, and closes any connection that did
+    not arrive on a loopback address. If the first cannot be had, point 6
+    applies: we do not listen on the network. On Linux it takes a capability
+    or a `sysctl` that the package sets.
 
 ### HTTPS
 
@@ -181,15 +180,16 @@ being told.
 - ADR 0006 no longer needs the helper for domains, only for the Docker socket's
   link and for routes.
 
-## To be checked on the Macs
+## What was checked, and what is open
 
-Seen on Linux here (glibc 2.39, no systemd-resolved): Chromium and `curl` open
-`web.shop.hidecore.localhost`, Chromium as a secure context; `getaddrinfo` and Node
-do not find it. On the Macs:
-
-1. macOS 26: Safari, Node and `ping` find `web.shop.hidecore.localhost`, and it is a
-   secure context in Safari.
-2. As the user, port 80: `0.0.0.0` and `::` can be listened on and `127.0.0.1`
-   cannot; bound to the loopback interface, another machine is refused; and the
-   firewall does not ask the user anything.
-3. macOS 15: `/etc/resolver/localhost` with a port is obeyed.
+- Linux (glibc 2.39, no systemd-resolved): Chromium and `curl` open
+  `web.shop.hidecore.localhost`, Chromium as a secure context; `getaddrinfo` and
+  Node do not find it.
+- macOS 15.7 on Intel, as the user, ports 80 and 443: `127.0.0.1` and `::1` are
+  denied; `0.0.0.0` and `::` are allowed, also bound to the loopback interface,
+  and then answer on `127.0.0.1` and `::1`.
+- Open: macOS 26, where Safari, Node and `ping` should find the names, and
+  Safari should see a secure context.
+- Open: that another machine on the network is refused. The check of point 14
+  does not rely on the interface alone.
+- Open: that macOS 15 obeys `/etc/resolver/localhost` with a port.

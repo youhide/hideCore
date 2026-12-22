@@ -275,7 +275,7 @@ impl View {
 }
 
 /// `2026-12-22T00:11:07Z`, as containerd reads it.
-fn rfc3339(time: SystemTime) -> String {
+pub(crate) fn rfc3339(time: SystemTime) -> String {
     let since = time.duration_since(SystemTime::UNIX_EPOCH);
     let seconds = since.unwrap_or_default().as_secs();
     let (days, second) = ((seconds / 86_400) as i64, seconds % 86_400);

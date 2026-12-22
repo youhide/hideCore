@@ -47,6 +47,9 @@ pub struct Environment {
 pub struct Status {
     pub state: EngineState,
     pub environments: Vec<Environment>,
+    /// The port of the names under `hidecore.localhost`. `None` without them.
+    #[serde(default)]
+    pub domains: Option<u16>,
 }
 
 #[cfg(test)]

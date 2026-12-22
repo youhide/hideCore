@@ -197,6 +197,26 @@ pub fn pair(name: impl Into<SharedString>, value: impl Into<SharedString>, color
         )
 }
 
+/// Something to open in the browser, with what it says.
+pub fn link(text: impl Into<SharedString>, url: String, colors: Colors) -> AnyElement {
+    let text = text.into();
+    pressable(text.clone(), format!("Open {url}"), colors)
+        .role(Role::Link)
+        .rounded_sm()
+        .text_color(colors.accent)
+        .hover(|link| link.underline())
+        .on_click(move |_, _, cx| cx.open_url(&url))
+        .child(text)
+        .into_any_element()
+}
+
+/// The group with the address of its pages.
+pub fn address(url: String, colors: Colors) -> Div {
+    let text = url.trim_start_matches("http://").to_owned();
+    let link = link(text, url, colors);
+    group("Address", colors).child(div().flex().child(link))
+}
+
 pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

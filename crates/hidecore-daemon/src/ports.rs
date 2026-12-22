@@ -27,7 +27,7 @@ use hidecore_core::guest::{
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::encode;
 use socket2::{Domain, Socket, Type};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -37,18 +37,25 @@ const UDP_IDLE: Duration = Duration::from_secs(120);
 
 use crate::agent::Agent;
 use crate::engine::{Backend, Engine};
+use crate::web::Web;
 
 /// Keeps the Mac's listeners in step with the guest's published ports, for
 /// as long as the daemon runs.
-pub async fn forward<B: Backend>(engine: Arc<Engine<B>>) {
+pub async fn forward<B: Backend>(engine: Arc<Engine<B>>, web: Option<Arc<Web>>) {
     let mut state = engine.state();
-    let mut listeners = Listeners::default();
+    let mut listeners = Listeners {
+        open: HashMap::new(),
+        web,
+    };
     loop {
         if *state.borrow_and_update() == EngineState::Running {
             if let Err(error) = follow(&engine, &mut listeners).await {
                 log!("published ports: {error}");
             }
             listeners.update(&engine, &[]);
+            if let Some(web) = &listeners.web {
+                web.silent();
+            }
             // Still running: the feed broke, not the guest. Try again.
             if *state.borrow() == EngineState::Running {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -68,14 +75,25 @@ async fn follow<B: Backend>(engine: &Arc<Engine<B>>, listeners: &mut Listeners) 
     };
     let mut agent = Agent::greet(stream).await?;
     agent.send(&HostMessage::Subscribe).await?;
+    if let Some(web) = &listeners.web {
+        web.hearing();
+    }
     loop {
         match agent.next().await {
             Ok(AgentMessage::Containers {
                 running,
                 ports,
                 mounts,
+                sites,
             }) => {
                 engine.note_containers(running, mounts);
+                // While it stops, its containers do too: the last picture
+                // before that says what comes back.
+                if let Some(web) = &listeners.web
+                    && *engine.state().borrow() != EngineState::Stopping
+                {
+                    web.update(sites);
+                }
                 listeners.update(engine, &ports);
             }
             Ok(other) => return Err(io::Error::other(format!("unexpected {other:?}"))),
@@ -86,13 +104,21 @@ async fn follow<B: Backend>(engine: &Arc<Engine<B>>, listeners: &mut Listeners) 
     }
 }
 
-#[derive(Default)]
 struct Listeners {
+    /// It has a port of its own, and hands over what is not for it.
+    web: Option<Arc<Web>>,
     open: HashMap<PublishedPort, Vec<JoinHandle<()>>>,
 }
 
 impl Listeners {
     fn update<B: Backend>(&mut self, engine: &Arc<Engine<B>>, ports: &[PublishedPort]) {
+        let shared = self.web.as_ref().map(|web| web.port);
+        let is_shared =
+            |port: &PublishedPort| port.protocol == Protocol::Tcp && Some(port.port) == shared;
+        if let Some(web) = &self.web {
+            let published = ports.iter().filter(|port| is_shared(port));
+            web.publish(published.map(|port| port.exposure).max());
+        }
         self.open.retain(|port, tasks| {
             let keep = ports.contains(port);
             if !keep {
@@ -103,7 +129,7 @@ impl Listeners {
             keep
         });
         for port in ports {
-            if self.open.contains_key(port) {
+            if self.open.contains_key(port) || is_shared(port) {
                 continue;
             }
             let mut tasks = Vec::new();
@@ -183,7 +209,7 @@ async fn accept<B: Backend>(
             Ok((client, _)) => {
                 let engine = engine.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = carry(client, port, &engine).await {
+                    if let Err(error) = carry(client, Vec::new(), port, &engine).await {
                         log!("port {port}: {error}");
                     }
                 });
@@ -203,8 +229,11 @@ pub(crate) fn came_to_loopback(client: &TcpStream) -> bool {
         .is_ok_and(|address| address.ip().is_loopback())
 }
 
-async fn carry<B: Backend>(
+/// Carries a connection to a published port in the guest. `early` was read
+/// from it already.
+pub async fn carry<B: Backend>(
     client: TcpStream,
+    early: Vec<u8>,
     port: u16,
     engine: &Arc<Engine<B>>,
 ) -> io::Result<()> {
@@ -214,8 +243,21 @@ async fn carry<B: Backend>(
     guest
         .write_all(&encode(&StreamTarget::Port { port }).map_err(io::Error::other)?)
         .await?;
-    match hidecore_stream::relay(client, guest).await {
-        Ok(()) => Ok(()),
+    finished(hidecore_stream::relay(with_early(early, client), guest).await)
+}
+
+/// A stream with bytes put back that were read from it.
+pub fn with_early(
+    early: Vec<u8>,
+    stream: impl AsyncRead + AsyncWrite + Unpin,
+) -> impl AsyncRead + AsyncWrite + Unpin {
+    let (reader, writer) = tokio::io::split(stream);
+    tokio::io::join(io::Cursor::new(early).chain(reader), writer)
+}
+
+/// The end of a connection: a client that just leaves is no error.
+pub fn finished(result: io::Result<()>) -> io::Result<()> {
+    match result {
         Err(error)
             if matches!(
                 error.kind(),
@@ -224,7 +266,7 @@ async fn carry<B: Backend>(
         {
             Ok(())
         }
-        Err(error) => Err(error),
+        result => result,
     }
 }
 

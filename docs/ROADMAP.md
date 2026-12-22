@@ -173,7 +173,8 @@ The sidebar, grouped:
 
 - [ ] `<project>.hidecore.localhost`, `<service>.<project>.hidecore.localhost`
       and `<container>.hidecore.localhost`, without `-p`
-      ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)).
+      ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)). *Written
+      and tested on Linux in parts, against a real Docker; not in the VM yet.*
 - [ ] Containers reachable by IP from the Mac.
 - [ ] Local HTTPS for those domains, through a local CA the user installs.
 - [ ] What each container really costs the Mac in memory and CPU.

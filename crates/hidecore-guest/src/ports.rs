@@ -14,7 +14,9 @@ use bollard::Docker;
 use bollard::models::PortBinding;
 use bollard::query_parameters::{EventsOptions, ListContainersOptions};
 use futures_util::StreamExt;
+use hidecore_core::domains::Site;
 use hidecore_core::guest::{BootConfig, Exposure, Protocol, PublishedPort};
+use hidecore_guest::containers;
 use tokio::sync::watch;
 
 use crate::environment;
@@ -27,6 +29,8 @@ pub struct Running {
     /// The host folders and files the containers bind-mount, within the
     /// shares: the Mac watches them for changes (ADR 0015).
     pub mounts: Vec<String>,
+    /// The containers themselves, for their names.
+    pub sites: Vec<Site>,
 }
 
 /// Starts watching; the receiver always holds what runs now.
@@ -92,7 +96,7 @@ async fn follow_engine(
         let event = event.map_err(|error| error.to_string())?;
         if matches!(
             event.action.as_deref(),
-            Some("start" | "die" | "stop" | "kill" | "pause" | "unpause" | "destroy")
+            Some("start" | "die" | "stop" | "kill" | "pause" | "unpause" | "destroy" | "rename")
         ) {
             refresh(&docker, shares, running).await?;
         }
@@ -112,12 +116,14 @@ async fn refresh(
     let count = u32::try_from(containers.len()).unwrap_or(u32::MAX);
     let mut found = BTreeSet::new();
     let mut mounts = BTreeSet::new();
+    let mut sites = Vec::new();
     for summary in containers {
         let Some(id) = summary.id else { continue };
         // A container may be gone between the list and its inspection.
         let Ok(container) = docker.inspect_container(&id, None).await else {
             continue;
         };
+        sites.push(containers::site(&container, summary.created.unwrap_or(0)));
         for mount in container.mounts.unwrap_or_default() {
             if mount.typ.as_deref() == Some("bind")
                 && let Some(source) = mount.source
@@ -136,10 +142,12 @@ async fn refresh(
             found.extend(published(&bound, asked.as_ref()));
         }
     }
+    sites.sort_by(|one, other| one.id.cmp(&other.id));
     let found = Running {
         containers: count,
         ports: found.into_iter().collect(),
         mounts: mounts.into_iter().collect(),
+        sites,
     };
     running.send_if_modified(|current| {
         if *current == found {

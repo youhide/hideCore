@@ -5,6 +5,8 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+use hidecore_core::domains::{self, Site};
+
 use crate::builds::{Build, BuildState};
 use crate::files::{Entry, FileKind};
 use crate::live::Snapshot;
@@ -142,6 +144,25 @@ pub fn published(container: &Container) -> String {
         .map(port)
         .collect();
     ports.join(", ")
+}
+
+/// The names of what runs, for the addresses.
+fn sites(snapshot: &Snapshot) -> Vec<Site> {
+    let up = snapshot.containers.iter().filter(|one| one.state.is_up());
+    up.map(Container::site).collect()
+}
+
+/// Where a browser finds a container's pages, published or not. `None` for one
+/// that has none, or does not run.
+pub fn address(container: &Container, snapshot: &Snapshot) -> Option<String> {
+    let name = domains::name_of(&sites(snapshot), &container.id)?;
+    Some(domains::address(&name, snapshot.domains?))
+}
+
+/// The same for a project.
+pub fn project_address(project: &str, snapshot: &Snapshot) -> Option<String> {
+    let name = domains::project_name(&sites(snapshot), project)?;
+    Some(domains::address(&name, snapshot.domains?))
 }
 
 /// A column to order containers by.

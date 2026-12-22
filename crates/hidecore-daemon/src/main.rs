@@ -34,6 +34,9 @@ mod macos;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod ports;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod web;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -89,7 +92,7 @@ mod run {
 
     use crate::engine::Engine;
     use crate::macos::VzBackend;
-    use crate::{Args, control, docker, files, ports};
+    use crate::{Args, control, docker, files, ports, web};
 
     pub async fn run(args: Args) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -116,7 +119,12 @@ mod run {
         tokio::spawn(docker::serve(docker_socket, engine.clone()));
         tokio::spawn(docker::watch(docker_watch_socket, engine.clone()));
         tokio::spawn(control::serve(control_socket, engine.clone()));
-        tokio::spawn(ports::forward(engine.clone()));
+        let web = config
+            .domains
+            .enabled
+            .then(|| web::start(&engine, config.domains.port))
+            .flatten();
+        tokio::spawn(ports::forward(engine.clone(), web));
         tokio::spawn(files::forward(engine.clone()));
         tokio::spawn(engine.clone().watch_idle(config.idle.clone()));
 

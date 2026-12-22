@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use hidecore_core::domains::{PORT_LABEL, Site};
 use serde_json::Value;
 
 use crate::docker::text;
@@ -125,6 +126,23 @@ impl Container {
     /// Its service in that project.
     pub fn service(&self) -> Option<&str> {
         self.labels.get(SERVICE).map(String::as_str)
+    }
+
+    /// What gives its pages a name (ADR 0021), as the guest's agent tells the
+    /// daemon.
+    pub fn site(&self) -> Site {
+        let tcp = self.ports.iter().filter(|port| port.protocol == "tcp");
+        Site {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            project: self.project().map(str::to_owned),
+            service: self.service().map(str::to_owned),
+            created: self.created,
+            ports: tcp.map(|port| port.container).collect(),
+            label: self.labels.get(PORT_LABEL).cloned(),
+            // Only the daemon asks.
+            returns: false,
+        }
     }
 
     /// The services it needs before it starts, and what of each:

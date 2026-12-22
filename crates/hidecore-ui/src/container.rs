@@ -6,8 +6,8 @@ use std::sync::Arc;
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, IntoElement, Render, Role, SharedString,
-    Subscription, Task, UniformListScrollHandle, Window, div, prelude::*,
+    AnyElement, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription,
+    Task, UniformListScrollHandle, Window, div, prelude::*,
 };
 use hidecore_client::live::Watching;
 use hidecore_client::model::{Container, Details, Usage};
@@ -20,7 +20,6 @@ use crate::list::Kind;
 use crate::pane::{self, LogView, Pane, PaneEvent, group, moment, pair};
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::pressable;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
@@ -177,7 +176,11 @@ impl ContainerPane {
 
     fn render_overview(&self, container: &Container, cx: &mut Context<Self>) -> AnyElement {
         let colors = Colors::get(cx);
-        let mut groups = Vec::new();
+        let address = show::address(container, self.store.read(cx).snapshot());
+        let mut groups: Vec<_> = address
+            .map(|url| pane::address(url, colors))
+            .into_iter()
+            .collect();
         if !container.ports.is_empty() {
             let ports = container.ports.iter().map(|port| {
                 let text = show::port(port);
@@ -189,14 +192,7 @@ impl ContainerPane {
                             "http"
                         };
                         let url = format!("{scheme}://localhost:{host}");
-                        pressable(text.clone(), format!("Open {url}"), colors)
-                            .role(Role::Link)
-                            .rounded_sm()
-                            .text_color(colors.accent)
-                            .hover(|link| link.underline())
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                            .child(text)
-                            .into_any_element()
+                        pane::link(text, url, colors)
                     }
                     None => div().child(text).into_any_element(),
                 }

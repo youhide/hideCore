@@ -21,6 +21,7 @@ pub struct Config {
     pub idle: IdleConfig,
     pub shares: SharesConfig,
     pub hybrid: HybridConfig,
+    pub domains: DomainsConfig,
     pub app: AppConfig,
 }
 
@@ -48,6 +49,26 @@ impl Default for VmConfig {
             memory: None,
             disk: ByteSize::gib(256),
             rosetta: true,
+        }
+    }
+}
+
+/// Names for the pages of projects and containers, under
+/// `hidecore.localhost` (ADR 0021).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DomainsConfig {
+    pub enabled: bool,
+    /// The loopback port they are on. `None`: 80, or 7080 when that cannot be
+    /// had.
+    pub port: Option<u16>,
+}
+
+impl Default for DomainsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: None,
         }
     }
 }

@@ -90,6 +90,8 @@ pub struct Snapshot {
     /// The newest first. Those of the engine's own BuildKit, which `docker
     /// build` uses.
     pub builds: Arc<Vec<Build>>,
+    /// The port of the names under `hidecore.localhost`, when there are any.
+    pub domains: Option<u16>,
 }
 
 impl Snapshot {
@@ -476,6 +478,11 @@ impl Shared {
             match client.next_status() {
                 Ok(status) => {
                     *retry = RETRY.0;
+                    self.update(|snapshot| {
+                        let changed = snapshot.domains != status.domains;
+                        snapshot.domains = status.domains;
+                        changed
+                    });
                     self.set_engine(Some(status.state), None);
                 }
                 Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),

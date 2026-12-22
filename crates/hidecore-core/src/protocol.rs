@@ -145,6 +145,7 @@ mod tests {
                 kind: EnvironmentKind::Docker,
                 running: true,
             }],
+            domains: None,
         })
     }
 

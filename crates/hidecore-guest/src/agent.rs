@@ -16,7 +16,7 @@ use hidecore_core::guest::{
     MemInfo, STREAM_PORT, StreamTarget, datagram_header,
 };
 use hidecore_core::protocol::{FrameDecoder, encode};
-use hidecore_guest::files;
+use hidecore_guest::{containers, files};
 use rustix::process::getpid;
 use rustix::system::uname;
 use rustix::time::{ClockId, Timespec, clock_settime};
@@ -194,6 +194,25 @@ async fn forward(mut stream: VsockStream) -> std::io::Result<()> {
             tcp.set_nodelay(true)?;
             hidecore_stream::relay(tcp, early_first(early, stream)).await?;
         }
+        StreamTarget::Container { id, port } => {
+            // The request may be what woke the VM.
+            let found = match connect_docker().await {
+                Ok(_) => containers::connect(&environment::docker_socket(), &id, port).await,
+                Err(error) => Err(error),
+            };
+            let answer = match &found {
+                Ok(_) => AgentMessage::Done,
+                Err(error) => AgentMessage::Error {
+                    message: error.to_string(),
+                },
+            };
+            let frame = encode(&answer).map_err(std::io::Error::other)?;
+            AsyncWriteExt::write_all(&mut stream, &frame).await?;
+            AsyncWriteExt::flush(&mut stream).await?;
+            if let Ok(container) = found {
+                hidecore_stream::relay(container, early_first(early, stream)).await?;
+            }
+        }
         StreamTarget::UdpPort { port } => relay_udp(stream, early, port).await?,
         StreamTarget::Files { place } => {
             let (ours, theirs) = tokio::net::UnixStream::pair()?;
@@ -370,6 +389,7 @@ async fn feed(
             running: current.containers,
             ports: current.ports,
             mounts: current.mounts,
+            sites: current.sites,
         };
         let frame = encode(&message).map_err(std::io::Error::other)?;
         AsyncWriteExt::write_all(&mut stream, &frame).await?;

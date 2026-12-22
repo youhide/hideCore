@@ -463,6 +463,22 @@ impl Settings {
         .collect()
     }
 
+    fn domains(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        const TITLE: &str = "Domains";
+        let on = config.domains.enabled;
+        let control = toggle("domains", TITLE, on, Colors::get(cx)).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                this.change(Change::Domains(on.then_some(false)), cx);
+            },
+        ));
+        let text = "Gives the pages of projects and containers a name each, such as \
+                    web.shop.hidecore.localhost, with no port to publish. Only this computer \
+                    reaches them.";
+        self.row(TITLE, text, None, control, cx)
+            .into_iter()
+            .collect()
+    }
+
     fn shells(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
         const TITLE: &str = "Terminal";
         let colors = Colors::get(cx);
@@ -778,6 +794,7 @@ impl Render for Settings {
                 let groups = [
                     ("Linux VM", self.machine(&config, cx)),
                     ("When idle", self.idle(&config, cx)),
+                    ("Network", self.domains(&config, cx)),
                     ("Shells", self.shells(&config, cx)),
                     ("Shared folders", self.shares(&config, cx)),
                     ("Fast folders", self.hybrid(&config, window, cx)),

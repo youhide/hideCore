@@ -8,8 +8,8 @@
 
 use std::io;
 use std::os::unix::net::UnixStream as StdUnixStream;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::config::{FreezePolicy, IdleConfig};
@@ -61,6 +61,8 @@ pub struct Engine<B: Backend> {
     containers: AtomicU32,
     /// The host folders and files those containers mount (ADR 0015).
     mounts: watch::Sender<Vec<String>>,
+    /// The port the names of containers are on (ADR 0021).
+    pub domains: OnceLock<u16>,
 }
 
 impl<B: Backend> Engine<B> {
@@ -73,6 +75,7 @@ impl<B: Backend> Engine<B> {
             used: std::sync::Mutex::new(Instant::now()),
             containers: AtomicU32::new(0),
             mounts: watch::Sender::new(Vec::new()),
+            domains: OnceLock::new(),
         })
     }
 
@@ -85,6 +88,7 @@ impl<B: Backend> Engine<B> {
                 kind: EnvironmentKind::Docker,
                 running: state == EngineState::Running,
             }],
+            domains: self.domains.get().copied(),
         }
     }
 

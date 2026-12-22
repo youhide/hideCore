@@ -340,6 +340,7 @@ impl Fake {
                             send(&ServerMessage::Status(Status {
                                 state: last.expect("just set"),
                                 environments: Vec::new(),
+                                domains: Some(80),
                             }))?;
                         }
                     }
