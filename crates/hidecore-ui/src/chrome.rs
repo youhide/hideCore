@@ -28,6 +28,12 @@ const CAPTION_BUTTON_WIDTH: f32 = 46.;
 /// take hold of its edges.
 const SHADOW: f32 = 12.;
 const CORNER: f32 = 10.;
+/// What that takes of a window's width, and of its height.
+pub const SURROUNDINGS: f32 = if cfg!(target_os = "linux") {
+    2. * SHADOW
+} else {
+    0.
+};
 
 /// How much of its frame a window draws: `Some` on Linux, with the edges that
 /// touch the screen's or another window's, unless the compositor draws it.

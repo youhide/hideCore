@@ -22,7 +22,7 @@ const WEBSITE: &str = "https://youhide.github.io/hideCore/";
 const REPOSITORY: &str = "https://github.com/youhide/hideCore";
 const SPONSOR: &str = "https://github.com/sponsors/youhide";
 
-const SIZE: (f32, f32) = (380., 460.);
+const SIZE: (f32, f32) = (380. + chrome::SURROUNDINGS, 460. + chrome::SURROUNDINGS);
 
 /// The window, while it is open.
 struct Open(WindowHandle<About>);
