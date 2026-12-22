@@ -12,6 +12,7 @@ container where `dockerd` keeps its state on the data disk.
 | `kernel/version` | The kernel release (an LTS) |
 | `kernel/hidecore.config` | Every option the guest has, on any architecture, over `allnoconfig` |
 | `kernel/hidecore-<arch>.config` | The options one architecture adds |
+| `kernel/patches/` | What we change in the kernel, each with its reason |
 | `versions` | Alpine's release, and Docker's with the checksums of its static builds |
 | `Dockerfile` | The build environment: compilers, cross toolchain, Rust with musl, Alpine's `apk.static` and keys, `mkfs.erofs`, QEMU |
 | `build-kernel.sh` | Downloads and verifies the kernel, configures it, checks every option survived and Docker's needs, builds it |
@@ -44,7 +45,8 @@ which an x86_64 host cannot do for arm64): what the guest needs of them,
 busybox's links, is done by the script.
 
 The image carries GPL software (Linux, busybox, iptables, e2fsprogs, git, QEMU). Their
-sources are those of the versions in `kernel/version` (kernel.org) and in
+sources are those of the versions in `kernel/version` (kernel.org), with
+`kernel/patches/`, and in
 `base.packages` (Alpine's `aports` for the release in `versions`).
 
 ## Building

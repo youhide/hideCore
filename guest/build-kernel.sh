@@ -10,12 +10,20 @@ major=${version%%.*}
 src=/build/linux-$version
 
 mkdir -p /build "$out"
-if [ ! -d "$src" ]; then
+# A tree with other patches than these starts over. What they leave alone keeps
+# the dates of the archive, and is not compiled again.
+patches=$(cat "$here"/kernel/patches/*.patch | sha256sum | cut -d' ' -f1)
+if [ "$(cat "$src/.hidecore-patches" 2>/dev/null)" != "$patches" ]; then
   cd /build
+  rm -rf "$src"
   curl -sSfLO "https://cdn.kernel.org/pub/linux/kernel/v$major.x/linux-$version.tar.xz"
   curl -sSfL "https://cdn.kernel.org/pub/linux/kernel/v$major.x/sha256sums.asc" \
     | grep " linux-$version.tar.xz\$" | sha256sum -c -
   tar -xf "linux-$version.tar.xz"
+  for patch in "$here"/kernel/patches/*.patch; do
+    patch -d "$src" -p1 --forward --fuzz=0 < "$patch"
+  done
+  echo "$patches" > "$src/.hidecore-patches"
 fi
 
 case $arch in

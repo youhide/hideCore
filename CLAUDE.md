@@ -160,6 +160,10 @@ Results and numbers: `docs/spikes/`.
 - FSEvents flags add up over a file's recent history: a `chmod` is reported
   as a modification too. Compare what the file is like, not the flags
   (`files.rs`).
+- Apple's virtio-fs server names the caller as every file's owner, and Linux
+  keeps that answer for the next caller. Our kernel has a patch for it, the
+  mount option `caller_owns` (ADR 0024). `guest/kernel/patches/` applies
+  without fuzz: check it at every new kernel.
 - `inotifywait -r` adds new folders only on `IN_CREATE`: it never follows a
   folder created on the Mac. Test hot reload with chokidar.
 - macOS refuses a user's program the ports below 1024 on `127.0.0.1` and

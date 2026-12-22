@@ -229,6 +229,9 @@ seconds and megabytes, not a new VM.
   folder a tool made. The guest system mounts them under `/mnt/host`, since
   the Mac's `/tmp` is not its own; environments bind them at the Mac's
   paths. Other paths are shared only when the user adds them.
+  Every user in a container finds these files its own, and what it creates
+  belongs to the user on the Mac, who is also the one whose permissions count
+  ([ADR 0024](adr/0024-on-a-share-the-owner-is-whoever-asks.md)).
 - **File events:** VirtioFS does not tell the guest about changes made on the
   Mac, so file watchers (Vite, Next.js, nodemon, cargo-watch) would never fire.
   The daemon watches the folders that running containers mount and sends the

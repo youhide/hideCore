@@ -33,6 +33,12 @@ pub const NETWORK: &str = "/run/network";
 /// Where the host's shared folders are mounted in the guest system.
 pub const HOST: &str = "/mnt/host";
 
+/// Apple's server calls whoever asks the owner of every file, and checks
+/// permissions as the user of the Mac. The option is our kernel's
+/// (`guest/kernel/patches`): without it the guest caches one caller's answer
+/// for the next one.
+const SHARE_OPTIONS: &str = "caller_owns";
+
 /// Where the host's folder `path` is in the guest system.
 pub fn shared(path: &str) -> PathBuf {
     Path::new(HOST).join(path.trim_start_matches('/'))
@@ -188,8 +194,10 @@ pub fn system() -> io::Result<System> {
             &share.tag,
             &target.to_string_lossy(),
             "virtiofs",
-            MountFlags::empty(),
-            "",
+            // A file whose owner is whoever asks cannot lend its owner's
+            // powers to who runs it.
+            MountFlags::NOSUID | MountFlags::NODEV,
+            SHARE_OPTIONS,
         ) {
             Ok(()) => log!("share {} at {}", share.tag, share.path),
             Err(error) => log!("share {}: {error}", share.tag),
