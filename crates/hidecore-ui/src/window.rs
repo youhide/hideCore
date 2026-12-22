@@ -2,6 +2,9 @@
 //! an open item beside it. Each has its part of the row at the top, which is
 //! the window's title bar too.
 
+#[cfg(feature = "pictures")]
+mod pictures;
+
 use gpui::{
     AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
     KeyDownEvent, Render, Role, SharedString, Subscription, TitlebarOptions, Window, WindowBounds,
@@ -39,6 +42,8 @@ use crate::{
 
 const SIDEBAR_WIDTH: f32 = 210.;
 const TITLE: &str = "hideCore";
+/// The window's, when the app opens.
+const SIZE: (f32, f32) = (1080., 700.);
 
 /// What the sidebar offers. A section is added here once it works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +156,7 @@ pub struct MainWindow {
 }
 
 pub fn open(cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(1080.), px(700.)), cx);
+    let bounds = Bounds::centered(None, size(px(SIZE.0), px(SIZE.1)), cx);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -273,6 +278,8 @@ impl MainWindow {
             #[cfg(target_os = "macos")]
             menu_bar,
         };
+        #[cfg(feature = "pictures")]
+        pictures::take(window, cx);
         if !Remembered::get(cx).welcomed {
             Remembered::change(cx, |remembered| remembered.welcomed = true);
             this.welcome(true, window, cx);

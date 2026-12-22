@@ -67,6 +67,14 @@ owner's Terminal panel after they unlock the login keychain: the agent's own
 shell runs in another security session, where it fails with
 `errSecInternalComponent`.
 
+## Website
+
+`site/` is published at every push that changes it. Its pictures are the app's
+own, never a terminal's: `scripts/pictures.sh FOLDER` runs example projects and
+machines and lets the app draw itself, then `scripts/build-site-images.sh
+FOLDER` puts them in the site. Look at each before publishing: no user name and
+no private path may be in one.
+
 ## Releasing
 
 1. Bump `version` in the root `Cargo.toml`, run the checks, commit, push, and

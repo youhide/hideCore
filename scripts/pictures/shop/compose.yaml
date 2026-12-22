@@ -1,0 +1,36 @@
+# What the pictures of the app show: a small shop.
+name: shop
+services:
+  web:
+    image: nginx:alpine
+    ports: ["8080:80"]
+    depends_on: [api]
+    volumes: ["./nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+  api:
+    build: api
+    image: shop-api
+    environment:
+      DATABASE_URL: postgres://shop@db/shop
+      CACHE_URL: redis://cache:6379
+    expose: ["8000"]
+    depends_on:
+      db: { condition: service_healthy }
+      cache: { condition: service_started }
+  worker:
+    image: shop-api
+    command: python -u worker.py
+    depends_on: [api]
+  db:
+    image: postgres:alpine
+    environment: { POSTGRES_USER: shop, POSTGRES_HOST_AUTH_METHOD: trust }
+    volumes: ["data:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "shop"]
+      interval: 2s
+  cache:
+    image: valkey/valkey:alpine
+  mail:
+    image: axllent/mailpit
+    ports: ["8025:8025"]
+volumes:
+  data:

@@ -15,6 +15,8 @@ path = "src/main.rs"
 # Updates of a pretended app from a server of releases on this machine, to see
 # them on a system without any: see `updates.rs`.
 testing = ["hidecore-update/testing"]
+# The app draws pictures of itself: see `window/pictures.rs`.
+pictures = ["gpui_platform/test-support"]
 
 [dependencies]
 env_logger.workspace = true

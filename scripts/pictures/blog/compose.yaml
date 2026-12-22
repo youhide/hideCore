@@ -1,0 +1,10 @@
+name: blog
+services:
+  web:
+    image: caddy:alpine
+  db:
+    image: mariadb:lts
+    environment: { MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1" }
+    volumes: ["posts:/var/lib/mysql"]
+volumes:
+  posts:
