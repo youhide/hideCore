@@ -41,6 +41,14 @@ for tool in bin/docker cli-plugins/docker-compose cli-plugins/docker-buildx; do
         "$work/docker-x86_64/$tool" "$work/docker-aarch64/$tool"
 done
 
+# The licenses of everything in it, for the app to show, and the sources they
+# ask for. It fails if any of it is unaccounted for (ADR 0025).
+sources=$work/hideCore-$version-sources
+cp -cR "$guest/sources" "$sources"
+(cd "$root" && cargo run --quiet --locked --release -p hidecore-licenses -- \
+    --cache "$target/licenses" --sources "$sources" app "$app" --guest "$guest")
+tar -cf "$dist/hideCore-$version-sources.tar" -C "$work" "hideCore-$version-sources"
+
 identity=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning \
     | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}
 notarize() {
@@ -89,4 +97,4 @@ if $notary; then
     spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 fi
 du -sh "$app"
-ls -l "$dmg"
+ls -l "$dmg" "$dist/hideCore-$version-sources.tar"

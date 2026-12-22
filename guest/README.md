@@ -44,10 +44,13 @@ Alpine's install scripts do not run (they would run the target's binaries,
 which an x86_64 host cannot do for arm64): what the guest needs of them,
 busybox's links, is done by the script.
 
-The image carries GPL software (Linux, busybox, iptables, e2fsprogs, git, QEMU). Their
-sources are those of the versions in `kernel/version` (kernel.org), with
-`kernel/patches/`, and in
-`base.packages` (Alpine's `aports` for the release in `versions`).
+The image carries GPL and LGPL software (Linux, busybox, iptables, e2fsprogs,
+git, QEMU, glibc in Docker's static programs). `build-base.sh` writes down what
+every file is under, in `licenses.json`, and puts the exact sources that asks for in
+`sources/`, which goes with each release
+([ADR 0025](../docs/adr/0025-licenses-are-read-from-what-is-packaged.md)). A file
+nobody answers for ends the build. `kernel/patches/` is under the kernel's own
+license, GPL-2.0-only.
 
 ## Building
 

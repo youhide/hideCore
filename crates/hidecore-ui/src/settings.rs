@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, FontWeight, IntoElement,
-    PathPromptOptions, Render, Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight,
+    IntoElement, PathPromptOptions, Render, Role, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
@@ -16,6 +17,7 @@ use hidecore_core::config::{ByteSize, Config, FreezePolicy};
 use hidecore_core::paths::Paths;
 use hidecore_platform::Host;
 
+use crate::acknowledgements::{Acknowledgements, Closed};
 use crate::engine;
 use crate::icons::Icon;
 use crate::store::Store;
@@ -86,8 +88,19 @@ pub struct Settings {
     /// Reads and writes, one after the other.
     work: Option<Task<()>>,
     updates: Entity<Updates>,
+    /// Over the settings while it is open.
+    acknowledgements: Option<(Entity<Acknowledgements>, Subscription)>,
     _subscriptions: [Subscription; 2],
 }
+
+pub const SEARCH_HINT: &str = "Search settings";
+
+pub enum SettingsEvent {
+    /// Another page shows, which the search is about from now on.
+    SearchFor(&'static str),
+}
+
+impl EventEmitter<SettingsEvent> for Settings {}
 
 impl Settings {
     pub fn new(
@@ -107,6 +120,7 @@ impl Settings {
             projects: BTreeMap::new(),
             work: None,
             updates,
+            acknowledgements: None,
             _subscriptions: [
                 cx.observe(store, |this: &mut Self, store, cx| {
                     let config = store.read(cx).snapshot().config.as_deref();
@@ -137,7 +151,16 @@ impl Settings {
 
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
         self.filter = filter.to_owned();
+        if let Some((page, _)) = &self.acknowledgements {
+            page.update(cx, |page, cx| page.set_filter(filter, cx));
+        }
         cx.notify();
+    }
+
+    /// The section was chosen in the sidebar.
+    pub fn opened(&mut self, cx: &mut Context<Self>) {
+        self.acknowledgements = None;
+        self.read(cx);
     }
 
     /// Reads the file again.
@@ -550,6 +573,15 @@ impl Settings {
 
     fn help(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let colors = Colors::get(cx);
+        let all = button("show-acknowledgements", "Show", colors)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.acknowledge(window, cx)));
+        let acknowledgements = self.row(
+            "Acknowledgements",
+            "The programs and libraries hideCore is made with, and their licenses.",
+            None,
+            all,
+            cx,
+        );
         let show = button("show-welcome", "Show", colors)
             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowWelcome), cx));
         self.row(
@@ -561,7 +593,22 @@ impl Settings {
             cx,
         )
         .into_iter()
+        .chain(acknowledgements)
         .collect()
+    }
+
+    fn acknowledge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.new(Acknowledgements::new);
+        // What was searched for led here: it says nothing about the programs.
+        cx.emit(SettingsEvent::SearchFor("Search programs and licenses"));
+        page.update(cx, |page, cx| page.focus(window, cx));
+        let closed = cx.subscribe(&page, |this, _, _: &Closed, cx| {
+            this.acknowledgements = None;
+            cx.emit(SettingsEvent::SearchFor(SEARCH_HINT));
+            cx.notify();
+        });
+        self.acknowledgements = Some((page, closed));
+        cx.notify();
     }
 
     fn shells(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
@@ -873,6 +920,9 @@ fn group(title: &'static str, rows: Vec<Div>, colors: Colors) -> Option<AnyEleme
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((page, _)) = &self.acknowledgements {
+            return page.clone().into_any_element();
+        }
         let colors = Colors::get(cx);
         let (notice, groups) = match self.config.clone() {
             None => (None, Vec::new()),
@@ -951,6 +1001,7 @@ impl Render for Settings {
             .flex_col()
             .child(list)
             .children(notice)
+            .into_any_element()
     }
 }
 

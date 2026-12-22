@@ -109,9 +109,12 @@ Prove the hard parts before building on them.
       Developer ID, the bundled Docker tools too, notarizes it and publishes.
       *Written; packaged and looked at signed ad hoc (300 MB to download,
       535 MB installed). Not yet run with the key.*
-- [ ] The licenses of what the app carries (Docker's tools, the kernel and the
-      programs of the guest), with where their sources are, in the app and on
-      the release's page. The first release waits for it.
+- [x] The licenses of what the app carries (Docker's tools, the kernel and the
+      programs of the guest), in the app, and their sources on the release's
+      page ([ADR 0025](adr/0025-licenses-are-read-from-what-is-packaged.md)).
+      *The guest's part ran on the real image for x86_64, the app's on Docker's
+      real Mac programs in a folder laid out as the app. The Guest workflow and
+      the scripts on a Mac have yet to run with it.*
 - [ ] Homebrew cask `hidecore` in `youhide/homebrew-tap`, moved to each new
       version by the tap's own `update.yml`, as `hideterm` is.
 - [ ] Updates as in hideTerm: the app checks GitHub's latest release and

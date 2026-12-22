@@ -1,0 +1,91 @@
+# What no program in a package says of itself. The rest is read from Cargo, from
+# the list of modules inside every Go program and from Alpine's database.
+
+# The release whose static programs were looked into for `linked` below. Another
+# one stops the build until somebody has looked again:
+#   readelf -p .comment dockerd   the distribution it was built on
+#   runc --version                libseccomp
+#   docker-init --version         tini
+docker = "29.10.2"
+
+# In the base image, ours or without a license of its own: settings, public keys
+# and the package manager's records.
+ours = [
+    "etc/apk/",
+    "etc/udhcpc/udhcpc.conf",
+    "lib/apk/",
+    "usr/lib/apk/",
+    "sbin/hidecore-guest",
+    "usr/lib/os-release",
+]
+
+# Go modules whose text does not say clearly enough what it is.
+[go]
+# Its own code, the programs that make its tables, and Unicode's data in them.
+"github.com/apparentlymart/go-textseg/v15" = "MIT AND Apache-2.0 AND Unicode-DFS-2016"
+# The code is under either; CC-BY-4.0 is for its documentation.
+"github.com/spdx/tools-golang" = "Apache-2.0 OR GPL-2.0-or-later"
+# With a last paragraph about whose views it holds.
+"github.com/rcrowley/go-metrics" = "BSD-2-Clause-Views"
+
+# Docker's static programs were built on Debian 13. Which of its revisions of
+# glibc cannot be read from them: this was the last one before the release.
+[[linked]]
+files = ["dockerd", "runc", "docker-init"]
+name = "glibc"
+version = "2.41-12+deb13u6"
+license = "LGPL-2.1-or-later"
+from = "https://www.gnu.org/software/libc/"
+sources = [
+    { url = "https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/g/glibc/glibc_2.41.orig.tar.xz", sha256 = "f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998" },
+    { url = "https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/g/glibc/glibc_2.41-12+deb13u6.debian.tar.xz", sha256 = "04dbed3792de0b90cef921e4c52720f62b1706703943dc3883d8249ecc2bf1e0" },
+]
+
+[[linked]]
+files = ["runc"]
+name = "libseccomp"
+version = "2.6.0-2"
+license = "LGPL-2.1-only"
+from = "https://github.com/seccomp/libseccomp"
+sources = [
+    { url = "https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/libs/libseccomp/libseccomp_2.6.0.orig.tar.gz", sha256 = "83b6085232d1588c379dc9b9cae47bb37407cf262e6e74993c61ba72d2a784dc" },
+    { url = "https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/libs/libseccomp/libseccomp_2.6.0-2.debian.tar.xz", sha256 = "ed705ec85719403e77d004c99c0b06b795f090c66fcae265c4bcf37ffea9cc27" },
+]
+
+# docker-init is tini.
+[[linked]]
+files = ["docker-init"]
+name = "tini"
+version = "0.19.0"
+license = "MIT"
+from = "https://github.com/krallin/tini"
+sources = [
+    { url = "https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/t/tini/tini_0.19.0.orig.tar.gz", sha256 = "0fd35a7030052acd9f58948d1d900fe1e432ee37103c5561554408bdac6bbf0d" },
+]
+
+# Rust's musl targets bring their own.
+[[linked]]
+files = ["hidecore-guest"]
+name = "musl in Rust"
+version = "1.2.5"
+license = "MIT"
+from = "https://musl.libc.org"
+sources = [
+    { url = "https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/m/musl/musl_1.2.5.orig.tar.gz", sha256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4" },
+]
+
+# Alpine's static QEMU, with what glib needs. musl is in the image anyway.
+[[linked]]
+files = ["qemu-aarch64", "qemu-x86_64"]
+name = "glib"
+alpine = true
+
+[[linked]]
+files = ["qemu-aarch64", "qemu-x86_64"]
+name = "pcre2"
+alpine = true
+
+[[linked]]
+files = ["qemu-aarch64", "qemu-x86_64"]
+name = "zlib"
+alpine = true

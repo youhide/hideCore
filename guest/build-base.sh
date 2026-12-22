@@ -84,6 +84,18 @@ ln -sf /run/network/resolv.conf "$root/etc/resolv.conf"
 mkdir -p "$root/etc/udhcpc"
 echo 'RESOLV_CONF="/run/network/resolv.conf"' > "$root/etc/udhcpc/udhcpc.conf"
 
+# When it was built is nobody's business.
+rm -f "$root/var/log/apk.log"
+
+# What each file is under, and the sources that asks for (ADR 0025). A file
+# nobody answers for ends the build.
+(cd /src && cargo build --locked --release -p hidecore-licenses)
+rm -rf "$out/sources"
+(cd /src && "$CARGO_TARGET_DIR/release/hidecore-licenses" --cache /build/licenses \
+  --sources "$out/sources" guest "$root" --kernel guest/kernel \
+  --kernel-script guest/build-kernel.sh --alpine "$ALPINE" --docker "$DOCKER" \
+  --target "$target" --out "$out")
+
 rm -f "$out/base.img"
 mkfs.erofs --quiet -zlz4hc -T0 --all-root "$out/base.img" "$root"
 echo "base image for $arch: $out/base.img ($(du -h "$out/base.img" | cut -f1))"

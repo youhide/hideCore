@@ -12,6 +12,7 @@ on:
       - "crates/hidecore-guest/**"
       - "crates/hidecore-core/**"
       - "crates/hidecore-grpc/**"
+      - "crates/hidecore-licenses/**"
       - "crates/hidecore-stream/**"
       - "Cargo.lock"
       - ".github/workflows/guest.yml"
@@ -49,9 +50,19 @@ jobs:
           docker run --rm -v "$PWD/guest:/guest" hidecore-guest-build
           /guest/build-kernel.sh ${{ matrix.arch }} /guest/out/${{ matrix.arch }}
 
+      # The sources behind the licenses: hundreds of megabytes, each checked
+      # again when it is used.
+      - name: Sources cache
+        uses: actions/cache@v6
+        with:
+          path: licenses
+          key: licenses-${{ matrix.arch }}-${{ hashFiles('guest/versions', 'guest/kernel/version', 'crates/hidecore-licenses/known.toml') }}
+          restore-keys: licenses-
+
       - name: Agent and base image
         run: >
-          docker run --rm -v "$PWD:/src:ro" -v "$PWD/guest/out:/out" hidecore-guest-build
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/guest/out:/out"
+          -v "$PWD/licenses:/build/licenses" hidecore-guest-build
           /src/guest/build-base.sh ${{ matrix.arch }} /out/${{ matrix.arch }}
 
       - name: Boot test (QEMU)
@@ -67,4 +78,13 @@ jobs:
             guest/out/${{ matrix.arch }}/kernel.config
             guest/out/${{ matrix.arch }}/base.img
             guest/out/${{ matrix.arch }}/base.packages
+            guest/out/${{ matrix.arch }}/licenses.json
+          retention-days: 14
+
+      # For the release: compressed already.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sources-${{ matrix.arch }}
+          path: guest/out/${{ matrix.arch }}/sources
+          compression-level: 0
           retention-days: 14
