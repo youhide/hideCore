@@ -122,7 +122,8 @@ is split off in the agent is only how its world is made:
 | Data | A disk, checked and trimmed | A folder |
 | The user's folders | virtiofs | Bind mounts, so file events and owners need nothing |
 | Network | `udhcpc` | Made by `pasta` |
-| Clock, balloon, other processors' programs | The agent's work | The computer's |
+| Clock, balloon | The agent's work | The computer's |
+| Other processors' programs | The agent's emulator | The same from Linux 6.7 on, which has `binfmt_misc` for each user namespace. Before, the computer's, if it has one |
 | End | Power off | The process ends |
 
 *Considered:* a `dockerd` started straight on the computer by Docker's own
