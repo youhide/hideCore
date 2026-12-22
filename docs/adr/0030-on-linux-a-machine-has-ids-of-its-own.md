@@ -1,6 +1,6 @@
 # 0030. On Linux a machine has IDs of its own, and the user's only with a folder
 
-- **Status:** Proposed
+- **Status:** Accepted, with the password asked for once. Not built yet.
 - **Date:** 2026-12-22
 
 ## Context
@@ -51,8 +51,10 @@ hideCore's launcher.
    with fewer.
 2. **They come from a second range in `/etc/subuid` and `/etc/subgid`,** of
    4,194,304 IDs: 64 machines. Only root can write it, so the first machine asks
-   for it through polkit, once, with `usermod --add-subuids`, above every range
-   that is there. Where nobody can ask, the command is shown.
+   for it through polkit, with `usermod --add-subuids`, above every range that is
+   there. **It asks once** for a user on a computer: the range stays through
+   updates and serves every later machine. Only who said no is asked again, when
+   they next make a machine. Where nobody can ask, the command is shown.
 3. **The box gets the range when it starts.** With the first machine it has to
    start again, which stops containers: said before, and done only then.
 4. **The user's own ID is in a machine only if it is given a folder,** as the

@@ -165,7 +165,7 @@ freezes idle containers uses `cgroup.freeze`.
 - Machines (ADR 0023) need more IDs than a user has. Either one range is shared
   among them, and root in one is not kept from another's files by the IDs, or
   the package asks for a larger range in `/etc/subuid`.
-  [ADR 0030](0030-on-linux-a-machine-has-ids-of-its-own.md) proposes the second,
+  [ADR 0030](0030-on-linux-a-machine-has-ids-of-its-own.md) decides for the second,
   after an escape test.
 - Docker looks for a free port in the box, not on the computer. For those it
   chooses itself the box has a range of its own, next to the one the computer
