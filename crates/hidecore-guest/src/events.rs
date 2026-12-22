@@ -68,7 +68,7 @@ fn touch(root: &OwnedFd, path: &str) -> io::Result<()> {
 ///
 /// FUSE always asks for a name that is to be made and must not be there yet. A
 /// link to a folder on another file system asks for that, and is never made.
-fn ask_again(folder: &OwnedFd, name: &OsStr) {
+pub fn ask_again(folder: &OwnedFd, name: &OsStr) {
     let _ = linkat(CWD, "/", folder, name, AtFlags::empty());
 }
 

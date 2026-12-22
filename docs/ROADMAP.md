@@ -95,8 +95,8 @@ Prove the hard parts before building on them.
 - [ ] Memory reclamation through the balloon, with its measured limits documented.
 - [x] File events from the Mac reach watchers in containers, in about 40 ms:
       hot reload works ([ADR 0015](adr/0015-file-events-reach-containers.md)).
-- [ ] A single mounted file that is replaced on the Mac (an atomic save, `git
-      checkout`) reads whole in the container (ADR 0015).
+- [x] A single mounted file that is replaced on the Mac (an atomic save, `git
+      checkout`) is the new one in the container too, without a restart (ADR 0015).
 - [x] Hybrid folders, opt-in per project, for `node_modules`, `target`, `.venv`
       ([ADR 0017](adr/0017-hybrid-folders-through-an-oci-runtime.md)).
 - [x] `hidecore migrate --from orbstack | docker-desktop`: images and volumes

@@ -59,6 +59,16 @@ loop. The candidates on the guest's side:
    they add up over a file's recent history. The daemon therefore keeps what
    each path was like when it was sent (modification time, size, inode, mode)
    and drops an event that finds it the same.
+5. **Files mounted by themselves:** a mount holds the file, not its name. When
+   the Mac puts another in its place (an atomic save, `git checkout`), Apple's
+   server opens the new one but goes on telling the old one's size: a program
+   read it cut off, and one that appended wrote over what was there. So when
+   such a file changes, the agent enters the mount namespace of each container
+   that has it, puts a mount of the new file below the old one, with the same
+   limits, and takes the old one off: the path is never empty. Then it raises the
+   event on the old file too, which is the one a program watches. This is more
+   than Docker does on Linux, where the container keeps the old file until it
+   starts again. Folders are left alone: other mounts may be in them.
 
 ## Consequences
 
@@ -86,6 +96,7 @@ Measured on the Intel Mac, with Node's `fs.watch`, chokidar and
   `rm -rf dist; mkdir dist; docker run -v ...` mounted the removed folder in
   five tries of eight.
 - **A single mounted file that is replaced on the Mac**, not written in place,
-  shows the new content cut to the old size. Not solved yet.
+  is followed: see point 5. Until the event arrives the container has the new
+  content with the old size.
 - Each changed file costs about 1 ms: 5000 files changed at once all
   arrived, the last one 3.5 s after the last write.

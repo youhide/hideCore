@@ -28,7 +28,7 @@ use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener, Vso
 
 use crate::machine::{All, DOWN_WITH_THE_VM, Machines};
 use crate::reaper::{Service, reaper, supervise};
-use crate::{binfmt, environment, events, init, network, ports};
+use crate::{binfmt, environment, events, init, network, ports, replaced};
 
 /// What the agent keeps between requests.
 #[derive(Default)]
@@ -534,7 +534,8 @@ async fn connection(
                 AgentMessage::Done
             } else {
                 let agent = agent.clone();
-                tokio::task::spawn_blocking(move || handle(message, &agent))
+                let running = running.clone();
+                tokio::task::spawn_blocking(move || handle(message, &agent, &running))
                     .await
                     .map_err(std::io::Error::other)?
                     .unwrap_or_else(|error| AgentMessage::Error {
@@ -603,7 +604,11 @@ fn stop_services(agent: &Agent) {
     });
 }
 
-fn handle(message: HostMessage, agent: &Agent) -> std::io::Result<AgentMessage> {
+fn handle(
+    message: HostMessage,
+    agent: &Agent,
+    running: &watch::Receiver<ports::Running>,
+) -> std::io::Result<AgentMessage> {
     Ok(match message {
         HostMessage::Hello { version } => {
             if version != GUEST_PROTOCOL_VERSION {
@@ -620,6 +625,9 @@ fn handle(message: HostMessage, agent: &Agent) -> std::io::Result<AgentMessage> 
             }
         }
         HostMessage::FileChanges { paths } => {
+            let mounted = running.borrow().mounted.clone();
+            // First: who hears of a change reads the file at once.
+            replaced::follow(&paths, &mounted);
             events::raise(&paths)?;
             AgentMessage::Done
         }

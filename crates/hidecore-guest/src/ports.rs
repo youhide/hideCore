@@ -20,6 +20,7 @@ use hidecore_guest::containers;
 use tokio::sync::watch;
 
 use crate::environment;
+use crate::replaced::Mounted;
 
 /// What runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -29,6 +30,8 @@ pub struct Running {
     /// The host folders and files the containers bind-mount, within the
     /// shares: the Mac watches them for changes (ADR 0015).
     pub mounts: Vec<String>,
+    /// The same, by container.
+    pub mounted: Vec<Mounted>,
     /// The containers themselves, for their names.
     pub sites: Vec<Site>,
 }
@@ -116,6 +119,7 @@ async fn refresh(
     let count = u32::try_from(containers.len()).unwrap_or(u32::MAX);
     let mut found = BTreeSet::new();
     let mut mounts = BTreeSet::new();
+    let mut mounted = Vec::new();
     let mut sites = Vec::new();
     for summary in containers {
         let Some(id) = summary.id else { continue };
@@ -124,11 +128,19 @@ async fn refresh(
             continue;
         };
         sites.push(containers::site(&container, summary.created.unwrap_or(0)));
+        let pid = container.state.and_then(|state| state.pid);
         for mount in container.mounts.unwrap_or_default() {
             if mount.typ.as_deref() == Some("bind")
                 && let Some(source) = mount.source
                 && within(&source, shares)
             {
+                if let (Some(pid), Some(target)) = (pid, mount.destination) {
+                    mounted.push(Mounted {
+                        source: source.clone(),
+                        target,
+                        pid,
+                    });
+                }
                 mounts.insert(source);
             }
         }
@@ -147,6 +159,7 @@ async fn refresh(
         containers: count,
         ports: found.into_iter().collect(),
         mounts: mounts.into_iter().collect(),
+        mounted,
         sites,
     };
     running.send_if_modified(|current| {

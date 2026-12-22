@@ -56,15 +56,35 @@ pub fn end_with_parent(command: &mut std::process::Command) {
 /// Makes a mount that is not attached yet show its files with the owners that
 /// the user namespace `users` maps them to.
 pub fn map_owners(mount: BorrowedFd, users: BorrowedFd) -> io::Result<()> {
-    let attributes = libc::mount_attr {
-        attr_set: libc::MOUNT_ATTR_IDMAP,
-        attr_clr: 0,
-        propagation: 0,
-        userns_fd: users.as_raw_fd() as u64,
-    };
+    set_mount(
+        mount,
+        libc::mount_attr {
+            attr_set: libc::MOUNT_ATTR_IDMAP,
+            attr_clr: 0,
+            propagation: 0,
+            userns_fd: users.as_raw_fd() as u64,
+        },
+    )
+}
+
+/// Sets and clears limits (`MOUNT_ATTR_RDONLY` and such) of a mount that is not
+/// attached yet, and has it share nothing with other mounts.
+pub fn limit_mount(mount: BorrowedFd, set: u64, clear: u64) -> io::Result<()> {
+    set_mount(
+        mount,
+        libc::mount_attr {
+            attr_set: set,
+            attr_clr: clear,
+            propagation: libc::MS_PRIVATE,
+            userns_fd: 0,
+        },
+    )
+}
+
+fn set_mount(mount: BorrowedFd, attributes: libc::mount_attr) -> io::Result<()> {
     // SAFETY: the path is a C string and the attributes are a `mount_attr` of
     // the size that is passed; both outlive the call, which keeps neither. The
-    // descriptors are borrowed, so they are open.
+    // mount's descriptor is borrowed, so it is open.
     let result = unsafe {
         libc::syscall(
             libc::SYS_mount_setattr,
