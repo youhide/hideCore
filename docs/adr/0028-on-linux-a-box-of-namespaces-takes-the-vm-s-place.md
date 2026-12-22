@@ -1,6 +1,6 @@
 # 0028. On Linux a box of namespaces takes the VM's place
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 
 ## Context
@@ -52,9 +52,15 @@ Also seen to work:
   Its default makes the gateway's address the computer's own loopback; that has
   to be turned off, or every container reaches what listens only there.
 
+The first piece built on this was then tried on both the same way: `hidecore
+start`, the context, Compose, names, ports, limits, sleeping with a volume kept,
+a daemon that is killed and comes back with its containers. Names are asked for
+through `pasta` at an address of the box's, also where the computer's server is
+`systemd-resolved` on its loopback. `scripts/check-box.sh` is what stays of the
+trials: a privileged container, the loopback, and 3,000 connections at once.
+
 Not tried: arm64, a real processor's times, other distributions, a system
-without systemd, Linux machines in the box, a corporate VPN, `io` limits, and
-DNS through `systemd-resolved`, which the test went around.
+without systemd, Linux machines in the box, a corporate VPN, and `io` limits.
 
 ## Decision
 
@@ -88,7 +94,7 @@ What it costs, and what we do about it:
 |---|---|
 | Ubuntu refuses user namespaces to programs it does not know | The package installs an AppArmor profile for our one program. An AppImage asks for it once, through polkit |
 | `uidmap` may be missing | The package depends on it; `hidecore start` says so by name |
-| Ports below 1024 | Names answer on 7080, as they already do where 80 is taken. A container that publishes 80 is refused with the setting that would allow it. We do not change that setting |
+| Ports below 1024 | Names answer on 7080, as they already do where 80 is taken. A container that publishes 80 runs, and the log names the setting that keeps the port from it. We do not change that setting |
 | Files of a container's other users belong to numbers the user does not own | The same as with any Docker on Linux, one step further: root's files are the user's, which is the better half |
 | 65,536 IDs, fewer than machines are given now | To be decided with machines (see Consequences) |
 | No `io` or `cpuset` limits as systems come | Docker warns and ignores them; nothing of ours needs them |
@@ -134,8 +140,8 @@ as launch agents do. Who wants it to stay runs `loginctl enable-linger`, which
 may ask for a password.
 
 *Considered:* the app as the parent (containers would end with a window), and a
-system service (section 2). Without systemd, `hidecored` can be run by hand,
-and containers then have no limits.
+system service (section 2). Without systemd there is nobody to give the box its
+cgroups, and hideCore does not start.
 
 ### 5. Asleep means gone
 
@@ -151,8 +157,10 @@ freezes idle containers uses `cgroup.freeze`.
 - The seam is the `Backend` trait. What macOS does stays as it is.
 - The agent gets a second way to start and to listen. Whatever it does to a
   kernel it owns has to ask first which of the two it is in.
-- Every release for Linux carries the base image unpacked, 226 MB, or
-  compressed and unpacked at the first start.
+- Every release for Linux carries the base system packed, about 90 MB, and the
+  first start unpacks it, 226 MB, into the user's data folder. In root's
+  folder it would not do: an overlay cannot change files of an ID the box does
+  not have.
 - Machines (ADR 0023) need more IDs than a user has. Either one range is shared
   among them, and root in one is not kept from another's files by the IDs, or
   the package asks for a larger range in `/etc/subuid`. That decision waits for
@@ -161,5 +169,5 @@ freezes idle containers uses `cgroup.freeze`.
   data folder fails. `hidecore delete` has to do it from inside.
 - A hole in the kernel's user namespaces is a hole in the box. It leads to the
   user or to root, where on macOS it led to a VM. The documents have to say so.
-- To check while building it: DNS through `systemd-resolved` and with a VPN,
-  `host.docker.internal`, start times on a real processor, and Debian and Arch.
+- Still to check: a VPN, `host.docker.internal`, start times on a real
+  processor, and Debian and Arch.

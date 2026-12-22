@@ -1,7 +1,8 @@
 # What can reach what
 
 The surface of hideCore on a Mac: what a container, a Linux machine, a web page and
-another user can each get to, and what keeps them from the rest. It was read through
+another user can each get to, and what keeps them from the rest. What is different on Linux
+has [a section of its own](#on-linux). It was read through
 and tried before the first release (2026-12-22), in QEMU with a Linux host in the
 Mac's place unless it says otherwise.
 
@@ -65,6 +66,34 @@ request for the user's word.
 - **All names are one site to the browser.** A page of one project can set a cookie for all of
   `hidecore.localhost`, and `SameSite` does not keep them apart. Two projects that do not trust
   each other belong in two browser profiles.
+
+## On Linux
+
+There is no VM on Linux: Docker runs in a box of the user's own namespaces, without root
+([ADR 0028](adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)). Everything above
+holds there with the box in the VM's place, but for this:
+
+- **The kernel is the computer's.** Root in the box is the user outside, whatever Docker gives a
+  container. `--privileged` with the PID, network and IPC of the host and all of `/` gets the
+  box's: no disk, no setting of the kernel, no process or `/etc` of the computer.
+- **A hole in the kernel is a hole in the box.** Namespaces give a user's programs parts of the
+  kernel that otherwise only root reaches: mounting, firewall rules, overlays. Holes were found
+  in those parts before, and one of them can make a container root on the computer. On a Mac the
+  same hole leads to a VM, which holds nothing but hideCore's data and the shared folders. So keep
+  the kernel up to date, and run what you believe to be hostile in a VM. Ubuntu closes these
+  parts to programs that it does not know. Letting hideCore in opens them to hideCore, not to
+  other programs.
+- **Who gets out of a container into the box is the user**, with the user's folders that the box
+  has: the home, `/tmp` and where other disks are mounted.
+- **Sockets in a shared folder answer.** On a Mac they are of another kernel. A container that is
+  given the whole home folder can reach hideCore's own sockets in `~/.hidecore/run`, and those of
+  other programs that keep one in the home or in `/tmp`. That is as with every Docker on Linux.
+- **What listens only on the computer's loopback stays out of reach.** `pasta`, which carries the
+  box's network, would open it by default, at the gateway's address. hideCore turns that off.
+- **Ports below 1024** are not a user's to listen on, so nothing of hideCore's is there.
+
+`scripts/check-box.sh` tries the first, the third in part, and the fifth of these on a running
+hideCore.
 
 ## Files that the agent reads
 

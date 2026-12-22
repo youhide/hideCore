@@ -229,8 +229,9 @@ How they work is decided in
 
 ## M7: Linux host
 
-- [ ] The Linux backend: a hideCore-owned `dockerd` without root, in a box of
-      namespaces that takes the VM's place (ADR 0028).
+- [x] The Linux backend: a hideCore-owned `dockerd` without root, in a box of
+      namespaces that takes the VM's place (ADR 0028). *Tried in QEMU on
+      Ubuntu 26.04 and Fedora 45; no real computer yet.*
 - [ ] Linux machines as system containers in the same box.
 - [ ] The app and the CLI work the same as on macOS.
 - [ ] Packages: AppImage, `.deb`, `.rpm`.
