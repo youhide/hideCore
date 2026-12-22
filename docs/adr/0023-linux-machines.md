@@ -457,6 +457,25 @@ Create, start, stop, delete and shell for Ubuntu, on the guest's kernel in QEMU
 - `systemd-run` expands `$` in what it is given: it is told not to, which needs
   systemd 254. Debian 12 has an older one.
 
+## What the Mac showed
+
+The same step on the Intel Mac with macOS 15.7, with other builds running, so
+the times are not a benchmark:
+
+- `hidecore machine start` takes 0.4 s, of which the machine's own system
+  0.2–0.35 s, and `stop` 0.2 s. That is far below the two seconds that would
+  have reopened the default of stopping idle machines (8).
+- In the Mac's folders the user, root and `sudo` each are the owner of what they
+  look at. `git init`, `add` and `commit` as the user, with root looking in
+  between, worked 20 times of 20. A shell opens in the Mac's current folder,
+  also on an external disk.
+- A machine reaches the internet and the ports that containers publish, and a
+  container reaches a service in a machine.
+- `stop` of the whole engine with a machine running takes 2 s and shuts it down
+  in order.
+- Right after the engine starts, Docker takes connections before its containerd
+  runs. The agent waits for both.
+
 ## What the owner chose
 
 On 2026-12-22, as proposed, and with the folders as a setting besides.
