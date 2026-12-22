@@ -87,8 +87,9 @@ pub fn header<P: Pane>(
                         .text_xs()
                         .text_color(colors.muted)
                         .children(mood.map(|mood| dot(mood, colors)))
-                        .children(state)
-                        .child(about),
+                        .whitespace_nowrap()
+                        .children(state.map(|state| div().flex_none().child(state)))
+                        .child(div().min_w_0().truncate().child(about)),
                 ),
         )
         .child(

@@ -31,6 +31,7 @@ use crate::logs::{Lines, LogLine};
 use crate::model::{
     Condition, Container, ContainerState, Details, Image, Network, Project, Usage, Volume, array,
 };
+use crate::shell;
 use crate::time::Time;
 
 /// How long to wait before connecting again, at first and at most.
@@ -97,6 +98,8 @@ impl Snapshot {
 pub enum Action {
     StartEngine,
     StopEngine,
+    /// Opens a shell in the container of this name, in the user's terminal.
+    OpenShell(String),
     StartContainer(String),
     StopContainer(String),
     RestartContainer(String),
@@ -824,6 +827,10 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
         };
         return client.ask(&message).map(drop);
     }
+    if let Action::OpenShell(container) = action {
+        let paths = Paths::current().ok_or_else(|| io::Error::other("there is no home folder"))?;
+        return shell::open(container, &paths.data_dir);
+    }
     let engine = Engine::connect(&sockets.docker)?;
     let container = |id: &str, what: &str| {
         engine
@@ -831,7 +838,9 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
             .map(drop)
     };
     match action {
-        Action::StartEngine | Action::StopEngine => unreachable!("done above"),
+        Action::StartEngine | Action::StopEngine | Action::OpenShell(_) => {
+            unreachable!("done above")
+        }
         Action::StartContainer(id) => container(id, "start"),
         Action::StopContainer(id) => container(id, "stop"),
         Action::RestartContainer(id) => container(id, "restart"),

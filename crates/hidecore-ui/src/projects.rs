@@ -70,7 +70,8 @@ impl Kind for Projects {
     fn action(verb: Verb, item: &Project) -> Action {
         let name = item.name.clone();
         match verb {
-            Verb::Start | Verb::Resume => Action::StartProject(name),
+            // It has none of its own: each service has one.
+            Verb::Start | Verb::Resume | Verb::Shell => Action::StartProject(name),
             Verb::Stop => Action::StopProject(name),
             Verb::Restart => Action::RestartProject(name),
             Verb::Delete => Action::RemoveProject(name),

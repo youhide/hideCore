@@ -8,7 +8,7 @@ use hidecore_core::paths::Paths;
 use serde::{Deserialize, Serialize};
 
 /// Below this width of the window, the sidebar makes room for the rest.
-const NARROW: f32 = 860.;
+const NARROW: f32 = 960.;
 
 /// What the app remembers between runs.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]

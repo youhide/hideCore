@@ -26,6 +26,7 @@ use crate::widgets::{dot, icon_button, problem_bar};
 /// What the user can do to an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
+    Shell,
     Start,
     Resume,
     Stop,
@@ -36,6 +37,7 @@ pub enum Verb {
 impl Verb {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Shell => "Open a shell in",
             Self::Start => "Start",
             Self::Resume => "Resume",
             Self::Stop => "Stop",
@@ -47,6 +49,7 @@ impl Verb {
     /// While it is being done.
     fn doing(self) -> &'static str {
         match self {
+            Self::Shell => "Opening a shell",
             Self::Start => "Starting",
             Self::Resume => "Resuming",
             Self::Stop => "Stopping",
@@ -57,6 +60,7 @@ impl Verb {
 
     pub fn icon(self) -> Icon {
         match self {
+            Self::Shell => Icon::Terminal,
             Self::Start | Self::Resume => Icon::Play,
             Self::Stop => Icon::Stop,
             Self::Restart => Icon::Restart,
@@ -88,6 +92,9 @@ pub trait Kind: Sized + 'static {
     const BESIDE: usize = 2;
     /// The most verbs an item can have at once.
     const VERBS: usize;
+    /// Whether a shell is one of them. Beside the open pane, which has it
+    /// too, the rows leave it out to make room for the names.
+    const SHELL: bool = false;
     /// What to try when there are none.
     const HINT: &'static str;
 
@@ -393,7 +400,9 @@ impl<K: Kind> List<K> {
         let verbs = if busy.is_some() {
             Vec::new()
         } else {
-            K::verbs(item)
+            let mut verbs = K::verbs(item);
+            verbs.retain(|verb| *verb != Verb::Shell || self.pane.is_none());
+            verbs
         };
         let buttons: Vec<_> = verbs
             .into_iter()
@@ -412,7 +421,7 @@ impl<K: Kind> List<K> {
         table::row(index, self.shown.len(), label.join(", "), selected, colors)
             .children(cells)
             .child(
-                table::cell(K::actions())
+                table::cell(K::actions(self.pane.is_some()))
                     .pr_0()
                     .flex()
                     .justify_end()
@@ -473,7 +482,7 @@ impl<K: Kind> List<K> {
             .child(
                 table::header_row(colors)
                     .children(headers)
-                    .child(table::cell(K::actions()).pr_0()),
+                    .child(table::cell(K::actions(self.pane.is_some())).pr_0()),
             )
             .child(
                 table::body("table", K::NAME, count, &self.focus, colors)
@@ -489,8 +498,9 @@ impl<K: Kind> List<K> {
 /// What follows from the rest of a [`Kind`].
 trait Derived: Kind {
     /// The width of the buttons.
-    fn actions() -> Width {
-        Width::Fixed(Self::VERBS as f32 * 28. + 8.)
+    fn actions(beside_pane: bool) -> Width {
+        let verbs = Self::VERBS - usize::from(Self::SHELL && beside_pane);
+        Width::Fixed(verbs as f32 * 28. + 8.)
     }
 
     /// Whether a column tells its state, and so what is being done to it.

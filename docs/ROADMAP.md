@@ -153,7 +153,9 @@ The sidebar, grouped:
       Activity; what the VM itself costs the Mac is not.*
 - [ ] Volumes and images browsable as files, opening in Finder.
 - [ ] Shells open in hideTerm when it is installed, with the container's name
-      and color; in the default terminal otherwise.
+      and color; in the default terminal otherwise. *The default terminal
+      works. On macOS hideTerm gets them once its `Info.plist` says that it
+      opens `.command` files; it has no way to be asked yet.*
 - [x] Settings writing `config.toml` without losing its comments. *Changes
       apply when the daemon starts again, and the window says so.*
 - [ ] Onboarding: the first start explains the Docker context and macOS's

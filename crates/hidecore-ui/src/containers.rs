@@ -23,7 +23,8 @@ impl Kind for Containers {
         (Column::Ports, "Ports", Width::Fixed(130.)),
         (Column::Created, "Created", Width::Fixed(120.)),
     ];
-    const VERBS: usize = 3;
+    const VERBS: usize = 4;
+    const SHELL: bool = true;
     const HINT: &'static str = "Try: docker run -d -p 8080:80 nginx";
 
     fn find(snapshot: &Snapshot, filter: &str, column: Column, descending: bool) -> Vec<Container> {
@@ -54,6 +55,9 @@ impl Kind for Containers {
     fn verbs(item: &Container) -> Vec<Verb> {
         match item.state {
             ContainerState::Paused => vec![Verb::Resume, Verb::Stop, Verb::Delete],
+            ContainerState::Running => {
+                vec![Verb::Shell, Verb::Stop, Verb::Restart, Verb::Delete]
+            }
             state if state.is_up() => vec![Verb::Stop, Verb::Restart, Verb::Delete],
             ContainerState::Dead => vec![Verb::Delete],
             _ => vec![Verb::Start, Verb::Delete],
@@ -63,6 +67,7 @@ impl Kind for Containers {
     fn action(verb: Verb, item: &Container) -> Action {
         let id = item.id.clone();
         match verb {
+            Verb::Shell => Action::OpenShell(item.name.clone()),
             Verb::Start => Action::StartContainer(id),
             Verb::Resume => Action::UnpauseContainer(id),
             Verb::Stop => Action::StopContainer(id),
