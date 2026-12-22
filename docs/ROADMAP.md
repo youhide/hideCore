@@ -108,12 +108,12 @@ Prove the hard parts before building on them.
       the machines, quit. The app stays there when its window is closed.
 - [x] An About window: the version, who makes hideCore, and where to find and
       support it.
-- [ ] Releases from the Mac: `scripts/release.sh` builds the universal app with
+- [x] Releases from the Mac: `scripts/release.sh` builds the universal app with
       the guest that the Guest workflow built and booted, signs all of it with
       Developer ID, the bundled Docker tools too, notarizes it and publishes.
-      *Written; packaged and looked at signed ad hoc (300 MB to download,
-      535 MB installed). Signed and notarized twice with the key, as 0.0.1 and
-      0.0.2, for the updates' trial; nothing is published yet.*
+      *0.1.0 is out, since 2026-12-22: 311 MB to download, 559 MB installed.
+      Before its tag, that very file was installed with the cask on the Intel
+      Mac, used and removed.*
 - [x] The licenses of what the app carries (Docker's tools, the kernel and the
       programs of the guest), in the app, and their sources on the release's
       page ([ADR 0025](adr/0025-licenses-are-read-from-what-is-packaged.md)).
@@ -121,8 +121,7 @@ Prove the hard parts before building on them.
       real Mac programs in a folder laid out as the app. The Guest workflow and
       the scripts on a Mac have yet to run with it.*
 - [x] Homebrew cask `hidecore` in `youhide/homebrew-tap`, moved to each new
-      version by the tap's own `update.yml`, as `hideterm` is. *In the tap; it
-      shows with the first release. Installed, started and removed on a Mac from a
+      version by the tap's own `update.yml`, as `hideterm` is. *Installed, started and removed on a Mac from a
       signed build, which stopped the engine and took its launch agent back.*
 - [x] Updates as in hideTerm: the app checks GitHub's latest release and
       replaces itself; the guest image updates with it
