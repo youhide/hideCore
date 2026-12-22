@@ -12,6 +12,9 @@ use crate::table::Width;
 
 pub struct Machines;
 
+/// Whether hideCore makes machines on this kind of computer (ADR 0028).
+pub const AVAILABLE: bool = !cfg!(target_os = "linux") || cfg!(feature = "testing");
+
 /// What the daemon goes by, which may not be what the file says by now.
 pub fn config(snapshot: &Snapshot) -> Config {
     let text = snapshot.config.as_deref();
@@ -34,7 +37,11 @@ impl Kind for Machines {
     ];
     const VERBS: usize = 4;
     const SHELL: bool = true;
-    const HINT: &'static str = "The + above makes one: a Linux system of its own, with your files.";
+    const HINT: &'static str = if AVAILABLE {
+        "The + above makes one: a Linux system of its own, with your files."
+    } else {
+        "On Linux hideCore runs containers for now. Machines come later."
+    };
 
     fn find(snapshot: &Snapshot, filter: &str, column: Column, descending: bool) -> Vec<Machine> {
         show::machines(&snapshot.machines, filter, column, descending)

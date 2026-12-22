@@ -19,7 +19,7 @@ use crate::engine;
 use crate::icons::{Icon, icon};
 use crate::images::Images;
 use crate::list::{List, ListEvent};
-use crate::machines::Machines;
+use crate::machines::{self, Machines};
 #[cfg(target_os = "macos")]
 use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
@@ -569,7 +569,9 @@ impl MainWindow {
         } else {
             0.
         };
-        let making = self.section == Section::Machines && self.store.read(cx).live().is_some();
+        let making = machines::AVAILABLE
+            && self.section == Section::Machines
+            && self.store.read(cx).live().is_some();
         let new = making.then(|| {
             chrome::controls().pl_2().child(
                 icon_button("new-machine", Icon::Plus, "New machine", colors).on_click(
