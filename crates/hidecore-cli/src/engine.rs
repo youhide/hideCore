@@ -13,6 +13,7 @@ use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
 use hidecore_client::activity;
+use hidecore_client::config::TEMPLATE;
 use hidecore_client::context;
 use hidecore_client::migrate::{Side, find_source};
 use hidecore_client::show::{Size, why_lost};
@@ -215,11 +216,7 @@ fn config(paths: &Paths) -> io::Result<()> {
     let file = &paths.config_file;
     if !file.exists() {
         fs::create_dir_all(file.parent().expect("the configuration's folder"))?;
-        fs::write(
-            file,
-            "# hideCore's configuration. Every setting has a default, so this file\n\
-             # holds only what you change: see docs/ARCHITECTURE.md for the settings.\n",
-        )?;
+        fs::write(file, TEMPLATE)?;
     }
     let editor = std::env::var("VISUAL")
         .or_else(|_| std::env::var("EDITOR"))
