@@ -214,6 +214,13 @@ Results and numbers: `docs/spikes/`.
 - In edition 2024 a temporary inside `format!` is dropped before the call it is
   an argument of: `read_link(format!("/proc/self/fd/{}", open()?.as_raw_fd()))`
   reads a closed descriptor. Bind the file to a `let` first.
+- SVG filters run in 8-bit linear light: a dark gradient that goes through one jumps
+  three or four shades at a time, and shows bands. Only the icon's shadow is filtered,
+  from a tile of its own, as in hideTerm and hideGit; a test looks at the result.
+- A second window closes through `chrome::close`: on a Mac with a Touch Bar it has to
+  leave the screen first and be removed a moment later, outside GPUI's update.
+- An SVG or PNG icon of the website that changes gets a new file name: browsers keep the
+  old one.
 
 ## Not verified yet
 
