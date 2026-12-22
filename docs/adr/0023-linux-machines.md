@@ -76,8 +76,8 @@ To the Mac's files that it was given, it does what the user could do.
 kernel leads to the VM, and with it to Docker's data and every folder shared
 with the VM. No hole at all is needed for the user's home: who can write to
 `~/.zshrc` runs on the Mac when the next terminal opens. That is why which
-folders a machine sees is set for each one (4), and why the app says this where
-it is set.
+folders machines see can be set, for all and for each one (4), and why the app
+says this where it is set.
 
 *Considered:*
 
@@ -199,8 +199,16 @@ which the emulated processor could not say.
 - **The Mac's folders are at the same paths.** By default, the user's home and
   `/Volumes`, writable. Not `/tmp`, `/private` and `/var/folders`, which the
   docker environment does have: a machine's `/tmp` is its own.
-- **Each machine has its own list:** `--share PATH[:ro]`, or `--no-share`. Only
-  from the Mac, never from inside. It can only hold what the VM is given.
+- **Which folders is a setting,** in Settings and in `config.toml`: the list
+  that machines get, each folder writable or read-only, or none at all. What
+  stands above is only what the list has at first.
+- **A machine can have a list of its own instead,** in the app or with
+  `--share PATH[:ro]` and `--no-share`. One without follows the setting, also
+  when that changes later: who takes the home away in Settings means the
+  machines that are there, too. A change applies when the machine starts next,
+  and the app says which ones still run with the old list.
+- Either list is changed only from the Mac, never from inside, and can only
+  hold what the VM is given.
 - `hidecore shell` opens in the Mac's current folder if the machine sees it.
 - File events work by [ADR 0015](0015-file-events-reach-containers.md): the
   folders of a machine count as those of a container that runs. A whole home is
@@ -300,6 +308,8 @@ a session from `sshd -i` ends when the window is closed.
 - **One thing is on: opening a web address.** `xdg-open https://…` opens the
   Mac's browser, which is how command-line tools sign in. Only `http` and
   `https`, and not more than a few a minute.
+- There is no setting that turns it on for all machines at once: it would also
+  hold for the next one, made to try something out.
 - Nobody is asked for each command: a question that comes often is answered
   without reading.
 
@@ -327,6 +337,8 @@ forgotten shell would cost the Mac the VM's memory until it restarts.
 - **The next shell or SSH connection starts it.** A request for its name does
   not, and gets a page that says it is asleep: a tab left open must not wake it
   (ADR 0021).
+- **Both are settings too:** the time, which exists, and whether machines stop by
+  themselves at all. A machine can differ.
 - **`--keep-running`** is for what the rule cannot see, a cron job or a service
   without a port. Such a machine starts with the VM, and keeps it up.
 - **What the user sees:** Running, Asleep or Off, and for one that runs, why:
@@ -362,7 +374,7 @@ again.
 - **Import** unpacks inside the namespaces of the machine it makes, so a
   crafted archive reaches nothing outside. It also takes a plain root
   filesystem in a `tar`. The Mac's folders are not in either, and an import
-  starts with the default list, not with one from the file.
+  follows the setting, not a list from the file.
 - **A copy** (`hidecore machine copy`) is a stop and a copy of the folder. ext4
   has no cheap one.
 
@@ -410,9 +422,9 @@ Each has a proposal above, and nothing is written until these are settled.
 
 | | Proposal | The other way |
 |---|---|---|
-| 1. The Mac's files in a new machine | Home and `/Volumes`, writable | Nothing until a folder is named |
+| 1. The Mac's files in a machine, until Settings says otherwise | Home and `/Volumes`, writable | Nothing until a folder is named |
 | 2. The user's number inside | 1000 | 501, as on the Mac, without user services |
 | 3. Commands on the Mac from a machine | Off, only web addresses open | On |
-| 4. A machine nobody uses | Stops after five minutes | Runs until told to stop |
+| 4. A machine nobody uses, until Settings says otherwise | Stops after five minutes | Runs until told to stop |
 | 5. hideCore's Docker inside a machine | Not there, a switch for each machine: its socket is root in the docker environment | There from the start |
 | 6. Arch on Apple silicon | From Arch Linux ARM, checked by its signature | Not offered |
