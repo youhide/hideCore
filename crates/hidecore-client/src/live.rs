@@ -18,6 +18,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hidecore_core::config::Config;
 use hidecore_core::model::EngineState;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::ClientMessage;
@@ -829,7 +830,10 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
     }
     if let Action::OpenShell(container) = action {
         let paths = Paths::current().ok_or_else(|| io::Error::other("there is no home folder"))?;
-        return shell::open(container, &paths.data_dir);
+        // Without a file it can read, the system's own terminal still does.
+        let config = Config::load(&paths.config_file).unwrap_or_default();
+        let terminal = config.app.terminal.as_deref();
+        return shell::open(container, &paths.data_dir, terminal);
     }
     let engine = Engine::connect(&sockets.docker)?;
     let container = |id: &str, what: &str| {

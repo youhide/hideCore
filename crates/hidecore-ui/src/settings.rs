@@ -11,7 +11,7 @@ use gpui::{
     PathPromptOptions, Render, Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 use hidecore_client::config::{self, Change};
-use hidecore_client::show;
+use hidecore_client::{shell, show};
 use hidecore_core::config::{ByteSize, Config, FreezePolicy};
 use hidecore_core::paths::Paths;
 use hidecore_platform::Host;
@@ -77,6 +77,8 @@ pub struct Settings {
     applied: Option<Config>,
     daemon_runs: bool,
     host: Host,
+    /// Those that a shell can open in.
+    terminals: Vec<String>,
     filter: String,
     problem: Option<SharedString>,
     /// The folders of each project, to be typed.
@@ -94,6 +96,7 @@ impl Settings {
             applied: None,
             daemon_runs: false,
             host: hidecore_platform::detect(),
+            terminals: Vec::new(),
             filter: String::new(),
             problem: None,
             projects: BTreeMap::new(),
@@ -124,7 +127,14 @@ impl Settings {
 
     /// Reads the file again.
     pub fn read(&mut self, cx: &mut Context<Self>) {
-        self.work(cx, config::read, |this, result, cx| this.show(result, cx));
+        let look = |file: &Path| (config::read(file), shell::terminals());
+        self.work(cx, look, |this, (result, terminals), cx| {
+            if this.terminals != terminals {
+                this.terminals = terminals;
+                cx.notify();
+            }
+            this.show(result, cx);
+        });
     }
 
     fn change(&mut self, change: Change, cx: &mut Context<Self>) {
@@ -453,6 +463,40 @@ impl Settings {
         .collect()
     }
 
+    fn shells(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        const TITLE: &str = "Terminal";
+        let colors = Colors::get(cx);
+        let chosen = config.app.terminal.clone();
+        let this = cx.weak_entity();
+        // One that is chosen shows also when it is gone.
+        let gone = chosen
+            .iter()
+            .filter(|chosen| !self.terminals.contains(chosen));
+        let names = self.terminals.iter().chain(gone).cloned().map(Some);
+        let choices: Vec<_> = std::iter::once(None)
+            .chain(names)
+            .map(|name| {
+                let title = name.clone().unwrap_or_else(|| "Automatic".to_owned());
+                (name, SharedString::from(title))
+            })
+            .collect();
+        let choose = move |name: Option<String>, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.change(Change::Terminal(name), cx));
+        };
+        let text = if cfg!(target_os = "macos") {
+            "Where a container's shell opens. Here are the terminals that open .command files; \
+             Automatic is hideTerm when it is one of them, and otherwise the one macOS opens \
+             those files with."
+        } else {
+            "Where a container's shell opens. Automatic is the one the system names, or the \
+             first one found."
+        };
+        let control = segmented(TITLE, &choices, chosen, choose, colors);
+        self.row(TITLE, text, None, control, cx)
+            .into_iter()
+            .collect()
+    }
+
     fn shares(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
         const TEXT: &str = "The folders containers can mount, at the same paths.";
         let paths = &config.shares.paths;
@@ -596,7 +640,15 @@ impl Settings {
     /// That the changes wait for the daemon's next start, while they do. At the
     /// foot, where it moves nothing from under the pointer.
     fn render_notice(&self, config: &Config, cx: &App) -> Option<impl IntoElement + use<>> {
-        if !self.daemon_runs || self.applied.as_ref() == Some(config) {
+        let same = |applied: &Config| {
+            // The app's own settings apply at once.
+            let app = config.app.clone();
+            Config {
+                app,
+                ..applied.clone()
+            } == *config
+        };
+        if !self.daemon_runs || self.applied.as_ref().is_some_and(same) {
             return None;
         }
         let colors = Colors::get(cx);
@@ -726,6 +778,7 @@ impl Render for Settings {
                 let groups = [
                     ("Linux VM", self.machine(&config, cx)),
                     ("When idle", self.idle(&config, cx)),
+                    ("Shells", self.shells(&config, cx)),
                     ("Shared folders", self.shares(&config, cx)),
                     ("Fast folders", self.hybrid(&config, window, cx)),
                     ("Configuration file", self.file_row(cx)),

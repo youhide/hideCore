@@ -1,9 +1,9 @@
 //! A shell inside a container, in the user's own terminal.
 //!
 //! On macOS a terminal is asked with a `.command` file, a script that it runs
-//! in a new window. hideTerm gets it when it takes such files, and otherwise
-//! whichever terminal the user opens them with, which is Terminal until they
-//! choose another. Elsewhere a terminal is started with the command to run.
+//! in a new window. Elsewhere a terminal is started with the command to run.
+//! The user can choose which (`[app] terminal`). Otherwise it is hideTerm when
+//! it takes such files, and then whichever the system opens them with.
 
 use std::io;
 use std::path::Path;
@@ -31,9 +31,16 @@ fn command(container: &str) -> [&str; 10] {
     ]
 }
 
-/// Opens a shell in `container`, by its name. `data_dir` is hideCore's.
-pub(crate) fn open(container: &str, data_dir: &Path) -> io::Result<()> {
-    system::open(container, data_dir)
+/// Opens a shell in `container`, by its name. `data_dir` is hideCore's, and
+/// `terminal` what the user chose.
+pub(crate) fn open(container: &str, data_dir: &Path, terminal: Option<&str>) -> io::Result<()> {
+    system::open(container, data_dir, terminal)
+}
+
+/// The terminals here that can be asked to run a command, by the names
+/// `[app] terminal` takes. Looks at the disk.
+pub fn terminals() -> Vec<String> {
+    system::terminals()
 }
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
@@ -71,9 +78,12 @@ mod system {
     use std::path::Path;
     use std::process::Command;
 
-    const HIDETERM: &str = "io.github.youhide.hideterm";
+    const HIDETERM: &str = "hideTerm";
 
-    pub fn open(container: &str, data_dir: &Path) -> io::Result<()> {
+    /// What an application that runs such files says it opens.
+    const COMMAND_FILE: &[u8] = b"com.apple.terminal.shell-script";
+
+    pub fn open(container: &str, data_dir: &Path, terminal: Option<&str>) -> io::Result<()> {
         let folder = data_dir.join("shells");
         fs::create_dir_all(&folder)?;
         // The terminal may show the name.
@@ -86,8 +96,14 @@ mod system {
             .open(&file)?
             .write_all(super::script::text(container, data_dir).as_bytes())?;
         let mut open = Command::new("/usr/bin/open");
-        if hideterm_takes_commands() {
-            open.args(["-b", HIDETERM]);
+        match terminal {
+            Some(terminal) => {
+                open.args(["-a", terminal]);
+            }
+            None if terminals().iter().any(|name| name == HIDETERM) => {
+                open.args(["-a", HIDETERM]);
+            }
+            None => {}
         }
         let output = open.arg(&file).output()?;
         if output.status.success() {
@@ -98,15 +114,34 @@ mod system {
         Err(io::Error::other(format!("no terminal: {}", said.trim())))
     }
 
-    /// Whether a hideTerm is installed that says it opens such files.
-    fn hideterm_takes_commands() -> bool {
+    pub fn terminals() -> Vec<String> {
         let home = std::env::home_dir().map(|home| home.join("Applications"));
-        [Some("/Applications".into()), home]
+        let folders = [
+            "/Applications",
+            "/Applications/Utilities",
+            "/System/Applications/Utilities",
+        ];
+        let mut names: Vec<_> = folders
             .into_iter()
+            .map(std::path::PathBuf::from)
+            .chain(home)
+            .filter_map(|folder| fs::read_dir(folder).ok())
             .flatten()
-            .map(|folder: std::path::PathBuf| folder.join("hideTerm.app/Contents/Info.plist"))
-            .filter_map(|plist| fs::read_to_string(plist).ok())
-            .any(|plist| plist.contains("com.apple.terminal.shell-script"))
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|app| app.extension().is_some_and(|extension| extension == "app"))
+            .filter(|app| {
+                // Text or binary, the name of a type is in it as it is.
+                fs::read(app.join("Contents/Info.plist")).is_ok_and(|plist| {
+                    let mut windows = plist.windows(COMMAND_FILE.len());
+                    windows.any(|window| window == COMMAND_FILE)
+                })
+            })
+            .filter_map(|app| Some(app.file_stem()?.to_str()?.to_owned()))
+            .collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names.dedup();
+        names
     }
 }
 
@@ -117,8 +152,10 @@ mod system {
     use std::path::Path;
     use std::process::{Command, Stdio};
 
-    /// Terminals, and what each wants before the command to run. The first
-    /// two are how a system says which one its user chose.
+    /// How a system starts the terminal its user chose.
+    const SYSTEM_CHOICE: [&str; 3] = ["xdg-terminal-exec", "x-terminal-emulator", "cmd"];
+
+    /// Terminals, and what each wants before the command to run.
     #[cfg(not(windows))]
     const TERMINALS: [(&str, &[&str]); 11] = [
         ("xdg-terminal-exec", &[]),
@@ -138,14 +175,35 @@ mod system {
     #[cfg(windows)]
     const TERMINALS: [(&str, &[&str]); 1] = [("cmd", &["/C", "start", "hideCore"])];
 
-    pub fn open(container: &str, data_dir: &Path) -> io::Result<()> {
+    pub fn terminals() -> Vec<String> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let folders: Vec<_> = std::env::split_paths(&path).collect();
+        TERMINALS
+            .iter()
+            // What stands for the system's choice is not one of its own.
+            .filter(|(name, _)| !SYSTEM_CHOICE.contains(name))
+            .filter(|(name, _)| folders.iter().any(|folder| folder.join(name).is_file()))
+            .map(|(name, _)| (*name).to_owned())
+            .collect()
+    }
+
+    pub fn open(container: &str, data_dir: &Path, terminal: Option<&str>) -> io::Result<()> {
         // The user's own `docker` comes before the one in hideCore's folder.
         let mut path = std::env::var_os("PATH").unwrap_or_default();
         let bin = data_dir.join("bin");
         if let Ok(longer) = std::env::join_paths(std::env::split_paths(&path).chain([bin])) {
             path = longer;
         }
-        start(&TERMINALS, container, &path)
+        let Some(terminal) = terminal else {
+            return start(&TERMINALS, container, &path);
+        };
+        // One nobody here knows is asked as most are.
+        let known = TERMINALS.iter().find(|(name, _)| *name == terminal);
+        let chosen = known.map_or((terminal, &["-e"][..]), |(name, before)| (name, *before));
+        start(&[chosen], container, &path).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => io::Error::other(format!("{terminal} was not found")),
+            _ => error,
+        })
     }
 
     /// Starts the first of `terminals` that there is on `path`.

@@ -7,6 +7,7 @@
 //! - [`config`]: `config.toml`, changed without losing what the user wrote;
 //! - [`control`]: the daemon's control API;
 //! - [`docker`]: a Docker engine's API;
+//! - [`shell`]: a shell in a container, in the user's terminal;
 //! - [`live`]: what runs now, kept up to date without keeping the VM awake
 //!   (ADR 0018).
 
@@ -19,7 +20,7 @@ pub mod docker;
 pub mod live;
 pub mod logs;
 pub mod model;
-mod shell;
+pub mod shell;
 pub mod show;
 mod socket;
 #[cfg(all(target_os = "linux", feature = "testing"))]

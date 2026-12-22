@@ -25,6 +25,7 @@ pub enum Change {
     Freeze(Option<FreezePolicy>),
     After(Option<Duration>),
     Shares(Option<Vec<String>>),
+    Terminal(Option<String>),
     /// A project's folders on the VM's disk; `None` takes the project out.
     Hybrid(String, Option<Vec<String>>),
 }
@@ -72,6 +73,10 @@ impl Change {
                 value(after.map(|after| duration(after).into())),
             ),
             Self::Shares(paths) => (vec!["shares", "paths"], list(paths)),
+            Self::Terminal(name) => (
+                vec!["app", "terminal"],
+                value(name.clone().map(Value::from)),
+            ),
             Self::Hybrid(project, folders) => (vec!["hybrid", "projects", project], list(folders)),
         }
     }
@@ -397,6 +402,7 @@ paths = [
             Change::Rosetta(Some(false)),
             Change::Freeze(Some(FreezePolicy::NoTraffic)),
             Change::After(Some(Duration::from_secs(90))),
+            Change::Terminal(Some("iTerm".into())),
         ];
         let text = changes
             .into_iter()
@@ -408,6 +414,7 @@ paths = [
         assert!(!config.vm.rosetta);
         assert_eq!(config.idle.freeze, FreezePolicy::NoTraffic);
         assert_eq!(config.idle.after, Duration::from_secs(90));
+        assert_eq!(config.app.terminal.as_deref(), Some("iTerm"));
         assert_eq!(duration(Duration::from_secs(300)), "5m");
         assert_eq!(duration(Duration::from_secs(7200)), "2h");
     }

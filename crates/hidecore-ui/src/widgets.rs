@@ -189,9 +189,9 @@ pub fn stepper<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
 }
 
 /// A row of buttons of which one is chosen.
-pub fn segmented<T: Copy + PartialEq + 'static>(
+pub fn segmented<T: Clone + PartialEq + 'static, S: Clone + Into<SharedString>>(
     what: &'static str,
-    choices: &[(T, &'static str)],
+    choices: &[(T, S)],
     chosen: T,
     choose: impl Fn(T, &mut App) + 'static,
     colors: Colors,
@@ -202,16 +202,18 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .role(Role::RadioGroup)
         .aria_label(what)
         .flex()
+        .flex_wrap()
         .p(px(2.))
         .gap(px(2.))
         .rounded_lg()
         .bg(colors.window)
         .border_1()
         .border_color(colors.border)
-        .children(choices.iter().map(|&(choice, title)| {
+        .children(choices.iter().map(|(choice, title)| {
+            let (choice, title) = (choice.clone(), title.clone().into());
             let selected = choice == chosen;
             let choose = choose.clone();
-            pressable(title, title, colors)
+            pressable(title.clone(), title.clone(), colors)
                 .role(Role::RadioButton)
                 .aria_selected(selected)
                 .px_2p5()
@@ -228,7 +230,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
                         .text_color(colors.muted)
                         .hover(|segment| segment.bg(colors.hover))
                 })
-                .on_click(move |_, _, cx| choose(choice, cx))
+                .on_click(move |_, _, cx| choose(choice.clone(), cx))
                 .child(title)
         }))
 }

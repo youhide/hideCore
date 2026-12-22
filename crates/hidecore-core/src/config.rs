@@ -21,6 +21,7 @@ pub struct Config {
     pub idle: IdleConfig,
     pub shares: SharesConfig,
     pub hybrid: HybridConfig,
+    pub app: AppConfig,
 }
 
 /// The Linux VM on macOS (and the WSL2 distribution on Windows).
@@ -127,6 +128,17 @@ pub struct HybridConfig {
     /// below it.
     #[serde(deserialize_with = "hybrid_projects")]
     pub projects: BTreeMap<String, Vec<String>>,
+}
+
+/// What only the desktop app reads. It applies at once: the daemon has no
+/// part in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AppConfig {
+    /// The terminal that shells open in: an application's name on macOS, such
+    /// as `"iTerm"`, and a program's elsewhere. `None`: the system's own
+    /// choice.
+    pub terminal: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -336,6 +348,9 @@ mod tests {
 
             [hybrid.projects]
             "~/Git/shop" = ["node_modules", "packages/web/node_modules"]
+
+            [app]
+            terminal = "iTerm"
             "#,
         )
         .unwrap();
@@ -346,6 +361,7 @@ mod tests {
         assert_eq!(config.idle.freeze, FreezePolicy::NoTraffic);
         assert_eq!(config.idle.after, Duration::from_secs(90));
         assert_eq!(config.shares.paths, ["~", "/Volumes/Work"]);
+        assert_eq!(config.app.terminal.as_deref(), Some("iTerm"));
         assert_eq!(
             config.hybrid.projects["~/Git/shop"],
             ["node_modules", "packages/web/node_modules"]
