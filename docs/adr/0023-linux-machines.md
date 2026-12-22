@@ -539,7 +539,10 @@ the Mac confirmed. Since then:
   `rm -rf` and a new `git clone` do. A `:ro` folder in a writable one is writable
   then until the machine starts again. The machine cannot bring this about: to it the
   folder is busy. Errors of the Mac's file server do not do it either.
-- A test tries all this as a machine's root, and CI runs it.
+- A test tries all this as a machine's root, and CI runs it. On the Intel Mac the same
+  was tried against Apple's file server: nothing got through, also under another
+  spelling of the names, after a machine had moved the folder above a `:ro` one,
+  read 60,000 files and used up the VM's memory.
 
 **What this does not hold back.** A machine that may write to the home folder can
 still change `~/.zshrc`, `~/.ssh/config`, a launch agent or any program there, and so
