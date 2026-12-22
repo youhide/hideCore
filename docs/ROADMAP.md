@@ -171,7 +171,9 @@ The sidebar, grouped:
 
 ## M5: v0.3, networking and visibility
 
-- [ ] `<container>.hide.local` and `<project>.hide.local` domains.
+- [ ] `<project>.hidecore.localhost`, `<service>.<project>.hidecore.localhost`
+      and `<container>.hidecore.localhost`, without `-p`
+      ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)).
 - [ ] Containers reachable by IP from the Mac.
 - [ ] Local HTTPS for those domains, through a local CA the user installs.
 - [ ] What each container really costs the Mac in memory and CPU.
@@ -185,7 +187,8 @@ The sidebar, grouped:
 - [ ] Images for Ubuntu, Debian, Fedora, Arch and Alpine.
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands runnable from inside.
-- [ ] Machines reachable by name (`ubuntu.hide.local`), SSH included.
+- [ ] Machines reachable by name (`ubuntu.hidecore.localhost`), and SSH through
+      an SSH configuration.
 
 ## M7: Linux host
 

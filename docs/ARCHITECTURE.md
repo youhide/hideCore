@@ -13,7 +13,7 @@ commit. Major decisions, and the reasons for them, live in the
 | The daemon: the Docker socket, published ports, idle stop and freeze, file events | |
 | The control API's `status`, `start`, `stop` and `watch`, and the CLI on top | The desktop app and the menu-bar item (`hidecore-ui`, M4) |
 | Shares at the same paths, and hybrid folders | Copying hybrid folders back to the Mac |
-| Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | Domains, container IPs and local HTTPS, and the privileged helper they need (M5) |
+| Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | Domains and local HTTPS; container IPs, and the privileged helper they need (M5) |
 | | What each container costs, and memory given back while the VM runs |
 | | The daemon's own check of the guest image before it boots |
 | | Linux (M7) and Windows (M8) as hosts |
@@ -249,11 +249,16 @@ seconds and megabytes, not a new VM.
   client address on the Mac, carrying its datagrams both ways, closed after
   two quiet minutes. Nothing listens on other interfaces unless the
   container asked for it.
-- **Domains and container IPs** (M5): `<container>.hide.local` and
-  `<project>.hide.local` resolve to the container; containers are reachable by
-  IP from the Mac. This needs a resolver file and a route, which only the
-  privileged helper may install ([ADR 0006](adr/0006-per-user-daemon-and-helper.md)).
-  Local HTTPS through a local CA comes with it.
+- **Domains** (M5): `<project>.hidecore.localhost`,
+  `<service>.<project>.hidecore.localhost` and
+  `<container>.hidecore.localhost` always are the loopback, so there is no DNS
+  server and nothing privileged. The daemon listens on port 80 there and leads
+  each connection to its container by the name in its first request
+  ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)). Local
+  HTTPS through a local CA comes later.
+- **Container IPs** (M5): containers reachable by IP from the Mac. This needs a
+  route, which only the privileged helper may install
+  ([ADR 0006](adr/0006-per-user-daemon-and-helper.md)).
 
 ## Resources
 
@@ -297,7 +302,7 @@ smarter is built.
   the user only.
 - The daemon runs unprivileged. The helper, still a design, does a fixed list
   of privileged tasks (the `/var/run/docker.sock` link when the user asks for
-  it, the resolver file, routes) and takes no free-form commands.
+  it, routes) and takes no free-form commands.
 - The guest sees only the paths the user shared.
 - Still a design, with the first release: releases are signed, and downloads
   are checked against published checksums. The app's signature covers the

@@ -35,7 +35,7 @@ pub enum EnvironmentKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Environment {
-    /// Unique, and the name in `<name>.hide.local`.
+    /// Unique, and the name in `<name>.hidecore.localhost`.
     pub name: String,
     #[serde(flatten)]
     pub kind: EnvironmentKind,

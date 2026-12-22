@@ -1,7 +1,7 @@
 # 0021. Local domains are names under `.localhost`, routed by the daemon
 
-- **Status:** Proposed. The name changes from the roadmap's `hide.local`, which
-  is the owner's to accept, and the list at the end is to be checked on a Mac.
+- **Status:** Accepted. What the list at the end says is still to be checked on a
+  Mac.
 - **Date:** 2026-12-22
 
 ## Context
@@ -38,17 +38,18 @@ being told.
 
 ### Names
 
-1. **The suffix is `hide.localhost`.** The `hide` in it keeps us away from names
-   a project already gives itself, such as a proxy's `app.localhost`.
+1. **The suffix is `hidecore.localhost`.** The product's name in it keeps us
+   away from names a project already gives itself, such as a proxy's
+   `app.localhost`. `hide` alone is short, and a word that others may use.
 
    | Name | Leads to |
    |---|---|
-   | `shop.hide.localhost` | the Compose project `shop`: its web service |
-   | `api.shop.hide.localhost` | the service `api` of `shop` |
-   | `cache.hide.localhost` | the container `cache` |
+   | `shop.hidecore.localhost` | the Compose project `shop`: its web service |
+   | `api.shop.hidecore.localhost` | the service `api` of `shop` |
+   | `cache.hidecore.localhost` | the container `cache` |
 
    **A service is always under its project**, so the `web` of two projects are
-   two names. There is no `web.hide.localhost`, unless a container is called
+   two names. There is no `web.hidecore.localhost`, unless a container is called
    `web`.
 2. Names are compared in lower case, with `_` and `.` as `-`: Docker allows what
    a host name does not. If two still are the same, a project comes before a
@@ -88,7 +89,7 @@ being told.
 
    **Otherwise nothing is guessed.** The answer is a page that names the ports,
    each with an address of its own that has the port in front:
-   `9001.minio.hide.localhost`. One that exposes nothing gets a page that says
+   `9001.minio.hidecore.localhost`. One that exposes nothing gets a page that says
    to add `expose:` or the label. We do not try ports to see what speaks HTTP:
    it leaves errors in the logs of what does not.
 8. A project's own name leads to the only service with the label, or else to the
@@ -134,12 +135,12 @@ being told.
     What it limits here:
     - The daemon would end TLS on 443 and pass HTTP on, choosing by the name in
       the handshake. The container's side stays the same.
-    - **A certificate for each name, not a wildcard.** `*.hide.localhost` does
-      not cover `api.shop.hide.localhost`. And over HTTP/2 a browser may
+    - **A certificate for each name, not a wildcard.** `*.hidecore.localhost` does
+      not cover `api.shop.hidecore.localhost`. And over HTTP/2 a browser may
       [reuse a connection](https://www.rfc-editor.org/rfc/rfc9113#section-9.1.1)
       for every name its certificate covers, which breaks routing by
       connection. At first it would offer HTTP/1.1 only.
-    - The CA would be made on each machine, limited to `.hide.localhost` by a
+    - The CA would be made on each machine, limited to `.hidecore.localhost` by a
       name constraint, so that its key is worth nothing elsewhere.
 
 ## Alternatives considered
@@ -153,7 +154,7 @@ being told.
   network, routers with rebinding protection drop such answers, and the names
   of the user's projects leave the machine.
 - **`/etc/hosts`:** root for every container that starts.
-- **`<project>.localhost`, without `hide`:** shorter, and each project would be
+- **`<project>.localhost`, without `hidecore`:** shorter, and each project would be
   a site of its own to the browser. But it takes the names that projects give
   themselves.
 - **An address for each container, with a route from the Mac:** every protocol
@@ -172,22 +173,21 @@ being told.
 - **A web port that was not published can now be reached** by every program and
   user of this machine, and by pages in its browser, as `localhost` ports are.
   Other machines cannot. The label `none` takes a container out, and
-  `domains.enabled = false` all of them. Whether it starts on is the owner's
-  choice; this ADR proposes that it does.
-- All names share one site for the browser: a cookie set for `hide.localhost`
+  `domains.enabled = false` all of them. It starts on.
+- All names share one site for the browser: a cookie set for `hidecore.localhost`
   would reach every project. One without a domain does not leave its name.
 - Linux machines (M6) can have web pages by name this way. `ssh ubuntu` cannot,
   since SSH does not send a name: that is for an SSH configuration.
 - ADR 0006 no longer needs the helper for domains, only for the Docker socket's
   link and for routes.
 
-## To be checked before it is accepted
+## To be checked on the Macs
 
 Seen on Linux here (glibc 2.39, no systemd-resolved): Chromium and `curl` open
-`web.shop.hide.localhost`, Chromium as a secure context; `getaddrinfo` and Node
+`web.shop.hidecore.localhost`, Chromium as a secure context; `getaddrinfo` and Node
 do not find it. On the Macs:
 
-1. macOS 26: Safari, Node and `ping` find `web.shop.hide.localhost`, and it is a
+1. macOS 26: Safari, Node and `ping` find `web.shop.hidecore.localhost`, and it is a
    secure context in Safari.
 2. As the user, port 80: `0.0.0.0` and `::` can be listened on and `127.0.0.1`
    cannot; bound to the loopback interface, another machine is refused; and the
