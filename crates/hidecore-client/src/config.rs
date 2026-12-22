@@ -11,8 +11,9 @@ use hidecore_core::config::{ByteSize, Config, FreezePolicy};
 use toml_edit::{Array, Document, DocumentMut, Item, Table, TableLike, Value};
 
 /// How a file that was not there begins.
-const TEMPLATE: &str = "# hideCore's configuration. Every setting has a default, so this file\n\
-                        # holds only what you change: see docs/ARCHITECTURE.md for the settings.\n";
+pub const TEMPLATE: &str = "# hideCore's configuration. Every setting has a default, so this file\n\
+                            # holds only what you change. The settings are in\n\
+                            # https://youhide.github.io/hideCore/guide/settings.html\n";
 
 /// A setting and its new value: `None` for the default, which the file then
 /// does not mention.
