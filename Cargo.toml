@@ -44,6 +44,7 @@ notify = "9.0.1"
 objc2-virtualization = "0.3"
 prost = "0.14.6"
 nix = "0.31"
+rsa = { version = "0.10", default-features = false, features = ["pkcs1v15"] }
 rustix = "1"
 tray-icon = { version = "0.28", default-features = false }
 # Plain rustls with ring: no C toolchain beyond the one Rust needs.

@@ -252,7 +252,7 @@ fn searched(container: &Container) -> [String; 5] {
 /// `Ubuntu 26.04`, or `Arch Linux`, which has no releases.
 pub fn system(machine: &Machine) -> String {
     let distro = DISTROS.iter().find(|distro| distro.id == machine.distro);
-    let title = distro.map_or(&*machine.distro, |distro| distro.title);
+    let title = distro.map_or(&*machine.distro, |distro| distro.title_here());
     match &*machine.release {
         "latest" => title.to_owned(),
         release => format!("{title} {release}"),

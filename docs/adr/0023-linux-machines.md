@@ -108,7 +108,7 @@ machines' files, `/proc/sysrq-trigger`, kernel settings, module loading, BPF.
   |---|---|---|
   | Ubuntu, Debian, Alpine | Docker Hub's official images; Amazon's mirror of them | yes |
   | Fedora | Fedora's registry; Docker Hub | yes |
-  | Arch | Arch's repository on Docker Hub; the one on Quay | no: see below |
+  | Arch | Arch's repository on Docker Hub; the one on Quay | another project's archive: see below |
 
 - **Then the distribution's own package manager adds what a container image
   leaves out**: the init system, D-Bus, `sudo`, an SSH server, `iproute2`. It
@@ -124,8 +124,7 @@ machines' files, `/proc/sysrq-trigger`, kernel settings, module loading, BPF.
 - **Releases** are a short list in hideCore: the supported ones of each
   distribution, the newest long-term one by default. A new release needs a new
   hideCore, or `--image`, which takes any reference of the same distribution.
-- **Arch on Apple silicon** is not there yet: `hidecore machine create arch` says
-  so. Arch itself is x86_64 only. Arch Linux ARM is
+- **Arch on Apple silicon.** Arch itself is x86_64 only. Arch Linux ARM is
   another project: one tarball of 829 MB, last made in August 2026, over
   plain HTTP, [signed](https://archlinuxarm.org/about/downloads) with the
   [key of its packages](https://archlinuxarm.org/about/package-signing). We
@@ -489,6 +488,27 @@ the times are not a benchmark:
   in order.
 - Right after the engine starts, Docker takes connections before its containerd
   runs. The agent waits for both.
+
+## Arch Linux ARM
+
+Added last, and tried in QEMU with the arm64 guest that CI built:
+
+- The archive's signature is an RSA key's of version 4 over SHA-512. The agent
+  reads that one kind and refuses every other: some two hundred lines and the
+  `rsa` crate, not a whole OpenPGP. The key in hideCore is the one whose
+  fingerprint the project's site has over TLS.
+- A good signature stays good for ever, so whoever is on the way of plain HTTP
+  could hand out an old archive. One signed before the archive of August 2026 is
+  refused. A new archive needs no new hideCore.
+- Nothing is unpacked before the whole of it is checked. A download that breaks
+  goes on where it was, if the server still has the same file.
+- The archive is a computer's system: 1.4 GB of its 2.1 GB are a kernel, its
+  modules and firmware. They are not unpacked, and their packages are removed so
+  that no update brings them back. Its root has a password that everybody knows,
+  which is locked, and its user `alarm` makes way for the Mac's.
+- `pacman` puts its downloads in a Landlock sandbox, which the VM's kernel does
+  not have. That part is off, as in Arch's own container image; the user of their
+  own and the filter of system calls stay.
 
 ## Ports and file events
 
