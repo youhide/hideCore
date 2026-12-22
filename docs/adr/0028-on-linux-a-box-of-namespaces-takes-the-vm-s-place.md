@@ -165,6 +165,11 @@ freezes idle containers uses `cgroup.freeze`.
   among them, and root in one is not kept from another's files by the IDs, or
   the package asks for a larger range in `/etc/subuid`. That decision waits for
   their step, with an escape test.
+- Docker looks for a free port in the box, not on the computer. For those it
+  chooses itself the box has a range of its own, next to the one the computer
+  gives outgoing connections: with the usual one, a port was taken outside in
+  the trials and could not be had. For a port that the user names, the log says
+  so, as on macOS.
 - Container data belongs to IDs of the user's range, so a plain `rm -rf` of the
   data folder fails. `hidecore delete` has to do it from inside.
 - A hole in the kernel's user namespaces is a hole in the box. It leads to the

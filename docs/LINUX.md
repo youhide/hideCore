@@ -48,6 +48,9 @@ scripts/bundle-linux.sh guest/out/x86_64 ~/hideCore
   may use together, and without them there is no limit. `disk` means nothing here.
 - Names are on port 7080, and a container cannot publish a port below 1024, unless the computer
   lets users have those (`net.ipv4.ip_unprivileged_port_start`).
+- A port that Docker chooses by itself (`-p 80`, `-P`) is from 20000 to 32767. Docker's
+  usual ones are among those that Linux gives outgoing connections, and from inside the box it
+  cannot see which of them are taken.
 - It ends when the user logs out. `loginctl enable-linger` keeps it.
 - What containers write as root belongs to the user. What they write as another user belongs to
   one of the IDs in `/etc/subuid`, which `hidecore delete` knows how to remove.

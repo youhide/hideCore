@@ -23,6 +23,10 @@ pub struct Spec {
     pub memory: Option<u64>,
     /// How many processors' time it may take. `None`: all of them.
     pub cpus: Option<u32>,
+    /// The ports that Docker chooses from by itself. It looks whether one is taken
+    /// only in the box, so they are not among those the computer gives its own
+    /// connections. `None`: the kernel's.
+    pub ports: Option<(u16, u16)>,
     /// What the VM reads on its kernel's command line
     /// ([`crate::guest::BootConfig`]).
     pub boot: String,

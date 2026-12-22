@@ -402,6 +402,10 @@ pub fn init(spec: &Spec) -> io::Result<ExitCode> {
     let here = fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
     fs::write(at(NETWORK).join("resolv.conf"), resolv_conf(&here))?;
     fs::write(at(init::BOXED), &spec.boot)?;
+    if let Some((first, last)) = spec.ports {
+        let range = at("/proc/sys/net/ipv4/ip_local_port_range");
+        fs::write(range, format!("{first} {last}"))?;
+    }
 
     let old = at("/run/oldroot");
     fs::create_dir(&old)?;

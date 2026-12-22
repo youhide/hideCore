@@ -88,6 +88,9 @@ impl Host {
                 },
                 memory: config.vm.memory.map(|size| size.0),
                 cpus: config.vm.cpus,
+                ports: fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
+                    .ok()
+                    .and_then(|range| beside(&range)),
                 boot: boot.to_kernel_args(),
             },
             launcher,
@@ -137,6 +140,21 @@ impl Host {
         );
         Ok(())
     }
+}
+
+/// The ports for the box, next to those in `range`, which the computer gives its
+/// own connections: the text of the kernel's setting.
+fn beside(range: &str) -> Option<(u16, u16)> {
+    /// As many as a published port may have connections at once.
+    const WANTED: u16 = 12_768;
+    /// What is below it is for programs that people name a port for.
+    const FIRST: u16 = 10_000;
+    let mut ends = range.split_whitespace().map(str::parse::<u16>);
+    let (first, last) = (ends.next()?.ok()?, ends.next()?.ok()?);
+    if first >= FIRST + WANTED {
+        return Some((first - WANTED, first - 1));
+    }
+    (u16::MAX - last >= WANTED).then(|| (last + 1, last + WANTED))
 }
 
 /// What the unpacked base system is called: another file is another name.
@@ -343,6 +361,14 @@ mod tests {
         assert!(path.ends_with("app.slice/hidecore.service"));
         assert_eq!(own_cgroup(&format!("{service}/daemon\n")).unwrap(), path);
         assert!(own_cgroup("1:cpu:/x\n").is_err());
+    }
+
+    #[test]
+    fn docker_chooses_ports_the_computer_does_not() {
+        assert_eq!(beside("32768\t60999\n"), Some((20_000, 32_767)));
+        assert_eq!(beside("1024 50000"), Some((50_001, 62_768)));
+        assert_eq!(beside("1024 65535"), None);
+        assert_eq!(beside(""), None);
     }
 
     #[test]
