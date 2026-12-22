@@ -54,10 +54,7 @@ fi
 rm -f "$probe"
 
 scripts/fetch-guest.sh target/release-guest
-for target in aarch64-apple-darwin x86_64-apple-darwin; do
-    rustup target add "$target"
-    cargo build --release --target "$target" -p hidecore-cli -p hidecore-daemon -p hidecore-ui
-done
+scripts/build-macos.sh
 rm -rf dist
 scripts/package-macos.sh "$version" target/release-guest
 

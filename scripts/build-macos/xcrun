@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Stands before /usr/bin/xcrun in scripts/build-macos.sh. It does the same, and
+# strips a shader library once `metallib` has made it: the library names the
+# folders of the shaders and of the compiler, and no option of either leaves
+# that out.
+set -euo pipefail
+
+/usr/bin/xcrun "$@"
+
+library=false
+output=
+while (($#)); do
+    case $1 in
+        metallib) library=true ;;
+        -o) output=${2:-} ;;
+    esac
+    shift
+done
+if $library && [[ -n $output ]]; then
+    /usr/bin/xcrun metal-strip "$output"
+fi

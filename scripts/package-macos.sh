@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages macOS release builds as hideCore.app in a .dmg in dist/: programs
+# Packages what scripts/build-macos.sh built as hideCore.app in a .dmg in dist/: programs
 # and Docker's command line for both processors in one, and a guest for each.
 #
 # With a Developer ID Application certificate in the keychain, all of it is
@@ -48,7 +48,15 @@ sources=$work/hideCore-$version-sources
 cp -cR "$guest/sources" "$sources"
 (cd "$root" && cargo run --quiet --locked --release -p hidecore-licenses -- \
     --cache "$target/licenses" --sources "$sources" app "$app" --guest "$guest")
-tar -cf "$dist/hideCore-$version-sources.tar" -C "$work" "hideCore-$version-sources"
+# With nobody's name as the files' owner.
+tar --uid 0 --gid 0 --uname "" --gname "" -cf "$dist/hideCore-$version-sources.tar" -C "$work" "hideCore-$version-sources"
+
+# Nothing that is handed on names a folder of the Mac it was made on.
+if named=$(LC_ALL=C grep -rlaF -e "$HOME" -e "$root" -e "$(cd "$root" && pwd -P)" "$app" "$sources"); then
+    echo "package: a path of this Mac is in:" >&2
+    echo "$named" >&2
+    exit 1
+fi
 
 identity=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning \
     | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}
