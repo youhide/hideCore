@@ -19,6 +19,7 @@ http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 notify.workspace = true
+rcgen.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 socket2.workspace = true
@@ -36,7 +37,6 @@ hidecore-platform.workspace = true
 nix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
-rcgen.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 

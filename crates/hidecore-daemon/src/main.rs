@@ -17,6 +17,10 @@ macro_rules! log {
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod agent;
+// Nothing asks for it yet: how it comes to be trusted on a Mac is still to be written.
+#[cfg(unix)]
+#[allow(dead_code)]
+mod authority;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod commands;

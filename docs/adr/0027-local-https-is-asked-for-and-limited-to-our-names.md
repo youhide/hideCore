@@ -2,7 +2,8 @@
 
 - **Status:** Accepted for the user's own certificate and the proxy (points 11 to 15), which
   are built. The CA of our own (points 1 to 10) is proposed: it is decided after a trial of
-  what macOS and its browsers do with one.
+  what macOS and its browsers do with one. Making it and signing with it is written
+  (points 2, 3 and 5), and used by nothing yet.
 - **Date:** 2026-12-22
 
 ## Context
@@ -162,6 +163,8 @@ So it is for some projects, and most need nothing.
 - Checked on macOS 15.8, with `SecTrust` and the root given to it for that one check, so
   that nothing was trusted: `hidecore.localhost` and what is below it yes; `app.localhost`,
   `example.com` and `127.0.0.1` no.
+- Checked again with the certificates that the daemon makes (`authority.rs`): the table of
+  point 3 holds for all of them.
 - Open, on macOS: the same in Safari, Chrome and `curl` themselves; what exactly macOS
   asks, and whether from the daemon or only from the app; whether the keychain keeps the key
   for `hidecored` alone through an update.

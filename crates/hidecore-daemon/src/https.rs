@@ -20,10 +20,12 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Uri, Version, upgrade};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use rustls::ServerConfig;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::Acceptor;
+use rustls::server::WantsServerCert;
+use rustls::{ConfigBuilder, ServerConfig};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -85,21 +87,33 @@ pub fn load(certificate: &Path, key: &Path) -> io::Result<ServerConfig> {
         return Err(in_file(certificate, &"there is no certificate in it"));
     }
     let secret = PrivateKeyDer::from_pem_file(key).map_err(|error| in_file(key, &error))?;
-    // ring lacks post-quantum key exchange, which nothing needs that never leaves the
-    // computer, and builds everywhere with no tools beyond Rust's.
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut config = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(io::Error::other)?
-        .with_no_client_auth()
+    let mut config = builder()?
         .with_single_cert(chain, secret)
         .map_err(|error| match error {
             rustls::Error::InconsistentKeys(_) => in_file(key, &"it is another certificate's key"),
             error => in_file(certificate, &error),
         })?;
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    config.alpn_protocols = protocols();
     Ok(config)
+}
+
+pub fn builder() -> io::Result<ConfigBuilder<ServerConfig, WantsServerCert>> {
+    let builder = ServerConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?;
+    Ok(builder.with_no_client_auth())
+}
+
+/// What a browser may speak, the better one first.
+pub fn protocols() -> Vec<Vec<u8>> {
+    vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+}
+
+/// ring lacks post-quantum key exchange, which nothing needs that never leaves the
+/// computer, and builds everywhere with no tools beyond Rust's.
+#[allow(deprecated)]
+pub fn provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 /// Starts to listen, on `port` or where it can. Returns the port.
@@ -546,6 +560,28 @@ pub(crate) mod tests {
             .serve_connection(TokioIo::new(client), service)
             .with_upgrades()
             .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_name_has_a_certificate_of_its_own() {
+        let mut secure = Secure::new();
+        let kept = crate::authority::make().unwrap();
+        let world = World::new(vec![site("web", 8000, false)]);
+        let tls = crate::authority::Names::new(&kept)
+            .unwrap()
+            .config()
+            .unwrap();
+        secure.port = start(&world.engine, &world.web, tls, Some(0)).unwrap();
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(kept.root.as_bytes()).unwrap())
+            .unwrap();
+        (secure.world, secure.roots) = (world, Arc::new(roots));
+        for name in ["web.hidecore.localhost", "8000.web.hidecore.localhost"] {
+            let request = format!("GET / HTTP/1.0\r\nHost: {name}\r\n\r\n");
+            let answer = secure.say(name, &request).await;
+            assert!(answer.contains("id-web:8000 GET /"), "{answer}");
+        }
     }
 
     struct Secure {
