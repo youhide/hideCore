@@ -144,6 +144,10 @@ mod run {
         });
         let for_machines = Arc::new(ForMachines {
             shares: shares.collect(),
+            // Under both names, where the user keeps it behind a link.
+            hidden: [paths.data_dir.clone(), paths.data_dir.canonicalize()?]
+                .map(|path| path.to_string_lossy().into_owned())
+                .into(),
             ssh: Some(Ssh::beside_this_program(paths.data_dir.join("ssh"))?),
         });
         tokio::spawn(control::serve(

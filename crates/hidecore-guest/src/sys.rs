@@ -81,7 +81,26 @@ pub fn limit_mount(mount: BorrowedFd, set: u64, clear: u64) -> io::Result<()> {
     )
 }
 
+/// Makes a tree of mounts that is not attached yet read-only, every one of them,
+/// also when more are made under what it is a copy of.
+pub fn read_only(tree: BorrowedFd) -> io::Result<()> {
+    set_mounts(
+        tree,
+        libc::AT_RECURSIVE,
+        libc::mount_attr {
+            attr_set: libc::MOUNT_ATTR_RDONLY,
+            attr_clr: 0,
+            propagation: libc::MS_PRIVATE,
+            userns_fd: 0,
+        },
+    )
+}
+
 fn set_mount(mount: BorrowedFd, attributes: libc::mount_attr) -> io::Result<()> {
+    set_mounts(mount, 0, attributes)
+}
+
+fn set_mounts(mount: BorrowedFd, which: i32, attributes: libc::mount_attr) -> io::Result<()> {
     // SAFETY: the path is a C string and the attributes are a `mount_attr` of
     // the size that is passed; both outlive the call, which keeps neither. The
     // mount's descriptor is borrowed, so it is open.
@@ -90,7 +109,7 @@ fn set_mount(mount: BorrowedFd, attributes: libc::mount_attr) -> io::Result<()> 
             libc::SYS_mount_setattr,
             mount.as_raw_fd(),
             c"".as_ptr(),
-            libc::AT_EMPTY_PATH,
+            libc::AT_EMPTY_PATH | which,
             &raw const attributes,
             size_of::<libc::mount_attr>(),
         )

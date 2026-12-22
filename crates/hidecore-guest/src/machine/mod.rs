@@ -29,6 +29,7 @@ use crate::reaper::{reaper, signal};
 use launch::{AGAIN, Launch, id_outside};
 use system::Init;
 
+mod gifts;
 pub mod launch;
 pub mod look;
 mod net;
@@ -124,6 +125,8 @@ struct Kept {
 pub struct Given {
     /// The host's folders, for one without a list of its own.
     pub shares: Vec<Share>,
+    /// Those of them that no machine sees.
+    pub hidden: Vec<String>,
     /// The public key that opens it to `ssh`.
     pub key: Option<String>,
 }
@@ -410,6 +413,7 @@ impl Machines {
             number,
             root: root.to_owned(),
             shares: Vec::new(),
+            hidden: Vec::new(),
             address: net::Address::new(net::bridge()?, number),
             system: None,
             script,
@@ -486,6 +490,7 @@ impl Machines {
             number: settings.number,
             root: folder().join(name).join("root"),
             shares: own.unwrap_or_else(|| given.shares.clone()),
+            hidden: given.hidden.clone(),
             address: net::Address::new(net::bridge()?, settings.number),
             system: Some(settings.id.clone()),
             script: String::new(),

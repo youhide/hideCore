@@ -452,9 +452,10 @@ Create, start, stop, delete and shell for Ubuntu, on the guest's kernel in QEMU
   cgroup driver, and publishes ports.
 - A machine's root could not make a disk's device or mount one, write the
   kernel's settings, raise its own memory limit, make the read-only mounts
-  writable, or reach the agent. Vsock has no namespaces: what keeps the agent out
-  of reach is a kernel without its loopback (`CONFIG_VSOCKETS_LOOPBACK`), which
-  must stay so.
+  writable (wrong for the Mac's folders, as was found later: see
+  [below](#what-holds-a-machine-to-its-folders)), or reach the agent. Vsock has no
+  namespaces: what keeps the agent out of reach is a kernel without its loopback
+  (`CONFIG_VSOCKETS_LOOPBACK`), which must stay so.
 - `systemd-run` expands `$` in what it is given, and has an option against it only
   since version 254. Debian 12 has an older one, so every `$` is doubled.
 
@@ -513,6 +514,39 @@ Added last, and tried in QEMU with the arm64 guest that CI built:
 - `pacman` puts its downloads in a Landlock sandbox, which the VM's kernel does
   not have. That part is off, as in Arch's own container image; the user of their
   own and the filter of system calls stay.
+
+## What holds a machine to its folders
+
+The first version mounted the Mac's folders from inside the machine's namespaces.
+Its root could then make a `:ro` folder writable with one `mount -o remount`, as
+the Mac confirmed. Since then:
+
+- **The VM's rights mount them,** before the machine's namespaces are made
+  (`machine/gifts.rs`). The kernel locks the limits of what comes from above: a
+  machine's root can neither lift one nor take a mount off another to see what is
+  under it, also not in a second bind mount or a namespace of its own.
+- **A folder in another is mounted on it there,** each with what was chosen for it:
+  a `:ro` project in a writable home stays read-only, and a writable one in a `:ro`
+  home stays writable.
+- **No machine sees `~/.hidecore`,** whatever it is given: an empty folder is over
+  it. It has the data disk, and with it every other machine's files and every
+  volume, and the keys for SSH. A list that names it, or a folder in it, is not
+  followed there.
+- Paths are resolved among the Mac's folders only: a machine that may write could
+  put a link in the place of one, and who follows it now has the VM's rights.
+  Folders are told apart by what they are, since the Mac's disk ignores case.
+- What is mounted on a folder goes when the Mac puts another folder in its place, as
+  `rm -rf` and a new `git clone` do. A `:ro` folder in a writable one is writable
+  then until the machine starts again. The machine cannot bring this about: to it the
+  folder is busy. Errors of the Mac's file server do not do it either.
+- A test tries all this as a machine's root, and CI runs it.
+
+**What this does not hold back.** A machine that may write to the home folder can
+still change `~/.zshrc`, `~/.ssh/config`, a launch agent or any program there, and so
+run what it likes on the Mac when that is next used. The cover keeps such a machine
+from the others' data by the short way. It is no fence around the Mac: for that, give
+a machine `:ro` folders, or none. Containers are not held to any of this: `docker run
+-v ~:/x` gives all of the home folder, as with any Docker.
 
 ## Ports and file events
 

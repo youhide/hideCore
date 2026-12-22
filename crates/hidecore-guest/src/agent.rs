@@ -662,8 +662,18 @@ fn handle(
             events::raise(&paths)?;
             AgentMessage::Done
         }
-        HostMessage::StartMachine { name, shares, key } => {
-            agent.machines.start(&name, Given { shares, key })?;
+        HostMessage::StartMachine {
+            name,
+            shares,
+            hidden,
+            key,
+        } => {
+            let given = Given {
+                shares,
+                hidden,
+                key,
+            };
+            agent.machines.start(&name, given)?;
             AgentMessage::Done
         }
         HostMessage::SetMachine { name, choices } => {

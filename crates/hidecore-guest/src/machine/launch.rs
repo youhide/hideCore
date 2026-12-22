@@ -20,7 +20,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use hidecore_core::machine::Share;
 use hidecore_guest::root::Root;
-use rustix::fs::{CWD, Mode, OFlags, StatVfsMountFlags, open, statvfs};
+use rustix::fs::{CWD, Mode, OFlags, open};
 use rustix::mount::{
     MountFlags, MountPropagationFlags, MoveMountFlags, OpenTreeFlags, UnmountFlags,
     mount_bind_recursive, mount_change, mount_remount, move_mount, open_tree, unmount,
@@ -31,9 +31,10 @@ use rustix::process::{
 use rustix::thread::{ThreadNameSpaceType, UnshareFlags, move_into_thread_name_spaces};
 use serde::{Deserialize, Serialize};
 
+use super::gifts::{Gift, Table};
 use super::net::{Address, interface};
 use super::{CGROUPS, HELPERS, PATH, STATE, ssh};
-use crate::init::{AGENT, NETWORK, mount_fs, shared};
+use crate::init::{AGENT, HOST, NETWORK, mount_fs};
 use crate::sys;
 
 /// How many user IDs a machine has. Its root is the first of them.
@@ -50,6 +51,9 @@ pub struct Launch {
     pub number: u32,
     pub root: PathBuf,
     pub shares: Vec<Share>,
+    /// Folders of the host's that no machine sees, whatever it is given.
+    #[serde(default)]
+    pub hidden: Vec<String>,
     pub address: Address,
     /// The machine's ID, for its init. `None` runs `script` instead.
     pub system: Option<String>,
@@ -72,6 +76,11 @@ impl Launch {
 
     fn cgroup(&self) -> PathBuf {
         Path::new(CGROUPS).join(&self.name)
+    }
+
+    /// What it gets of the VM's folders, as outside leaves it for inside.
+    fn gifts(&self) -> PathBuf {
+        self.state().join("gifts.json")
     }
 }
 
@@ -105,6 +114,8 @@ pub fn outside(args: &[String]) -> io::Result<u8> {
         "/",
         MountPropagationFlags::DOWNSTREAM | MountPropagationFlags::REC,
     )?;
+
+    give(&launch)?;
 
     let mut command = Command::new(AGENT);
     command
@@ -164,6 +175,23 @@ pub fn outside(args: &[String]) -> io::Result<u8> {
         .code()
         .and_then(|code| u8::try_from(code).ok())
         .unwrap_or(1))
+}
+
+/// Mounts what the machine gets of the VM's folders where inside finds it.
+fn give(launch: &Launch) -> io::Result<()> {
+    let state = launch.state();
+    let mut table = Table::new(state.join("given"))?;
+    table.add(&state.join("shared"), "/run/hidecore/agent", false)?;
+    table.add(Path::new(NETWORK), "/run/hidecore/network", true)?;
+    let keys = state.join("ssh");
+    if keys.is_dir() {
+        table.add(&keys, ssh::KEYS, true)?;
+    }
+    for said in table.add_shares(Path::new(HOST), &launch.shares, &launch.hidden)? {
+        log!("machine {}: {said}", launch.name);
+    }
+    let gifts = serde_json::to_vec(&table.gifts).map_err(io::Error::other)?;
+    fs::write(launch.gifts(), gifts)
 }
 
 /// Mounts the machine's files where inside finds them, each owned by the ID it
@@ -339,37 +367,10 @@ fn build(launch: &Launch) -> io::Result<()> {
         nosuid_nodev,
         "mode=0755",
     )?;
-    // What the agent has for it, and the VM's DNS servers.
-    let bound = |source: &Path, path: &str, only_read: bool| {
-        bind(source, &at(&root.folder(path)?))?;
-        // The folder under the new mount, not the one it covers.
-        if only_read {
-            read_only(&at(&root.folder(path)?))?;
-        }
-        io::Result::Ok(())
-    };
-    bound(&state.join("shared"), "/run/hidecore/agent", false)?;
-    bound(Path::new(NETWORK), "/run/hidecore/network", true)?;
-    let keys = state.join("ssh");
-    if keys.is_dir() {
-        bound(&keys, ssh::KEYS, true)?;
-    }
-
-    // The host's folders at the host's paths, outer ones first so that a
-    // folder inside another stays visible.
-    let mut shares: Vec<_> = launch.shares.iter().collect();
-    shares.sort_by_key(|share| share.path.len());
-    for share in shares {
-        let source = shared(&share.path);
-        if source.is_dir() {
-            bound(&source, &share.path, share.read_only)?;
-        } else {
-            log!(
-                "machine {}: {} is not shared with the VM",
-                launch.name,
-                share.path
-            );
-        }
+    let gifts: Vec<Gift> =
+        serde_json::from_slice(&fs::read(launch.gifts())?).map_err(io::Error::other)?;
+    for gift in gifts {
+        bind(&gift.place, &at(&root.folder(&gift.target)?))?;
     }
     // Mount points for PID 1, which can only mount what belongs to it.
     for folder in ["/proc", "/sys"] {
@@ -381,24 +382,6 @@ fn build(launch: &Launch) -> io::Result<()> {
 fn bind(source: &Path, target: &str) -> io::Result<()> {
     mount_bind_recursive(source, target)
         .map_err(|error| io::Error::other(format!("binding {}: {error}", source.display())))
-}
-
-/// Makes a bind mount read-only. Who has no rights in the VM must leave the
-/// limits the mount came with.
-fn read_only(target: &str) -> io::Result<()> {
-    let has = statvfs(target)?.f_flag;
-    let mut flags = MountFlags::BIND | MountFlags::RDONLY;
-    for (limit, flag) in [
-        (StatVfsMountFlags::NOSUID, MountFlags::NOSUID),
-        (StatVfsMountFlags::NODEV, MountFlags::NODEV),
-        (StatVfsMountFlags::NOEXEC, MountFlags::NOEXEC),
-    ] {
-        if has.contains(limit) {
-            flags |= flag;
-        }
-    }
-    mount_remount(target, flags, "")
-        .map_err(|error| io::Error::other(format!("making a mount read-only: {error}")))
 }
 
 /// A path to what is open, wherever it was found.

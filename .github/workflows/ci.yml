@@ -58,3 +58,11 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+      # What keeps a machine to the folders it was given can only be attacked
+      # with mounts, which root alone makes.
+      - name: Test as root
+        if: runner.os == 'Linux'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
+        run: cargo test -p hidecore-guest machine::gifts

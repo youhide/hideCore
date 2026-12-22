@@ -25,6 +25,9 @@ use crate::ssh::Ssh;
 pub struct ForMachines {
     /// Its folders, for those without a list of their own.
     pub shares: Vec<Share>,
+    /// What no machine sees of them: hideCore's own folder, with the disk that
+    /// has every machine's files.
+    pub hidden: Vec<String>,
     pub ssh: Option<Ssh>,
 }
 
@@ -42,6 +45,7 @@ impl ForMachines {
         HostMessage::StartMachine {
             name: name.to_owned(),
             shares: self.shares.clone(),
+            hidden: self.hidden.clone(),
             key,
         }
     }
