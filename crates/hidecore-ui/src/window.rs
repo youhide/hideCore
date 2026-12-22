@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
-    Render, Role, SharedString, Subscription, TitlebarOptions, Window, WindowBounds,
+    KeyDownEvent, Render, Role, SharedString, Subscription, TitlebarOptions, Window, WindowBounds,
     WindowDecorations, WindowOptions, div, point, prelude::*, px, size,
 };
 
@@ -18,6 +18,7 @@ use crate::images::Images;
 use crate::list::{List, ListEvent};
 use crate::networks::Networks;
 use crate::projects::Projects;
+use crate::remembered::Remembered;
 use crate::settings::Settings;
 use crate::sidebar::Sidebar;
 use crate::store::Store;
@@ -25,10 +26,11 @@ use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
 use crate::updates::Updates;
 use crate::volumes::Volumes;
+use crate::welcome::{Welcome, WelcomeEvent};
 use crate::widgets::{caption, icon_button, pressable};
 use crate::{
-    CheckForUpdates, CloseWindow, FocusNext, FocusPrevious, OpenSettings, Search, ToggleSidebar,
-    chrome,
+    CheckForUpdates, CloseWindow, FocusNext, FocusPrevious, OpenSettings, Search, ShowWelcome,
+    ToggleSidebar, chrome,
 };
 
 const SIDEBAR_WIDTH: f32 = 210.;
@@ -126,6 +128,9 @@ pub struct MainWindow {
     commands: Entity<Commands>,
     settings: Entity<Settings>,
     updates: Entity<Updates>,
+    welcome: Entity<Welcome>,
+    /// Whether the welcome is over everything else.
+    welcoming: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -161,7 +166,7 @@ impl MainWindow {
         let section = Section::Projects;
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let mut sidebar = Sidebar::remembered();
+        let mut sidebar = Sidebar::remembered(cx);
         sidebar.fit(window.viewport_size().width.as_f32());
         crate::set_menus(sidebar.shows(), cx);
         let store = cx.new(Store::new);
@@ -176,6 +181,7 @@ impl MainWindow {
         let activity = cx.new(|cx| Activity::new(store.clone(), window, cx));
         let commands = cx.new(|_| Commands::new());
         let updates = cx.new(|cx| Updates::new(store.clone(), cx));
+        let welcome = cx.new(|cx| Welcome::new(store.clone(), cx));
         let settings = cx.new(|cx| Settings::new(&store, updates.clone(), window, cx));
         // The app is this one window: closing it quits. It is never removed
         // on its own, which AppKit does not survive on a Mac with a Touch
@@ -184,7 +190,7 @@ impl MainWindow {
             cx.quit();
             false
         });
-        Self {
+        let mut this = Self {
             section,
             sidebar,
             sidebar_button: cx.focus_handle(),
@@ -200,10 +206,18 @@ impl MainWindow {
                 // this no shortcut would work until the next click.
                 cx.on_focus_lost(window, |this, window, cx| {
                     window.focus(&this.focus_handle, cx);
+                    // GPUI tells of a loss by comparing two frames: without
+                    // one that has the focus back, it misses the next loss.
+                    cx.defer_in(window, |_, window, _| window.refresh());
                 }),
                 cx.subscribe_in(&search, window, Self::search_changed),
                 cx.subscribe_in(&projects, window, Self::show_container),
                 cx.subscribe_in(&activity, window, Self::show_container),
+                cx.subscribe_in(&welcome, window, |this, _, event, window, cx| {
+                    this.welcome(*event == WelcomeEvent::Show, window, cx);
+                }),
+                // Its line shows how a copy goes while it is closed.
+                cx.observe(&welcome, |_, _, cx| cx.notify()),
                 // The foot of the sidebar tells the engine's state.
                 cx.observe(&store, |_, _, cx| cx.notify()),
             ],
@@ -219,7 +233,24 @@ impl MainWindow {
             commands,
             settings,
             updates,
+            welcome,
+            welcoming: false,
+        };
+        if !Remembered::get(cx).welcomed {
+            Remembered::change(cx, |remembered| remembered.welcomed = true);
+            this.welcome(true, window, cx);
         }
+        this
+    }
+
+    /// Shows the welcome over everything else, or puts it away.
+    fn welcome(&mut self, show: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.welcoming = show;
+        self.welcome
+            .update(cx, |welcome, cx| welcome.set_open(show, cx));
+        // The next Tab begins at the first control.
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
     }
 
     fn appearance_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -511,41 +542,48 @@ impl Render for MainWindow {
                     .border_color(colors.border)
                     .child(pane)
             }));
+        let copying = self.welcome.update(cx, |welcome, cx| welcome.line(cx));
         let content = div()
             .size_full()
             .relative()
             .flex()
             .bg(colors.window)
             .text_color(colors.text)
-            .font_family(".SystemUIFont")
-            .children(
-                (self.sidebar.shows() && !self.sidebar.floats())
-                    .then(|| self.render_sidebar(window, cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(views)
-                    .child(self.updates.clone()),
-            )
-            .children(captions)
-            .children(self.sidebar.floats().then(|| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .h_full()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.sidebar.dismiss();
-                        this.sidebar_changed(cx);
-                    }))
-                    .child(self.render_sidebar(window, cx).shadow_lg())
-            }));
+            .font_family(".SystemUIFont");
+        let content = if self.welcoming {
+            content.child(self.welcome.clone())
+        } else {
+            content
+                .children(
+                    (self.sidebar.shows() && !self.sidebar.floats())
+                        .then(|| self.render_sidebar(window, cx)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(views)
+                        .children(copying)
+                        .child(self.updates.clone()),
+                )
+                .children(self.sidebar.floats().then(|| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.sidebar.dismiss();
+                            this.sidebar_changed(cx);
+                        }))
+                        .child(self.render_sidebar(window, cx).shadow_lg())
+                }))
+        }
+        .children(captions);
         div()
             .id("main")
             .role(Role::Application)
@@ -554,14 +592,28 @@ impl Render for MainWindow {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
+            .on_action(cx.listener(|this, _: &ShowWelcome, window, cx| {
+                this.welcome(true, window, cx);
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.welcoming && event.keystroke.key == "escape" {
+                    this.welcome(false, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &Search, window, cx| {
+                if this.welcoming {
+                    return;
+                }
                 this.search
                     .read(cx)
                     .focus_handle()
                     .clone()
                     .focus(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                if this.welcoming {
+                    this.welcome(false, window, cx);
+                }
                 this.select(Section::Settings, cx);
             }))
             .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {

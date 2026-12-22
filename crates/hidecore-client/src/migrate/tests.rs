@@ -3,7 +3,7 @@
 //! when asked:
 //!
 //! ```text
-//! cargo test -p hidecore-cli -- --ignored engines
+//! cargo test -p hidecore-client -- --ignored engines
 //! ```
 
 use super::*;
@@ -57,12 +57,82 @@ fn sources_come_from_docker_contexts() {
             home.path().join(".docker/run/docker.sock")
         )
     );
-    assert!(find("colima").is_err());
+    assert!(find("nothing-like-it").is_err());
     context::install(&docker_config, Path::new("/run/other.sock")).unwrap();
     assert_eq!(
         find(context::NAME).unwrap().1,
         PathBuf::from("/run/other.sock")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_engines_on_this_machine() {
+    use std::os::unix::net::UnixListener;
+
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let docker_config = home.join(".docker");
+    let ours = home.join("ours.sock");
+    let _ours = UnixListener::bind(&ours).unwrap();
+    // The machine that runs the tests may have an engine at the usual place.
+    let found = || {
+        let mut sources = sources(&docker_config, home, &ours);
+        sources.retain(|source| source.socket.starts_with(home));
+        let named = sources.into_iter().map(|source| (source.name, source.runs));
+        named.collect::<Vec<_>>()
+    };
+    assert_eq!(found(), []);
+
+    // One that was here and is closed, and one that runs.
+    std::fs::create_dir_all(home.join(".orbstack/run")).unwrap();
+    std::fs::create_dir_all(home.join(".colima/default")).unwrap();
+    let colima = home.join(".colima/default/docker.sock");
+    let _colima = UnixListener::bind(&colima).unwrap();
+    let both = [("OrbStack".to_owned(), false), ("Colima".to_owned(), true)];
+    assert_eq!(found(), both);
+
+    // hideCore's own socket, and one found already, under another name.
+    std::fs::create_dir_all(home.join(".rd")).unwrap();
+    std::os::unix::fs::symlink(&ours, home.join(".rd/docker.sock")).unwrap();
+    std::fs::create_dir_all(home.join(".docker/run")).unwrap();
+    std::os::unix::fs::symlink(&colima, home.join(".docker/run/docker.sock")).unwrap();
+    let names: Vec<_> = found().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["OrbStack", "Docker Desktop"]);
+}
+
+#[test]
+fn how_far_a_copy_is() {
+    let item = |name: &str, size| Item {
+        kind: Kind::Volume,
+        name: name.to_owned(),
+        size,
+    };
+    let (large, tag, small) = (
+        item("large", Some(80)),
+        item("tag", None),
+        item("small", Some(20)),
+    );
+    let mut tally = Tally {
+        items: 3,
+        total: 100,
+        ..Tally::default()
+    };
+    assert_eq!(tally.part(), 0.);
+    tally.hear(Event::Begins(large.clone()));
+    tally.hear(Event::At(40));
+    assert_eq!((tally.number, tally.part()), (1, 0.4));
+    assert_eq!(tally.line(), "1 of 3: volume large, 40 B");
+    // More than the source said does not run ahead.
+    tally.hear(Event::At(90));
+    assert_eq!(tally.part(), 0.8);
+    tally.hear(Event::Copied(large, 30));
+    assert_eq!(tally.part(), 0.8);
+    tally.hear(Event::Begins(tag.clone()));
+    tally.hear(Event::Copied(tag, 0));
+    tally.hear(Event::Begins(small.clone()));
+    tally.hear(Event::Failed(small, "no".to_owned()));
+    assert_eq!((tally.number, tally.part()), (3, 1.));
 }
 
 #[test]
@@ -81,10 +151,17 @@ mod engines {
     use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
     use std::process::{Command, Stdio};
 
-    use hidecore_client::testing::Daemon;
     use rustix::fs::{XattrFlags, lgetxattr, llistxattr, lsetxattr};
 
     use super::*;
+    use crate::testing::Daemon;
+
+    /// Plans and copies, as both the command line and the app do.
+    fn migrate(source: &Side, target: &Side, anonymous_volumes: bool) -> io::Result<Report> {
+        let plan = plan(source, target, anonymous_volumes)?;
+        let never = AtomicBool::new(false);
+        Ok(copy(source, target, &plan, &never, &mut |_| {}))
+    }
 
     fn side(daemon: &Daemon, name: &str) -> Side {
         Side::connect(name, &daemon.socket()).unwrap()
@@ -253,15 +330,13 @@ mod engines {
         let target_before = state(target);
         let (from, to) = (side(source, "source"), side(target, "target"));
 
-        let dry = Options {
-            dry_run: true,
-            ..Options::default()
-        };
-        let plan = migrate(&from, &to, dry).unwrap();
-        assert_eq!((plan.images, plan.volumes), (2, 3));
-        assert_eq!(state(target), target_before, "a dry run changes nothing");
+        let planned = plan(&from, &to, false).unwrap();
+        let items = planned.items();
+        let images = items.iter().filter(|item| item.kind == Kind::Image);
+        assert_eq!((images.count(), items.len()), (2, 5));
+        assert_eq!(state(target), target_before, "a plan changes nothing");
 
-        let report = migrate(&from, &to, Options::default()).unwrap();
+        let report = migrate(&from, &to, false).unwrap();
         assert_eq!(report.failed, []);
         assert_eq!((report.images, report.volumes), (2, 3));
         assert_eq!(report.other_images, ["there:1"]);
@@ -301,11 +376,7 @@ mod engines {
         assert_eq!(target.docker(&["ps", "--all", "--quiet"]), "");
 
         // Again: nothing to do, but the volume left out.
-        let all = Options {
-            anonymous_volumes: true,
-            ..Options::default()
-        };
-        let again = migrate(&from, &to, all).unwrap();
+        let again = migrate(&from, &to, true).unwrap();
         assert_eq!(again.failed, []);
         assert_eq!((again.images, again.volumes), (0, 1));
         assert_eq!(again.images_there, 2);
@@ -313,11 +384,11 @@ mod engines {
 
         // One tag less is only a tag to add.
         target.docker(&["image", "rm", "one:1"]);
-        let tagged = migrate(&from, &to, Options::default()).unwrap();
+        let tagged = migrate(&from, &to, false).unwrap();
         assert_eq!((tagged.images, tagged.failed.len()), (1, 0));
         target.docker(&["image", "inspect", "one:1"]);
 
-        assert!(migrate(&from, &side(source, "itself"), dry).is_err());
+        assert!(plan(&from, &side(source, "itself"), false).is_err());
     }
 
     #[test]
@@ -343,8 +414,7 @@ mod engines {
         };
         let source = Side::connect("source", Path::new(&source)).unwrap();
         let target = Side::connect("target", Path::new(&target)).unwrap();
-        let report = migrate(&source, &target, Options::default()).unwrap();
-        report.print(&source.name, &target.name, false);
+        migrate(&source, &target, false).unwrap();
     }
 
     #[test]
@@ -393,7 +463,7 @@ mod engines {
         ];
         for (reason, accident) in accidents {
             let report = thread::scope(|scope| {
-                let copy = scope.spawn(|| migrate(&from, &to, Options::default()).unwrap());
+                let copy = scope.spawn(|| migrate(&from, &to, false).unwrap());
                 wait_until_halfway();
                 accident();
                 copy.join().unwrap()
@@ -402,6 +472,20 @@ mod engines {
             assert!(report.failed[0].1.contains(reason), "{report:?}");
             assert_eq!(target.volumes(), Vec::<String>::new());
         }
+
+        // The user stops it: no failure, and nothing left behind.
+        let stop = AtomicBool::new(false);
+        let planned = plan(&from, &to, false).unwrap();
+        let report = thread::scope(|scope| {
+            let copy = scope.spawn(|| copy(&from, &to, &planned, &stop, &mut |_| {}));
+            wait_until_halfway();
+            stop.store(true, Ordering::Relaxed);
+            copy.join().unwrap()
+        });
+        assert!(report.stopped);
+        assert_eq!((report.volumes, report.failed.len()), (0, 0), "{report:?}");
+        assert_eq!(target.volumes(), Vec::<String>::new());
+        assert_eq!(target.docker(&["ps", "--all", "--quiet"]), "");
 
         // hidecore itself dies.
         let mut child = Command::new(std::env::current_exe().unwrap())
@@ -425,12 +509,12 @@ mod engines {
         let helper = target.docker(&["ps", "--all", "--quiet"]);
         let image = target.docker(&["inspect", "--format", "{{.Image}}", &helper]);
         let user = target.docker(&["create", "--volume", "large:/data", &image, "true"]);
-        let report = migrate(&from, &to, Options::default()).unwrap();
+        let report = migrate(&from, &to, false).unwrap();
         assert_eq!(report.failed.len(), 1, "{report:?}");
         assert!(target.files("large").join("stale").exists());
         target.docker(&["rm", &user]);
 
-        let report = migrate(&from, &to, Options::default()).unwrap();
+        let report = migrate(&from, &to, false).unwrap();
         assert_eq!((report.volumes, report.failed.len()), (1, 0), "{report:?}");
         assert!(!target.files("large").join("stale").exists());
         run(

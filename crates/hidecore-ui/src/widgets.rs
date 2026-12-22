@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, accesskit,
-    div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window,
+    accesskit, div, prelude::*, px,
 };
 
 use hidecore_client::show::Mood;
@@ -60,18 +60,36 @@ pub fn icon_button(
 
 /// A button with a word on it.
 pub fn button(id: &'static str, label: &'static str, colors: Colors) -> Stateful<Div> {
-    pressable(id, label, colors)
-        .flex()
-        .flex_none()
-        .items_center()
+    worded(id, label, colors)
         .px_3()
         .h(px(26.))
-        .rounded_md()
         .border_color(colors.border)
         .bg(colors.card)
         .text_xs()
         .text_color(colors.text)
         .hover(move |button| button.bg(colors.hover))
+}
+
+/// The button that goes on, of which a view has one at most.
+pub fn main_button(id: &'static str, label: &'static str, colors: Colors) -> Stateful<Div> {
+    worded(id, label, colors)
+        .px_4()
+        .h(px(32.))
+        .border_color(colors.accent)
+        .bg(colors.accent)
+        .text_sm()
+        .text_color(colors.on_accent)
+        .hover(move |button| button.bg(colors.accent.opacity(0.85)))
+        // The accent does not show around itself.
+        .focus_visible(move |style| style.border_color(colors.text))
+}
+
+fn worded(id: &'static str, label: &'static str, colors: Colors) -> Stateful<Div> {
+    pressable(id, label, colors)
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded_md()
         .child(label)
 }
 
@@ -108,6 +126,42 @@ pub fn problem_bar(problem: SharedString, colors: Colors) -> Stateful<Div> {
         .border_color(colors.bad.opacity(0.5))
         .text_sm()
         .child(div().min_w_0().child(problem))
+}
+
+/// A line of news under the sections, with what can be done about it.
+pub fn strip(
+    id: &'static str,
+    text: String,
+    failed: bool,
+    actions: Vec<AnyElement>,
+    colors: Colors,
+) -> Stateful<Div> {
+    let color = if failed { colors.bad } else { colors.accent };
+    div()
+        .id(id)
+        .role(if failed { Role::Alert } else { Role::Status })
+        .aria_label(text.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .px_4()
+        .min_h(px(48.))
+        .py_2()
+        .border_t_1()
+        .border_color(color.opacity(0.5))
+        .bg(color.opacity(0.14))
+        .text_sm()
+        .child(div().min_w_0().child(text))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .children(actions),
+        )
 }
 
 /// An on/off switch. `label` is what it switches.
