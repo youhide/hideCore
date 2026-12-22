@@ -73,9 +73,15 @@ hideCore's launcher.
   column is what it means: one leak, and root in any machine is the user.
 - *Part of Docker's range.* Images with files of high IDs then fail to unpack.
 - *The range at install time.* A package does not know who will use hideCore.
-- *The user's folders through a FUSE server,* to keep the user's ID out. It would
-  close the third column, at the price of every file going through a program.
-  It can come later without changing the rest.
+- *The given folders served by the agent over FUSE, as the user,* so that the
+  user's ID is never in a machine. It would close the third column. A user
+  namespace may mount FUSE, but not use its passthrough, which lets the kernel
+  read and write the file itself: that asks for `CAP_SYS_ADMIN` on the computer
+  and not in the box (`fuse_backing_open`, in 7.0 and in 7.2). So everything
+  that is read or written in those folders would go through the agent, on top of
+  each lookup, and those are the folders people build in. Not measured, since the
+  fast way is closed. It can come later, as a choice for one folder, without
+  changing the rest.
 
 ## Consequences
 
