@@ -156,7 +156,7 @@ The sidebar, grouped:
 - [ ] Containers, images, volumes, networks, builds and machines: search,
       sort, start, stop, restart, delete, and a detail pane (ports with a
       link to `localhost`, mounts, environment, labels, inspect).
-      *Machines are missing, which come with M6; the rest is there.*
+      *Machines are there too, not yet tried on a Mac.*
 - [x] Live logs and stats, for each container and for all together in
       Activity, with what the VM itself costs the Mac. *The real cost of each
       container is its own item, in M5.*

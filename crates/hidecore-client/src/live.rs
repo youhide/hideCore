@@ -19,6 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hidecore_core::config::Config;
+use hidecore_core::machine::{Choices, Machine, NewMachine, Progress as MachineProgress};
 use hidecore_core::model::EngineState;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::ClientMessage;
@@ -30,6 +31,7 @@ use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
 use crate::files::{self, Copied, Entry, Files, Name, Place, Shown};
 use crate::logs::{Lines, LogLine};
+use crate::machines;
 use crate::model::{
     Condition, Container, ContainerState, Details, Image, Network, Project, Usage, Volume, array,
 };
@@ -90,6 +92,9 @@ pub struct Snapshot {
     /// The newest first. Those of the engine's own BuildKit, which `docker
     /// build` uses.
     pub builds: Arc<Vec<Build>>,
+    /// The Linux machines, by name. The daemon knows them also while the VM is
+    /// stopped.
+    pub machines: Arc<Vec<Machine>>,
     /// The port of the names under `hidecore.localhost`, when there are any.
     pub domains: Option<u16>,
     /// The text of `config.toml` that the daemon started with.
@@ -107,8 +112,8 @@ impl Snapshot {
 pub enum Action {
     StartEngine,
     StopEngine,
-    /// Opens a shell in the container of this name, in the user's terminal.
-    OpenShell(String),
+    /// Opens a shell in the user's terminal.
+    OpenShell(shell::Place),
     StartContainer(String),
     StopContainer(String),
     RestartContainer(String),
@@ -129,6 +134,13 @@ pub enum Action {
     RemoveNetwork(String),
     /// From the history only: its image and its cache stay.
     RemoveBuild(String),
+    /// The Linux machine of this name.
+    StartMachine(String),
+    StopMachine(String),
+    RestartMachine(String),
+    /// Stops it first when it runs.
+    DeleteMachine(String),
+    SetMachine(String, Choices),
 }
 
 pub struct Live {
@@ -280,6 +292,45 @@ impl Live {
             on(Copy::Ended(result));
         });
         Copying { following }
+    }
+
+    /// Makes a Linux machine and starts it, and tells how it goes, until it ends
+    /// or the [`Making`] is dropped: then nothing of it stays, unless it was
+    /// made already.
+    pub fn make_machine(
+        &self,
+        machine: NewMachine,
+        mut on: impl FnMut(Make) + Send + 'static,
+    ) -> Making {
+        let following = Arc::new(Mutex::new(Following::default()));
+        let control = self.shared.sockets.control.clone();
+        let making = following.clone();
+        spawn("machine", move || {
+            let connect = || {
+                Client::connect(&control)?
+                    .ok_or_else(|| io::Error::other("hideCore is not running"))
+            };
+            let mut make = || {
+                let mut client = connect()?;
+                let stopper = client.stopper()?;
+                match &mut *making.lock().expect("never poisoned") {
+                    Following::Open(open) => *open = Some(stopper),
+                    Following::Closed => return Err(io::ErrorKind::Interrupted.into()),
+                }
+                let name = machine.name.clone();
+                machines::create(&mut client, machine.clone(), |progress| {
+                    on(Make::Going(progress));
+                })?;
+                on(Make::Starting);
+                // The first connection was for the making alone.
+                machines::start(&mut connect()?, &name)
+            };
+            let result = make();
+            on(Make::Ended(result));
+        });
+        Making {
+            _stop: Copying { following },
+        }
     }
 
     /// Reads [`Snapshot::volume_sizes`] again. Docker adds up every volume's
@@ -479,8 +530,10 @@ impl Shared {
                 Ok(status) => {
                     *retry = RETRY.0;
                     self.update(|snapshot| {
-                        let changed =
-                            snapshot.domains != status.domains || snapshot.config != status.config;
+                        let changed = snapshot.domains != status.domains
+                            || snapshot.config != status.config
+                            || *snapshot.machines != status.machines;
+                        snapshot.machines = Arc::new(status.machines);
                         snapshot.domains = status.domains;
                         snapshot.config = status.config;
                         changed
@@ -508,6 +561,9 @@ impl Shared {
             snapshot.problem = problem;
             if engine.is_none() {
                 snapshot.config = None;
+                for machine in Arc::make_mut(&mut snapshot.machines) {
+                    machine.without_the_vm();
+                }
             }
             if !engine.is_some_and(EngineState::is_up)
                 && snapshot.containers.iter().any(|one| one.state.is_up())
@@ -909,12 +965,31 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
         };
         return client.ask(&message).map(drop);
     }
-    if let Action::OpenShell(container) = action {
+    let machine = |ask: &dyn Fn(&mut Client) -> io::Result<()>| {
+        let client = Client::connect(&sockets.control)?;
+        ask(&mut client.ok_or_else(|| io::Error::other("hideCore is not running"))?)
+    };
+    match action {
+        Action::StartMachine(name) => return machine(&|client| machines::start(client, name)),
+        Action::StopMachine(name) => return machine(&|client| machines::stop(client, name)),
+        Action::RestartMachine(name) => {
+            return machine(&|client| {
+                machines::stop(client, name)?;
+                machines::start(client, name)
+            });
+        }
+        Action::DeleteMachine(name) => return machine(&|client| machines::delete(client, name)),
+        Action::SetMachine(name, choices) => {
+            return machine(&|client| machines::choose(client, name, choices.clone()));
+        }
+        _ => {}
+    }
+    if let Action::OpenShell(place) = action {
         let paths = Paths::current().ok_or_else(|| io::Error::other("there is no home folder"))?;
         // Without a file it can read, the system's own terminal still does.
         let config = Config::load(&paths.config_file).unwrap_or_default();
         let terminal = config.app.terminal.as_deref();
-        return shell::open(container, &paths.data_dir, terminal);
+        return shell::open(place, &paths.data_dir, terminal);
     }
     let engine = Engine::connect(&sockets.docker)?;
     let container = |id: &str, what: &str| {
@@ -923,7 +998,14 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
             .map(drop)
     };
     match action {
-        Action::StartEngine | Action::StopEngine | Action::OpenShell(_) => {
+        Action::StartEngine
+        | Action::StopEngine
+        | Action::OpenShell(_)
+        | Action::StartMachine(_)
+        | Action::StopMachine(_)
+        | Action::RestartMachine(_)
+        | Action::DeleteMachine(_)
+        | Action::SetMachine(..) => {
             unreachable!("done above")
         }
         Action::StartContainer(id) => container(id, "start"),
@@ -1212,6 +1294,20 @@ impl Drop for Logs {
 pub enum Copy {
     Going { files: u64, bytes: u64 },
     Ended(io::Result<Copied>),
+}
+
+/// How the making of a machine goes.
+#[derive(Debug)]
+pub enum Make {
+    Going(MachineProgress),
+    /// It is made, and starts.
+    Starting,
+    Ended(io::Result<()>),
+}
+
+/// A machine being made. Dropping it gives it up.
+pub struct Making {
+    _stop: Copying,
 }
 
 /// A copy being saved, given up when this is dropped.

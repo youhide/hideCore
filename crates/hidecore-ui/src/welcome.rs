@@ -26,7 +26,7 @@ use crate::daemon::{self, Start};
 use crate::icons::{Icon, icon};
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{button, dot, icon_button, main_button, strip};
+use crate::widgets::{button, dot, icon_button, main_button, progress_bar, strip};
 
 /// Another engine can be opened, or a context switched, while the page shows.
 const EVERY: Duration = Duration::from_secs(3);
@@ -491,7 +491,7 @@ impl Welcome {
             }
             Moving::Copying { tally, stop } if here => {
                 let stopping = stop.load(Ordering::Relaxed);
-                under = Some(bar(tally.part(), colors).into_any_element());
+                under = Some(progress_bar("Copied", tally.part(), colors).into_any_element());
                 let stop = (!stopping).then(|| {
                     button("stop-copy", "Stop", colors)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx)))
@@ -595,29 +595,6 @@ fn done(from: &str, report: &Report) -> String {
         (0, true) => format!("Stopped. {copied}"),
         (failed, _) => format!("{copied} {failed} could not be copied."),
     }
-}
-
-/// How much is done, from 0 to 1.
-fn bar(part: f32, colors: Colors) -> impl IntoElement {
-    div()
-        .id("progress")
-        .role(Role::ProgressIndicator)
-        .aria_label("Copied")
-        .aria_numeric_value(f64::from((part * 100.).round()))
-        .aria_min_numeric_value(0.)
-        .aria_max_numeric_value(100.)
-        .mt_2()
-        .h(px(4.))
-        .w_full()
-        .rounded_full()
-        .bg(colors.border)
-        .child(
-            div()
-                .h_full()
-                .w(gpui::relative(part))
-                .rounded_full()
-                .bg(colors.accent),
-        )
 }
 
 enum Note {

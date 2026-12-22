@@ -183,6 +183,7 @@ mod tests {
                 kind: EnvironmentKind::Docker,
                 running: true,
             }],
+            machines: Vec::new(),
             domains: None,
             config: None,
             vm: None,

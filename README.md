@@ -25,7 +25,7 @@ start, light when idle, free and open source. Written in Rust, as a sibling of
 > hideCore is in early development and has no release yet. Built from source,
 > it runs on an Intel Mac today: Docker containers, with Compose, buildx,
 > published ports, bind mounts with hot reload and images for other
-> architectures; Linux machines, from the command line; and the desktop app.
+> architectures; Linux machines; and the desktop app.
 > The first build on Apple silicon is still to come: the
 > [roadmap](docs/ROADMAP.md) says what is done and what is next.
 
@@ -82,11 +82,11 @@ No account, no cloud, no telemetry.
   volumes.
 - **Projects first.** The app groups containers by Compose project, with their
   services, merged logs and domains.
-- **A shell in one click.** The app opens a shell in any container, in your
-  terminal or in [hideTerm](https://github.com/youhide/hideTerm).
+- **A shell in one click.** The app opens a shell in any container or machine, in
+  your terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-Planned: Linux machines in the app, HTTPS for the local domains, and what each
-container really costs the Mac in memory.
+Planned: HTTPS for the local domains, and what each container really costs the
+Mac in memory.
 
 ## Platforms
 

@@ -6,6 +6,8 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use hidecore_core::domains::{self, Site};
+use hidecore_core::guest::Protocol;
+use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
 
 use crate::builds::{Build, BuildState};
 use crate::files::{Entry, FileKind};
@@ -156,6 +158,8 @@ pub fn what_stops(snapshot: &Snapshot) -> Option<String> {
         let more = stops.split_off(NAMED - 1).len();
         stops.push(format!("{more} more containers"));
     }
+    let machines = snapshot.machines.iter().filter(|machine| machine.running);
+    stops.extend(machines.map(|machine| format!("the machine {}", machine.name)));
     let builds = snapshot.builds.iter();
     match builds
         .filter(|build| build.state == BuildState::Running)
@@ -242,6 +246,103 @@ fn searched(container: &Container) -> [String; 5] {
         published(container),
         state(container).0,
     ]
+}
+
+/// `Ubuntu 26.04`, or `Arch Linux`, which has no releases.
+pub fn system(machine: &Machine) -> String {
+    let distro = DISTROS.iter().find(|distro| distro.id == machine.distro);
+    let title = distro.map_or(&*machine.distro, |distro| distro.title);
+    match &*machine.release {
+        "latest" => title.to_owned(),
+        release => format!("{title} {release}"),
+    }
+}
+
+/// A machine's state in a word, and its mood.
+pub fn machine_state(machine: &Machine) -> (&'static str, Mood) {
+    match machine.rest {
+        _ if machine.running => ("Running", Mood::Good),
+        Rest::Asleep => ("Asleep", Mood::Quiet),
+        Rest::Off | Rest::WithTheVm => ("Off", Mood::Quiet),
+    }
+}
+
+/// A port a machine listens on: `3000`, `1194/udp`, or `5432 (taken)`.
+pub fn machine_port(port: &MachinePort) -> String {
+    let protocol = match port.protocol {
+        Protocol::Tcp => "",
+        Protocol::Udp => "/udp",
+    };
+    let taken = if port.taken { " (taken)" } else { "" };
+    format!("{}{protocol}{taken}", port.port)
+}
+
+/// Those of a machine, one after the other.
+pub fn machine_ports(machine: &Machine) -> String {
+    let ports: Vec<_> = machine.ports.iter().map(machine_port).collect();
+    ports.join(", ")
+}
+
+/// What keeps a machine from going to sleep, in a few words. Empty for one that
+/// does not run or that nothing uses.
+pub fn machine_use(machine: &Machine, sleep: bool) -> String {
+    match machine.in_use(sleep) {
+        Some(used) if machine.running => used.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// A column to order machines by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachineColumn {
+    Name,
+    State,
+    System,
+    Ports,
+    Use,
+}
+
+/// The machines `filter` finds, in the order of `column`.
+pub fn machines(
+    all: &[Machine],
+    filter: &str,
+    column: MachineColumn,
+    descending: bool,
+) -> Vec<Machine> {
+    let searched = |one: &Machine| {
+        [
+            one.name.clone(),
+            system(one),
+            machine_ports(one),
+            machine_state(one).0.to_owned(),
+        ]
+    };
+    let mut shown: Vec<_> = all
+        .iter()
+        .filter(|one| finds(filter, &searched(one)))
+        .cloned()
+        .collect();
+    let first = |one: &Machine| one.ports.first().map(|port| port.port);
+    sort(
+        &mut shown,
+        descending,
+        |one, other| match column {
+            MachineColumn::Name => Ordering::Equal,
+            // Those that run first.
+            MachineColumn::State => (!one.running, one.rest != Rest::Asleep)
+                .cmp(&(!other.running, other.rest != Rest::Asleep)),
+            MachineColumn::System => natural(&system(one), &system(other)),
+            MachineColumn::Ports => {
+                (first(one).is_none(), first(one)).cmp(&(first(other).is_none(), first(other)))
+            }
+            MachineColumn::Use => {
+                let used = |one| machine_use(one, true);
+                (used(one).is_empty(), used(one)).cmp(&(used(other).is_empty(), used(other)))
+            }
+        },
+        |one, other| natural(&one.name, &other.name),
+    );
+    shown
 }
 
 /// A project's state in a few words, and its mood: the worst among its
@@ -929,5 +1030,55 @@ mod tests {
         assert_eq!(names("WEB running", Name, false), ["web-10"]);
         assert_eq!(names("8080", Name, false), ["web-10"]);
         assert!(names("nothing", Name, false).is_empty());
+    }
+
+    #[test]
+    fn machines_are_found_and_ordered() {
+        let machine = |name: &str, distro: &str, running, rest| Machine {
+            name: name.into(),
+            distro: distro.into(),
+            release: if distro == "arch" { "latest" } else { "26.04" }.into(),
+            running,
+            ports: Vec::new(),
+            shells: 0,
+            left: Vec::new(),
+            rest,
+            choices: Default::default(),
+        };
+        let port = |port, protocol, taken| MachinePort {
+            port,
+            protocol,
+            taken,
+        };
+        let all = [
+            machine("work", "ubuntu", false, Rest::Off),
+            machine("dev-10", "ubuntu", false, Rest::Asleep),
+            Machine {
+                ports: vec![
+                    port(1194, Protocol::Udp, false),
+                    port(5432, Protocol::Tcp, true),
+                ],
+                ..machine("dev-2", "arch", true, Rest::WithTheVm)
+            },
+        ];
+        let names = |filter: &str, column, descending| -> Vec<String> {
+            let found = machines(&all, filter, column, descending);
+            found.into_iter().map(|one| one.name).collect()
+        };
+        use MachineColumn::*;
+        assert_eq!(names("", Name, false), ["dev-2", "dev-10", "work"]);
+        assert_eq!(names("", State, false), ["dev-2", "dev-10", "work"]);
+        assert_eq!(names("", System, true), ["dev-10", "work", "dev-2"]);
+        assert_eq!(names("arch linux", Name, false), ["dev-2"]);
+        assert_eq!(names("5432", Name, false), ["dev-2"]);
+        assert_eq!(system(&all[2]), "Arch Linux");
+        assert_eq!(machine_ports(&all[2]), "1194/udp, 5432 (taken)");
+        assert_eq!(machine_use(&all[2], true), "port 1194");
+        assert_eq!(machine_use(&all[0], false), "");
+        let snapshot = Snapshot {
+            machines: all.to_vec().into(),
+            ..Snapshot::default()
+        };
+        assert_eq!(what_stops(&snapshot).unwrap(), "the machine dev-2");
     }
 }

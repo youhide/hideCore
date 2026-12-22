@@ -59,7 +59,7 @@ pub fn icon_button(
 }
 
 /// A button with a word on it.
-pub fn button(id: &'static str, label: &'static str, colors: Colors) -> Stateful<Div> {
+pub fn button(id: impl Into<ElementId>, label: &'static str, colors: Colors) -> Stateful<Div> {
     worded(id, label, colors)
         .px_3()
         .h(px(26.))
@@ -84,7 +84,7 @@ pub fn main_button(id: &'static str, label: &'static str, colors: Colors) -> Sta
         .focus_visible(move |style| style.border_color(colors.text))
 }
 
-fn worded(id: &'static str, label: &'static str, colors: Colors) -> Stateful<Div> {
+fn worded(id: impl Into<ElementId>, label: &'static str, colors: Colors) -> Stateful<Div> {
     pressable(id, label, colors)
         .flex()
         .flex_none()
@@ -287,4 +287,28 @@ pub fn segmented<T: Clone + PartialEq + 'static, S: Clone + Into<SharedString>>(
                 .on_click(move |_, _, cx| choose(choice.clone(), cx))
                 .child(title)
         }))
+}
+
+/// How much of something is done, from 0 to 1. `what` is what a screen reader
+/// calls that.
+pub fn progress_bar(what: &'static str, part: f32, colors: Colors) -> Stateful<Div> {
+    div()
+        .id("progress")
+        .role(Role::ProgressIndicator)
+        .aria_label(what)
+        .aria_numeric_value(f64::from((part * 100.).round()))
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(100.)
+        .mt_2()
+        .h(px(4.))
+        .w_full()
+        .rounded_full()
+        .bg(colors.border)
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(part))
+                .rounded_full()
+                .bg(colors.accent),
+        )
 }

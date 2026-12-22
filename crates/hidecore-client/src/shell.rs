@@ -1,4 +1,4 @@
-//! A shell inside a container, in the user's own terminal.
+//! A shell inside a container or a Linux machine, in the user's own terminal.
 //!
 //! On macOS a terminal is asked with a `.command` file, a script that it runs
 //! in a new window. Elsewhere a terminal is started with the command to run.
@@ -16,26 +16,60 @@ const CONTEXT: &str = "hidecore";
 /// Bash where the image has it, and otherwise the shell nearly all have.
 const SHELL: &str = "command -v bash >/dev/null 2>&1 && exec bash; exec sh";
 
-/// The command, whose first word is the program.
-fn command(container: &str) -> [&str; 10] {
-    [
-        "docker",
-        "--context",
-        CONTEXT,
-        "exec",
-        "--interactive",
-        "--tty",
-        container,
-        "sh",
-        "-c",
-        SHELL,
-    ]
+/// Where a shell opens, by its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Container(String),
+    Machine(String),
 }
 
-/// Opens a shell in `container`, by its name. `data_dir` is hideCore's, and
-/// `terminal` what the user chose.
-pub(crate) fn open(container: &str, data_dir: &Path, terminal: Option<&str>) -> io::Result<()> {
-    system::open(container, data_dir, terminal)
+impl Place {
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    fn name(&self) -> &str {
+        match self {
+            Self::Container(name) | Self::Machine(name) => name,
+        }
+    }
+
+    /// The command, whose first word is the program.
+    fn command(&self) -> Vec<String> {
+        match self {
+            Self::Container(name) => [
+                "docker",
+                "--context",
+                CONTEXT,
+                "exec",
+                "--interactive",
+                "--tty",
+                name,
+                "sh",
+                "-c",
+                SHELL,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            Self::Machine(name) => vec![hidecore(), "shell".to_owned(), name.clone()],
+        }
+    }
+}
+
+/// The `hidecore` that belongs to this program, or else the one on the user's
+/// `PATH`.
+fn hidecore() -> String {
+    let name = format!("hidecore{}", std::env::consts::EXE_SUFFIX);
+    let beside = std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name(&name));
+    beside
+        .filter(|program| program.is_file())
+        .and_then(|program| program.to_str().map(str::to_owned))
+        .unwrap_or(name)
+}
+
+/// Opens a shell in `place`. `data_dir` is hideCore's, and `terminal` what the
+/// user chose.
+pub(crate) fn open(place: &Place, data_dir: &Path, terminal: Option<&str>) -> io::Result<()> {
+    system::open(place, data_dir, terminal)
 }
 
 /// The terminals here that can be asked to run a command, by the names
@@ -48,6 +82,8 @@ pub fn terminals() -> Vec<String> {
 mod script {
     use std::path::Path;
 
+    use super::Place;
+
     /// A word as `sh` reads it back, whatever is in it.
     fn quoted(word: &str) -> String {
         format!("'{}'", word.replace('\'', r"'\''"))
@@ -55,13 +91,14 @@ mod script {
 
     /// What the terminal runs. The user's own `docker` comes before the one
     /// hideCore links in its folder.
-    pub fn text(container: &str, data_dir: &Path) -> String {
-        let command = super::command(container).map(quoted).join(" ");
+    pub fn text(place: &Place, data_dir: &Path) -> String {
+        let command: Vec<_> = place.command().iter().map(|word| quoted(word)).collect();
+        let command = command.join(" ");
         let bin = quoted(&data_dir.join("bin").display().to_string());
-        let title = quoted(container);
+        let title = quoted(place.name());
         format!(
             "#!/bin/sh\n\
-             # Made by hideCore to open a shell in a container. It removes itself.\n\
+             # Made by hideCore to open a shell. It removes itself.\n\
              rm -f \"$0\"\n\
              PATH=\"$PATH:\"{bin}\n\
              export PATH\n\
@@ -79,23 +116,25 @@ mod system {
     use std::path::Path;
     use std::process::Command;
 
+    use super::Place;
+
     const HIDETERM: &str = "hideTerm";
 
     /// What an application that runs such files says it opens.
     const COMMAND_FILE: &[u8] = b"com.apple.terminal.shell-script";
 
-    pub fn open(container: &str, data_dir: &Path, terminal: Option<&str>) -> io::Result<()> {
+    pub fn open(place: &Place, data_dir: &Path, terminal: Option<&str>) -> io::Result<()> {
         let folder = data_dir.join("shells");
         fs::create_dir_all(&folder)?;
         // The terminal may show the name.
-        let file = folder.join(format!("{container}.command"));
+        let file = folder.join(format!("{}.command", place.name()));
         let _ = fs::remove_file(&file);
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o700)
             .open(&file)?
-            .write_all(super::script::text(container, data_dir).as_bytes())?;
+            .write_all(super::script::text(place, data_dir).as_bytes())?;
         let mut open = Command::new("/usr/bin/open");
         match terminal {
             Some(terminal) => {
@@ -153,6 +192,8 @@ mod system {
     use std::path::Path;
     use std::process::{Command, Stdio};
 
+    use super::Place;
+
     /// How a system starts the terminal its user chose.
     const SYSTEM_CHOICE: [&str; 3] = ["xdg-terminal-exec", "x-terminal-emulator", "cmd"];
 
@@ -190,7 +231,7 @@ mod system {
             .collect()
     }
 
-    pub fn open(container: &str, data_dir: &Path, terminal: Option<&str>) -> io::Result<()> {
+    pub fn open(place: &Place, data_dir: &Path, terminal: Option<&str>) -> io::Result<()> {
         // The user's own `docker` comes before the one in hideCore's folder.
         let mut path = std::env::var_os("PATH").unwrap_or_default();
         let bin = data_dir.join("bin");
@@ -210,7 +251,7 @@ mod system {
             } else {
                 system.into_iter().chain(hideterm()).chain(others).collect()
             };
-            return start(&all, container, &path);
+            return start(&all, place, &path);
         };
         if terminal.eq_ignore_ascii_case(super::hideterm::NAME) {
             let Some(hideterm) = hideterm() else {
@@ -219,29 +260,29 @@ mod system {
                      installer or package",
                 ));
             };
-            return start(&[hideterm], container, &path);
+            return start(&[hideterm], place, &path);
         }
         // One nobody here knows is asked as most are.
         let known = TERMINALS.iter().find(|(name, _)| *name == terminal);
         let chosen = known.map_or((terminal, &["-e"][..]), |(name, before)| (name, *before));
-        start(&[(chosen.0.into(), chosen.1)], container, &path).map_err(|error| {
-            match error.kind() {
-                io::ErrorKind::NotFound => io::Error::other(format!("{terminal} was not found")),
-                _ => error,
-            }
+        start(&[(chosen.0.into(), chosen.1)], place, &path).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => io::Error::other(format!("{terminal} was not found")),
+            _ => error,
         })
     }
 
     /// Starts the first of `terminals` that there is on `path`.
-    pub fn start(
-        terminals: &[(OsString, &[&str])],
-        container: &str,
-        path: &OsStr,
-    ) -> io::Result<()> {
+    pub fn start(terminals: &[(OsString, &[&str])], place: &Place, path: &OsStr) -> io::Result<()> {
         // A terminal that is open already runs the command with the `PATH` it
         // has itself, so the program goes by its full path.
-        let name = format!("docker{}", std::env::consts::EXE_SUFFIX);
-        let docker = std::env::split_paths(path)
+        let words = place.command();
+        let (program, arguments) = words.split_first().expect("a command has a program");
+        let name = match Path::new(program).extension() {
+            None => format!("{program}{}", std::env::consts::EXE_SUFFIX),
+            Some(_) => program.clone(),
+        };
+        // One that has a path already is found as it is.
+        let program = std::env::split_paths(path)
             .map(|folder| folder.join(&name))
             .find(|program| program.is_file())
             .unwrap_or_else(|| name.into());
@@ -250,8 +291,8 @@ mod system {
             apart(&mut command);
             let started = command
                 .args(*before)
-                .arg(&docker)
-                .args(&super::command(container)[1..])
+                .arg(&program)
+                .args(arguments)
                 .env("PATH", path)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -381,8 +422,9 @@ mod tests {
     #[test]
     fn the_script_asks_docker_and_goes() {
         let (folder, asked) = fake_docker("script");
+        let place = Place::Container("shop-web-1".to_owned());
         let script = folder.join("it's.command");
-        std::fs::write(&script, script::text("shop-web-1", &folder.join("data's"))).unwrap();
+        std::fs::write(&script, script::text(&place, &folder.join("data's"))).unwrap();
         let output = Command::new("/bin/sh")
             .arg(&script)
             .env("PATH", folder.join("tools"))
@@ -392,10 +434,17 @@ mod tests {
         assert_eq!(output.stdout, b"\x1b]0;shop-web-1\x07");
         let asked = std::fs::read_to_string(asked).unwrap();
         let words: Vec<_> = asked.lines().collect();
-        assert_eq!(words, command("shop-web-1")[1..]);
+        assert_eq!(words, place.command()[1..]);
         assert_eq!(words[..2], ["--context", "hidecore"]);
         assert!(!script.exists());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_machine_has_a_shell_of_hidecore() {
+        let words = Place::Machine("dev".to_owned()).command();
+        assert!(words[0].ends_with("hidecore"), "{words:?}");
+        assert_eq!(words[1..], ["shell", "dev"]);
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -419,7 +468,8 @@ mod tests {
         // Without a `PATH`, as in a terminal that has another one.
         let env = ("env".into(), &["-u", "PATH"][..]);
         let none = ("no-such-terminal".into(), &["-e"][..]);
-        system::start(&[none.clone(), env], "db", &path).unwrap();
+        let db = Place::Container("db".to_owned());
+        system::start(&[none.clone(), env], &db, &path).unwrap();
         let begun = std::time::Instant::now();
         while !asked.exists() {
             assert!(begun.elapsed().as_secs() < 5, "docker was never asked");
@@ -427,7 +477,7 @@ mod tests {
         }
         let words = std::fs::read_to_string(&asked).unwrap();
         assert_eq!(words.lines().nth(5), Some("db"));
-        let none = system::start(&[none], "db", &path);
+        let none = system::start(&[none], &db, &path);
         assert_eq!(none.unwrap_err().kind(), io::ErrorKind::NotFound);
         std::fs::remove_dir_all(folder).unwrap();
     }

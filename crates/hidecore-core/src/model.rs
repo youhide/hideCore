@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::machine::Machine;
+
 /// Where the engine host (the VM on macOS) is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,6 +49,9 @@ pub struct Environment {
 pub struct Status {
     pub state: EngineState,
     pub environments: Vec<Environment>,
+    /// The Linux machines, as the guest last said.
+    #[serde(default)]
+    pub machines: Vec<Machine>,
     /// The port of the names under `hidecore.localhost`. `None` without them.
     #[serde(default)]
     pub domains: Option<u16>,

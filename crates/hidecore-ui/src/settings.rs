@@ -14,6 +14,7 @@ use gpui::{
 use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
 use hidecore_core::config::{ByteSize, Config, FreezePolicy};
+use hidecore_core::machine::Share;
 use hidecore_core::paths::Paths;
 use hidecore_platform::Host;
 
@@ -632,11 +633,11 @@ impl Settings {
             let _ = this.update(cx, |this, cx| this.change(Change::Terminal(name), cx));
         };
         let text = if cfg!(target_os = "macos") {
-            "Where a container's shell opens. Here are the terminals that open .command files; \
+            "Where the shell of a container or machine opens. Here are the terminals that open .command files; \
              Automatic is hideTerm when it is one of them, and otherwise the one macOS opens \
              those files with."
         } else {
-            "Where a container's shell opens. Automatic is the one the system names, or the \
+            "Where the shell of a container or machine opens. Automatic is the one the system names, or the \
              first one found."
         };
         let control = segmented(TITLE, &choices, chosen, choose, colors);
@@ -703,6 +704,93 @@ impl Settings {
                 })),
             )
         }));
+        rows
+    }
+
+    /// What Linux machines see of this computer, and whether they sleep.
+    fn machines(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        const TEXT: &str = "The folders Linux machines see, at the same paths, unless one has \
+                            its own. In one they can write to, a program in a machine can \
+                            change what runs on this computer, such as your shell's settings.";
+        const SLEEP: &str = "Sleep when nobody uses them";
+        let colors = Colors::get(cx);
+        let on = config.machines.sleep;
+        let control = toggle("machines-sleep", SLEEP, on, colors).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                this.change(Change::MachineSleep(on.then_some(false)), cx);
+            },
+        ));
+        let sleep = self.row(
+            SLEEP,
+            "A machine without an open shell, anything a shell left running or a port it listens \
+             on stops after the time above. The next shell wakes it.",
+            None,
+            control,
+            cx,
+        );
+        let mut rows: Vec<_> = sleep.into_iter().collect();
+        let shares = &config.machines.shares;
+        let words: Vec<_> = ["Linux machines", TEXT]
+            .into_iter()
+            .chain(shares.iter().map(String::as_str))
+            .collect();
+        if !self.finds(&words) {
+            return rows;
+        }
+        let is_default = *shares == Config::default().machines.shares;
+        let add = button("add-machine-share", "Add Folder…", colors).on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                let add = |config: &Config, path: String| {
+                    let mut shares = config.machines.shares.clone();
+                    if shares.iter().all(|share| Share::parse(share).path != path) {
+                        shares.push(path);
+                    }
+                    Change::MachineShares(Some(shares))
+                };
+                this.pick("Add", add, cx);
+            },
+        ));
+        let reset = (!is_default).then(|| {
+            let label = "Reset the folders of machines to the default";
+            icon_button("reset-machine-shares", Icon::Reset, label, colors).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| this.change(Change::MachineShares(None), cx),
+            ))
+        });
+        let buttons = div().flex().flex_none().items_center().gap_1();
+        rows.push(
+            line()
+                .child(about(TEXT, colors))
+                .child(buttons.children(reset).child(add)),
+        );
+        for (index, text) in shares.iter().enumerate() {
+            let share = Share::parse(text);
+            let (access, other) = if share.read_only {
+                ("Only to read", share.path.clone())
+            } else {
+                ("Read and write", format!("{}:ro", share.path))
+            };
+            let mut turned = shares.clone();
+            turned[index] = other;
+            let mut without = shares.clone();
+            without.remove(index);
+            let turn = button(("machine-access", index), access, colors)
+                .aria_label(format!("{}: {access}. Press to change", share.path))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.change(Change::MachineShares(Some(turned.clone())), cx);
+                }));
+            let label = format!("Take {} from machines", share.path);
+            let gone = icon_button(("machine-unshare", index), Icon::Trash, label, colors)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.change(Change::MachineShares(Some(without.clone())), cx);
+                }));
+            let buttons = div().flex().flex_none().items_center().gap_1();
+            rows.push(
+                line()
+                    .py_1p5()
+                    .child(path_text(share.path))
+                    .child(buttons.child(turn).child(gone)),
+            );
+        }
         rows
     }
 
@@ -935,6 +1023,7 @@ impl Render for Settings {
                     ("Menu bar", self.menu_bar_row(&config, cx)),
                     ("Updates", self.new_versions(&config, cx)),
                     ("Shared folders", self.shares(&config, cx)),
+                    ("Linux machines", self.machines(&config, cx)),
                     ("Fast folders", self.hybrid(&config, window, cx)),
                     ("Configuration file", self.file_row(cx)),
                     ("Help", self.help(cx)),
