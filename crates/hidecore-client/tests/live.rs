@@ -12,7 +12,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use hidecore_client::builds::BuildState;
-use hidecore_client::live::{Action, Live, Snapshot};
+use hidecore_client::files::{Name, Place};
+use hidecore_client::live::{Action, Copy, Live, Snapshot};
 use hidecore_client::model::{ContainerState, Project};
 use hidecore_client::testing::{Daemon, FakeDaemon};
 use hidecore_core::model::EngineState;
@@ -593,4 +594,146 @@ fn builds_as_they_happen() {
     window.until("one more", |now| {
         now.builds[0].name() == "two:1" && now.builds.len() == 2
     });
+}
+
+#[test]
+#[ignore = "starts a Docker engine"]
+fn the_files_of_volumes_and_images() {
+    let docker = Daemon::start(&[]);
+    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    docker.docker(&["volume", "create", "data"]);
+    let daemon = FakeDaemon::start(&docker, EngineState::Stopped);
+    let live = Live::start(daemon.sockets(), || {});
+    let names = |path: &str| -> Vec<Name> {
+        let names = path.split('/').filter(|name| !name.is_empty());
+        names.map(|name| Name::new(name.as_bytes())).collect()
+    };
+    let folder = |place: &Place, path: &str| {
+        let (tell, done) = mpsc::channel();
+        live.folder(place, &names(path), move |entries| {
+            tell.send(entries).unwrap();
+        });
+        let entries = done.recv_timeout(Duration::from_secs(20)).unwrap()?;
+        let mut entries: Vec<_> = entries.iter().map(|one| one.name.to_string()).collect();
+        entries.sort();
+        io::Result::Ok(entries)
+    };
+    let file = |place: &Place, path: &str| {
+        let (tell, done) = mpsc::channel();
+        live.file(place, &names(path), move |file| tell.send(file).unwrap());
+        done.recv_timeout(Duration::from_secs(20)).unwrap()
+    };
+    let data = Place::Volume {
+        name: "data".into(),
+    };
+    let image = Place::Image {
+        name: BUSYBOX.into(),
+    };
+
+    // Looking does not wake the VM.
+    assert!(folder(&data, "").is_err());
+    assert_eq!((daemon.uses(), daemon.state()), (0, EngineState::Stopped));
+    daemon.set(EngineState::Running);
+
+    // A volume in use, as it is now.
+    let writer = run(
+        &docker,
+        &["--volume=data:/data", "--name=writer"],
+        "mkdir /data/logs; ln -s /etc/passwd /data/out; echo one > /data/logs/a; sleep 600",
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while folder(&data, "logs").ok() != Some(vec!["a".to_owned()]) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    docker.docker(&["exec", &writer, "sh", "-c", "echo two >> /data/logs/a"]);
+    let shown = file(&data, "logs/a").unwrap();
+    assert_eq!(shown.lines.unwrap(), ["one", "two"]);
+    // The host's, or the container's: neither is in the volume.
+    assert!(file(&data, "out").is_err());
+
+    // An image, through its own symlinks, and nothing of it stays behind.
+    let leases = || {
+        let state = docker
+            .socket()
+            .with_file_name("exec/containerd/containerd.sock");
+        let output = std::process::Command::new("ctr")
+            .args(["--address", state.to_str().unwrap(), "--namespace=moby"])
+            .args(["snapshots", "ls"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let output = String::from_utf8(output.stdout).unwrap();
+        output.matches("hidecore-files-").count()
+    };
+    let root = folder(&image, "").unwrap();
+    assert!(
+        root.contains(&"bin".to_owned()) && root.contains(&"etc".to_owned()),
+        "{root:?}"
+    );
+    let passwd = file(&image, "etc/passwd").unwrap().lines.unwrap();
+    assert!(passwd[0].starts_with("root:"), "{passwd:?}");
+    assert_eq!(file(&image, "bin/busybox").unwrap().lines, None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while leases() != 0 {
+        assert!(Instant::now() < deadline, "views stay behind");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let missing = Place::Image {
+        name: "nobody/made-this".into(),
+    };
+    let error = folder(&missing, "").unwrap_err().to_string();
+    assert!(error.contains("No such image"), "{error}");
+    assert_eq!(daemon.uses(), 0);
+
+    // Saving is use, and what is saved is what was there.
+    let save = |place: &Place, path: &str, to: &std::path::Path| {
+        let (tell, done) = mpsc::channel();
+        let _copying = live.copy(place, &names(path), to.to_path_buf(), move |copy| {
+            if let Copy::Ended(result) = copy {
+                tell.send(result).unwrap();
+            }
+        });
+        done.recv_timeout(Duration::from_secs(30)).unwrap()
+    };
+    let target = tempfile::tempdir().unwrap();
+    let to = target.path().join("saved");
+    let copied = save(&data, "", &to).unwrap();
+    assert_eq!((copied.files, copied.bytes), (2, 8));
+    assert_eq!(
+        std::fs::read_to_string(to.join("logs/a")).unwrap(),
+        "one\ntwo\n"
+    );
+    assert_eq!(
+        std::fs::read_link(to.join("out")).unwrap().to_str(),
+        Some("/etc/passwd")
+    );
+    assert_eq!(daemon.uses(), 1);
+    // Not over what is there.
+    assert!(save(&data, "", &to).is_err());
+    assert!(to.join("logs/a").exists());
+    let bin = target.path().join("bin");
+    let copied = save(&image, "bin", &bin).unwrap();
+    assert!(
+        copied.files > 100 && copied.left_out.is_empty(),
+        "{copied:?}"
+    );
+
+    // Given up, nothing of it stays.
+    docker.docker(&[
+        "exec",
+        &writer,
+        "sh",
+        "-c",
+        "head -c 300000000 /dev/zero > /data/big",
+    ]);
+    let big = target.path().join("big");
+    let (tell, news) = mpsc::channel();
+    let copying = live.copy(&data, &names("big"), big.clone(), move |copy| {
+        let _ = tell.send(matches!(copy, Copy::Ended(Err(_))));
+    });
+    assert!(!news.recv_timeout(Duration::from_secs(20)).unwrap());
+    drop(copying);
+    while !news.recv_timeout(Duration::from_secs(20)).unwrap() {}
+    assert_eq!(std::fs::read_dir(target.path()).unwrap().count(), 2);
 }

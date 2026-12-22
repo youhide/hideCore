@@ -11,7 +11,9 @@ publish.workspace = true
 bollard.workspace = true
 futures-util = { version = "0.3", default-features = false }
 hidecore-core.workspace = true
+hidecore-grpc.workspace = true
 hidecore-stream.workspace = true
+prost.workspace = true
 rustix = { workspace = true, features = ["fs", "mount", "process", "system", "thread", "time"] }
 serde_json.workspace = true
 sha2.workspace = true

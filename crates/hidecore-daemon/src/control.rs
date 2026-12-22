@@ -3,6 +3,9 @@
 use std::io;
 use std::sync::Arc;
 
+use hidecore_core::files::Place;
+use hidecore_core::guest::{STREAM_PORT, StreamTarget};
+use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{
     ClientMessage, FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode,
 };
@@ -64,6 +67,9 @@ async fn session<B: Backend>(mut client: UnixStream, engine: &Arc<Engine<B>>) ->
                 ClientMessage::Start => result(engine.machine().await.map(drop)),
                 ClientMessage::Stop => result(engine.stop().await),
                 ClientMessage::Watch => return watch(client, engine).await,
+                ClientMessage::Files { place, wake } => {
+                    return files(client, engine, place, wake).await;
+                }
             };
             send(&mut client, &reply).await?;
         }
@@ -95,6 +101,56 @@ async fn watch<B: Backend>(mut client: UnixStream, engine: &Arc<Engine<B>>) -> i
     }
 }
 
+/// Joins the client to the guest's agent, which reads the files (ADR 0020),
+/// until either leaves or the VM stops. Like watching, it is not use, unless
+/// the client says so with `wake`.
+async fn files<B: Backend>(
+    mut client: UnixStream,
+    engine: &Arc<Engine<B>>,
+    place: Place,
+    wake: bool,
+) -> io::Result<()> {
+    let mut state = engine.state();
+    let _activity = wake.then(|| engine.activity());
+    let guest = if wake {
+        engine.connect(STREAM_PORT).await.map(Some)
+    } else {
+        engine.connect_running(STREAM_PORT).await
+    };
+    let mut guest = match guest {
+        Ok(Some(guest)) => guest,
+        no => {
+            let message = match no {
+                Err(error) => error.to_string(),
+                Ok(_) => "hideCore is asleep".into(),
+            };
+            return send(&mut client, &ServerMessage::Error { message }).await;
+        }
+    };
+    let target = StreamTarget::Files { place };
+    guest
+        .write_all(&encode(&target).map_err(io::Error::other)?)
+        .await?;
+    send(&mut client, &ServerMessage::Done).await?;
+    tokio::select! {
+        result = hidecore_stream::relay(client, guest) => match result {
+            // A client that has seen enough, or a guest that powered off.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::UnexpectedEof
+                ) =>
+            {
+                Ok(())
+            }
+            result => result,
+        },
+        _ = state.wait_for(|state| *state == EngineState::Stopped) => Ok(()),
+    }
+}
+
 async fn send(client: &mut UnixStream, message: &ServerMessage) -> io::Result<()> {
     client
         .write_all(&encode(message).map_err(io::Error::other)?)
@@ -112,8 +168,6 @@ fn result(outcome: io::Result<()>) -> ServerMessage {
 
 #[cfg(test)]
 mod tests {
-    use hidecore_core::model::EngineState;
-
     use super::*;
     use crate::engine::tests::FakeBackend;
 
@@ -126,6 +180,58 @@ mod tests {
             let read = client.read(&mut buffer).await.expect("reads");
             assert_ne!(read, 0, "closed");
             decoder.push(&buffer[..read]);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn files_come_from_the_guest_and_do_not_wake_it() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        let open = async |wake| {
+            let (mut client, server) = UnixStream::pair().expect("a pair");
+            let engine = engine.clone();
+            tokio::spawn(async move { session(server, &engine).await });
+            for message in [
+                ClientMessage::Hello {
+                    version: PROTOCOL_VERSION,
+                    client: "test".into(),
+                },
+                ClientMessage::Files {
+                    place: Place::Volume { name: "db".into() },
+                    wake,
+                },
+            ] {
+                let frame = encode(&message).expect("encodes");
+                client.write_all(&frame).await.expect("writes");
+            }
+            let mut decoder = FrameDecoder::new();
+            next(&mut client, &mut decoder).await;
+            let reply = next(&mut client, &mut decoder).await;
+            (client, reply)
+        };
+        let (_, asleep) = open(false).await;
+        assert!(matches!(asleep, ServerMessage::Error { .. }));
+        assert_eq!(engine.status().state, EngineState::Stopped);
+
+        engine.machine().await.expect("boots");
+        let (mut client, reply) = open(false).await;
+        assert_eq!(reply, ServerMessage::Done);
+        // The guest in these tests says back what it hears.
+        client.write_all(b"ping").await.expect("writes");
+        let mut echoed = [0; 4];
+        client.read_exact(&mut echoed).await.expect("reads");
+        assert_eq!(&echoed, b"ping");
+        assert!(engine.quiet_for().is_some(), "looking is not use");
+        engine.stop().await.expect("stops");
+        assert_eq!(client.read(&mut [0; 8]).await.expect("reads"), 0);
+
+        // Saving a copy is use.
+        let (copying, reply) = open(true).await;
+        assert_eq!(reply, ServerMessage::Done);
+        assert_eq!(engine.status().state, EngineState::Running);
+        assert!(engine.quiet_for().is_none());
+        drop(copying);
+        while engine.quiet_for().is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
     }
 

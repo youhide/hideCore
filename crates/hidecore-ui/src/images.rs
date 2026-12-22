@@ -1,5 +1,6 @@
 //! The Images section.
 
+use hidecore_client::files::Place;
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::Image;
 use hidecore_client::show::{self, ImageColumn as Column, Size, Used};
@@ -95,6 +96,11 @@ impl Kind for Images {
 }
 
 impl HasFacts for Images {
+    fn place(used: &Used<Image>) -> Option<Place> {
+        let name = used.item.id.clone();
+        Some(Place::Image { name })
+    }
+
     fn about(used: &Used<Image>, _: &Snapshot) -> String {
         Size(used.item.size).to_string()
     }

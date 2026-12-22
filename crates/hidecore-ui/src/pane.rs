@@ -9,12 +9,14 @@ use gpui::{
     IntoElement, ListHorizontalSizingBehavior, Render, Role, SharedString, Stateful, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
+use hidecore_client::files::Place;
 use hidecore_client::live::{Logs, Snapshot};
 use hidecore_client::show::{self, Mood};
 use hidecore_client::time::Time;
 
 use crate::chrome;
 use crate::engine;
+use crate::files::Browser;
 use crate::icons::Icon;
 use crate::list::{Kind, Verb};
 use crate::store::Store;
@@ -352,6 +354,32 @@ impl Render for LogView {
     }
 }
 
+/// The longest line drawn whole: a file may be a single one.
+const WIDEST: usize = 2000;
+
+/// Text that does not change, line by line.
+pub fn lines(lines: Arc<Vec<SharedString>>, scroll: &UniformListScrollHandle) -> AnyElement {
+    let widest = (0..lines.len()).max_by_key(|&at| lines[at].len().min(WIDEST));
+    uniform_list("code-lines", lines.len(), move |range, _, _| {
+        range
+            .filter_map(|at| lines.get(at))
+            .map(|line| {
+                let end = line.floor_char_boundary(WIDEST);
+                if end == line.len() && !line.contains('\t') {
+                    return code_line(line.clone());
+                }
+                code_line(line[..end].replace('\t', "    "))
+            })
+            .collect::<Vec<_>>()
+    })
+    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+    .with_width_from_item(widest)
+    .track_scroll(scroll)
+    .size_full()
+    .py_2()
+    .into_any_element()
+}
+
 /// Text that does not change, line by line, with a button to copy it.
 pub fn code(
     title: &'static str,
@@ -359,25 +387,16 @@ pub fn code(
     scroll: &UniformListScrollHandle,
     colors: Colors,
 ) -> AnyElement {
-    let widest = (0..lines.len()).max_by_key(|&at| lines[at].len());
-    let shown = lines.clone();
-    let list = uniform_list("code-lines", lines.len(), move |range, _, _| {
-        range
-            .filter_map(|at| shown.get(at))
-            .map(|line| code_line(line.clone()))
-            .collect::<Vec<_>>()
-    })
-    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-    .with_width_from_item(widest)
-    .track_scroll(scroll)
-    .flex_1()
-    .min_h_0()
-    .py_2();
     div()
         .size_full()
         .flex()
         .flex_col()
-        .child(list)
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(self::lines(lines.clone(), scroll)),
+        )
         .child(
             bar(colors)
                 .child(title)
@@ -399,11 +418,23 @@ pub trait HasFacts: Kind {
     /// A line about it, under its name.
     fn about(item: &Self::Item, snapshot: &Snapshot) -> String;
     fn facts(item: &Self::Item, snapshot: &Snapshot) -> Facts;
+    /// Where its files are, for what has any.
+    fn place(_: &Self::Item) -> Option<Place> {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Overview,
+    Files,
 }
 
 pub struct FactsPane<K: HasFacts> {
     store: Entity<Store>,
     id: String,
+    tab: Tab,
+    files: Option<Entity<Browser>>,
     _kind: std::marker::PhantomData<K>,
     _news: Subscription,
 }
@@ -417,11 +448,30 @@ impl<K: HasFacts> Pane for FactsPane<K> {
             _kind: std::marker::PhantomData,
             store,
             id,
+            tab: Tab::Overview,
+            files: None,
         }
     }
 
+    /// Shows another item, in the same tab.
     fn show(&mut self, id: String, cx: &mut Context<Self>) {
         self.id = id;
+        self.files = None;
+        self.select(self.tab, cx);
+    }
+}
+
+impl<K: HasFacts> FactsPane<K> {
+    fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        if tab == Tab::Files && self.files.is_none() {
+            let item = K::get(self.store.read(cx).snapshot(), &self.id);
+            self.files = item.and_then(|item| {
+                let (place, name) = (K::place(&item)?, K::name(&item));
+                let store = self.store.clone();
+                Some(cx.new(|cx| Browser::new(store, place, name, cx)))
+            });
+        }
         cx.notify();
     }
 }
@@ -448,6 +498,14 @@ impl<K: HasFacts> Render for FactsPane<K> {
                 group(title, colors).children(pairs)
             })
             .collect();
+        let tabs = K::place(&item).map(|_| {
+            let all = [(Tab::Overview, "Overview"), (Tab::Files, "Files")];
+            self::tabs(&all, self.tab, Self::select, cx)
+        });
+        let content = match (self.tab, &self.files) {
+            (Tab::Files, Some(files)) => files.clone().into_any_element(),
+            _ => scrolling("facts", groups).into_any_element(),
+        };
         div()
             .size_full()
             .flex()
@@ -460,7 +518,8 @@ impl<K: HasFacts> Render for FactsPane<K> {
                 window,
                 cx,
             ))
-            .child(div().flex_1().min_h_0().child(scrolling("facts", groups)))
+            .children(tabs)
+            .child(div().flex_1().min_h_0().child(content))
             .into_any_element()
     }
 }

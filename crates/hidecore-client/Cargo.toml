@@ -9,16 +9,15 @@ publish.workspace = true
 
 [features]
 # Real Docker engines for tests, in this crate and in those that use it.
-testing = ["dep:tempfile"]
+testing = ["dep:hidecore-guest", "dep:tempfile"]
 
 [[example]]
 name = "fake-daemon"
 required-features = ["testing"]
 
 [dependencies]
-h2.workspace = true
 hidecore-core.workspace = true
-http.workspace = true
+hidecore-grpc.workspace = true
 prost.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt"] }
@@ -29,6 +28,7 @@ hidecore-client = { path = ".", features = ["testing"] }
 
 # The engines for tests run on Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]
+hidecore-guest = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

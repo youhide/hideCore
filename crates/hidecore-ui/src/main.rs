@@ -11,6 +11,7 @@ mod container;
 mod containers;
 mod daemon;
 mod engine;
+mod files;
 mod icons;
 mod images;
 mod list;

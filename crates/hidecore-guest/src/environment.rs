@@ -19,6 +19,7 @@ use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 use hidecore_core::guest::BootConfig;
+use hidecore_guest::places::Engine;
 use rustix::fs::{Mode, OFlags, open, openat};
 use rustix::mount::{
     MountFlags, MountPropagationFlags, UnmountFlags, mount_bind, mount_bind_recursive,
@@ -90,6 +91,36 @@ pub fn root(name: &str) -> io::Result<rustix::fd::OwnedFd> {
         OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )?)
+}
+
+/// The docker environment's engine, for reading its volumes and images.
+pub fn engine() -> io::Result<Engine> {
+    let name = "docker";
+    let run = Path::new(STATE).join(name).join("run");
+    Ok(Engine {
+        docker: docker_socket(),
+        // dockerd starts its own, below its `/run`.
+        containerd: run.join("docker/containerd/containerd.sock"),
+        root: root(name)?,
+        here: kept_here,
+    })
+}
+
+/// Where a path the docker environment keeps is on the data disk.
+fn kept_here(path: &Path) -> PathBuf {
+    DOCKER
+        .kept
+        .iter()
+        .find_map(|kept| Some(kept_at("docker", kept).join(path.strip_prefix(kept).ok()?)))
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Where the folder `kept` of an environment is on the data disk.
+fn kept_at(name: &str, kept: &str) -> PathBuf {
+    Path::new(DATA)
+        .join("environments")
+        .join(name)
+        .join(kept.trim_start_matches('/').replace('/', "-"))
 }
 
 /// Prepares the VM for environments: their cgroup, with every controller.
@@ -180,10 +211,7 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
     fs::create_dir_all(inside("/run"))?;
     mount_bind(&run, inside("/run"))?;
     for kept in spec.kept {
-        let on_disk = Path::new(DATA)
-            .join("environments")
-            .join(name)
-            .join(kept.trim_start_matches('/').replace('/', "-"));
+        let on_disk = kept_at(name, kept);
         fs::create_dir_all(&on_disk)?;
         fs::create_dir_all(inside(kept))?;
         mount_bind(&on_disk, inside(kept))?;
@@ -394,5 +422,21 @@ fn is_mount_point(path: &str) -> bool {
     match (device(path), path.parent().and_then(device)) {
         (Some(own), Some(parent)) => own != parent,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn where_docker_s_files_are_on_the_disk() {
+        let layer = "/var/lib/docker/containerd/daemon/snapshots/1/fs";
+        assert_eq!(
+            kept_here(Path::new(layer)),
+            Path::new(DATA)
+                .join("environments/docker/var-lib-docker/containerd/daemon/snapshots/1/fs")
+        );
+        assert_eq!(kept_here(Path::new("/tmp/x")), Path::new("/tmp/x"));
     }
 }

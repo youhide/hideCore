@@ -13,6 +13,8 @@ publish = false
 [workspace.dependencies]
 hidecore-client = { path = "crates/hidecore-client" }
 hidecore-core = { path = "crates/hidecore-core" }
+hidecore-grpc = { path = "crates/hidecore-grpc" }
+hidecore-guest = { path = "crates/hidecore-guest" }
 hidecore-platform = { path = "crates/hidecore-platform" }
 hidecore-stream = { path = "crates/hidecore-stream" }
 

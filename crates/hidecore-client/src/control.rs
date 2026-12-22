@@ -14,7 +14,8 @@ use crate::docker::Stopper;
 use crate::socket::Socket;
 
 pub struct Client {
-    stream: Socket,
+    /// Something else than requests goes here once one made it so.
+    pub(crate) stream: Socket,
     decoder: FrameDecoder,
     /// The daemon's name and version, from its hello.
     pub server: String,

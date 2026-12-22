@@ -18,6 +18,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::files::Place;
+
 /// The vsock port the agent listens on.
 pub const AGENT_PORT: u32 = 1024;
 
@@ -25,7 +27,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 6;
+pub const GUEST_PROTOCOL_VERSION: u32 = 7;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -41,6 +43,8 @@ pub enum StreamTarget {
     /// stream then carries datagrams both ways, each as [`datagram_header`]
     /// and its bytes.
     UdpPort { port: u16 },
+    /// The files of a volume or an image, in the frames of [`crate::files`].
+    Files { place: Place },
 }
 
 /// The largest datagram a UDP stream carries: IPv4's limit.

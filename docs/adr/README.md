@@ -31,6 +31,7 @@ moving the boundary between crates, or defining a protocol.
 | [0017](0017-hybrid-folders-through-an-oci-runtime.md) | Hybrid folders through an OCI runtime | Accepted |
 | [0018](0018-the-app-looks-without-touching.md) | The app reads Docker itself, on a socket that does not count as use | Accepted |
 | [0019](0019-every-stream-has-its-own-flow-control.md) | Every stream to the guest has its own flow control | Accepted |
+| [0020](0020-the-agent-reads-volumes-and-images.md) | The guest's agent reads the files of volumes and images | Accepted |
 
 ## Template
 

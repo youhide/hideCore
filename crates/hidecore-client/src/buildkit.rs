@@ -9,8 +9,6 @@
 use std::io;
 
 use prost::Message;
-use prost::bytes::{Buf, Bytes, BytesMut};
-use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::docker::{Engine, Stopper};
 
@@ -165,8 +163,10 @@ pub fn call<Answer: Message + Default>(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .build()?;
-    let body = frame(request);
-    runtime.block_on(async { exchange(connect(engine, open)?, method, body, on).await })
+    let path = format!("/moby.buildkit.v1.Control/{method}");
+    runtime.block_on(async {
+        hidecore_grpc::call(connect(engine, open)?, &path, &[], request, on).await
+    })
 }
 
 /// Turns a connection to Docker into one to BuildKit.
@@ -174,7 +174,7 @@ pub fn call<Answer: Message + Default>(
 fn connect(
     engine: &Engine,
     open: impl FnOnce(Stopper),
-) -> io::Result<impl AsyncRead + AsyncWrite + Unpin + Send + 'static> {
+) -> io::Result<impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static> {
     use tokio::io::AsyncReadExt;
 
     let (early, socket) = engine.upgrade("/grpc", "h2c")?;
@@ -189,164 +189,4 @@ fn connect(
 #[cfg(windows)]
 fn connect(_: &Engine, _: impl FnOnce(Stopper)) -> io::Result<tokio::io::DuplexStream> {
     Err(io::ErrorKind::NotFound.into())
-}
-
-/// A message with the five bytes gRPC puts before each.
-fn frame(message: &impl Message) -> Bytes {
-    let mut frame = vec![0];
-    frame.extend((message.encoded_len() as u32).to_be_bytes());
-    message
-        .encode(&mut frame)
-        .expect("a vector takes what it is given");
-    frame.into()
-}
-
-/// Takes the next whole message out of what came so far.
-fn next_message<Answer: Message + Default>(came: &mut BytesMut) -> io::Result<Option<Answer>> {
-    let Some(head) = came.first_chunk::<5>() else {
-        return Ok(None);
-    };
-    let length = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
-    if head[0] != 0 {
-        return Err(io::Error::other("a compressed answer nobody asked for"));
-    }
-    if came.len() < 5 + length {
-        return Ok(None);
-    }
-    came.advance(5);
-    let message = came.split_to(length);
-    Answer::decode(message).map(Some).map_err(io::Error::other)
-}
-
-async fn exchange<Answer: Message + Default>(
-    connection: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
-    method: &str,
-    body: Bytes,
-    mut on: impl FnMut(Answer) -> bool,
-) -> io::Result<()> {
-    let (requests, connection) = h2::client::handshake(connection)
-        .await
-        .map_err(io::Error::other)?;
-    // It lives as long as the runtime, which ends with the call.
-    tokio::spawn(connection);
-    let mut requests = requests.ready().await.map_err(io::Error::other)?;
-    let request = http::Request::post(format!("http://docker/moby.buildkit.v1.Control/{method}"))
-        .header("content-type", "application/grpc")
-        .header("te", "trailers")
-        .body(())
-        .map_err(io::Error::other)?;
-    let (answer, mut sending) = requests
-        .send_request(request, false)
-        .map_err(io::Error::other)?;
-    sending.send_data(body, true).map_err(io::Error::other)?;
-
-    let answer = answer.await.map_err(io::Error::other)?;
-    if !answer.status().is_success() {
-        return Err(io::Error::other(format!("BuildKit: {}", answer.status())));
-    }
-    // A failure without a body comes with the first headers.
-    outcome(answer.headers())?;
-    let mut answer = answer.into_body();
-    let mut came = BytesMut::new();
-    while let Some(data) = answer.data().await {
-        let data = data.map_err(io::Error::other)?;
-        came.extend_from_slice(&data);
-        answer
-            .flow_control()
-            .release_capacity(data.len())
-            .map_err(io::Error::other)?;
-        while let Some(message) = next_message(&mut came)? {
-            if !on(message) {
-                return Ok(());
-            }
-        }
-    }
-    match answer.trailers().await.map_err(io::Error::other)? {
-        Some(trailers) => outcome(&trailers),
-        None => Err(io::ErrorKind::UnexpectedEof.into()),
-    }
-}
-
-/// The end of a call, which gRPC writes in headers.
-fn outcome(headers: &http::HeaderMap) -> io::Result<()> {
-    const NOT_FOUND: &str = "5";
-    let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
-    match text("grpc-status") {
-        None | Some("0") => Ok(()),
-        Some(status) => {
-            let message = decoded(text("grpc-message").unwrap_or("it failed"));
-            let kind = if status == NOT_FOUND {
-                io::ErrorKind::NotFound
-            } else {
-                io::ErrorKind::Other
-            };
-            Err(io::Error::new(kind, message))
-        }
-    }
-}
-
-/// `%25` and the like, as gRPC writes what is not plain text.
-fn decoded(text: &str) -> String {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let [first, after @ ..] = rest {
-        let hex = after.get(..2).and_then(|hex| std::str::from_utf8(hex).ok());
-        match hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
-            Some(byte) if *first == b'%' => {
-                bytes.push(byte);
-                rest = &after[2..];
-            }
-            _ => {
-                bytes.push(*first);
-                rest = after;
-            }
-        }
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::messages::StatusRequest;
-    use super::*;
-
-    #[test]
-    fn messages_come_in_any_pieces() {
-        let one = |reference: &str| StatusRequest {
-            reference: reference.into(),
-        };
-        let sent = [frame(&one("first")), frame(&one("")), frame(&one("third"))].concat();
-        let mut came = BytesMut::new();
-        let mut read = Vec::new();
-        for byte in sent {
-            came.extend_from_slice(&[byte]);
-            while let Some(message) = next_message::<StatusRequest>(&mut came).unwrap() {
-                read.push(message.reference);
-            }
-        }
-        assert_eq!(read, ["first", "", "third"]);
-        assert!(came.is_empty());
-        came.extend_from_slice(&[1, 0, 0, 0, 0]);
-        assert!(next_message::<StatusRequest>(&mut came).is_err());
-    }
-
-    #[test]
-    fn failures_in_words() {
-        let headers = |status: &'static str| {
-            let mut headers = http::HeaderMap::new();
-            headers.insert("grpc-status", http::HeaderValue::from_static(status));
-            let message = http::HeaderValue::from_static("no ref: 100%25 %C3%A9 %zz");
-            headers.insert("grpc-message", message);
-            headers
-        };
-        assert!(outcome(&headers("0")).is_ok());
-        assert!(outcome(&http::HeaderMap::new()).is_ok());
-        let error = outcome(&headers("5")).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
-        assert_eq!(error.to_string(), "no ref: 100% é %zz");
-        assert_eq!(
-            outcome(&headers("2")).unwrap_err().kind(),
-            io::ErrorKind::Other
-        );
-    }
 }

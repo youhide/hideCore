@@ -12,8 +12,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hidecore_core::files::{FileReply, Place, write_message};
 use hidecore_core::model::{EngineState, Status};
 use hidecore_core::protocol::{FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode};
+use hidecore_guest::places;
 use serde_json::Value;
 
 use crate::docker::Engine;
@@ -257,6 +259,34 @@ impl Fake {
         }
     }
 
+    fn state(&self) -> EngineState {
+        *self.state.lock().unwrap()
+    }
+
+    fn files(&self, place: &Place, client: UnixStream) -> io::Result<()> {
+        let folder = self.docker.parent().expect("a folder of its own");
+        let engine = places::Engine {
+            docker: self.docker.clone(),
+            containerd: folder.join("exec/containerd/containerd.sock"),
+            root: fs::File::open("/")?.into(),
+            here: Path::to_path_buf,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        match runtime.block_on(engine.open(place)) {
+            Ok(opened) => {
+                let result = hidecore_guest::files::serve(&opened.tree, &client);
+                runtime.block_on(opened.close());
+                result
+            }
+            Err(error) => {
+                let message = error.to_string();
+                write_message(&mut &client, &FileReply::Error { message })
+            }
+        }
+    }
+
     fn forward(&self, client: UnixStream) {
         let Ok(docker) = UnixStream::connect(&self.docker) else {
             return;
@@ -313,6 +343,19 @@ impl Fake {
                             }))?;
                         }
                     }
+                    // What the guest's agent does, on this machine.
+                    "files" if message["wake"] == true || self.state() == EngineState::Running => {
+                        if message["wake"] == true {
+                            self.uses.fetch_add(1, Ordering::SeqCst);
+                            self.set(EngineState::Running);
+                        }
+                        send(&ServerMessage::Done)?;
+                        let place = serde_json::from_value(message["place"].clone())?;
+                        return self.files(&place, client);
+                    }
+                    "files" => send(&ServerMessage::Error {
+                        message: "hideCore is asleep".into(),
+                    })?,
                     other => send(&ServerMessage::Error {
                         message: format!("unexpected {other}"),
                     })?,

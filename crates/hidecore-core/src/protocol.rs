@@ -11,6 +11,7 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::files::Place;
 use crate::model::Status;
 
 /// Bumped whenever a message changes incompatibly.
@@ -37,6 +38,16 @@ pub enum ClientMessage {
     /// nothing else from then on. Watching is not use: it neither starts the
     /// engine nor keeps it from stopping.
     Watch,
+    /// Looks into a volume or an image while the engine runs. Answered with
+    /// [`ServerMessage::Done`]; from then on the connection leads to the
+    /// guest's agent, in the frames of [`crate::files`].
+    Files {
+        place: Place,
+        /// Whether this is use, as saving a copy is: it wakes the VM, and
+        /// keeps it up until the end. Looking is not.
+        #[serde(default)]
+        wake: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

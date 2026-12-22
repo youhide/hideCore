@@ -28,6 +28,7 @@ use crate::activity::{self, Looker, Looking, Sample, Stop};
 use crate::builds::{self, Build, BuildState, History, Progress};
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
+use crate::files::{self, Copied, Entry, Files, Name, Place, Shown};
 use crate::logs::{Lines, LogLine};
 use crate::model::{
     Condition, Container, ContainerState, Details, Image, Network, Project, Usage, Volume, array,
@@ -44,6 +45,9 @@ const GATHER: (Duration, Duration) = (Duration::from_millis(40), Duration::from_
 
 /// The lines of a container kept, and asked for at first.
 const MOST_LINES: usize = 10_000;
+
+/// Between two words about a copy.
+const TELL: Duration = Duration::from_millis(100);
 
 /// The daemon's sockets.
 #[derive(Clone, Debug)]
@@ -207,6 +211,71 @@ impl Live {
         let id = id.to_owned();
         spawn("build", move || shared.follow_build(&id, &followed));
         Building { shared: building }
+    }
+
+    /// Reads what is in a folder of a volume or an image, on a thread of its
+    /// own. It does not wake the VM: while that sleeps, it is an error.
+    pub fn folder(
+        &self,
+        place: &Place,
+        path: &[Name],
+        done: impl FnOnce(io::Result<Vec<Entry>>) + Send + 'static,
+    ) {
+        let control = self.shared.sockets.control.clone();
+        let (place, path) = (place.clone(), path.to_vec());
+        spawn("folder", move || {
+            done(Files::open(&control, &place, false).and_then(|mut files| files.list(&path)));
+        });
+    }
+
+    /// Reads a file to show it, as [`Self::folder`] does.
+    pub fn file(
+        &self,
+        place: &Place,
+        path: &[Name],
+        done: impl FnOnce(io::Result<Shown>) + Send + 'static,
+    ) {
+        let control = self.shared.sockets.control.clone();
+        let (place, path) = (place.clone(), path.to_vec());
+        spawn("file", move || done(files::show(&control, &place, &path)));
+    }
+
+    /// Saves a copy of a file or a folder as `to`, and tells how it goes now
+    /// and then, until it ends or the [`Copying`] is dropped: then nothing of
+    /// it stays. This is use: it wakes the VM and keeps it up.
+    pub fn copy(
+        &self,
+        place: &Place,
+        path: &[Name],
+        to: PathBuf,
+        mut on: impl FnMut(Copy) + Send + 'static,
+    ) -> Copying {
+        let following = Arc::new(Mutex::new(Following::default()));
+        let control = self.shared.sockets.control.clone();
+        let (place, path, copying) = (place.clone(), path.to_vec(), following.clone());
+        spawn("copy", move || {
+            let mut copy = || {
+                let mut files = Files::open(&control, &place, true)?;
+                let stopper = files.stopper()?;
+                match &mut *copying.lock().expect("never poisoned") {
+                    Following::Open(open) => *open = Some(stopper),
+                    Following::Closed => return Err(io::ErrorKind::Interrupted.into()),
+                }
+                let mut told = Instant::now();
+                files.copy(&path, &to, |copied| {
+                    if told.elapsed() >= TELL {
+                        told = Instant::now();
+                        on(Copy::Going {
+                            files: copied.files,
+                            bytes: copied.bytes,
+                        });
+                    }
+                })
+            };
+            let result = copy();
+            on(Copy::Ended(result));
+        });
+        Copying { following }
     }
 
     /// Reads [`Snapshot::volume_sizes`] again. Docker adds up every volume's
@@ -1123,6 +1192,24 @@ impl Logs {
 impl Drop for Logs {
     fn drop(&mut self) {
         *self.shared.open.lock().expect("never poisoned") = None;
+    }
+}
+
+/// How a copy goes.
+#[derive(Debug)]
+pub enum Copy {
+    Going { files: u64, bytes: u64 },
+    Ended(io::Result<Copied>),
+}
+
+/// A copy being saved, given up when this is dropped.
+pub struct Copying {
+    following: Arc<Mutex<Following>>,
+}
+
+impl Drop for Copying {
+    fn drop(&mut self) {
+        *self.following.lock().expect("never poisoned") = Following::Closed;
     }
 }
 

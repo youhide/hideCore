@@ -8,6 +8,7 @@
 //! - [`control`]: the daemon's control API;
 //! - [`docker`]: a Docker engine's API;
 //! - [`shell`]: a shell in a container, in the user's terminal;
+//! - [`files`]: the files of volumes and images;
 //! - [`live`]: what runs now, kept up to date without keeping the VM awake
 //!   (ADR 0018).
 
@@ -17,6 +18,7 @@ pub mod builds;
 pub mod config;
 pub mod control;
 pub mod docker;
+pub mod files;
 pub mod live;
 pub mod logs;
 pub mod model;

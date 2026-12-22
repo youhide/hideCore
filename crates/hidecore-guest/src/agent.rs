@@ -10,11 +10,13 @@ use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hidecore_core::files::{FileReply, Place, write_message};
 use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, KernelRecord, MAX_DATAGRAM,
     MemInfo, STREAM_PORT, StreamTarget, datagram_header,
 };
 use hidecore_core::protocol::{FrameDecoder, encode};
+use hidecore_guest::files;
 use rustix::process::getpid;
 use rustix::system::uname;
 use rustix::time::{ClockId, Timespec, clock_settime};
@@ -193,8 +195,45 @@ async fn forward(mut stream: VsockStream) -> std::io::Result<()> {
             hidecore_stream::relay(tcp, early_first(early, stream)).await?;
         }
         StreamTarget::UdpPort { port } => relay_udp(stream, early, port).await?,
+        StreamTarget::Files { place } => {
+            let (ours, theirs) = tokio::net::UnixStream::pair()?;
+            let reading = tokio::spawn(read_files(place, theirs));
+            hidecore_stream::relay(ours, early_first(early, stream)).await?;
+            reading.await.map_err(std::io::Error::other)??;
+        }
     }
     Ok(())
+}
+
+/// Opens a place and answers what the app asks about its files, until it
+/// leaves (ADR 0020).
+async fn read_files(place: Place, stream: tokio::net::UnixStream) -> std::io::Result<()> {
+    let stream = stream.into_std()?;
+    stream.set_nonblocking(false)?;
+    let opened = match environment::engine() {
+        Ok(engine) => engine.open(&place).await,
+        Err(error) => Err(error),
+    };
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            let message = error.to_string();
+            return write_message(&mut &stream, &FileReply::Error { message });
+        }
+    };
+    // Disks and a reader that takes its time: off the runtime.
+    let (opened, result) = tokio::task::spawn_blocking(move || {
+        let result = files::serve(&opened.tree, &stream);
+        (opened, result)
+    })
+    .await
+    .map_err(std::io::Error::other)?;
+    opened.close().await;
+    match result {
+        // The app left in the middle of an answer.
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
 }
 
 /// The stream, with what came right behind its first frame put back.

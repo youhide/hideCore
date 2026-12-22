@@ -10,6 +10,7 @@
 //! socket or a system call lives in `hidecore-platform` or the daemon.
 
 pub mod config;
+pub mod files;
 pub mod guest;
 pub mod model;
 pub mod paths;

@@ -1,5 +1,6 @@
 //! The Volumes section.
 
+use hidecore_client::files::Place;
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::Volume;
 use hidecore_client::show::{self, Size, Used, VolumeColumn as Column};
@@ -91,6 +92,11 @@ impl Kind for Volumes {
 }
 
 impl HasFacts for Volumes {
+    fn place(used: &Used<Volume>) -> Option<Place> {
+        let name = used.item.name.clone();
+        Some(Place::Volume { name })
+    }
+
     fn about(used: &Used<Volume>, snapshot: &Snapshot) -> String {
         if used.item.is_anonymous() {
             return format!("Named by Docker  {}", size(&used.item, snapshot));

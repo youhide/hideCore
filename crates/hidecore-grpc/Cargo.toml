@@ -1,0 +1,17 @@
+[package]
+name = "hidecore-grpc"
+description = "The least of gRPC that hideCore needs, to speak to BuildKit and containerd."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+h2.workspace = true
+http.workspace = true
+prost.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+
+[lints]
+workspace = true

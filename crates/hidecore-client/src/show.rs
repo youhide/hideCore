@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use crate::builds::{Build, BuildState};
+use crate::files::{Entry, FileKind};
 use crate::live::Snapshot;
 use crate::model::{Container, ContainerState, Health, Image, Network, Port, Project, Volume};
 use crate::time::Time;
@@ -509,6 +510,34 @@ pub fn networks(
     shown
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileColumn {
+    Name,
+    Size,
+    Modified,
+}
+
+/// Whether there is something to go into, through a symlink too.
+pub fn is_folder(entry: &Entry) -> bool {
+    let leads_to = entry.link.as_ref().and_then(|link| link.leads_to);
+    entry.kind == FileKind::Folder || leads_to == Some(FileKind::Folder)
+}
+
+/// Puts a folder's entries in order: the folders in it first.
+pub fn sort_files(entries: &mut [Entry], column: FileColumn, descending: bool) {
+    sort(
+        entries,
+        descending,
+        |one, other| match column {
+            FileColumn::Name => Ordering::Equal,
+            FileColumn::Size => other.size.cmp(&one.size),
+            FileColumn::Modified => other.modified.cmp(&one.modified),
+        },
+        |one, other| natural(&one.name.to_string(), &other.name.to_string()),
+    );
+    entries.sort_by_key(|entry| !is_folder(entry));
+}
+
 /// Whether every word of `filter` is somewhere in `texts`.
 pub fn finds(filter: &str, texts: &[String]) -> bool {
     filter.split_whitespace().all(|word| {
@@ -582,6 +611,42 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::files::{Link, Name};
+
+    #[test]
+    fn folders_come_first() {
+        let entry = |name: &str, kind, size, leads_to| Entry {
+            name: Name::new(name.as_bytes()),
+            kind,
+            size,
+            mode: 0o644,
+            uid: 0,
+            gid: 0,
+            modified: 0,
+            link: (kind == FileKind::Link).then(|| Link {
+                to: Name::new(b"there"),
+                leads_to,
+            }),
+        };
+        let mut entries = [
+            entry("a10", FileKind::File, 5, None),
+            entry("a9", FileKind::File, 1, None),
+            entry("bin", FileKind::Link, 0, Some(FileKind::Folder)),
+            entry("lost", FileKind::Link, 0, None),
+            entry("zoo", FileKind::Folder, 0, None),
+        ];
+        let mut sorted = |column, descending| {
+            sort_files(&mut entries, column, descending);
+            entries
+                .iter()
+                .map(|entry| entry.name.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(sorted(FileColumn::Name, false), "bin zoo a9 a10 lost");
+        assert_eq!(sorted(FileColumn::Name, true), "zoo bin lost a10 a9");
+        assert_eq!(sorted(FileColumn::Size, false), "bin zoo a10 a9 lost");
+    }
 
     #[test]
     fn times_it_took() {

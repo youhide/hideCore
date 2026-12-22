@@ -2439,10 +2439,10 @@ dependencies = [
 name = "hidecore-client"
 version = "0.0.1"
 dependencies = [
- "h2",
  "hidecore-client",
  "hidecore-core",
- "http",
+ "hidecore-grpc",
+ "hidecore-guest",
  "prost",
  "serde_json",
  "tempfile",
@@ -2475,13 +2475,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hidecore-grpc"
+version = "0.0.1"
+dependencies = [
+ "h2",
+ "http",
+ "prost",
+ "tokio",
+]
+
+[[package]]
 name = "hidecore-guest"
 version = "0.0.1"
 dependencies = [
  "bollard",
  "futures-util",
  "hidecore-core",
+ "hidecore-grpc",
  "hidecore-stream",
+ "prost",
  "rustix",
  "serde_json",
  "sha2",

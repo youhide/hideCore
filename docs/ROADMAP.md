@@ -149,7 +149,10 @@ The sidebar, grouped:
 - [ ] Live logs, stats, and the real cost of each container. *Logs and Docker's
       own numbers are there, for each container and for all together in
       Activity; what the VM itself costs the Mac is not.*
-- [ ] Volumes and images browsable as files, opening in Finder.
+- [ ] Volumes and images browsable as files, opening in Finder. *Read only:
+      folders, text files, and copies saved on the Mac
+      ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)). Tested on
+      Linux with a real Docker, not in the VM yet.*
 - [ ] Shells open in hideTerm when it is installed, with the container's name
       and color; in the default terminal otherwise. *The default terminal
       works, or another chosen in Settings. On macOS hideTerm gets them once its `Info.plist` says that it

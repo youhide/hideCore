@@ -543,7 +543,9 @@ pub(crate) mod tests {
                 return;
             }
             decoder.push(&buffer[..read]);
-            if let Ok(Some(StreamTarget::Docker)) = decoder.next_message::<StreamTarget>() {
+            if let Ok(Some(StreamTarget::Docker | StreamTarget::Files { .. })) =
+                decoder.next_message()
+            {
                 break;
             }
         }
