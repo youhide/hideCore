@@ -69,7 +69,7 @@ async fn session<B: Backend>(
                 _ if !greeted => ServerMessage::Error {
                     message: "say hello first".into(),
                 },
-                ClientMessage::Status => ServerMessage::Status(engine.status()),
+                ClientMessage::Status => ServerMessage::Status(engine.full_status().await),
                 ClientMessage::Start => result(engine.machine().await.map(drop)),
                 ClientMessage::Stop => result(engine.stop().await),
                 ClientMessage::Quit => {
@@ -312,5 +312,37 @@ mod tests {
         assert!(engine.quiet_for().is_some(), "watching is not use");
         drop(client);
         session.await.expect("no panic").expect("ends cleanly");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_status_says_what_the_vm_costs_and_the_settings_in_use() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        engine.config.set("[vm]\ncpus = 2\n".into()).expect("once");
+        let (mut client, server) = UnixStream::pair().expect("a pair");
+        tokio::spawn({
+            let engine = engine.clone();
+            async move { session(server, &engine, &Notify::new()).await }
+        });
+        let mut decoder = FrameDecoder::new();
+        let mut ask = async |message| {
+            let frame = encode(&message).expect("encodes");
+            client.write_all(&frame).await.expect("writes");
+            next(&mut client, &mut decoder).await
+        };
+        ask(ClientMessage::Hello {
+            version: PROTOCOL_VERSION,
+            client: "test".into(),
+        })
+        .await;
+        let ServerMessage::Status(asleep) = ask(ClientMessage::Status).await else {
+            panic!("no status");
+        };
+        assert_eq!(asleep.vm, None);
+        assert_eq!(asleep.config.as_deref(), Some("[vm]\ncpus = 2\n"));
+        engine.machine().await.expect("boots");
+        let ServerMessage::Status(running) = ask(ClientMessage::Status).await else {
+            panic!("no status");
+        };
+        assert_eq!(running.vm.expect("it runs").memory, 500 << 20);
     }
 }

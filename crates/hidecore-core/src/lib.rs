@@ -19,5 +19,5 @@ pub mod paths;
 pub mod protocol;
 
 pub use config::Config;
-pub use model::{EngineState, Environment, EnvironmentKind, Status};
+pub use model::{EngineState, Environment, EnvironmentKind, Status, VmUsage};
 pub use paths::Paths;

@@ -570,6 +570,15 @@ impl Render for Activity {
             0 => String::new(),
             _ => format!("of {} in the VM", Size(memory)),
         };
+        // Linux, Docker and what they keep in memory are in it too.
+        let vm = self.sample.vm.map(|vm| {
+            format!(
+                "The Linux VM takes {} of this computer's memory and {} of a processor, \
+                 everything in it included.",
+                Size(vm.memory),
+                show::percent(vm.cpus),
+            )
+        });
         div()
             .size_full()
             .flex()
@@ -583,6 +592,18 @@ impl Render for Activity {
                     .child(self.tile(Measure::Cpu, "CPU of all containers", cpu, cx))
                     .child(self.tile(Measure::Memory, "Memory of all containers", of, cx)),
             )
+            .children(vm.map(|vm| {
+                div()
+                    .id("vm")
+                    .role(Role::Paragraph)
+                    .aria_label(vm.clone())
+                    .flex_none()
+                    .px_4()
+                    .pb_4()
+                    .text_xs()
+                    .text_color(colors.muted)
+                    .child(vm)
+            }))
             .child(self.render_table(cx))
             .into_any_element()
     }

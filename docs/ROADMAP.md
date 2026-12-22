@@ -154,9 +154,9 @@ The sidebar, grouped:
       sort, start, stop, restart, delete, and a detail pane (ports with a
       link to `localhost`, mounts, environment, labels, inspect).
       *Machines are missing, which come with M6; the rest is there.*
-- [ ] Live logs, stats, and the real cost of each container. *Logs and Docker's
-      own numbers are there, for each container and for all together in
-      Activity; what the VM itself costs the Mac is not.*
+- [x] Live logs and stats, for each container and for all together in
+      Activity, with what the VM itself costs the Mac. *The real cost of each
+      container is its own item, in M5.*
 - [x] Volumes and images browsable as files, read only: folders, text files,
       and copies saved on the Mac and shown in Finder
       ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)).

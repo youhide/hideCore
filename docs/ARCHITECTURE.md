@@ -135,7 +135,8 @@ environments. Clients never talk to the guest directly.
 
 Length-prefixed JSON frames over the control socket, the same shape as
 hideTerm's session protocol: a `hello` with a version check, then requests and
-replies. The requests are `status`, `start` and `stop`; `quit`, which ends a
+replies. The requests are `status`, which also says what the VM's process
+costs the Mac and the `config.toml` the daemon started with, `start` and `stop`; `quit`, which ends a
 daemon that launchd does not run; `watch`, which sends
 the status again on every change; and `files`, which turns the connection into
 one to the guest's agent, to read a volume or an image

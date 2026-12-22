@@ -2,7 +2,7 @@
 //! (ADR 0004), and the daemon as the app's launch agent (ADR 0013).
 //!
 //! Allowed `unsafe`, as only the guest's `sys.rs` is besides: every call
-//! into Apple's frameworks is an Objective-C message.
+//! into Apple's frameworks is an Objective-C message, or C.
 //!
 //! # Threading
 //!
@@ -14,6 +14,8 @@
 #![allow(unsafe_code)]
 
 pub mod agent;
+mod usage;
 mod vm;
 
+pub use usage::{Usage, usage, vm_process};
 pub use vm::{Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState, rosetta};

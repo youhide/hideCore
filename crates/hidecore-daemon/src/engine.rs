@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::config::{FreezePolicy, IdleConfig};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
-use hidecore_core::model::{EngineState, Environment, EnvironmentKind, Status};
+use hidecore_core::model::{EngineState, Environment, EnvironmentKind, Status, VmUsage};
 use tokio::net::UnixStream;
 use tokio::sync::{Mutex, watch};
 
@@ -39,6 +39,8 @@ pub trait Machine: Send + Sync + 'static {
     /// Freezes it: no CPU, its memory kept.
     fn pause(&self) -> io::Result<()>;
     fn resume(&self) -> io::Result<()>;
+    /// What it uses of the host. `None` when that cannot be told.
+    fn usage(&self) -> Option<VmUsage>;
 }
 
 /// How long the agent has to answer after the machine starts.
@@ -63,6 +65,8 @@ pub struct Engine<B: Backend> {
     mounts: watch::Sender<Vec<String>>,
     /// The port the names of containers are on (ADR 0021).
     pub domains: OnceLock<u16>,
+    /// The text of `config.toml` the daemon started with.
+    pub config: OnceLock<String>,
 }
 
 impl<B: Backend> Engine<B> {
@@ -76,6 +80,7 @@ impl<B: Backend> Engine<B> {
             containers: AtomicU32::new(0),
             mounts: watch::Sender::new(Vec::new()),
             domains: OnceLock::new(),
+            config: OnceLock::new(),
         })
     }
 
@@ -89,6 +94,22 @@ impl<B: Backend> Engine<B> {
                 running: state == EngineState::Running,
             }],
             domains: self.domains.get().copied(),
+            config: self.config.get().cloned(),
+            vm: None,
+        }
+    }
+
+    /// The status with what the VM uses, which takes a moment to find out.
+    pub async fn full_status(&self) -> Status {
+        // Held while the machine starts or stops: nothing to tell then.
+        let machine = self.machine.try_lock().ok().and_then(|slot| slot.clone());
+        let vm = match machine {
+            Some(machine) => blocking(move || Ok(machine.usage())).await.ok().flatten(),
+            None => None,
+        };
+        Status {
+            vm,
+            ..self.status()
         }
     }
 
@@ -506,6 +527,13 @@ pub(crate) mod tests {
         fn resume(&self) -> io::Result<()> {
             self.paused.store(false, Ordering::SeqCst);
             Ok(())
+        }
+
+        fn usage(&self) -> Option<VmUsage> {
+            Some(VmUsage {
+                memory: 500 << 20,
+                cpu: 7,
+            })
         }
     }
 

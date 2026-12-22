@@ -211,11 +211,14 @@ impl Config {
 
     /// Reads the configuration file. A missing file means the defaults.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        Self::load_with_text(path).map(|(config, _)| config)
+    }
+
+    /// The same, and the file's own text: empty for a missing one.
+    pub fn load_with_text(path: &Path) -> Result<(Self, String), ConfigError> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default());
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(source) => {
                 return Err(ConfigError::Read {
                     path: path.display().to_string(),
@@ -223,10 +226,13 @@ impl Config {
                 });
             }
         };
-        Self::parse(&text).map_err(|source| ConfigError::Parse {
-            path: path.display().to_string(),
-            source: Box::new(source),
-        })
+        match Self::parse(&text) {
+            Ok(config) => Ok((config, text)),
+            Err(source) => Err(ConfigError::Parse {
+                path: path.display().to_string(),
+                source: Box::new(source),
+            }),
+        }
     }
 }
 

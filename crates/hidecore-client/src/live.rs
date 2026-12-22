@@ -92,6 +92,8 @@ pub struct Snapshot {
     pub builds: Arc<Vec<Build>>,
     /// The port of the names under `hidecore.localhost`, when there are any.
     pub domains: Option<u16>,
+    /// The text of `config.toml` that the daemon started with.
+    pub config: Option<String>,
 }
 
 impl Snapshot {
@@ -367,11 +369,9 @@ impl Live {
                                 None => {
                                     pause = activity::FIRST;
                                     let engine = Engine::connect(&shared.sockets.watch)?;
-                                    let new = looker.insert(Looker::connect(engine)?);
-                                    if !running.is_empty() {
-                                        return new.look(&running).map(drop);
-                                    }
-                                    new
+                                    let control = shared.sockets.control.clone();
+                                    let new = looker.insert(Looker::connect(engine, control)?);
+                                    return new.look(&running).map(drop);
                                 }
                             };
                             on(looker.look(&running)?);
@@ -479,8 +479,10 @@ impl Shared {
                 Ok(status) => {
                     *retry = RETRY.0;
                     self.update(|snapshot| {
-                        let changed = snapshot.domains != status.domains;
+                        let changed =
+                            snapshot.domains != status.domains || snapshot.config != status.config;
                         snapshot.domains = status.domains;
+                        snapshot.config = status.config;
                         changed
                     });
                     self.set_engine(Some(status.state), None);
@@ -504,6 +506,9 @@ impl Shared {
             }
             snapshot.engine = engine;
             snapshot.problem = problem;
+            if engine.is_none() {
+                snapshot.config = None;
+            }
             if !engine.is_some_and(EngineState::is_up)
                 && snapshot.containers.iter().any(|one| one.state.is_up())
             {

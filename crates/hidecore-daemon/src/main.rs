@@ -100,7 +100,8 @@ mod run {
     pub async fn run(args: Args) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
         paths.check_sockets().map_err(io::Error::other)?;
-        let config = Config::load(&paths.config_file).map_err(io::Error::other)?;
+        let (config, text) =
+            Config::load_with_text(&paths.config_file).map_err(io::Error::other)?;
         let guest = match args.guest {
             Some(guest) => guest,
             None => bundled_guest()?,
@@ -113,6 +114,7 @@ mod run {
 
         let host = hidecore_platform::detect();
         let engine = Engine::new(VzBackend::new(&config, &paths, &guest, host.memory)?);
+        let _ = engine.config.set(text);
         let docker_socket = bind(&paths.docker_socket)?;
         let docker_watch_socket = bind(&paths.docker_watch_socket)?;
         let control_socket = bind(&paths.control_socket)?;

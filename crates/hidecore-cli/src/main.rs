@@ -141,6 +141,7 @@ mod macos {
 
     use hidecore_client::context;
     use hidecore_client::migrate::{Side, find_source};
+    use hidecore_client::show::Size;
 
     use crate::{Command, migrate, tools};
 
@@ -366,6 +367,9 @@ mod macos {
             EngineState::Stopping => "running; the VM is stopping",
         };
         println!("hideCore is {state}.");
+        if let Some(vm) = status.vm {
+            println!("The VM takes {} of memory.", Size(vm.memory));
+        }
         for environment in &status.environments {
             let kind = match &environment.kind {
                 EnvironmentKind::Docker => "Docker".to_owned(),

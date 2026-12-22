@@ -74,9 +74,8 @@ pub struct Settings {
     file: Option<PathBuf>,
     /// What the file holds, or what is wrong with it. `None` until it is read.
     config: Option<Result<Config, String>>,
-    /// What the daemon started with, as far as the app has seen.
+    /// What the daemon started with.
     applied: Option<Config>,
-    daemon_runs: bool,
     host: Host,
     /// Those that a shell can open in.
     terminals: Vec<String>,
@@ -101,7 +100,6 @@ impl Settings {
             file: Paths::current().map(|paths| paths.config_file),
             config: None,
             applied: None,
-            daemon_runs: false,
             host: hidecore_platform::detect(),
             terminals: Vec::new(),
             filter: String::new(),
@@ -111,9 +109,11 @@ impl Settings {
             updates,
             _subscriptions: [
                 cx.observe(store, |this: &mut Self, store, cx| {
-                    this.daemon_runs = store.read(cx).snapshot().engine.is_some();
-                    if !this.daemon_runs {
-                        this.applied = this.config.clone().and_then(Result::ok);
+                    let config = store.read(cx).snapshot().config.as_deref();
+                    let applied = config.and_then(|text| Config::parse(text).ok());
+                    if this.applied != applied {
+                        this.applied = applied;
+                        cx.notify();
                     }
                 }),
                 // Back from an editor, maybe.
@@ -192,9 +192,6 @@ impl Settings {
             return;
         }
         if let Ok(config) = &config {
-            if self.applied.is_none() || !self.daemon_runs {
-                self.applied = Some(config.clone());
-            }
             // The next frame makes them again, with what they hold now.
             let before = match &self.config {
                 Some(Ok(before)) => Some(&before.hybrid),
@@ -753,7 +750,7 @@ impl Settings {
                 ..applied.clone()
             } == *config
         };
-        if !self.daemon_runs || self.applied.as_ref().is_some_and(same) {
+        if self.applied.as_ref().is_none_or(same) {
             return None;
         }
         let colors = Colors::get(cx);

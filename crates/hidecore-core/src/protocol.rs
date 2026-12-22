@@ -149,6 +149,8 @@ mod tests {
                 running: true,
             }],
             domains: None,
+            config: None,
+            vm: None,
         })
     }
 

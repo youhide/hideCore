@@ -7,11 +7,16 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use hidecore_core::model::VmUsage;
+use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
 use serde_json::Value;
 
+use crate::control::Client;
 use crate::docker::Engine;
 use crate::model::array;
 use crate::time::Time;
@@ -46,6 +51,29 @@ pub struct Sample {
     /// What the VM has: processors, and bytes of memory.
     pub processors: u64,
     pub memory: u64,
+    /// What the VM costs this computer, the containers and all else in it.
+    pub vm: Option<VmLoad>,
+}
+
+/// What the VM's process used between two looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VmLoad {
+    /// 1.0 is one processor, all of it.
+    pub cpus: f64,
+    /// Bytes.
+    pub memory: u64,
+}
+
+impl VmLoad {
+    /// `None` when another VM began in between.
+    fn between(before: (Instant, VmUsage), now: (Instant, VmUsage)) -> Option<Self> {
+        let elapsed = now.0.duration_since(before.0).as_nanos();
+        let cpu = now.1.cpu.checked_sub(before.1.cpu)?;
+        (elapsed > 0).then(|| Self {
+            cpus: cpu as f64 / elapsed as f64,
+            memory: now.1.memory,
+        })
+    }
 }
 
 impl Sample {
@@ -132,19 +160,24 @@ impl Counters {
 /// Looks at one engine, again and again.
 pub(crate) struct Looker {
     engine: Engine,
+    /// The daemon's socket, which knows of the VM.
+    control: PathBuf,
     processors: u64,
     memory: u64,
     before: BTreeMap<String, Counters>,
+    vm_before: Option<(Instant, VmUsage)>,
 }
 
 impl Looker {
-    pub fn connect(engine: Engine) -> io::Result<Self> {
+    pub fn connect(engine: Engine, control: PathBuf) -> io::Result<Self> {
         let info = engine.get_within("/info", &[], TIMEOUT)?;
         Ok(Self {
             engine,
+            control,
             processors: info["NCPU"].as_u64().unwrap_or(1),
             memory: info["MemTotal"].as_u64().unwrap_or(0),
             before: BTreeMap::new(),
+            vm_before: None,
         })
     }
 
@@ -154,6 +187,7 @@ impl Looker {
             loads: BTreeMap::new(),
             processors: self.processors,
             memory: self.memory,
+            vm: self.look_at_vm(),
         };
         let mut counters = BTreeMap::new();
         for id in containers {
@@ -176,6 +210,19 @@ impl Looker {
         }
         self.before = counters;
         Ok(sample)
+    }
+
+    /// The containers' numbers do not wait for this one: without it, it is
+    /// not shown.
+    fn look_at_vm(&mut self) -> Option<VmLoad> {
+        let mut client = Client::connect(&self.control).ok()??;
+        let status = client.ask(&ClientMessage::Status).ok()?;
+        let now = match status {
+            ServerMessage::Status(status) => (Instant::now(), status.vm?),
+            _ => return None,
+        };
+        let before = self.vm_before.replace(now)?;
+        VmLoad::between(before, now)
     }
 }
 
@@ -253,6 +300,20 @@ mod tests {
         // It restarted, or Docker answered from the same moment.
         assert_eq!(first.since(&second), None);
         assert_eq!(first.since(&first), None);
+    }
+
+    #[test]
+    fn what_the_vm_used_between_two_looks() {
+        let begin = Instant::now();
+        let at = |seconds, cpu| {
+            let usage = VmUsage { memory: 9, cpu };
+            (begin + Duration::from_secs(seconds), usage)
+        };
+        let load = VmLoad::between(at(0, 5), at(2, 3_000_000_005)).unwrap();
+        assert_eq!((load.cpus, load.memory), (1.5, 9));
+        // Another VM, which counts from the start.
+        assert_eq!(VmLoad::between(at(0, 5), at(2, 1)), None);
+        assert_eq!(VmLoad::between(at(1, 5), at(1, 5)), None);
     }
 
     #[test]

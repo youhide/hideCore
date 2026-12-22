@@ -50,6 +50,23 @@ pub struct Status {
     /// The port of the names under `hidecore.localhost`. `None` without them.
     #[serde(default)]
     pub domains: Option<u16>,
+    /// The text of `config.toml` as the daemon read it at its start: what is
+    /// in use, whatever the file says since.
+    #[serde(default)]
+    pub config: Option<String>,
+    /// What the VM costs this computer. Only in the answer to `status`: it
+    /// changes all the time, and `watch` tells what changes now and then.
+    #[serde(default)]
+    pub vm: Option<VmUsage>,
+}
+
+/// What the VM's own process uses of the host, everything in it included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VmUsage {
+    /// Bytes.
+    pub memory: u64,
+    /// Nanoseconds of processor time since the VM started.
+    pub cpu: u64,
 }
 
 #[cfg(test)]

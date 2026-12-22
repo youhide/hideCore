@@ -35,6 +35,8 @@ h2 = "0.4.21"
 http = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
+libc = "0.2"
+mach2 = "0.8"
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = "0.3"
 objc2-service-management = { version = "0.3", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }

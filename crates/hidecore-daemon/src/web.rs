@@ -669,6 +669,10 @@ mod tests {
     }
 
     impl Machine for FakeMachine {
+        fn usage(&self) -> Option<hidecore_core::model::VmUsage> {
+            None
+        }
+
         fn connect(&self, port: u32) -> io::Result<StdUnixStream> {
             let (ours, theirs) = StdUnixStream::pair()?;
             let (guest, up) = (self.guest.clone(), self.up.clone());

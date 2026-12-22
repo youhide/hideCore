@@ -4,12 +4,16 @@
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use hidecore_core::config::Config;
 use hidecore_core::guest::{BootConfig, BootShare, ROSETTA_TAG};
+use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
-use hidecore_platform::macos::{Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState};
+use hidecore_platform::macos::{
+    Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState, usage, vm_process,
+};
 
 use crate::engine::{Backend, Machine};
 
@@ -19,6 +23,7 @@ const COMMAND_LINE_MAX: usize = 2048;
 
 pub struct VzBackend {
     spec: VmSpec,
+    data_disk: PathBuf,
 }
 
 impl VzBackend {
@@ -124,7 +129,7 @@ impl VzBackend {
                         sync: DiskSync::None,
                     },
                     Disk {
-                        path: data,
+                        path: data.clone(),
                         read_only: false,
                         sync: DiskSync::Fsync,
                     },
@@ -132,6 +137,7 @@ impl VzBackend {
                 network: true,
                 rosetta: boot.rosetta.then(|| ROSETTA_TAG.to_owned()),
             },
+            data_disk: data,
         })
     }
 }
@@ -194,12 +200,19 @@ impl Backend for VzBackend {
             configured.as_millis(),
             (begin.elapsed() - configured).as_millis()
         );
-        Ok(VzMachine { vm })
+        Ok(VzMachine {
+            vm,
+            data_disk: self.data_disk.clone(),
+            process: OnceLock::new(),
+        })
     }
 }
 
 pub struct VzMachine {
     vm: Vm,
+    data_disk: PathBuf,
+    /// Its process, once found.
+    process: OnceLock<i32>,
 }
 
 impl Machine for VzMachine {
@@ -224,5 +237,20 @@ impl Machine for VzMachine {
 
     fn resume(&self) -> io::Result<()> {
         self.vm.resume().map_err(io::Error::other)
+    }
+
+    fn usage(&self) -> Option<VmUsage> {
+        let process = match self.process.get() {
+            Some(process) => *process,
+            None => {
+                let found = vm_process(&self.data_disk)?;
+                *self.process.get_or_init(|| found)
+            }
+        };
+        let usage = usage(process)?;
+        Some(VmUsage {
+            memory: usage.memory,
+            cpu: usage.cpu.as_nanos().try_into().unwrap_or(u64::MAX),
+        })
     }
 }

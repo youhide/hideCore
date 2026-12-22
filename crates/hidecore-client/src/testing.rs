@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hidecore_core::files::{FileReply, Place, write_message};
-use hidecore_core::model::{EngineState, Status};
+use hidecore_core::model::{EngineState, Status, VmUsage};
 use hidecore_core::protocol::{FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode};
 use hidecore_guest::places;
 use serde_json::Value;
@@ -110,10 +110,14 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        // SIGTERM, so that it stops its containerd and unmounts.
-        let _ = Command::new("kill")
-            .arg(self.process.id().to_string())
+        // SIGTERM, so that it stops its containerd and unmounts. The shell's
+        // own `kill`: not every system has the program.
+        let stopped = Command::new("sh")
+            .args(["-c", "kill \"$0\"", &self.process.id().to_string()])
             .status();
+        if !stopped.is_ok_and(|status| status.success()) {
+            let _ = self.process.kill();
+        }
         let _ = self.process.wait();
     }
 }
@@ -132,6 +136,7 @@ struct Fake {
     control: PathBuf,
     state: Mutex<EngineState>,
     news: Condvar,
+    begun: Instant,
     /// Connections that count as use, since the start.
     uses: AtomicUsize,
     open: Mutex<Vec<UnixStream>>,
@@ -158,6 +163,7 @@ impl FakeDaemon {
             control: sockets.control.clone(),
             state: Mutex::new(state),
             news: Condvar::new(),
+            begun: Instant::now(),
             uses: AtomicUsize::new(0),
             open: Mutex::default(),
         });
@@ -341,9 +347,23 @@ impl Fake {
                                 state: last.expect("just set"),
                                 environments: Vec::new(),
                                 domains: Some(80),
+                                config: Some(String::new()),
+                                vm: None,
                             }))?;
                         }
                     }
+                    // A VM that uses half a processor.
+                    "status" => send(&ServerMessage::Status(Status {
+                        state: self.state(),
+                        environments: Vec::new(),
+                        domains: Some(80),
+                        config: Some(String::new()),
+                        vm: Some(VmUsage {
+                            memory: 1 << 30,
+                            cpu: u64::try_from(self.begun.elapsed().as_nanos() / 2)
+                                .expect("not for centuries"),
+                        }),
+                    }))?,
                     // What the guest's agent does, on this machine.
                     "files" if message["wake"] == true || self.state() == EngineState::Running => {
                         if message["wake"] == true {

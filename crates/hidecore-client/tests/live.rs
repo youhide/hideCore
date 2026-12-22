@@ -447,6 +447,11 @@ fn what_all_of_them_use() {
     assert!(second.loads[&idle].cpus < 0.05);
     assert!(second.loads[&idle].memory > 0 && second.memory > 1 << 28);
     assert!(second.processors > 0);
+    let vm = second.vm.expect("the daemon knows");
+    assert!(
+        (0.4..0.6).contains(&vm.cpus) && vm.memory == 1 << 30,
+        "{vm:?}"
+    );
     assert_eq!(daemon.uses(), 0, "looking does not count as use");
 
     // One more and one less, as they come and go.
