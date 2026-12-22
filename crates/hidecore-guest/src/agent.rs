@@ -210,7 +210,9 @@ async fn forward(mut stream: VsockStream) -> std::io::Result<()> {
 async fn read_files(place: Place, stream: tokio::net::UnixStream) -> std::io::Result<()> {
     let stream = stream.into_std()?;
     stream.set_nonblocking(false)?;
-    let opened = match environment::engine() {
+    // A copy may be what woke the VM: the environment is there once its engine
+    // listens.
+    let opened = match connect_docker().await.and_then(|_| environment::engine()) {
         Ok(engine) => engine.open(&place).await,
         Err(error) => Err(error),
     };

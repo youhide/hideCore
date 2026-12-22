@@ -11,6 +11,8 @@ on:
       - "guest/**"
       - "crates/hidecore-guest/**"
       - "crates/hidecore-core/**"
+      - "crates/hidecore-grpc/**"
+      - "crates/hidecore-stream/**"
       - "Cargo.lock"
       - ".github/workflows/guest.yml"
   workflow_dispatch:
