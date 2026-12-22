@@ -259,7 +259,7 @@ async fn make_machine(
         let gone = gone.clone();
         async move {
             // The images are in Docker's containerd, which may be on its way.
-            let up = connect_docker().await.map(drop);
+            let up = engine().await.map(drop);
             let _ = tokio::task::spawn_blocking(move || {
                 let mut say = |progress| {
                     let _ = tell.send(progress);
@@ -334,7 +334,7 @@ async fn read_files(place: Place, stream: tokio::net::UnixStream) -> std::io::Re
     stream.set_nonblocking(false)?;
     // A copy may be what woke the VM: the environment is there once its engine
     // listens.
-    let opened = match connect_docker().await.and_then(|_| environment::engine()) {
+    let opened = match engine().await {
         Ok(engine) => engine.open(&place).await,
         Err(error) => Err(error),
     };
@@ -411,13 +411,27 @@ async fn relay_udp(stream: VsockStream, early: Vec<u8>, port: u16) -> std::io::R
     }
 }
 
-/// The Docker engine's socket, waiting up to half a minute for the engine:
-/// right after boot, the first client arrives before it is up.
+/// The Docker engine's socket, waiting for the engine: right after boot, the
+/// first client arrives before it is up.
 async fn connect_docker() -> std::io::Result<tokio::net::UnixStream> {
-    let socket = environment::docker_socket();
+    connect(&environment::docker_socket()).await
+}
+
+/// The Docker environment's engine, once its containerd answers too: Docker
+/// takes connections before it starts it.
+async fn engine() -> std::io::Result<hidecore_guest::places::Engine> {
+    connect_docker().await?;
+    let engine = environment::engine()?;
+    connect(&engine.containerd).await?;
+    Ok(engine)
+}
+
+/// Connects to one of the Docker engine's sockets, waiting up to half a minute
+/// for it.
+async fn connect(socket: &Path) -> std::io::Result<tokio::net::UnixStream> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
-        match tokio::net::UnixStream::connect(&socket).await {
+        match tokio::net::UnixStream::connect(socket).await {
             Ok(stream) => return Ok(stream),
             Err(error) if tokio::time::Instant::now() > deadline => {
                 return Err(std::io::Error::other(format!(
