@@ -14,9 +14,18 @@ use rustix::fs::{
     open, openat, readlinkat, statat, symlinkat, utimensat,
 };
 
-/// What was copied under more than one name, by what it is in the source: the
-/// folder and the name of its first copy.
-type Links = HashMap<(u64, u64), (OwnedFd, CString)>;
+/// What the whole of a copy needs.
+struct Copying<'a> {
+    top: OwnedFd,
+    /// Where it is, from the top: folders of ours, that nobody changes
+    /// meanwhile.
+    path: Vec<u8>,
+    /// What was copied under more than one name, by what it is in the source:
+    /// the path of its first copy. Not the folder itself, open: there are
+    /// thousands of these.
+    links: HashMap<(u64, u64), CString>,
+    stop: &'a dyn Fn() -> bool,
+}
 
 /// Copies what is in `from` into the new folder `to`. Gives up when `stop`
 /// says so.
@@ -26,52 +35,53 @@ pub fn tree(from: BorrowedFd, to: &Path, stop: &dyn Fn() -> bool) -> io::Result<
     // It may be only a path, which cannot be listed.
     let from = openat(from, ".", folder, Mode::empty())?;
     let to = open(to, folder, Mode::empty())?;
-    let mut links = Links::new();
-    contents(&from, &to, &mut links, stop)?;
+    let mut copying = Copying {
+        top: to.try_clone()?,
+        path: Vec::new(),
+        links: HashMap::new(),
+        stop,
+    };
+    contents(&from, &to, &mut copying)?;
     dress(&from, &to, &rustix::fs::fstat(&from)?)
 }
 
-fn contents(
-    from: &OwnedFd,
-    to: &OwnedFd,
-    links: &mut Links,
-    stop: &dyn Fn() -> bool,
-) -> io::Result<()> {
+fn contents(from: &OwnedFd, to: &OwnedFd, copying: &mut Copying<'_>) -> io::Result<()> {
     for entry in Dir::read_from(from)? {
         let entry = entry?;
         let name = entry.file_name();
         if name == c"." || name == c".." {
             continue;
         }
-        if stop() {
+        if (copying.stop)() {
             return Err(io::Error::other("stopped"));
         }
-        one(from, to, name, links, stop).map_err(|error| {
+        let above = copying.path.len();
+        if above > 0 {
+            copying.path.push(b'/');
+        }
+        copying.path.extend(name.to_bytes());
+        one(from, to, name, copying).map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("copying {}: {error}", name.to_string_lossy()),
             )
         })?;
+        copying.path.truncate(above);
     }
     Ok(())
 }
 
-fn one(
-    from: &OwnedFd,
-    to: &OwnedFd,
-    name: &CStr,
-    links: &mut Links,
-    stop: &dyn Fn() -> bool,
-) -> io::Result<()> {
+fn one(from: &OwnedFd, to: &OwnedFd, name: &CStr, copying: &mut Copying<'_>) -> io::Result<()> {
     let stat = statat(from, name, AtFlags::SYMLINK_NOFOLLOW)?;
     let kind = FileType::from_raw_mode(stat.st_mode);
     if kind != FileType::Directory && stat.st_nlink > 1 {
         let same = (stat.st_dev, stat.st_ino);
-        if let Some((folder, first)) = links.get(&same) {
-            linkat(folder, first, to, name, AtFlags::empty())?;
+        if let Some(first) = copying.links.get(&same) {
+            linkat(&copying.top, first, to, name, AtFlags::empty())?;
             return Ok(());
         }
-        links.insert(same, (to.try_clone()?, name.to_owned()));
+        let path = CString::new(copying.path.clone()).expect("names have no zero in them");
+        copying.links.insert(same, path);
     }
     let new = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let old = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -90,7 +100,7 @@ fn one(
             let source = openat(from, name, folder, Mode::empty())?;
             mkdirat(to, name, Mode::from_raw_mode(0o700))?;
             let copy = openat(to, name, folder, Mode::empty())?;
-            contents(&source, &copy, links, stop)?;
+            contents(&source, &copy, copying)?;
             // Last, since what goes into it changes its time.
             dress(&source, &copy, &stat)
         }
@@ -219,5 +229,28 @@ mod tests {
 
         let given_up = place.path().join("no");
         assert!(tree(source.as_fd(), &given_up, &|| true).is_err());
+    }
+
+    #[test]
+    fn many_hard_links_keep_nothing_open() {
+        let place = tempfile::tempdir().unwrap();
+        let from = place.path().join("from");
+        for number in 0..100 {
+            let folder = from.join(number.to_string());
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("a"), number.to_string()).unwrap();
+            fs::hard_link(folder.join("a"), folder.join("b")).unwrap();
+        }
+        let to = place.path().join("to");
+        let source = folder(&from).unwrap();
+        let ours = || {
+            let open = fs::read_dir("/proc/self/fd").unwrap();
+            let links = open.filter_map(|file| fs::read_link(file.ok()?.path()).ok());
+            links.filter(|link| link.starts_with(&to)).count()
+        };
+        // The top twice, a folder, and the file that is written.
+        tree(source.as_fd(), &to, &|| ours() > 4).unwrap();
+        let last = fs::metadata(to.join("99/b")).unwrap();
+        assert_eq!(last.nlink(), 2);
     }
 }
