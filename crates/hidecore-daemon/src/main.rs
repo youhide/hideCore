@@ -34,6 +34,9 @@ mod engine;
 mod files;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod limits;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod machines;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -114,7 +117,7 @@ mod run {
     use crate::machines::ForMachines;
     use crate::macos::VzBackend;
     use crate::ssh::Ssh;
-    use crate::{Args, commands, control, docker, files, machines, ports, ssh, web};
+    use crate::{Args, commands, control, docker, files, limits, machines, ports, ssh, web};
 
     pub async fn run(args: Args) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -130,6 +133,10 @@ mod run {
         // An older hideCore must not touch what a newer one changed (ADR 0022).
         data::claim(&paths.data_dir)?;
         log_to_file(&paths.data_dir.join("logs").join("hidecored.log"))?;
+
+        if let Err(error) = limits::raise() {
+            log!("the limit on open files: {error}");
+        }
 
         let host = hidecore_platform::detect();
         let engine = Engine::new(VzBackend::new(&config, &paths, &guest, host.memory)?);
