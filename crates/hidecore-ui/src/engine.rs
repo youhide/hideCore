@@ -6,13 +6,16 @@ use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::show::Mood;
 use hidecore_core::model::EngineState;
 
+use crate::daemon::{self, Start};
 use crate::store::Store;
 use crate::theme::Colors;
 use crate::widgets::{button, dot};
 
 /// The engine's state in a word, and its mood.
-fn state(snapshot: &Snapshot) -> (&'static str, Mood) {
+fn state(snapshot: &Snapshot, start: &Start) -> (&'static str, Mood) {
     match snapshot.engine {
+        None if *start == Start::Going => ("Starting", Mood::Waiting),
+        None if matches!(start, Start::Failed(_)) => ("Could not start", Mood::Bad),
         None => ("Not running", Mood::Quiet),
         Some(EngineState::Stopped) => ("Asleep", Mood::Quiet),
         Some(EngineState::Starting) => ("Waking up", Mood::Waiting),
@@ -41,7 +44,7 @@ fn wake(store: &Entity<Store>) -> impl Fn(&ClickEvent, &mut gpui::Window, &mut A
 pub fn footer(store: &Entity<Store>, cx: &App) -> impl IntoElement + use<> {
     let colors = Colors::get(cx);
     let snapshot = store.read(cx).snapshot();
-    let (text, mood) = state(snapshot);
+    let (text, mood) = state(snapshot, store.read(cx).start());
     let asleep = snapshot.engine == Some(EngineState::Stopped);
     div()
         .id("engine")
@@ -74,18 +77,13 @@ pub fn footer(store: &Entity<Store>, cx: &App) -> impl IntoElement + use<> {
 pub fn instead_of_list(store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
     let colors = Colors::get(cx);
     let snapshot = store.read(cx).snapshot();
+    if snapshot.engine.is_none() {
+        return Some(not_running(store, cx));
+    }
     let (title, text, asleep) = match snapshot.engine {
-        None => (
-            "hideCore is not running",
-            snapshot
-                .problem
-                .clone()
-                .unwrap_or_else(|| "Start it with: hidecore start".to_owned()),
-            false,
-        ),
         // The lists stay as last seen.
         _ if snapshot.loaded => return None,
-        Some(EngineState::Stopped | EngineState::Stopping) => (
+        None | Some(EngineState::Stopped | EngineState::Stopping) => (
             "hideCore is asleep",
             "It wakes up by itself when something uses Docker.".to_owned(),
             snapshot.engine == Some(EngineState::Stopped),
@@ -105,6 +103,36 @@ pub fn instead_of_list(store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
             })
             .into_any_element(),
     )
+}
+
+/// Without a daemon: it starts, or could not and why, or waits to be asked.
+fn not_running(store: &Entity<Store>, cx: &App) -> AnyElement {
+    let colors = Colors::get(cx);
+    let (title, text) = match store.read(cx).start() {
+        Start::Going => {
+            return message(
+                "Starting hideCore",
+                "The first time, macOS may ask what it is allowed to do.",
+                colors,
+            )
+            .into_any_element();
+        }
+        Start::Failed(problem) => ("hideCore could not start", problem.clone()),
+        Start::NotAsked => {
+            let problem = store.read(cx).snapshot().problem.clone();
+            ("hideCore is not running", problem.unwrap_or_default())
+        }
+    };
+    if daemon::command().is_none() {
+        return message(title, "Start it with: hidecore start", colors).into_any_element();
+    }
+    let store = store.clone();
+    message(title, text, colors)
+        .child(
+            button("start", "Start hideCore", colors)
+                .on_click(move |_, _, cx| store.update(cx, Store::start_daemon)),
+        )
+        .into_any_element()
 }
 
 /// A title and a sentence in the middle of an empty place.

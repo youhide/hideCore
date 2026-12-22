@@ -1,0 +1,97 @@
+//! Starting `hidecored` from the app. The `hidecore` next to it in
+//! hideCore.app knows how (ADR 0013), so the app runs that: one way to
+//! start, from a window and from a terminal.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use hidecore_client::control::Client;
+use hidecore_core::paths::Paths;
+
+/// How far the app's own start has come.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Start {
+    #[default]
+    NotAsked,
+    Going,
+    Failed(String),
+}
+
+/// The bundle's `hidecore`. `None` for an app that is not in a bundle, as
+/// `cargo run` starts it: whoever runs that runs a daemon too.
+pub fn command() -> Option<PathBuf> {
+    beside(&std::env::current_exe().ok()?.canonicalize().ok()?)
+}
+
+fn beside(exe: &Path) -> Option<PathBuf> {
+    let programs = exe.parent()?;
+    let command = programs.join("hidecore");
+    let agents = programs.parent()?.join("Library/LaunchAgents");
+    (agents.is_dir() && command.is_file()).then_some(command)
+}
+
+/// Whether opening the app has to start a daemon: none runs, or one of
+/// another version, as after an update.
+pub fn is_missing() -> bool {
+    Paths::current().is_some_and(|paths| !Client::is_current(&paths.control_socket))
+}
+
+/// Runs `hidecore start` to its end.
+pub fn start(command: &Path) -> io::Result<()> {
+    let output = Command::new(command)
+        .arg("start")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(io::Error::other(problem(&output.stderr)))
+}
+
+/// What a failed `hidecore` said, without its name.
+fn problem(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let text = text.trim();
+    let text = text.strip_prefix("hidecore: ").unwrap_or(text);
+    if text.is_empty() {
+        return "It ended without saying why: see `hidecore logs`.".to_owned();
+    }
+    let mut letters = text.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn only_a_bundle_has_the_command() {
+        let root = tempfile::tempdir().unwrap();
+        let programs = root.path().join("hideCore.app/Contents/MacOS");
+        fs::create_dir_all(&programs).unwrap();
+        fs::write(programs.join("hidecore"), "").unwrap();
+        let app = programs.join("hidecore-ui");
+        assert_eq!(beside(&app), None);
+        fs::create_dir_all(
+            root.path()
+                .join("hideCore.app/Contents/Library/LaunchAgents"),
+        )
+        .unwrap();
+        assert_eq!(beside(&app), Some(programs.join("hidecore")));
+    }
+
+    #[test]
+    fn a_failure_reads_as_a_sentence() {
+        assert_eq!(
+            problem(b"hidecore: the daemon is still stopping\n"),
+            "The daemon is still stopping"
+        );
+        assert!(problem(b"").contains("hidecore logs"));
+    }
+}

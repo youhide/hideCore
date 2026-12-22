@@ -150,31 +150,9 @@ mod macos {
                  (scripts/bundle.sh builds one), or run hidecored yourself",
             ));
         }
-        // launchd runs only the daemon it registered, by its signature: after
-        // an update or a new build, the agent is registered again from this
-        // app. A daemon that answers as this version is left running.
-        let ours = format!("hidecored {}", env!("CARGO_PKG_VERSION"));
-        // An older daemon may refuse this protocol's hello: not current either.
-        let current = Client::connect(&paths.control_socket)
-            .ok()
-            .flatten()
-            .is_some_and(|client| client.server == ours);
-        if !current {
-            match agent::status() {
-                AgentStatus::RequiresApproval => return Err(needs_approval()),
-                AgentStatus::Enabled => {
-                    agent::unregister().map_err(io::Error::other)?;
-                    wait_until_gone(paths)?;
-                    agent::register().map_err(io::Error::other)?;
-                }
-                // Before its first registration an agent reads as not found.
-                AgentStatus::NotRegistered | AgentStatus::NotFound => {
-                    agent::register().map_err(io::Error::other)?;
-                }
-            }
-            if agent::status() == AgentStatus::RequiresApproval {
-                return Err(needs_approval());
-            }
+        // A daemon that answers as this version is left running.
+        if !Client::is_current(&paths.control_socket) {
+            register(paths)?;
         }
         let mut client = Client::wait(&paths.control_socket, Duration::from_secs(30))?;
         client.ask(&ClientMessage::Start)?;
@@ -206,6 +184,49 @@ mod macos {
             println!("Docker uses it after: docker context use {}", context::NAME);
         }
         Ok(())
+    }
+
+    /// Registers this app's daemon with launchd, which starts it.
+    ///
+    /// launchd runs only the daemon it registered, by its signature, and an ad
+    /// hoc signature is new with each build. It keeps the old one even of an
+    /// agent that was unregistered: it refuses the new daemon, corrects its
+    /// record when it tries again ten seconds later, and takes the daemon
+    /// once it is registered after that.
+    fn register(paths: &Paths) -> io::Result<()> {
+        if agent::status() == AgentStatus::Enabled {
+            unregister(paths)?;
+        }
+        register_once()?;
+        match Client::wait(&paths.control_socket, REFUSED_AFTER) {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                unregister(paths)?;
+                register_once()
+            }
+            answer => answer.map(drop),
+        }
+    }
+
+    /// Longer than launchd takes to try again. A daemon answers within a
+    /// second of its start; one that is slower than this on a busy Mac is
+    /// started again, and loses nothing.
+    const REFUSED_AFTER: Duration = Duration::from_secs(15);
+
+    fn register_once() -> io::Result<()> {
+        // Before its first registration an agent reads as not found.
+        if agent::status() == AgentStatus::RequiresApproval {
+            return Err(needs_approval());
+        }
+        agent::register().map_err(io::Error::other)?;
+        if agent::status() == AgentStatus::RequiresApproval {
+            return Err(needs_approval());
+        }
+        Ok(())
+    }
+
+    fn unregister(paths: &Paths) -> io::Result<()> {
+        agent::unregister().map_err(io::Error::other)?;
+        wait_until_gone(paths)
     }
 
     /// Waits for an unregistered daemon to exit: launchd only signals it,
@@ -244,14 +265,13 @@ mod macos {
     fn needs_approval() -> io::Error {
         agent::open_login_items();
         io::Error::other(
-            "allow hideCore in System Settings, General, Login Items, then run `hidecore start` again",
+            "allow hideCore in System Settings, General, Login Items, then start it again",
         )
     }
 
     fn stop(paths: &Paths) -> io::Result<()> {
         if agent::status() == AgentStatus::Enabled {
-            agent::unregister().map_err(io::Error::other)?;
-            wait_until_gone(paths)?;
+            unregister(paths)?;
             println!("hideCore stopped.");
         } else if let Some(mut client) = Client::connect(&paths.control_socket)? {
             // A daemon started by hand: stop its VM, leave it to its owner.

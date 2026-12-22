@@ -7,6 +7,7 @@ mod chrome;
 mod commands;
 mod container;
 mod containers;
+mod daemon;
 mod engine;
 mod icons;
 mod images;

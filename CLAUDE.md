@@ -131,7 +131,7 @@ Results and numbers: `docs/spikes/`.
   terminal's permissions. `scripts/bundle.sh guest/out/x86_64` builds
   `target/release/hideCore.app`, whose `Contents/MacOS/hidecore start` runs
   the daemon as the app's launch agent and creates the `hidecore` Docker
-  context.
+  context. Opening the app does the same. `CARGO_TARGET_DIR` moves `target/`.
 - A launch agent loaded with `launchctl` cannot read an external disk, not
   even its own binary there: macOS asks for that permission in an app's
   name, and such an agent has none. Through `SMAppService` the app is
@@ -154,7 +154,13 @@ Results and numbers: `docs/spikes/`.
 - launchd runs a registered agent only with the signature it registered:
   after a new build or an update it fails with `EX_CONFIG` (`needs LWCR
   update` in `launchctl print`). `hidecore start` registers it again when
-  the daemon does not answer as its own version. `SPIKE_RUN="cmd args"` runs a command in the spike's
+  the daemon does not answer as its own version; after a rebuild while
+  stopped that takes 20 s (ADR 0013). Rebuild with the daemon stopped: one
+  of the same version that still runs is left running. Do not swap or
+  re-sign binaries inside a bundle that was registered: the record macOS
+  keeps loses its app, and no start works under that identifier again.
+  Read `log show` for `smd`, `backgroundtaskmanagementd` and `xpcproxy`.
+- `SPIKE_RUN="cmd args"` runs a command in the spike's
   guest.
 
 ## Not verified yet

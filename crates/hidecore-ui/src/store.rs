@@ -6,13 +6,16 @@ use std::sync::Mutex;
 
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
-use gpui::{Context, Task};
+use gpui::{AppContext as _, Context, Task};
 use hidecore_client::live::{Action, Live, Snapshot, Sockets};
 use hidecore_core::paths::Paths;
+
+use crate::daemon::{self, Start};
 
 pub struct Store {
     live: Option<Live>,
     snapshot: Snapshot,
+    start: Start,
     _news: Task<()>,
 }
 
@@ -39,11 +42,50 @@ impl Store {
                 }
             }
         });
+        // Opening the app starts hideCore. What stops later stays stopped
+        // until it is asked for: `hidecore stop` is not undone by a window.
+        cx.spawn(async move |this, cx| {
+            if cx.background_spawn(async { daemon::is_missing() }).await {
+                let _ = this.update(cx, Self::start_daemon);
+            }
+        })
+        .detach();
         Self {
             live,
             snapshot: Snapshot::default(),
+            start: Start::NotAsked,
             _news: news,
         }
+    }
+
+    /// How far starting the daemon from here has come.
+    pub fn start(&self) -> &Start {
+        &self.start
+    }
+
+    /// Starts the daemon, where the app can: only in its bundle.
+    pub fn start_daemon(&mut self, cx: &mut Context<Self>) {
+        let Some(command) = daemon::command().filter(|_| self.start != Start::Going) else {
+            return;
+        };
+        self.start = Start::Going;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let ended = cx
+                .background_spawn(async move { daemon::start(&command) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.start = match ended {
+                    Ok(()) => Start::NotAsked,
+                    Err(error) => {
+                        log::error!("could not start hideCore: {error}");
+                        Start::Failed(error.to_string())
+                    }
+                };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn snapshot(&self) -> &Snapshot {

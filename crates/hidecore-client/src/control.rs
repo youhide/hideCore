@@ -50,6 +50,16 @@ impl Client {
         Ok(Some(client))
     }
 
+    /// Whether a daemon of this very version answers. An older one may
+    /// refuse this protocol's hello: not current either.
+    pub fn is_current(socket: &Path) -> bool {
+        let ours = concat!("hidecored ", env!("CARGO_PKG_VERSION"));
+        Self::connect(socket)
+            .ok()
+            .flatten()
+            .is_some_and(|client| client.server == ours)
+    }
+
     /// Waits up to `timeout` for a daemon that is starting.
     pub fn wait(socket: &Path, timeout: Duration) -> io::Result<Self> {
         let deadline = std::time::Instant::now() + timeout;

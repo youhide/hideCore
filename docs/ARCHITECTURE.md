@@ -109,7 +109,8 @@ crate: it lives in `guest/` (see [The guest](#the-guest)).
 ([ADR 0006](adr/0006-per-user-daemon-and-helper.md)). On macOS it is the app's
 launch agent, registered through `SMAppService`, so macOS asks for
 permissions in hideCore's name ([ADR 0013](adr/0013-the-daemon-is-the-app-s-launch-agent.md));
-`hidecore start` registers it and `hidecore stop` unregisters it.
+`hidecore start` registers it and `hidecore stop` unregisters it. Opening the
+app runs its `hidecore start` when no daemon answers.
 
 It owns everything with state: the VM, the forwarded ports, the shares, the
 environments. Clients never talk to the guest directly.

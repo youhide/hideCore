@@ -67,6 +67,18 @@ and permissions are asked for and remembered in hideCore's name.
 - launchd keeps the signature of the daemon it registered and refuses to
   run another (`EX_CONFIG`): after an update or a new build, `hidecore
   start` unregisters and registers the agent again when the running daemon
-  is not its own version, or none runs.
+  is not its own version, or none runs. The record outlives `hidecore stop`:
+  a build changed while stopped is refused at first, launchd corrects the
+  record when it tries again ten seconds later, and registering once more
+  then works. `hidecore start` does that by itself, in about 20 s. An ad hoc
+  signature is new with each build; whether an update signed with the same
+  Developer ID is refused at all is checked with the first signed release.
+- Opening the app runs the bundle's `hidecore start` when no daemon of its
+  version answers, so there is one way to start. A daemon that stops while
+  the window is open stays stopped until the user asks for it.
+- A development bundle has identifiers of its own
+  (`io.github.youhide.hidecore.dev`). macOS keeps one record for each
+  identifier, and a development build next to an installed hideCore would
+  overwrite the installed one's.
 - A clean stop has one deadline (20 s), shorter than launchd's 30 s, so a
   guest stuck on a share is powered off rather than killed with the daemon.
