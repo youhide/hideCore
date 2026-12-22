@@ -1,8 +1,7 @@
 # 0027. Local HTTPS is asked for, and can only speak for our own names
 
-- **Status:** Accepted for the user's own certificate and the proxy (points 11 to 15), which
-  are built. The CA of our own (points 1 to 10) is proposed: it is decided after a trial of
-  what macOS and its browsers do with one.
+- **Status:** Accepted. The user's own certificate and the proxy (points 11 to 15) are built.
+  The CA of our own (points 1 to 10) is accepted after its trial on a Mac, and not built yet.
 - **Date:** 2026-12-22
 
 ## Context
@@ -74,7 +73,8 @@ So it is for some projects, and most need nothing.
 ### Trusting it, and taking it back
 
 6. **For this user, never for the whole computer,** and always with the system's own question
-   on the screen. hideCore asks for no administrator's password and keeps none.
+   on the screen. On macOS the app asks, also for `hidecore https on`: a program outside the
+   graphical session, as over ssh, is refused without a question. hideCore asks for no administrator's password and keeps none.
 
    | | Put in | Taken out |
    | --- | --- | --- |
@@ -154,17 +154,29 @@ So it is for some projects, and most need nothing.
   over HTTP.
 - The same on the Intel Mac, with Chrome: a `__Host-` cookie, a WebSocket, and Vite's hot
   reload, which changes the page without loading it again. 100 MB take 1.77 s, and 1.69 s over
-  HTTP. A container that publishes 443 keeps it beside the names. Not yet Safari, which has
-  no way to trust a certificate for one trial only.
+  HTTP. A container that publishes 443 keeps it beside the names.
 - Checked on Linux: the table above, and that without the exclusion of addresses they are
   accepted. The versions are OpenSSL 3.0, `curl` 8.5, Node 22.24, Go 1.27, Java 21 and
   Chromium 159, the last with the CA in its user database.
 - Checked on macOS 15.8, with `SecTrust` and the root given to it for that one check, so
   that nothing was trusted: `hidecore.localhost` and what is below it yes; `app.localhost`,
   `example.com` and `127.0.0.1` no.
-- Open, on macOS: the same in Safari, Chrome and `curl` themselves; what exactly macOS
-  asks, and whether from the daemon or only from the app; whether the keychain keeps the key
-  for `hidecored` alone through an update.
+- A throwaway root with these limits, trusted by the user on macOS 15.8 for TLS servers only,
+  in the login keychain, then taken out again:
+
+  | | Before | Trusted | Taken out |
+  | --- | --- | --- | --- |
+  | `shop.hidecore.localhost` in WebKit, Chrome and the system's `curl` | refused | opens, no warning | refused |
+  | `app.localhost` and `127.0.0.1`, signed by the same CA | refused | refused | refused |
+
+  In WebKit the page came over HTTP/2, kept a `__Host-` cookie and used a WebSocket. It was
+  WebKit in a program of ours, through a proxy, because the resolver of macOS 15 does not know
+  names below `localhost`: Safari there opens none of them, with HTTPS or without.
+- Who can have macOS ask: a program of the graphical session. From another one
+  `security add-trusted-cert` fails at once with "no user interaction was possible".
+  Nothing stays behind after the removal, neither in the trust settings nor in the keychain.
+- Open, on macOS: whether the keychain keeps the key for `hidecored` alone through an update.
+  It goes by the signature, so it takes two releases signed with the same Developer ID.
 - Open, on Windows: that the system asks before it adds a root for the user. What was found
   says only that no administrator is needed.
 - Open: Firefox with these limits, on any system.
