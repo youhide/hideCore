@@ -141,13 +141,11 @@ The sidebar, grouped:
   passthrough lands, see the backlog), Settings.
 
 - [ ] Projects first: a Compose project as one item, with its services,
-      merged logs, domains and actions. *All but domains, which come with M5;
-      seen on Linux only, still to be run on a Mac.*
+      merged logs, domains and actions. *All but domains, which come with M5.*
 - [ ] Containers, images, volumes, networks, builds and machines: search,
       sort, start, stop, restart, delete, and a detail pane (ports with a
       link to `localhost`, mounts, environment, labels, inspect).
-      *Machines are missing, which come with M6; the rest is there, seen on
-      Linux only.*
+      *Machines are missing, which come with M6; the rest is there.*
 - [ ] Live logs, stats, and the real cost of each container. *Logs and Docker's
       own numbers are there, for each container and for all together in
       Activity; what the VM itself costs the Mac is not.*
