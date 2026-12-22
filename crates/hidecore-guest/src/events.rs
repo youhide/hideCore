@@ -8,11 +8,14 @@
 //! were the root, so that symlinks lead where they do on the host. The inodes
 //! are those that containers and machines have: it is one file system.
 
+use std::ffi::OsStr;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 
-use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, chmod, fstat, open, openat2};
+use rustix::fs::{
+    AtFlags, CWD, FileType, Mode, OFlags, ResolveFlags, chmod, fstat, linkat, open, openat2,
+};
 
 use crate::init::HOST;
 
@@ -39,13 +42,16 @@ pub fn raise(paths: &[String]) -> io::Result<usize> {
 /// change time on the Mac. A symlink has no mode of its own to set: it fails,
 /// and its folder gets the event.
 fn touch(root: &OwnedFd, path: &str) -> io::Result<()> {
-    let file = openat2(
-        root,
-        path,
-        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS,
-    )?;
+    let open = |path: &Path, flags| {
+        let flags = flags | OFlags::PATH | OFlags::CLOEXEC;
+        let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS;
+        openat2(root, path, flags, Mode::empty(), resolve)
+    };
+    let path = Path::new(path);
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        ask_again(&open(parent, OFlags::DIRECTORY)?, name);
+    }
+    let file = open(path, OFlags::NOFOLLOW)?;
     let stat = fstat(&file)?;
     if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -54,6 +60,16 @@ fn touch(root: &OwnedFd, path: &str) -> io::Result<()> {
     // An `O_PATH` descriptor takes no `fchmod`: its link in `/proc` does.
     chmod(format!("/proc/self/fd/{}", file.as_raw_fd()), mode)?;
     Ok(())
+}
+
+/// Has the kernel ask the Mac what a name in `folder` is now. For a second it
+/// goes by what it heard last, so of a file that was replaced twice in that time
+/// (an editor saves, then a formatter) a watcher would read the one before.
+///
+/// FUSE always asks for a name that is to be made and must not be there yet. A
+/// link to a folder on another file system asks for that, and is never made.
+fn ask_again(folder: &OwnedFd, name: &OsStr) {
+    let _ = linkat(CWD, "/", folder, name, AtFlags::empty());
 }
 
 #[cfg(test)]
@@ -78,6 +94,8 @@ mod tests {
         let mode = std::fs::metadata(&file).expect("stat").permissions().mode();
         assert_eq!(mode & 0o7777, 0o640);
         assert!(touch(&root, "/gone.js").is_err());
+        // Asking for it did not make it.
+        assert!(!dir.path().join("gone.js").exists());
         // Absolute symlinks resolve inside the root, never outside it.
         std::os::unix::fs::symlink("/index.js", dir.path().join("link")).expect("links");
         assert!(touch(&root, "/link").is_err());

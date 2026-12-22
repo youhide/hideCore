@@ -168,6 +168,11 @@ Results and numbers: `docs/spikes/`.
   keeps that answer for the next caller. Our kernel has a patch for it, the
   mount option `caller_owns` (ADR 0024). `guest/kernel/patches/` applies
   without fuzz: check it at every new kernel.
+- FUSE goes by the Mac's last answer for a name for one second. What must not
+  be that old has to ask again: file events through an exclusive lookup
+  (`events.rs`), bind mounts through kernel patch 0003.
+- On macOS a port is free only if both `0.0.0.0` and `127.0.0.1` can be bound,
+  with `SO_REUSEADDR`: each alone misses a listener on the other (`ports.rs`).
 - `inotifywait -r` adds new folders only on `IN_CREATE`: it never follows a
   folder created on the Mac. Test hot reload with chokidar.
 - macOS refuses a user's program the ports below 1024 on `127.0.0.1` and

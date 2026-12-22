@@ -62,7 +62,7 @@ pub async fn forward<B: Backend>(engine: Arc<Engine<B>>, web: Option<Arc<Web>>) 
             if let Err(error) = follow(&engine, &mut listeners).await {
                 log!("published ports: {error}");
             }
-            listeners.update(&engine, &[], &mut []);
+            listeners.update(&engine, &[], &mut []).await;
             if let Some(web) = &listeners.web {
                 web.silent();
             }
@@ -97,7 +97,7 @@ async fn follow<B: Backend>(engine: &Arc<Engine<B>>, listeners: &mut Listeners) 
             tokio::select! {
                 message = &mut next => break message,
                 () = tokio::time::sleep(AGAIN), if !listeners.failed.is_empty() => {
-                    listeners.update(engine, &ports, &mut machines);
+                    listeners.update(engine, &ports, &mut machines).await;
                     engine.note_machines(machines.clone());
                 }
             }
@@ -120,7 +120,7 @@ async fn follow<B: Backend>(engine: &Arc<Engine<B>>, listeners: &mut Listeners) 
                 {
                     web.update(sites);
                 }
-                listeners.update(engine, &ports, &mut machines);
+                listeners.update(engine, &ports, &mut machines).await;
                 engine.note_machines(machines.clone());
             }
             Ok(other) => return Err(io::Error::other(format!("unexpected {other:?}"))),
@@ -165,7 +165,7 @@ struct Listeners {
 impl Listeners {
     /// Listens on what is published and on what the machines listen on, and on
     /// nothing else. Marks the machines' ports that others have.
-    fn update<B: Backend>(
+    async fn update<B: Backend>(
         &mut self,
         engine: &Arc<Engine<B>>,
         ports: &[PublishedPort],
@@ -197,18 +197,24 @@ impl Listeners {
             }));
         }
         self.failed.retain(|way| wanted.contains(way));
+        let mut closing = Vec::new();
         self.open.retain(|way, tasks| {
             // A container's port takes it from a machine.
             let keep = wanted.contains(way)
                 && (way.machine.is_none()
                     || !ports.iter().any(|port| same_number(port, &way.port)));
             if !keep {
-                for task in tasks.iter() {
-                    task.abort();
-                }
+                closing.append(tasks);
             }
             keep
         });
+        for task in &closing {
+            task.abort();
+        }
+        // The number may be wanted again below, and is theirs until they end.
+        for task in closing {
+            let _ = task.await;
+        }
         for way in &wanted {
             if self.open.contains_key(way) {
                 continue;
@@ -220,7 +226,7 @@ impl Listeners {
             // The names have it (ADR 0021).
             let names = way.machine.is_some() && is_shared(&way.port);
             let again = self.failed.contains(way);
-            if way.machine.is_some() && (ours || names || !is_free(way.port, again)) {
+            if way.machine.is_some() && (ours || names || !is_free(way.port)) {
                 if self.failed.insert(way.clone()) {
                     log!("port {} of a machine: something else has it", way.port.port);
                 }
@@ -270,38 +276,32 @@ fn open<B: Backend>(way: &Way, engine: &Arc<Engine<B>>, say: bool) -> Vec<JoinHa
 
 /// Whether nothing on this computer has a port. Of two sockets that listen, one
 /// on every address and one on the loopback, macOS lets both be, and gives the
-/// connections to the second: so it has to be asked before.
-fn is_free(port: PublishedPort, again: bool) -> bool {
+/// connections to the second: so both have to be asked for before.
+fn is_free(port: PublishedPort) -> bool {
     let kind = match port.protocol {
         Protocol::Tcp => Type::STREAM,
         Protocol::Udp => Type::DGRAM,
     };
-    let unused = |address: SocketAddr| {
+    let bind = |address: SocketAddr| {
         let socket = Socket::new(Domain::for_address(address), kind, None)?;
         if address.is_ipv6() {
             socket.set_only_v6(true)?;
+        }
+        if port.protocol == Protocol::Tcp {
+            // Connections that ended a moment ago are not in the way.
+            socket.set_reuse_address(true)?;
         }
         socket.bind(&address.into())
     };
     // A computer without IPv6 has other errors, and nothing there either.
     let unused = |address| {
-        let bound: io::Result<()> = unused(address);
+        let bound: io::Result<()> = bind(address);
         !bound.is_err_and(|error| error.kind() == io::ErrorKind::AddrInUse)
     };
-    let everywhere = PublishedPort {
-        exposure: Exposure::Everywhere,
-        ..port
-    };
-    if addresses(&everywhere).into_iter().all(unused) {
-        return true;
-    }
-    // Connections that ended a moment ago count as use there. What nobody
-    // answers on is free. Whoever has it is asked only once.
-    !again
-        && port.protocol == Protocol::Tcp
-        && !addresses(&port).iter().any(|address| {
-            std::net::TcpStream::connect_timeout(address, Duration::from_millis(200)).is_ok()
-        })
+    [Exposure::Everywhere, Exposure::Loopback]
+        .into_iter()
+        .flat_map(|exposure| addresses(&PublishedPort { exposure, ..port }))
+        .all(unused)
 }
 
 fn addresses(port: &PublishedPort) -> [SocketAddr; 2] {
@@ -567,6 +567,25 @@ mod tests {
             if let Ok(_client) = TcpStream::connect(outside).await {
                 assert!(!came_to_loopback(&listener.accept().await.unwrap().0));
             }
+        }
+    }
+
+    #[test]
+    fn a_port_is_free_once_its_listener_is_gone() {
+        for address in ["0.0.0.0:0", "127.0.0.1:0"] {
+            let listener = std::net::TcpListener::bind(address).expect("listens");
+            let port = PublishedPort {
+                port: listener.local_addr().expect("has an address").port(),
+                protocol: Protocol::Tcp,
+                exposure: Exposure::Loopback,
+            };
+            assert!(!is_free(port), "{address}");
+            // It hangs up first, so its side of the connection lingers.
+            let client = std::net::TcpStream::connect(("127.0.0.1", port.port)).expect("connects");
+            drop(listener.accept().expect("accepts"));
+            drop(client);
+            drop(listener);
+            assert!(is_free(port), "{address}");
         }
     }
 }

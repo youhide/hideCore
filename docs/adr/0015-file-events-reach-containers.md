@@ -50,7 +50,10 @@ loop. The candidates on the guest's side:
    the file's mode to the mode it has: the guest's kernel raises `IN_ATTRIB`
    for the file and for its folder's watchers. A path that no longer exists
    (removed, or the old name of a rename) raises it on its folder instead,
-   which makes watchers read the folder again.
+   which makes watchers read the folder again. First it has the kernel ask the
+   Mac for the name anew: for a second FUSE goes by the last answer, and of a
+   file replaced twice in that time (an editor saves, then a formatter) the
+   watcher would read the one before.
 4. **No loops:** the `chmod` changes the file's change time on the Mac, and
    FSEvents reports it back. Its flags do not tell that echo from an edit:
    they add up over a file's recent history. The daemon therefore keeps what
@@ -77,5 +80,12 @@ Measured on the Intel Mac, with Node's `fs.watch`, chokidar and
   never a loop.
 - Files the user cannot `chmod` on the Mac (owned by someone else) raise it
   on their folder.
+- What makes no event is still up to a second old: a program that polls, or a
+  file that nobody watches. A bind mount is not: the kernel asks for its
+  source anew (`0003-a-bind-mounts-source-is-asked-for-anew.patch`), since
+  `rm -rf dist; mkdir dist; docker run -v ...` mounted the removed folder in
+  five tries of eight.
+- **A single mounted file that is replaced on the Mac**, not written in place,
+  shows the new content cut to the old size. Not solved yet.
 - Each changed file costs about 1 ms: 5000 files changed at once all
   arrived, the last one 3.5 s after the last write.

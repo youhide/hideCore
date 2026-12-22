@@ -95,6 +95,8 @@ Prove the hard parts before building on them.
 - [ ] Memory reclamation through the balloon, with its measured limits documented.
 - [x] File events from the Mac reach watchers in containers, in about 40 ms:
       hot reload works ([ADR 0015](adr/0015-file-events-reach-containers.md)).
+- [ ] A single mounted file that is replaced on the Mac (an atomic save, `git
+      checkout`) reads whole in the container (ADR 0015).
 - [x] Hybrid folders, opt-in per project, for `node_modules`, `target`, `.venv`
       ([ADR 0017](adr/0017-hybrid-folders-through-an-oci-runtime.md)).
 - [x] `hidecore migrate --from orbstack | docker-desktop`: images and volumes
@@ -206,9 +208,9 @@ How they work is decided in
 - [x] Ubuntu, Debian, Fedora, Arch and Alpine: on the Intel Mac each is made in
       7 s (Alpine) to 31 s (Fedora), its packages included, and has a shell, the
       user, the Mac's folders and the network.
-- [ ] The ports a machine listens on, on the Mac's `localhost`, and the Mac's
-      changes for what a program in a machine watches. *Works in QEMU; not yet
-      tried on a Mac.*
+- [x] The ports a machine listens on, on the Mac's `localhost`, and the Mac's
+      changes for what a program in a machine watches: Vite and chokidar reload
+      about 40 ms after an edit on the Mac.
 - [ ] Arch on Apple silicon, which is another project's (ADR 0023, 2).
 - [ ] systemd inside, the user's name and home, the Mac's files at the same
       paths, and Mac commands runnable from inside.

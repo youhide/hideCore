@@ -1,0 +1,36 @@
+vfs: a bind mount's source is asked for anew
+
+FUSE goes for a second by what the server last said of a name. A folder of
+the Mac's that was removed and made again in that time (`rm -rf dist; mkdir
+dist; docker run -v ...`) was found by its old name, and the container had the
+removed one for as long as it ran.
+
+A mount stays for long, and is made seldom: every name on the way to its
+source is looked up with LOOKUP_REVAL, which has the file system ask. Those
+without a server to ask do as before.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/fs/namespace.c	2026-12-22 06:20:00
++++ b/fs/namespace.c	2026-12-22 06:20:00
+@@ -3065,7 +3065,9 @@
+ 	int err;
+ 	if (!old_name || !*old_name)
+ 		return -EINVAL;
+-	err = kern_path(old_name, LOOKUP_FOLLOW|LOOKUP_AUTOMOUNT, &old_path);
++	/* It stays for long: not from what a cache remembers. */
++	err = kern_path(old_name, LOOKUP_FOLLOW|LOOKUP_AUTOMOUNT|LOOKUP_REVAL,
++			&old_path);
+ 	if (err)
+ 		return err;
+ 
+@@ -3180,6 +3182,9 @@
+ 	if (detached && !may_mount())
+ 		return ERR_PTR(-EPERM);
+ 
++	if (detached)
++		lookup_flags |= LOOKUP_REVAL;
++
+ 	ret = user_path_at(dfd, filename, lookup_flags, &path);
+ 	if (unlikely(ret))
+ 		return ERR_PTR(ret);
