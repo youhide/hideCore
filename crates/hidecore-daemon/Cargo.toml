@@ -21,11 +21,14 @@ socket2.workspace = true
 ssh-key.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
+[target.'cfg(unix)'.dependencies]
+hidecore-session.workspace = true
+rustix = { workspace = true, features = ["process", "stdio", "termios"] }
+
 # The only backend so far (Linux's comes in M7).
 [target.'cfg(target_os = "macos")'.dependencies]
 hidecore-platform.workspace = true
 nix = { workspace = true, features = ["net"] }
-rustix = { workspace = true, features = ["stdio", "termios"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -268,6 +268,10 @@ pub struct Machine {
     pub choices: Choices,
     #[serde(default)]
     pub ssh: Ssh,
+    /// Whether its programs may run commands on the host. Only the daemon knows:
+    /// what the guest says here counts for nothing.
+    #[serde(default)]
+    pub commands: bool,
 }
 
 /// What `ssh` on the host has to know of a machine. It comes from inside it:

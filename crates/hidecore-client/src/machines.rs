@@ -1,13 +1,11 @@
 //! Linux machines (ADR 0023): made, started, stopped and deleted, and a
 //! program in one with its input and output.
 
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use hidecore_core::machine::{
-    Choices, DISTROS, MAX_PIECE, Machine, NewMachine, Piece, Pieces, Progress, Session, Share,
-    check_name, find,
+    Choices, DISTROS, Machine, NewMachine, Progress, Session, Share, check_name, find,
 };
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
@@ -134,6 +132,16 @@ pub fn choose(client: &mut Client, name: &str, choices: Choices) -> io::Result<(
     done(client, &ClientMessage::SetMachine { name, choices })
 }
 
+/// What it means that a machine's programs may run commands here.
+pub const COMMANDS: &str = "A program in it that can run commands on this computer is a program \
+                            on this computer: it can do all that you can.";
+
+/// Whether the programs in a machine may run commands here, as the user.
+pub fn allow_commands(client: &mut Client, name: &str, on: bool) -> io::Result<()> {
+    let name = name.to_owned();
+    done(client, &ClientMessage::AllowCommands { name, on })
+}
+
 pub fn delete(client: &mut Client, name: &str) -> io::Result<()> {
     let name = name.to_owned();
     done(client, &ClientMessage::DeleteMachine { name })
@@ -143,79 +151,12 @@ fn unexpected() -> io::Error {
     io::Error::other("the daemon answered something else")
 }
 
-/// A program that runs in a machine.
-pub struct Running {
-    stream: Socket,
-    pieces: Pieces,
-}
-
-/// Its input, for another thread.
-pub struct Sender(Mutex<Socket>);
-
-impl Running {
-    /// Starts it, and the machine first if it does not run.
-    pub fn begin(mut client: Client, session: Session) -> io::Result<Self> {
-        done(&mut client, &ClientMessage::Session { session })?;
-        let mut pieces = Pieces::default();
-        pieces.push(&client.take_early());
-        Ok(Self {
-            stream: client.stream,
-            pieces,
-        })
-    }
-
-    pub fn sender(&self) -> io::Result<Sender> {
-        self.stream
-            .try_clone()
-            .map(|stream| Sender(Mutex::new(stream)))
-    }
-
-    /// Passes on what the program says until it ends, and returns its exit
-    /// code.
-    pub fn carry(mut self, output: &mut dyn Write, errors: &mut dyn Write) -> io::Result<i32> {
-        let mut buffer = vec![0; MAX_PIECE];
-        loop {
-            while let Some(piece) = self.pieces.next_piece().map_err(io::Error::other)? {
-                let (to, bytes): (&mut dyn Write, _) = match piece {
-                    Piece::Output(bytes) => (&mut *output, bytes),
-                    Piece::Errors(bytes) => (&mut *errors, bytes),
-                    Piece::Exit(code) => return Ok(code),
-                    Piece::Input(_) | Piece::Resize(_) => return Err(unexpected()),
-                };
-                to.write_all(&bytes)?;
-                to.flush()?;
-            }
-            match self.stream.read(&mut buffer) {
-                Ok(0) => return Err(io::Error::other("the machine stopped")),
-                Ok(read) => self.pieces.push(&buffer[..read]),
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(error),
-            }
-        }
-    }
-}
-
-impl Sender {
-    pub fn send(&self, piece: &Piece) -> io::Result<()> {
-        let mut stream = self.0.lock().expect("never poisoned");
-        stream.write_all(&piece.encode())
-    }
-
-    /// Passes `input` on until it ends.
-    pub fn carry(&self, mut input: impl Read) -> io::Result<()> {
-        let mut buffer = vec![0; MAX_PIECE];
-        loop {
-            let read = match input.read(&mut buffer) {
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                read => read?,
-            };
-            // An empty piece is the end.
-            self.send(&Piece::Input(buffer[..read].to_vec()))?;
-            if read == 0 {
-                return Ok(());
-            }
-        }
-    }
+/// Starts a program in a machine, and the machine first if it does not run.
+/// Returns the stream of its pieces, and what of it already came.
+pub fn begin(mut client: Client, session: Session) -> io::Result<(Socket, Vec<u8>)> {
+    done(&mut client, &ClientMessage::Session { session })?;
+    let early = client.take_early();
+    Ok((client.stream, early))
 }
 
 #[cfg(test)]
@@ -279,6 +220,7 @@ mod tests {
                 rest: Default::default(),
                 choices: Choices::default(),
                 ssh: Default::default(),
+                commands: false,
             });
         }
     }

@@ -141,6 +141,8 @@ pub enum Action {
     /// Stops it first when it runs.
     DeleteMachine(String),
     SetMachine(String, Choices),
+    /// Whether its programs may run commands here.
+    AllowCommands(String, bool),
 }
 
 pub struct Live {
@@ -982,6 +984,9 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
         Action::SetMachine(name, choices) => {
             return machine(&|client| machines::choose(client, name, choices.clone()));
         }
+        Action::AllowCommands(name, on) => {
+            return machine(&|client| machines::allow_commands(client, name, *on));
+        }
         _ => {}
     }
     if let Action::OpenShell(place) = action {
@@ -1005,7 +1010,8 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
         | Action::StopMachine(_)
         | Action::RestartMachine(_)
         | Action::DeleteMachine(_)
-        | Action::SetMachine(..) => {
+        | Action::SetMachine(..)
+        | Action::AllowCommands(..) => {
             unreachable!("done above")
         }
         Action::StartContainer(id) => container(id, "start"),

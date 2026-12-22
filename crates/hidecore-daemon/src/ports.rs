@@ -123,6 +123,7 @@ async fn follow<B: Backend>(
                 machines: all,
             }) => {
                 (ports, machines) = (published, all);
+                engine.only_machines(&machines);
                 if std::mem::take(&mut first) {
                     let (engine, host) = (engine.clone(), host.clone());
                     tokio::spawn(start_kept(engine, machines.clone(), host));

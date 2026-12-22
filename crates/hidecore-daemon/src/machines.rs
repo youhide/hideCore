@@ -209,6 +209,7 @@ pub async fn make<B: Backend>(
         return send(&mut client, &ServerMessage::Error { message }).await;
     }
     let _activity = engine.activity();
+    let name = machine.name.clone();
     let mut guest = match open(engine, StreamTarget::NewMachine { machine }).await {
         Ok(guest) => guest,
         Err(error) => {
@@ -222,6 +223,10 @@ pub async fn make<B: Backend>(
     loop {
         while let Some(progress) = decoder.next_message().map_err(io::Error::other)? {
             let last = matches!(progress, Progress::Done | Progress::Failed { .. });
+            if progress == Progress::Done {
+                // Each begins without, whatever one of its name had.
+                engine.allow_commands(&name, false)?;
+            }
             send(&mut client, &ServerMessage::Progress { progress }).await?;
             if last {
                 return Ok(());
@@ -356,6 +361,7 @@ mod tests {
             rest: Rest::WithTheVm,
             choices: Choices::default(),
             ssh: Default::default(),
+            commands: false,
         }
     }
 
@@ -410,6 +416,7 @@ mod tests {
             Machine {
                 choices: kept(Some(true)),
                 ssh: Default::default(),
+                commands: false,
                 ..machine("kept")
             },
             Machine {
@@ -432,6 +439,7 @@ mod tests {
         let own = Machine {
             choices: kept(Some(false)),
             ssh: Default::default(),
+            commands: false,
             ..machine("own")
         };
         assert!(own.in_use(false).is_none(), "its own choice goes first");

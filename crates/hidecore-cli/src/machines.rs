@@ -6,13 +6,10 @@ use std::process::ExitCode;
 
 use clap::{Subcommand, ValueEnum};
 use hidecore_client::control::Client;
-use hidecore_client::machines::{self, Running};
+use hidecore_client::machines;
 use hidecore_client::{show, ssh};
-use hidecore_core::machine::{Choices, InUse, Piece, Progress, Session, Size, Terminal};
+use hidecore_core::machine::{Choices, InUse, Progress, Session};
 use hidecore_core::paths::Paths;
-use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
-use signal_hook::consts::SIGWINCH;
-use signal_hook::iterator::Signals;
 
 #[derive(Subcommand)]
 pub enum MachineCommand {
@@ -44,7 +41,8 @@ pub enum MachineCommand {
         name: String,
         what: What,
         /// keep-running: on, off (it sleeps when nobody uses it) or default (as
-        /// config.toml says). ports: on or off. shares: default, none, or its
+        /// config.toml says). mac-commands: on or off, whether its programs may
+        /// run commands on this computer, as you. ports: on or off. shares: default, none, or its
         /// own folders, each PATH or PATH:ro; for when it starts next.
         #[arg(required = true)]
         value: Vec<String>,
@@ -69,11 +67,12 @@ pub enum MachineCommand {
     },
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum What {
     KeepRunning,
     Ports,
     Shares,
+    MacCommands,
 }
 
 /// Takes one choice as the command line has it.
@@ -92,6 +91,7 @@ fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> i
             choices.ports = on.ok_or_else(|| io::Error::other("on or off?"))?;
         }
         (What::Shares, ["default"]) => choices.shares = None,
+        (What::MacCommands, _) => return Err(io::Error::other("mac-commands: on or off")),
         (What::Shares, ["none"]) => choices.shares = Some(Vec::new()),
         (What::Shares, folders) => {
             let folders = folders.iter().map(|folder| machines::share(folder, home));
@@ -177,6 +177,21 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             let machine = machines.into_iter().find(|machine| machine.name == name);
             let machine =
                 machine.ok_or_else(|| io::Error::other(format!("no machine called {name}")))?;
+            if what == What::MacCommands {
+                let on = match value.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                    ["on"] => true,
+                    ["off"] => false,
+                    _ => return Err(io::Error::other("mac-commands: on or off")),
+                };
+                machines::allow_commands(&mut client, &name, on)?;
+                if on {
+                    println!(
+                        "{} In {name}, `mac COMMAND` runs one now.",
+                        machines::COMMANDS
+                    );
+                }
+                return Ok(());
+            }
             let mut choices = machine.choices;
             choose(&mut choices, what, &value, home)?;
             machines::choose(&mut client, &name, choices)?;
@@ -288,78 +303,21 @@ pub fn ssh_proxy(machine: String, paths: &Paths) -> io::Result<()> {
 
 /// `hidecore shell`: ends as the program in the machine does.
 pub fn shell(machine: String, command: Vec<String>, paths: &Paths) -> io::Result<ExitCode> {
-    let input = io::stdin();
-    let terminal = input.is_terminal() && io::stdout().is_terminal();
     let folder = std::env::current_dir().ok();
+    let terminal = hidecore_session::terminal();
+    let is_at_one = terminal.is_some();
     let session = Session {
         machine,
         command,
         folder: folder.map(|folder| folder.to_string_lossy().into_owned()),
-        terminal: terminal.then(|| Terminal {
-            kind: std::env::var("TERM").unwrap_or_default(),
-            size: size(),
-        }),
+        terminal,
     };
-    // Before the size is read there, so that no change is missed.
-    let mut signals = Signals::new([SIGWINCH])?;
-    let running = Running::begin(connect(paths)?, session)?;
-    let raw = terminal.then(Raw::begin).transpose()?;
-    let sender = std::sync::Arc::new(running.sender()?);
-    // Both end with the program.
-    std::thread::spawn({
-        let sender = sender.clone();
-        move || sender.carry(input)
-    });
-    if terminal {
-        std::thread::spawn(move || {
-            for _ in signals.forever() {
-                if sender.send(&Piece::Resize(size())).is_err() {
-                    return;
-                }
-            }
-        });
-    }
-    let ended = running.carry(&mut io::stdout(), &mut io::stderr());
-    drop(raw);
-    match ended {
+    let (stream, early) = machines::begin(connect(paths)?, session)?;
+    match hidecore_session::attend(stream, &early, is_at_one) {
         Ok(code) => Ok(ExitCode::from(u8::try_from(code).unwrap_or(1))),
         // As a program ends whose reader left.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(ExitCode::SUCCESS),
         Err(error) => Err(error),
-    }
-}
-
-fn size() -> Size {
-    let size = tcgetwinsize(io::stdout()).ok();
-    let size = size.filter(|size| size.ws_col > 0 && size.ws_row > 0);
-    size.map_or(
-        Size {
-            columns: 80,
-            rows: 24,
-        },
-        |size| Size {
-            columns: size.ws_col,
-            rows: size.ws_row,
-        },
-    )
-}
-
-/// The terminal gives every key to the machine's, until this is dropped.
-struct Raw(Termios);
-
-impl Raw {
-    fn begin() -> io::Result<Self> {
-        let before = tcgetattr(io::stdin())?;
-        let mut raw = before.clone();
-        raw.make_raw();
-        tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
-        Ok(Self(before))
-    }
-}
-
-impl Drop for Raw {
-    fn drop(&mut self) {
-        let _ = tcsetattr(io::stdin(), OptionalActions::Drain, &self.0);
     }
 }
 

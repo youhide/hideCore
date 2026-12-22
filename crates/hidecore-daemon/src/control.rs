@@ -111,7 +111,12 @@ async fn session<B: Backend>(
                     result(machines::ask(engine, set).await)
                 }
                 ClientMessage::DeleteMachine { name } => {
-                    result(machines::ask(engine, HostMessage::DeleteMachine { name }).await)
+                    let delete = HostMessage::DeleteMachine { name: name.clone() };
+                    let deleted = machines::ask(engine, delete).await;
+                    result(deleted.and_then(|()| engine.allow_commands(&name, false)))
+                }
+                ClientMessage::AllowCommands { name, on } => {
+                    result(engine.allow_commands(&name, on))
                 }
                 ClientMessage::Ssh { machine } => {
                     return machines::ssh(client, engine, machine, host).await;

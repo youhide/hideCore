@@ -3,25 +3,21 @@
 //! runtime folder, a place among the sessions.
 
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
 
-use hidecore_core::machine::{MAX_PIECE, Piece, Pieces, Session, Size, Terminal};
+use hidecore_core::machine::{Session, Size, Terminal};
 use hidecore_guest::root::Root;
 use hidecore_guest::users::{USER, User, user_in};
-use rustix::event::{PollFd, PollFlags, poll};
+use hidecore_session::{Program, resize};
 use rustix::fs::{Gid, Mode, OFlags, Uid, fchmod, fchown};
-use rustix::io::Errno;
 use rustix::process::Signal;
 use rustix::pty::{OpenptFlags, ioctl_tiocgptpeer, ptsname, unlockpt};
-use rustix::termios::{Winsize, tcsetwinsize};
-use rustix::time::Timespec;
 
 use super::launch::{Beside, id_outside};
 use super::look::each_process;
@@ -42,14 +38,7 @@ pub struct Begun {
     beside: Beside,
     /// The unit of systemd's that the program is.
     unit: Option<String>,
-    exit: mpsc::Receiver<Exit>,
-    /// Where its input goes.
-    input: Option<File>,
-    output: File,
-    errors: Option<File>,
-    /// The program's end of its terminal: ours fails to read while nobody has
-    /// that one open, as before the program does.
-    terminal: Option<OwnedFd>,
+    program: Program,
 }
 
 /// One of the sessions that are open in a machine, until it is dropped.
@@ -161,11 +150,14 @@ impl Machines {
                 leader: spawned.pid,
                 beside,
                 unit,
-                exit: spawned.exit,
-                input: Some(master.try_clone()?),
-                output: master,
-                errors: None,
-                terminal: Some(slave),
+                program: Program {
+                    exit: code_of(spawned.exit),
+                    input: Some(master.try_clone()?),
+                    output: master,
+                    errors: None,
+                    terminal: true,
+                    held: Some(slave),
+                },
             }
         } else {
             let [input, output, errors] = streams.expect("one or the other");
@@ -176,17 +168,25 @@ impl Machines {
                 leader: spawned.pid,
                 beside,
                 unit,
-                exit: spawned.exit,
-                input: Some(input.1.into()),
-                output: output.0.into(),
-                errors: Some(errors.0.into()),
-                terminal: None,
+                program: Program {
+                    exit: code_of(spawned.exit),
+                    input: Some(input.1.into()),
+                    output: output.0.into(),
+                    errors: Some(errors.0.into()),
+                    terminal: false,
+                    held: None,
+                },
             }
         };
         // It keeps the ends it was given until then.
         drop(command);
         Ok(begun)
     }
+}
+
+/// Waits for the end of a program of the agent's, and says its exit code.
+fn code_of(exit: mpsc::Receiver<Exit>) -> Box<dyn FnOnce() -> i32 + Send> {
+    Box::new(move || exit.recv().ok().and_then(|exit| exit.code).unwrap_or(1))
 }
 
 /// A unit of the machine's own systemd, which logs the user in with PAM.
@@ -275,101 +275,14 @@ fn open_terminal(
     Ok((master.into(), slave, name.to_string_lossy().into_owned()))
 }
 
-fn resize(terminal: impl AsFd, size: Size) -> io::Result<()> {
-    let size = Winsize {
-        ws_row: size.rows,
-        ws_col: size.columns,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    Ok(tcsetwinsize(terminal, size)?)
-}
-
 impl Begun {
     /// Carries the session to its end over `client`. Blocking.
-    pub fn carry(mut self, client: UnixStream) -> io::Result<()> {
-        let to_client = std::sync::Mutex::new(client.try_clone()?);
-        let send = |piece: Piece| {
-            let mut client = to_client.lock().expect("never poisoned");
-            client.write_all(&piece.encode())
-        };
-        // When the program ended, so that nobody waits for what it left running
-        // with its output.
-        let ended = OnceLock::new();
-        let ended = &ended;
-        let pass_on = |from: File, piece: fn(Vec<u8>) -> Piece| {
-            let mut from = from;
-            let mut buffer = vec![0; MAX_PIECE];
-            // A terminal that nobody has open any more is an error to read.
-            while more_comes(&from, ended)
-                && let Ok(len @ 1..) = from.read(&mut buffer)
-            {
-                if send(piece(buffer[..len].to_vec())).is_err() {
-                    break;
-                }
-            }
-        };
-        let input = self.input.take();
-        let over = AtomicBool::new(false);
-        let over = &over;
-        let (beside, unit, leader) = (&self.beside, self.unit, self.leader);
-        let terminal = self.terminal.is_some();
-        let slave = self.terminal;
-        std::thread::scope(|scope| {
-            let output = scope.spawn(|| pass_on(self.output, Piece::Output));
-            let errors = self
-                .errors
-                .map(|errors| scope.spawn(|| pass_on(errors, Piece::Errors)));
-            let hearing = client.try_clone()?;
-            scope.spawn(move || {
-                hear(hearing, input, terminal);
-                // The client left in the middle: so does the program. It may be
-                // only starting, so it is told until it is over.
-                for times in 0.. {
-                    if over.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    match &unit {
-                        Some(unit) => end_unit(beside, unit),
-                        None => end_session(beside, leader, times > 5),
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-            });
-            let exit = self.exit.recv();
-            let _ = ended.set(Instant::now());
-            drop(slave);
-            // All it said, before that it ended.
-            let _ = output.join();
-            let _ = errors.map(std::thread::ScopedJoinHandle::join);
-            let code = exit.ok().and_then(|exit| exit.code).unwrap_or(1);
-            let _ = send(Piece::Exit(code));
-            over.store(true, Ordering::SeqCst);
-            client.shutdown(std::net::Shutdown::Both)
+    pub fn carry(self, client: UnixStream) -> io::Result<()> {
+        let (beside, unit, leader) = (self.beside, self.unit, self.leader);
+        self.program.carry(client, |times| match &unit {
+            Some(unit) => end_unit(&beside, unit),
+            None => end_session(&beside, leader, times > 5),
         })
-    }
-}
-
-/// Waits until there is something to read, or nothing more to wait for: the
-/// program ended, and what it said is all read. What it left running may go on
-/// for ever.
-fn more_comes(from: &File, ended: &OnceLock<Instant>) -> bool {
-    const LAST_WORDS: Duration = Duration::from_secs(1);
-    loop {
-        let after = ended.get().map(Instant::elapsed);
-        if after.is_some_and(|after| after > LAST_WORDS) {
-            return false;
-        }
-        let wait = Timespec {
-            tv_sec: 0,
-            tv_nsec: 50_000_000,
-        };
-        match poll(&mut [PollFd::new(from, PollFlags::IN)], Some(&wait)) {
-            Ok(0) if after.is_some() => return false,
-            Ok(0) | Err(Errno::INTR) => {}
-            // Also at its end, which reading says.
-            _ => return true,
-        }
     }
 }
 
@@ -409,39 +322,6 @@ fn end_session(beside: &Beside, leader: i32, for_good: bool) {
 fn session_of(stat: &str) -> Option<i32> {
     let (_, rest) = stat.rsplit_once(')')?;
     rest.split_whitespace().nth(3)?.parse().ok()
-}
-
-/// Gives the program what the client sends, until either is gone.
-fn hear(mut client: UnixStream, mut input: Option<File>, terminal: bool) {
-    let mut pieces = Pieces::default();
-    let mut buffer = vec![0; MAX_PIECE];
-    loop {
-        match pieces.next_piece() {
-            Ok(Some(Piece::Input(bytes))) => {
-                if !bytes.is_empty() {
-                    if let Some(input) = &mut input {
-                        // It may not want any more.
-                        let _ = input.write_all(&bytes);
-                    }
-                } else if !terminal {
-                    input = None;
-                }
-                continue;
-            }
-            Ok(Some(Piece::Resize(size))) => {
-                if let Some(input) = input.as_ref().filter(|_| terminal) {
-                    let _ = resize(input, size);
-                }
-                continue;
-            }
-            Ok(None) => {}
-            Ok(Some(_)) | Err(_) => return,
-        }
-        match client.read(&mut buffer) {
-            Ok(0) | Err(_) => return,
-            Ok(len) => pieces.push(&buffer[..len]),
-        }
-    }
 }
 
 #[cfg(test)]

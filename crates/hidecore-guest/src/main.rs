@@ -4,8 +4,9 @@
 //! writable root over it and runs again as `hidecore-guest agent`: the
 //! guest's init, and the daemon's hands there. The same binary is the
 //! launcher and the init of the environments (`environment NAME`,
-//! `environment-init NAME`) and of the machines (`machine-…`) and, as
-//! `hidecore-runtime`, what dockerd runs containers with. Run by hand as any other PID (for a test), it
+//! `environment-init NAME`) and of the machines (`machine-…`), as
+//! `hidecore-runtime` what dockerd runs containers with, and as `mac` and
+//! `xdg-open` a program in a machine. Run by hand as any other PID (for a test), it
 //! skips the init duties and only listens.
 
 /// Logs to the console with the time since boot, as the kernel does. Each
@@ -60,6 +61,13 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = args.collect();
     if std::path::Path::new(&name).file_name() == Some(hybrid::RUNTIME.as_ref()) {
         return hybrid::runtime(&args);
+    }
+    let tool = std::path::Path::new(&name).file_name();
+    if let Some(code) = tool
+        .and_then(|tool| tool.to_str())
+        .and_then(|tool| machine::tools::run(tool, &args))
+    {
+        return code;
     }
     match args.first().map(String::as_str) {
         Some("agent") => agent::main(),

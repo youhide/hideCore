@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use hidecore_core::machine::Share;
 use hidecore_guest::root::Root;
-use rustix::fs::{Mode, OFlags, fstat, open};
+use rustix::fs::{FileType, Mode, OFlags, fstat, open};
 use rustix::mount::{MountFlags, MoveMountFlags, OpenTreeFlags, move_mount, open_tree};
 use serde::{Deserialize, Serialize};
 
@@ -124,17 +124,22 @@ impl Table {
         })
     }
 
-    /// Adds a folder of the VM's own.
+    /// Adds a folder of the VM's own, or a file.
     pub fn add(&mut self, source: &Path, target: &str, read_only: bool) -> io::Result<()> {
-        let source = open(source, FOLDER | OFlags::NOFOLLOW, Mode::empty())?;
+        let source = open(source, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?;
         self.put(&source, target, read_only)?;
         Ok(())
     }
 
     fn put(&mut self, source: &OwnedFd, target: &str, read_only: bool) -> io::Result<PathBuf> {
         let place = self.folder.join(self.gifts.len().to_string());
-        fs::create_dir(&place)?;
-        attach(source, &open(&place, FOLDER, Mode::empty())?, read_only)?;
+        if FileType::from_raw_mode(fstat(source)?.st_mode).is_dir() {
+            fs::create_dir(&place)?;
+        } else {
+            fs::write(&place, "")?;
+        }
+        let on = open(&place, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?;
+        attach(source, &on, read_only)?;
         self.gifts.push(Gift {
             place: place.clone(),
             target: target.to_owned(),

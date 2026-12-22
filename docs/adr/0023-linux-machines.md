@@ -647,6 +647,41 @@ five distributions:
   with spaces. It wakes a machine and the VM in 3.7 s.
 - Not tried yet: VS Code, Zed and a JetBrains IDE.
 
+## Mac commands
+
+Point 7, tried in QEMU with a Linux host in the Mac's place:
+
+- **Who asks is known by the way it comes, not by what it says.** Each machine has
+  a socket of its own in a folder that only its mounts have, and the kernel says
+  which range of users the program at the other end is of. Both have to fit. A
+  machine that is allowed handed the folder of its socket to another one on purpose:
+  that one could connect, and was refused. A privileged container with the VM's
+  processes and network finds no such folder.
+- **The Mac listens for nothing.** Vsock has no namespaces, so a port on the Mac
+  could be reached by every machine and container, each saying what it likes of
+  itself. The daemon connects to the agent instead, is told that somebody asked, and
+  fetches it.
+- **Who may is only on the Mac,** in `~/.hidecore/commands.json`, which no machine
+  sees, and is looked up at each command. The guest is not told: it could only
+  repeat it. A file that cannot be read allows nobody.
+- Taking it away ends what still runs. A machine that is deleted loses it, and one
+  that is made begins without, whatever one of its name had.
+- Only the machine's user and its root can ask, not its services: a web server that
+  was broken into has no business on the Mac.
+- `mac` runs the command through the user's login shell, for the `PATH` a terminal
+  has, and passes each word on as it is. It is in the same folder only if the machine
+  has that one from the Mac, and else in the home folder: `/etc` there is another.
+  Never as root: `sudo mac` is the user too, and a daemon that runs as root runs none.
+- The daemon's log has the name of each command and not its arguments, which may be
+  secrets.
+- **Web addresses** are checked on the Mac, more strictly than a browser reads them:
+  what two programs could read differently is refused. Five a minute for each
+  machine. `xdg-open` for anything else is the distribution's own, if it has one.
+- `mac` and `xdg-open` are the agent's own binary, by a link in `/usr/local/bin` that
+  is not put over anything the user has there.
+- What this does not hold back: a machine that is allowed can lend its way to
+  whoever it likes, as any program on the Mac can.
+
 ## What the owner chose
 
 On 2026-12-22, as proposed, and with the folders as a setting besides.

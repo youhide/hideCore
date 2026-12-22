@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use super::gifts::{Gift, Table};
 use super::net::{Address, interface};
-use super::{CGROUPS, HELPERS, PATH, STATE, ssh};
+use super::{CGROUPS, HELPERS, PATH, STATE, asks, ssh};
 use crate::init::{AGENT, HOST, NETWORK, mount_fs};
 use crate::sys;
 
@@ -189,6 +189,11 @@ fn give(launch: &Launch) -> io::Result<()> {
     }
     for said in table.add_shares(Path::new(HOST), &launch.shares, &launch.hidden)? {
         log!("machine {}: {said}", launch.name);
+    }
+    let asks = state.join("asks");
+    if asks.is_dir() {
+        table.add(&asks, asks::FOLDER, true)?;
+        table.add(Path::new(AGENT), asks::TOOL, true)?;
     }
     let gifts = serde_json::to_vec(&table.gifts).map_err(io::Error::other)?;
     fs::write(launch.gifts(), gifts)
@@ -370,7 +375,13 @@ fn build(launch: &Launch) -> io::Result<()> {
     let gifts: Vec<Gift> =
         serde_json::from_slice(&fs::read(launch.gifts())?).map_err(io::Error::other)?;
     for gift in gifts {
-        bind(&gift.place, &at(&root.folder(&gift.target)?))?;
+        let target = if gift.place.is_dir() {
+            root.folder(&gift.target)?
+        } else {
+            root.write(&gift.target, "", 0o755)?;
+            root.open(&gift.target, OFlags::PATH, Mode::empty())?
+        };
+        bind(&gift.place, &at(&target))?;
     }
     // Mount points for PID 1, which can only mount what belongs to it.
     for folder in ["/proc", "/sys"] {

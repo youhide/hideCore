@@ -18,6 +18,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::asks::Ask;
 use crate::domains::Site;
 use crate::files::Place;
 use crate::machine::{Choices, Machine, NewMachine, Session, Share};
@@ -29,7 +30,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 13;
+pub const GUEST_PROTOCOL_VERSION: u32 = 14;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -72,6 +73,9 @@ pub enum StreamTarget {
     /// [`AgentMessage::Done`] or an error, whether it speaks; then the stream is
     /// the server's connection.
     Ssh { machine: String },
+    /// The connection of the program behind an [`AgentMessage::Asked`]. The host
+    /// says first, with an [`crate::asks::Answer`], what comes of it.
+    Asked { id: u64 },
 }
 
 /// The largest datagram a UDP stream carries: IPv4's limit.
@@ -126,6 +130,11 @@ pub enum HostMessage {
     /// containers or their published ports change, until the connection
     /// closes.
     Subscribe,
+    /// Asks to be told what the machines ask of the host, with an
+    /// [`AgentMessage::Asked`] for each, until the connection closes. The host is
+    /// always the one that connects: vsock does not say which machine or container
+    /// a connection comes from.
+    Asks,
     /// Starts a machine and waits until its system is up. `shares` are the
     /// host's folders for one without a list of its own, `hidden` are folders in
     /// them that no machine sees, also not by a list of its own, and `key` is the public
@@ -180,6 +189,14 @@ pub enum AgentMessage {
         code: Option<i32>,
         stdout: String,
         stderr: String,
+    },
+    /// A program in a machine asks the host for something, for
+    /// [`HostMessage::Asks`]. It waits, not for long, for the host to fetch it
+    /// with [`StreamTarget::Asked`].
+    Asked {
+        id: u64,
+        machine: String,
+        ask: Ask,
     },
     /// What there is, for [`HostMessage::Subscribe`]: how many containers run,
     /// every port they publish, every host folder or file they mount (within

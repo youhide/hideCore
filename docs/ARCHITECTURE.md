@@ -92,12 +92,13 @@ graph TD
 | `hidecore-core` | The model (environments, containers as hideCore sees them, projects, ports, mounts), configuration (`config.toml`), and the wire types of both protocols: client↔daemon and host↔guest. | `serde`, `toml`. No I/O beyond reading files, no platform code. |
 | `hidecore-platform` | One backend per platform behind a common interface: start, stop, pause and resume the engine host; open streams to it; share folders; report resources. The macOS backend drives Virtualization.framework. | `hidecore-core`, `objc2-virtualization` (macOS). Allowed `unsafe` only in `src/macos/`. |
 | `hidecore-stream` | How one connection crosses between host and guest, the same code at both ends, with flow control of its own ([ADR 0019](adr/0019-every-stream-has-its-own-flow-control.md)). | `tokio`. |
+| `hidecore-session` | Both ends of a program that runs somewhere else, with its terminal: a shell in a machine, and a command of the Mac's that a machine asked for. | `hidecore-core`, `rustix`, `signal-hook`. |
 | `hidecore-grpc` | One gRPC call over a connection that is already open: the client's to BuildKit, the agent's to containerd. | `h2`, `prost`, `tokio`. |
 | `hidecore-licenses` | Runs when packages are built, and is in none: lists what is in one, with its licenses and sources ([ADR 0025](adr/0025-licenses-are-read-from-what-is-packaged.md)). | `hidecore-core`, `spdx`, `zip`. |
-| `hidecore-daemon` | `hidecored`: the per-user daemon. Lifecycle, the Docker socket proxy, port forwarding, file events, idle freezing, memory reclamation, the control API. | `hidecore-core`, `hidecore-platform`, `hidecore-stream`, `tokio`. |
-| `hidecore-guest` | The agent inside the VM, built for Linux (musl, static): the guest's init ([ADR 0011](adr/0011-the-guest-system-image.md)). Brings the guest up, runs the environments, watches Docker events, answers the daemon, reads the files of volumes and images ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)). That last part is a library, tested on Linux without a VM. | `hidecore-core`, `hidecore-grpc`, `hidecore-stream`, `bollard`, `rustix`, `tokio`, `tokio-vsock`. Allowed `unsafe` only in `src/sys.rs`, to enter namespaces. |
+| `hidecore-daemon` | `hidecored`: the per-user daemon. Lifecycle, the Docker socket proxy, port forwarding, file events, idle freezing, memory reclamation, the control API. | `hidecore-core`, `hidecore-platform`, `hidecore-session`, `hidecore-stream`, `tokio`. |
+| `hidecore-guest` | The agent inside the VM, built for Linux (musl, static): the guest's init ([ADR 0011](adr/0011-the-guest-system-image.md)). Brings the guest up, runs the environments, watches Docker events, answers the daemon, reads the files of volumes and images ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)). That last part is a library, tested on Linux without a VM. | `hidecore-core`, `hidecore-grpc`, `hidecore-session`, `hidecore-stream`, `bollard`, `rustix`, `tokio`, `tokio-vsock`. Allowed `unsafe` only in `src/sys.rs`, to enter namespaces. |
 | `hidecore-client` | What clients share: the control API, changes to `config.toml` that keep the user's comments, a small Docker API client, the copy from another engine ([ADR 0016](adr/0016-migrating-between-docker-engines.md)), and the live picture of what runs ([ADR 0018](adr/0018-the-app-looks-without-touching.md)). Blocking, on threads of its own; no GPUI. | `hidecore-core`, `serde_json`, `toml_edit`; `hidecore-grpc`, `prost` and `tokio` to speak to BuildKit. |
-| `hidecore-cli` | `hidecore`: a thin client of the control API; on macOS it also registers the daemon's launch agent. | `hidecore-client`, `hidecore-core`, `hidecore-platform` (macOS), `clap`. |
+| `hidecore-cli` | `hidecore`: a thin client of the control API; on macOS it also registers the daemon's launch agent. | `hidecore-client`, `hidecore-core`, `hidecore-session`, `hidecore-platform` (macOS), `clap`. |
 | `hidecore-update` | Finds a newer release on GitHub, checks it and puts the whole app in the place of this one ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). What differs by system is behind one interface; only macOS has it. | `hidecore-client`, `hidecore-core` (macOS); `ureq`, `sha2`, `rustix`. |
 | `hidecore-ui` | The desktop app and the menu-bar item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-client`, `hidecore-core`, `hidecore-platform` (the machine's facts), `hidecore-update`, `gpui`, `tray-icon`. |
 | `hidecore-bench` | The benchmark runner: drives hideCore and the other engines through the same scenarios and records the results. | `hidecore-core`. |
@@ -231,7 +232,9 @@ namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
   it is a login like any other (`machine/session.rs`); in Alpine it is `su -l`.
   `ssh` reaches a machine through `hidecore ssh-proxy`, for which the agent starts
   the machine's own `sshd` with that one connection (`machine/ssh.rs`): nothing
-  listens.
+  listens. `mac` and `xdg-open` in a machine ask the Mac through a socket that only
+  that machine has (`machine/asks.rs`); the daemon fetches what was asked and decides
+  (`commands.rs`).
   What a container image lacks to be a system is installed by the scripts in
   `machine/setup/`. `machine/look.rs` finds out what the Mac has to know: the
   ports a machine listens on, and which of the Mac's folders it watches.

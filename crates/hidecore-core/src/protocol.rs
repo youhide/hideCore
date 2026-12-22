@@ -74,6 +74,12 @@ pub enum ClientMessage {
         name: String,
         choices: Choices,
     },
+    /// Whether the programs in a machine may run commands on this host, as its
+    /// user.
+    AllowCommands {
+        name: String,
+        on: bool,
+    },
     /// Leads to an SSH server in a machine, which is started if it does not run.
     /// Answered with [`ServerMessage::Done`]; from then on the connection is
     /// that server's.

@@ -990,6 +990,7 @@ mod tests {
             rest: machine::Rest::Off,
             choices: machine::Choices::default(),
             ssh: Default::default(),
+            commands: false,
         };
         let asleep = machine::Machine {
             running: false,
