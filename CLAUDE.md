@@ -152,6 +152,9 @@ Results and numbers: `docs/spikes/`.
   name, and such an agent has none. Through `SMAppService` the app is
   responsible (ADR 0013): macOS asks once, on screen, and remembers. A
   container that hangs on a bind mount may be waiting on that question.
+- macOS asks one such question at a time, for all apps: while hideCore's was on
+  the screen unanswered, containers and builds in OrbStack hung on the external
+  disk too, also after it was restarted. Look at the screen first.
 - `VZLinuxRosettaDirectoryShare` does not exist on Intel: calling it panics
   with "class could not be found". Look the class up first
   (`macos::rosetta()`).
