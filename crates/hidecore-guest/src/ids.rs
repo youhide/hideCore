@@ -3,7 +3,7 @@
 //! In the VM each has a million that nobody else has, and its files keep the
 //! IDs their distribution gave them: the mount translates (ADR 0023). In the box
 //! on Linux such a mount is not to be had. There each has 65,536 of its own, and
-//! its files belong to those on the disk, too (ADR 0030).
+//! its files belong to those on the disk, too (ADR 0031).
 //!
 //! The user of the computer is in a machine only if it is given a folder, as its
 //! user: only so can it write there as the user.

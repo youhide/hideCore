@@ -1,6 +1,6 @@
 # First steps
 
-hideCore runs Docker containers on your computer, and Linux machines on a Mac. It has an app to see and
+hideCore runs Docker containers and Linux machines on your computer. It has an app to see and
 run them, a command line, and the real Docker Engine: `docker`, Compose and buildx work as you know them.
 
 ![The hideCore window, with a Compose project open beside the list](../../site/assets/projects.webp)
@@ -56,5 +56,5 @@ An open window does not keep it awake. While it sleeps, the app shows what it la
 
 - You have images and volumes in another engine: [bring them over](moving.md).
 - Your project is slow to install or build: [fast folders](files.md#fast-folders).
-- You need a whole Linux system, and not a container: [Linux machines](machines.md), on a Mac.
+- You need a whole Linux system, and not a container: [Linux machines](machines.md).
 - Something does not work: [when something fails](troubleshooting.md).

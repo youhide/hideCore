@@ -1,5 +1,5 @@
 //! The user IDs that a Linux computer sets aside for a user, in `/etc/subuid` and
-//! `/etc/subgid`, and what the box does with them (ADR 0028, ADR 0030).
+//! `/etc/subgid`, and what the box does with them (ADR 0028, ADR 0031).
 //!
 //! | In the box | On the computer |
 //! |---|---|

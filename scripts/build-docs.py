@@ -39,7 +39,7 @@ GROUPS = [
         ("files", "Mount folders, reload on save, and keep generated folders fast."),
         ("ports", "Publish ports, and open containers by name without one."),
         ("https", "Open the names of containers over HTTPS with a certificate of your own."),
-        ("machines", "Make a Linux machine on a Mac, open a shell, use ssh, and choose what it sees."),
+        ("machines", "Make a Linux machine, open a shell, use ssh, and choose what it sees."),
         ("processors", "Run and build images for another processor."),
     ]),
     ("Look after it", [

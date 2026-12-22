@@ -237,7 +237,7 @@ How they work is decided in
       namespaces that takes the VM's place (ADR 0028). *Tried in QEMU on
       Ubuntu 26.04 and Fedora 45; no real computer yet.*
 - [x] Linux machines as system containers in the same box, each with user IDs of
-      its own, which the first one asks for (ADR 0030). *Tried in QEMU on
+      its own, which the first one asks for (ADR 0031). *Tried in QEMU on
       Ubuntu 26.04 and Fedora 45, with all five distributions; no real computer
       and no arm64 yet.*
 - [ ] The app and the CLI work the same as on macOS.

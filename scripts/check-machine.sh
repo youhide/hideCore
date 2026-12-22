@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tries on a Linux computer what docs/SECURITY.md says of hideCore's Linux machines
-# there (ADR 0030): what one can do, and what is left if its walls fail. hideCore has
+# there (ADR 0031): what one can do, and what is left if its walls fail. hideCore has
 # to run, with user IDs for machines (`hidecore machine allow`); nothing needs root.
 # It makes two machines and deletes them.
 # Usage: scripts/check-machine.sh

@@ -96,7 +96,7 @@ What it costs, and what we do about it:
 | `uidmap` may be missing | The package depends on it; `hidecore start` says so by name |
 | Ports below 1024 | Names answer on 7080, as they already do where 80 is taken. A container that publishes 80 runs, and the app and `hidecore status` name the setting that keeps the port from it. We do not change that setting |
 | Files of a container's other users belong to numbers the user does not own | The same as with any Docker on Linux, one step further: root's files are the user's, which is the better half |
-| 65,536 IDs, fewer than machines are given in the VM | Machines have a range of their own ([ADR 0030](0030-on-linux-a-machine-has-ids-of-its-own.md)) |
+| 65,536 IDs, fewer than machines are given in the VM | Machines have a range of their own ([ADR 0031](0031-on-linux-a-machine-has-ids-of-its-own.md)) |
 | No `io` or `cpuset` limits as systems come | Docker warns and ignores them; nothing of ours needs them |
 | Another program for the network | We carry `pasta`, pinned, with its sources ([ADR 0025](0025-licenses-are-read-from-what-is-packaged.md)) |
 
@@ -165,7 +165,7 @@ freezes idle containers uses `cgroup.freeze`.
 - Machines (ADR 0023) need more IDs than a user has. Either one range is shared
   among them, and root in one is not kept from another's files by the IDs, or
   the package asks for a larger range in `/etc/subuid`.
-  [ADR 0030](0030-on-linux-a-machine-has-ids-of-its-own.md) decides for the second,
+  [ADR 0031](0031-on-linux-a-machine-has-ids-of-its-own.md) decides for the second,
   after an escape test.
 - Docker looks for a free port in the box, not on the computer. For those it
   chooses itself the box has a range of its own, next to the one the computer

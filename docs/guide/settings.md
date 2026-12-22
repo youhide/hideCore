@@ -78,7 +78,7 @@ See [which folders can be mounted](files.md#which-folders-can-be-mounted).
 
 ## Linux machines
 
-On a Mac: the folders that machines see, with `:ro` for only reading, and whether machines sleep.
+The folders that machines see, with `:ro` for only reading, and whether machines sleep.
 
 ```toml
 [machines]

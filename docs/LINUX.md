@@ -2,7 +2,7 @@
 
 Docker without a VM and without root: it runs in a box of the user's own namespaces
 ([ADR 0028](adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)). Linux machines
-run in the same box ([ADR 0030](adr/0030-on-linux-a-machine-has-ids-of-its-own.md)).
+run in the same box ([ADR 0031](adr/0031-on-linux-a-machine-has-ids-of-its-own.md)).
 
 ## Installing it
 

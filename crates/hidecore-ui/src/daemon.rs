@@ -77,7 +77,7 @@ pub fn machines_are_allowed() -> bool {
     cfg!(feature = "testing") || hidecore_client::machines::are_allowed()
 }
 
-/// Has this computer allow machines, which asks for the password (ADR 0030).
+/// Has this computer allow machines, which asks for the password (ADR 0031).
 pub fn allow_machines() -> io::Result<()> {
     let command = command().ok_or_else(|| {
         io::Error::other("this app is not in a whole hideCore: `hidecore machine allow` does it")

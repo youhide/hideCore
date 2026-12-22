@@ -1,4 +1,4 @@
-//! What is left of a machine on Linux when the walls fail (ADR 0030): the folders
+//! What is left of a machine on Linux when the walls fail (ADR 0031): the folders
 //! and the processes that it is not to see are handed to it, as an open folder of
 //! the box's, the way a leak has let programs out of containers before. Then only
 //! its IDs keep it from them.

@@ -27,11 +27,12 @@ It is there in every terminal opened after hideCore's first start. If yours does
 
 ## Linux machines
 
-On a Mac. [Linux machines](machines.md) explains them.
+[Linux machines](machines.md) explains them.
 
 | Command | What it does |
 | --- | --- |
 | `hidecore machine create NAME` | Makes one. `--distro`, `--share`, `--no-share`, `--no-ports` and `--keep-running` choose |
+| `hidecore machine allow` | On Linux, sets user IDs aside for machines, which asks for your password once |
 | `hidecore machine list` | Those there are, their ports, and who uses them |
 | `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running` or `mac-commands` |
 | `hidecore machine start NAME` | Starts it |

@@ -217,7 +217,7 @@ fn add_profile(launcher: &Path) -> io::Result<()> {
     }))
 }
 
-/// Has root set user IDs aside for machines, which it asks for once (ADR 0030).
+/// Has root set user IDs aside for machines, which it asks for once (ADR 0031).
 /// They stay when hideCore goes: files elsewhere could be theirs.
 pub fn set_ids_aside() -> io::Result<()> {
     let etc = |file: &str| fs::read_to_string(Path::new("/etc").join(file)).unwrap_or_default();

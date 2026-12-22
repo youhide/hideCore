@@ -133,7 +133,7 @@ pub fn choose(client: &mut Client, name: &str, choices: Choices) -> io::Result<(
 }
 
 /// Whether this computer lets hideCore make machines. On Linux it has to set user
-/// IDs aside for them first (ADR 0030).
+/// IDs aside for them first (ADR 0031).
 pub fn are_allowed() -> bool {
     #[cfg(target_os = "linux")]
     return hidecore_core::subids::has_machines(

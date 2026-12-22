@@ -89,7 +89,7 @@ struct Later {
 }
 
 /// Whose the files of a machine's user are on the disk: on Linux they follow whom
-/// that user is (ADR 0030).
+/// that user is (ADR 0031).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Owner {

@@ -91,7 +91,7 @@ holds there with the box in the VM's place, but for this:
 - **What listens only on the computer's loopback stays out of reach.** `pasta`, which carries the
   box's network, would open it by default, at the gateway's address. hideCore turns that off.
 - **A machine has user IDs of its own,** which are nobody's on the computer
-  ([ADR 0030](adr/0030-on-linux-a-machine-has-ids-of-its-own.md)). What breaks out of one
+  ([ADR 0031](adr/0031-on-linux-a-machine-has-ids-of-its-own.md)). What breaks out of one
   reaches only what everybody may: nothing of the user's, of a container's or of another
   machine's that is not open to all.
 - **Unless it was given a folder.** Then its user is the user of the computer, and what breaks out
