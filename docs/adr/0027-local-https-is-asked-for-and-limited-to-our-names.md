@@ -52,8 +52,8 @@ So it is for some projects, and most need nothing.
    | `app.localhost`, `127.0.0.1` | no | no | no | no | no |
 
    Edge [always enforces](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/enforcelocalanchorconstraintsenabled)
-   them, also in a root. Safari and the system's own check on macOS are to be tried
-   before anything is built: if they do not honor the limits, this proposal falls.
+   them, also in a root. The system's own check on macOS 15 (`SecTrust`), which Safari goes by, honors
+   them as well, in a root too. It also took `127.0.0.1` from a CA that is limited by names alone.
 4. **The intermediate's key** is worth what it can do: pretend to be a page of
    `hidecore.localhost`, to this computer only. Still, a container that was given the home
    folder must not read it, so it is not a plain file where the system has something
@@ -133,15 +133,18 @@ So it is for some projects, and most need nothing.
 ## What to decide
 
 Whether hideCore should ask for this trust at all. **Recommended: yes, as proposed, after
-the user's own certificate,** which brings the proxy and is of use by itself; then the CA,
-if Safari and macOS pass the check of point 3.
+the user's own certificate,** which brings the proxy and is of use by itself; then the CA.
+macOS passed the check of point 3.
 
 ## Checked, and open
 
 - Checked on Linux: the table above, and that without the exclusion of addresses they are
   accepted. The versions are OpenSSL 3.0, `curl` 8.5, Node 22.24, Go 1.27, Java 21 and
   Chromium 159, the last with the CA in its user database.
-- Open, on macOS: whether Safari, Chrome and `curl` honor the limits; what exactly macOS
+- Checked on macOS 15.8, with `SecTrust` and the root given to it for that one check, so
+  that nothing was trusted: `hidecore.localhost` and what is below it yes; `app.localhost`,
+  `example.com` and `127.0.0.1` no.
+- Open, on macOS: the same in Safari, Chrome and `curl` themselves; what exactly macOS
   asks, and whether from the daemon or only from the app; whether the keychain keeps the key
   for `hidecored` alone through an update.
 - Open, on Windows: that the system asks before it adds a root for the user. What was found
