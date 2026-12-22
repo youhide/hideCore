@@ -312,6 +312,15 @@ fn a_whole_project() {
         assert!(lines.lines.iter().is_sorted_by_key(|line| line.time));
     }
 
+    // An image with a project's labels, and what somebody runs from it.
+    docker.docker(&["commit", "shop-db-1", "posing:1"]);
+    let stranger = ["--detach", "--init", "--network=none", "--name=stranger"];
+    docker.docker(&[&["run"], &stranger[..], &["posing:1"]].concat());
+    let now = window.until("the stranger", |now| {
+        state(now, "stranger") == Some(ContainerState::Running)
+    });
+    assert_eq!(Project::all(&now.containers)[0].containers.len(), 2);
+
     let name = || "shop".to_owned();
     window.act(Action::StopProject(name())).unwrap();
     running(0);
@@ -320,7 +329,17 @@ fn a_whole_project() {
     window.act(Action::RestartProject(name())).unwrap();
     running(2);
     window.act(Action::RemoveProject(name())).unwrap();
-    let now = window.until("nothing left", |now| now.containers.is_empty());
+    let now = window.until("the project gone", |now| now.containers.len() == 1);
+    assert_eq!(
+        state(&now, "stranger"),
+        Some(ContainerState::Running),
+        "it was never of the project"
+    );
+    docker.docker(&["rm", "--force", "stranger"]);
+    docker.docker(&["rmi", "posing:1"]);
+    window.until("nothing left", |now| {
+        now.containers.is_empty() && now.images.len() == 1
+    });
     assert_eq!(now.volumes[0].name, "shop_data", "the data stays");
     let gone = window.act(Action::StartProject(name()));
     assert!(gone.is_err());
@@ -534,11 +553,13 @@ fn builds_as_they_happen() {
             .iter()
             .find(|step| step.name.contains("hello"))
             .unwrap();
-        let lines: Vec<_> = hello
+        let mut lines: Vec<_> = hello
             .lines
             .iter()
             .map(|line| (line.text.as_str(), line.is_error))
             .collect();
+        // Two streams: BuildKit does not say which came first.
+        lines.sort_unstable();
         assert_eq!(lines, [("hello ana", false), ("oops", true)]);
         assert!(progress.steps.iter().all(|step| step.ended.is_some()));
     });
