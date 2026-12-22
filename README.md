@@ -10,7 +10,7 @@ Docker containers and Linux machines on macOS, Linux and Windows: fast to
 start, light when idle, free and open source. Written in Rust, as a sibling of
 [hideTerm](https://github.com/youhide/hideTerm).
 
-**[Architecture](docs/ARCHITECTURE.md)** · **[Roadmap](docs/ROADMAP.md)** · **[Benchmarks](docs/BENCHMARKS.md)** · **[Decisions](docs/adr/README.md)**
+**[Website](https://youhide.github.io/hideCore/)** · **[Architecture](docs/ARCHITECTURE.md)** · **[Roadmap](docs/ROADMAP.md)** · **[Benchmarks](docs/BENCHMARKS.md)** · **[Decisions](docs/adr/README.md)**
 
 [![CI](https://github.com/youhide/hideCore/actions/workflows/ci.yml/badge.svg)](https://github.com/youhide/hideCore/actions/workflows/ci.yml)
 [![Guest](https://github.com/youhide/hideCore/actions/workflows/guest.yml/badge.svg)](https://github.com/youhide/hideCore/actions/workflows/guest.yml)
@@ -18,6 +18,8 @@ start, light when idle, free and open source. Written in Rust, as a sibling of
 [![Rust](https://img.shields.io/badge/rust-stable-orange?logo=rust)](https://www.rust-lang.org)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)
 ![Status](https://img.shields.io/badge/status-early%20development-yellow)
+
+<img src="site/assets/projects.webp" width="860" alt="The hideCore window: two Compose projects in a list, and one of them open beside it, with its services">
 
 </div>
 

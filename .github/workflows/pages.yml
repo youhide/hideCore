@@ -1,8 +1,11 @@
 name: Website
 
-# Publishes site/ to the gh-pages branch, for GitHub Pages to serve. Only by
-# hand until the website is public; then it runs on pushes to site/ too.
+# Publishes site/ to the gh-pages branch, for GitHub Pages to serve, whenever it
+# changes.
 on:
+  push:
+    branches: [main]
+    paths: ["site/**"]
   workflow_dispatch:
 
 permissions:

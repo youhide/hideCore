@@ -24,6 +24,35 @@ if (tilt && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
   update();
 }
 
+// A look at each section of the app. The arrows move between the tabs.
+const tour = document.querySelector("[data-tour]");
+if (tour) {
+  const tabs = [...tour.querySelectorAll("[role=tab]")];
+  const picture = tour.querySelector("img");
+  const choose = (tab) => {
+    tabs.forEach((one) => {
+      one.setAttribute("aria-selected", one === tab);
+      one.tabIndex = one === tab ? 0 : -1;
+    });
+    picture.src = `assets/${tab.dataset.shot}.webp`;
+    picture.alt = tab.dataset.alt;
+    tour.querySelector("[role=tabpanel]").setAttribute("aria-labelledby", tab.id);
+  };
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => choose(tab));
+    tab.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      const next = tabs[(index + step + tabs.length) % tabs.length];
+      choose(next);
+      next.focus();
+    });
+  });
+  // The others are ready before they are asked for.
+  addEventListener("load", () => tabs.forEach((tab) => (new Image().src = `assets/${tab.dataset.shot}.webp`)));
+}
+
 // A light that follows the pointer over the feature cards.
 document.querySelectorAll(".card").forEach((card) =>
   card.addEventListener("pointermove", (e) => {

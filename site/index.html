@@ -9,7 +9,11 @@
   <meta property="og:title" content="hideCore">
   <meta property="og:description" content="Run everything. Natively. Docker containers and Linux machines, written in Rust, free and open source.">
   <meta property="og:type" content="website">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="https://youhide.github.io/hideCore/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:url" content="https://youhide.github.io/hideCore/">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -49,14 +53,7 @@
       <p class="fine">Free · MIT or Apache-2.0 · macOS first, then Linux and Windows</p>
 
       <div class="showcase" data-tilt>
-        <div class="window term">
-          <div class="titlebar"><i></i><i></i><i></i><span>~/Git/shop</span></div>
-<pre><code><span class="p">$</span> hidecore start
-<span class="p">$</span> docker context use hidecore
-<span class="p">$</span> docker compose up --detach
-<span class="p">$</span> hidecore machine create ubuntu
-<span class="p">$</span> hidecore shell ubuntu</code></pre>
-        </div>
+        <img class="window shot" src="assets/projects.webp" width="2160" height="1402" fetchpriority="high" alt="The hideCore window: the Compose projects shop and blog in a list, and shop open beside it, with its services, their addresses and actions">
         <div class="glow" aria-hidden="true"></div>
       </div>
     </section>
@@ -75,17 +72,38 @@
         <p class="sub">All of this runs now, built from source, on the Intel Mac hideCore is developed on. It has not run on Apple silicon yet: that starts with the first release.</p>
       </div>
 
+      <div class="tour reveal" data-tour>
+        <div class="tabs" role="tablist" aria-label="Sections of the app">
+          <button role="tab" id="tab-containers" aria-controls="tour" aria-selected="true" data-shot="containers" data-alt="All containers in a table, with their state, image, ports and project">Containers</button>
+          <button role="tab" id="tab-images" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="images" data-alt="The images, with their tags, sizes and age, and which are in use">Images</button>
+          <button role="tab" id="tab-volumes" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="volumes" data-alt="The volumes, with their sizes and who uses them">Volumes</button>
+          <button role="tab" id="tab-machines" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="machines" data-alt="Two Linux machines, Ubuntu and Fedora, and the settings of one of them">Machines</button>
+          <button role="tab" id="tab-activity" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="activity" data-alt="What each container and machine uses of the processor, the memory, the disk and the network, with curves of the last minutes">Activity</button>
+          <button role="tab" id="tab-settings" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="settings" data-alt="The settings: processors, memory, disk, sleep and shared folders">Settings</button>
+        </div>
+        <div id="tour" role="tabpanel" aria-labelledby="tab-containers">
+          <img class="shot" src="assets/containers.webp" width="2160" height="1402" loading="lazy" alt="All containers in a table, with their state, image, ports and project">
+        </div>
+      </div>
+
       <div class="bento">
+        <article class="card wide reveal">
+          <div class="copy">
+            <h3>Everything about a container, beside the list</h3>
+            <p>Its state, addresses, mounts and variables, its output as it comes, and a shell in your terminal with one click. The files in a volume or an image open without starting anything.</p>
+          </div>
+          <img class="shot" src="assets/container.webp" width="2160" height="1402" loading="lazy" alt="A container open beside the list, with its facts and what it uses right now">
+        </article>
         <article class="card reveal">
           <div class="copy">
-            <h3>The tools you already use</h3>
-            <p>Docker's own engine answers, so <code>docker</code>, Compose and buildx work as they are. On a Mac without them, hideCore brings its own.</p>
+            <h3>Linux machines, for when a container is not enough</h3>
+            <p>Ubuntu, Debian, Fedora, Arch or Alpine, with an init system of their own, your user, and your folders at the same paths. One that nobody uses goes to sleep, and the next shell wakes it. <code>ssh</code>, <code>scp</code> and <code>git</code> reach it by name, with no port open.</p>
           </div>
-          <div class="term">
-            <div class="titlebar"><i></i><i></i><i></i><span>zsh</span></div>
-<pre><code><span class="p">$</span> docker run -d -p 8080:80 nginx
-<span class="p">$</span> docker compose up
-<span class="p">$</span> docker buildx build --platform linux/arm64 .</code></pre>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Names, not port numbers</h3>
+            <p>Each project, container and machine with a web page has a name under <code>localhost</code>, such as <code>shop.hidecore.localhost</code>. No <code>-p</code>, no <code>/etc/hosts</code>, and two projects can both use port 3000. In Safari it takes macOS 26.</p>
           </div>
         </article>
         <article class="card reveal">
@@ -93,12 +111,11 @@
             <h3>Asleep until you need it</h3>
             <p>With no container running, the VM stops and gives its memory back. The next <code>docker</code> command starts it again. With idle containers, it can pause instead.</p>
           </div>
-          <div class="term">
-            <div class="titlebar"><i></i><i></i><i></i><span>config.toml</span></div>
-<pre><code><span class="h">[idle]</span>
-<span class="k">after</span> = <span class="s">"5m"</span>
-<span class="c"># Pause with containers that get no traffic</span>
-<span class="k">freeze</span> = <span class="s">"no-traffic"</span></code></pre>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Memory that adds up</h3>
+            <p>Activity shows what each container and machine holds, and where the rest of the VM’s memory goes, the part that nobody uses included.</p>
           </div>
         </article>
         <article class="card reveal">
@@ -106,82 +123,24 @@
             <h3>Save on the Mac, reload in Linux</h3>
             <p>Edits reach file watchers inside containers and machines, so hot reload works with no polling to turn on.</p>
           </div>
-          <div class="term">
-            <div class="titlebar"><i></i><i></i><i></i><span>zsh</span></div>
-<pre><code><span class="p">$</span> docker run -v "$PWD:/app" -w /app \
-    -p 5173:5173 node npm run dev -- --host</code></pre>
-          </div>
         </article>
         <article class="card reveal">
           <div class="copy">
             <h3>Dependencies where they are fast</h3>
-            <p>Keep <code>node_modules</code>, <code>target</code> or <code>.venv</code> on the VM's own disk while the code stays shared. Only for the projects you choose.</p>
-          </div>
-          <div class="term">
-            <div class="titlebar"><i></i><i></i><i></i><span>config.toml</span></div>
-<pre><code><span class="h">[hybrid.projects]</span>
-<span class="s">"~/Git/shop"</span> = [<span class="s">"node_modules"</span>]
-<span class="s">"~/Git/api"</span> = [<span class="s">"target"</span>]</code></pre>
-          </div>
-        </article>
-        <article class="card reveal">
-          <div class="copy">
-            <h3>Linux machines, for when a container is not enough</h3>
-            <p>Ubuntu, Debian, Fedora, Arch or Alpine, with an init system of their own, your user, and your folders at the same paths. One that nobody uses goes to sleep, and the next shell wakes it.</p>
-          </div>
-          <div class="term">
-            <div class="titlebar"><i></i><i></i><i></i><span>zsh</span></div>
-<pre><code><span class="p">$</span> hidecore machine create ubuntu
-<span class="p">$</span> hidecore shell ubuntu
-<span class="p">$</span> hidecore shell ubuntu make test</code></pre>
-          </div>
-        </article>
-        <article class="card reveal">
-          <div class="copy">
-            <h3>ssh, with nothing to set up inside</h3>
-            <p><code>ssh</code>, <code>scp</code>, <code>git</code> and tunnels reach a machine by its name. No port is opened for it, and no key is yours to manage.</p>
-          </div>
-          <div class="term">
-            <div class="titlebar"><i></i><i></i><i></i><span>zsh</span></div>
-<pre><code><span class="p">$</span> hidecore ssh setup
-<span class="p">$</span> ssh ubuntu.hidecore
-<span class="p">$</span> scp notes.txt ubuntu.hidecore:</code></pre>
-          </div>
-        </article>
-        <article class="card reveal">
-          <div class="copy">
-            <h3>Names, not port numbers</h3>
-            <p>Each project, container and machine with a web page has a name under <code>localhost</code>. No <code>-p</code>, no <code>/etc/hosts</code>, and two projects can both use port 3000. In Safari it takes macOS 26.</p>
-          </div>
-          <div class="term">
-            <div class="titlebar"><i></i><i></i><i></i><span>Compose project “shop”</span></div>
-<pre><code><span class="s">http://shop.hidecore.localhost</span>
-<span class="s">http://api.shop.hidecore.localhost</span>
-<span class="s">http://ubuntu.hidecore.localhost</span></code></pre>
-          </div>
-        </article>
-        <article class="card reveal">
-          <div class="copy">
-            <h3>The Mac’s commands, if you allow it</h3>
-            <p>Web pages that a program in a machine opens show in the Mac’s browser. Running commands on the Mac is off, and you turn it on for one machine at a time.</p>
-          </div>
-          <div class="term">
-            <div class="titlebar"><i></i><i></i><i></i><span>ubuntu</span></div>
-<pre><code><span class="c"># On the Mac, once:</span>
-<span class="p">$</span> hidecore machine set ubuntu mac-commands on
-<span class="c"># In the machine:</span>
-<span class="p">$</span> mac open report.pdf</code></pre>
+            <p>Keep <code>node_modules</code>, <code>target</code> or <code>.venv</code> on the VM’s own disk while the code stays shared. Only for the projects you choose.</p>
           </div>
         </article>
         <article class="card wide reveal">
           <div class="copy">
-            <h3>An app that starts with your projects</h3>
-            <p>Each Compose project is one item, with its services, merged logs, addresses and actions. Images, volumes, networks, builds and machines have their own lists, and the files in a volume or an image open without starting anything. Activity shows what each container and machine uses, and where the VM’s memory goes, the part that nobody uses included. It is a native window, drawn on the GPU, with an item in the menu bar.</p>
+            <h3>Dark at night, light by day</h3>
+            <p>The app follows the system, with hideTerm’s colors: Dracula and Alucard. It is a native window, drawn on the GPU, with an item in the menu bar.</p>
           </div>
+          <img class="shot" src="assets/projects-light.webp" width="2160" height="1402" loading="lazy" alt="The hideCore window in light colors, with the same projects">
         </article>
       </div>
 
       <ul class="grid-list reveal">
+        <li><b>The Mac’s commands from a machine</b>, off until you turn them on for one. Web pages open in the Mac’s browser either way.</li>
         <li><b>Published ports</b>, TCP and UDP, and those a machine listens on, answer on the Mac's <code>localhost</code>.</li>
         <li><b>Bind mounts</b> from your home, other disks and the temporary folders.</li>
         <li><b>Other architectures</b> run too: arm64 images on an Intel Mac, through QEMU's user emulator.</li>
@@ -215,17 +174,16 @@
         <a class="link" href="https://github.com/youhide/hideCore/blob/main/docs/BENCHMARKS.md">Read the method →</a><br>
         <a class="link" href="https://github.com/youhide/hideCore/blob/main/docs/ARCHITECTURE.md">Read the architecture →</a>
       </div>
-      <div class="term" aria-label="Configuration example">
-            <div class="titlebar"><i></i><i></i><i></i><span>~/.config/hidecore/config.toml</span></div>
-<pre><code><span class="c"># Every setting has a default</span>
-<span class="h">[vm]</span>
-<span class="k">cpus</span> = <span class="n">6</span>
-<span class="k">memory</span> = <span class="s">"8 GiB"</span>
-<span class="k">disk</span> = <span class="s">"256 GiB"</span>
+      <div class="term" aria-label="The same from a terminal">
+            <div class="titlebar"><i></i><i></i><i></i><span>Or from a terminal</span></div>
+<pre><code><span class="c"># Docker as you know it</span>
+<span class="p">$</span> docker compose up --detach
+<span class="p">$</span> docker buildx build --platform linux/arm64 .
 
-<span class="c"># The folders containers may mount</span>
-<span class="h">[shares]</span>
-<span class="k">paths</span> = [<span class="s">"~/Git"</span>, <span class="s">"/tmp"</span>]</code></pre>
+<span class="c"># And the machines</span>
+<span class="p">$</span> hidecore machine create ubuntu
+<span class="p">$</span> hidecore shell ubuntu make test
+<span class="p">$</span> ssh ubuntu.hidecore</code></pre>
           </div>
     </section>
 
