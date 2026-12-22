@@ -52,6 +52,11 @@ being told.
    **A service is always under its project**, so the `web` of two projects are
    two names. There is no `web.hidecore.localhost`, unless a container is called
    `web`.
+   **An image cannot put itself in a project.** What is run from it has its labels, so
+   one from anywhere could take the name of a project here with `docker run` alone,
+   and did when it was tried. The project counts only if Compose or the user gave
+   it to the container: if the label, or Compose's `config-hash`, is not the same as
+   the image's.
 2. Names are compared in lower case, with `_` and `.` as `-`: Docker allows what
    a host name does not. If two still are the same, a project comes before a
    container, then the older before the newer, and the app says which one has

@@ -4,13 +4,12 @@
 use std::collections::BTreeMap;
 
 use hidecore_core::costs::held;
-use hidecore_core::domains::{PORT_LABEL, Site};
+use hidecore_core::domains::{PORT_LABEL, PROJECT_LABEL as PROJECT, Site, is_in_project};
 use serde_json::Value;
 
 use crate::docker::text;
 
 /// Compose writes these on everything it makes.
-const PROJECT: &str = "com.docker.compose.project";
 const SERVICE: &str = "com.docker.compose.service";
 const DEPENDS_ON: &str = "com.docker.compose.depends_on";
 const ONE_OFF: &str = "com.docker.compose.oneoff";
@@ -172,6 +171,21 @@ impl Container {
         self.labels
             .get(ONE_OFF)
             .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+    }
+}
+
+/// Takes the containers out of the projects that only the labels of their images name.
+pub(crate) fn leave_projects(containers: &mut [Container], images: &[Image]) {
+    for container in containers.iter_mut().filter(|one| one.project().is_some()) {
+        let image = images.iter().find(|image| image.id == container.image_id);
+        let own = is_in_project(
+            |label| container.labels.get(label).map(String::as_str),
+            |label| image?.labels.get(label).map(String::as_str),
+        );
+        if !own {
+            container.labels.remove(PROJECT);
+            container.labels.remove(SERVICE);
+        }
     }
 }
 
@@ -506,6 +520,22 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn an_image_does_not_join_a_project() {
+        let compose = json!({ PROJECT: "shop", SERVICE: "web", "x": "y" });
+        let read = |image: &str| {
+            Container::read(&json!({ "Names": ["/a"], "ImageID": image, "Labels": compose }))
+        };
+        let image = |id: &str, labels: &Value| Image::read(&json!({ "Id": id, "Labels": labels }));
+        let images = [image("plain", &json!({})), image("posing", &compose)];
+        let mut containers = [read("plain"), read("posing"), read("gone")];
+        leave_projects(&mut containers, &images);
+        let projects = containers.each_ref().map(Container::project);
+        assert_eq!(projects, [Some("shop"), None, Some("shop")]);
+        assert_eq!(containers[1].service(), None);
+        assert_eq!(containers[1].labels["x"], "y");
+    }
 
     #[test]
     fn a_container_from_docker_s_list() {

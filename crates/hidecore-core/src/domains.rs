@@ -13,6 +13,22 @@ pub const SUFFIX: &str = "hidecore.localhost";
 /// The label that says which port has a container's pages, or `none`.
 pub const PORT_LABEL: &str = "hidecore.http.port";
 
+/// What Compose writes on a container: its project, and what it was made from.
+pub const PROJECT_LABEL: &str = "com.docker.compose.project";
+const HASH_LABEL: &str = "com.docker.compose.config-hash";
+
+/// Whether a container is in the project that its labels name. An image has labels
+/// too, and what is run from it has them: one from anywhere could so put itself in
+/// a project here, and take its name. Compose, and a user who sets the label, leave
+/// the container with something that the image does not have.
+pub fn is_in_project<'a, 'b>(
+    container: impl Fn(&str) -> Option<&'a str>,
+    image: impl Fn(&str) -> Option<&'b str>,
+) -> bool {
+    let own = |label| container(label).is_some_and(|value| image(label) != Some(value));
+    container(PROJECT_LABEL).is_some() && (own(PROJECT_LABEL) || own(HASH_LABEL))
+}
+
 /// TCP ports that never have pages to show, however they are exposed: remote
 /// shells, mail, TLS, databases, queues, caches.
 const NOT_WEB: [u16; 26] = [
@@ -407,6 +423,31 @@ mod tests {
 
     fn container(name: &str) -> Place {
         Place::Container(format!("id-{name}"))
+    }
+
+    #[test]
+    fn an_image_puts_nothing_in_a_project() {
+        let labels = |project: &'static str, hash: &'static str| {
+            move |label: &str| {
+                let value = match label {
+                    PROJECT_LABEL => project,
+                    HASH_LABEL => hash,
+                    _ => "",
+                };
+                (!value.is_empty()).then_some(value)
+            }
+        };
+        let none = labels("", "");
+        // By Compose, by hand, and from an image that Compose built.
+        assert!(is_in_project(labels("shop", "1"), none));
+        assert!(is_in_project(labels("shop", ""), none));
+        assert!(is_in_project(labels("shop", "1"), labels("shop", "")));
+        // From an image that was made of a project's container.
+        assert!(is_in_project(labels("shop", "2"), labels("shop", "1")));
+        // `docker run` of images with such labels.
+        assert!(!is_in_project(labels("shop", ""), labels("shop", "")));
+        assert!(!is_in_project(labels("shop", "1"), labels("shop", "1")));
+        assert!(!is_in_project(none, none));
     }
 
     #[test]

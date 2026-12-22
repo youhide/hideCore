@@ -70,7 +70,7 @@ async fn pages_of_containers_that_publish_nothing() {
     let mut sites: Vec<Site> = Vec::new();
     for id in [&shop, &blog, &beside, &host, &inside, &alone] {
         let container = docker.inspect_container(id, None).await.unwrap();
-        sites.push(containers::site(&container, 0));
+        sites.push(containers::site(&container, 0, &Default::default()));
     }
     let leads = |name: &str| match domains::route(&sites, name) {
         Route::To {

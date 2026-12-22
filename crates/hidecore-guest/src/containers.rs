@@ -1,6 +1,7 @@
 //! What hideCore needs of a container to give its pages a name (ADR 0021),
 //! and the way to them.
 
+use std::collections::HashMap;
 use std::io;
 use std::net::IpAddr;
 use std::path::Path;
@@ -8,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use bollard::Docker;
 use bollard::models::{ContainerInspectResponse, RestartPolicyNameEnum};
-use hidecore_core::domains::{PORT_LABEL, Site};
+use hidecore_core::domains::{PORT_LABEL, PROJECT_LABEL, Site, is_in_project};
 use tokio::net::TcpStream;
 
 use crate::containerd::rfc3339;
@@ -22,11 +23,20 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const STARTING: Duration = Duration::from_secs(10);
 
 /// A container that runs, as far as its names go. `created` is from the list,
-/// where Docker says it as a number.
-pub fn site(container: &ContainerInspectResponse, created: i64) -> Site {
+/// where Docker says it as a number, and `image` has the labels of its image.
+pub fn site(
+    container: &ContainerInspectResponse,
+    created: i64,
+    image: &HashMap<String, String>,
+) -> Site {
     let config = container.config.as_ref();
     let labels = config.and_then(|config| config.labels.as_ref());
     let label = |name: &str| labels.and_then(|labels| labels.get(name)).cloned();
+    let own = is_in_project(
+        |name| labels?.get(name).map(String::as_str),
+        |name| image.get(name).map(String::as_str),
+    );
+    let of_project = |name: &str| label(name).filter(|_| own);
     let exposed = config.and_then(|config| config.exposed_ports.as_ref());
     let published = container
         .network_settings
@@ -52,8 +62,8 @@ pub fn site(container: &ContainerInspectResponse, created: i64) -> Site {
             .unwrap_or_default()
             .trim_start_matches('/')
             .to_owned(),
-        project: label("com.docker.compose.project"),
-        service: label("com.docker.compose.service"),
+        project: of_project(PROJECT_LABEL),
+        service: of_project("com.docker.compose.service"),
         created,
         ports,
         label: label(PORT_LABEL),
@@ -151,7 +161,7 @@ mod tests {
 
     #[test]
     fn a_container_of_a_project() {
-        let container = serde_json::from_value(serde_json::json!({
+        let container: ContainerInspectResponse = serde_json::from_value(serde_json::json!({
             "Id": "abc",
             "Name": "/shop-web-1",
             "Config": {
@@ -166,9 +176,14 @@ mod tests {
             "NetworkSettings": {
                 "Ports": { "9229/tcp": [{ "HostIp": "", "HostPort": "9229" }], "3000/tcp": null },
             },
-        }));
+        }))
+        .unwrap();
+        // Its image has the same labels: they say nothing of the container.
+        let image = container.config.clone().unwrap().labels.unwrap();
+        let stranger = site(&container, 7, &image);
+        assert_eq!((stranger.project, stranger.service), (None, None));
         assert_eq!(
-            site(&container.unwrap(), 7),
+            site(&container, 7, &HashMap::new()),
             Site {
                 id: "abc".into(),
                 name: "shop-web-1".into(),
