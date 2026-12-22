@@ -101,7 +101,7 @@ graph TD
 | `hidecore-client` | What clients share: the control API, changes to `config.toml` that keep the user's comments, a small Docker API client, the copy from another engine ([ADR 0016](adr/0016-migrating-between-docker-engines.md)), and the live picture of what runs ([ADR 0018](adr/0018-the-app-looks-without-touching.md)). Blocking, on threads of its own; no GPUI. | `hidecore-core`, `serde_json`, `toml_edit`; `hidecore-grpc`, `prost` and `tokio` to speak to BuildKit. |
 | `hidecore-cli` | `hidecore`: a thin client of the control API; on macOS it also registers the daemon's launch agent. | `hidecore-client`, `hidecore-core`, `hidecore-session`, `hidecore-platform` (macOS), `clap`. |
 | `hidecore-update` | Finds a newer release on GitHub, checks it and puts the whole app in the place of this one ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). What differs by system is behind one interface; only macOS has it. | `hidecore-client`, `hidecore-core` (macOS); `ureq`, `sha2`, `rustix`. |
-| `hidecore-ui` | The desktop app and the menu-bar item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-client`, `hidecore-core`, `hidecore-platform` (the machine's facts), `hidecore-update`, `gpui`, `tray-icon`. |
+| `hidecore-ui` | The desktop app and the menu-bar or tray item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-client`, `hidecore-core`, `hidecore-platform` (the machine's facts), `hidecore-update`, `gpui`; `tray-icon` (macOS), `ksni` and `zbus` (Linux). |
 | `hidecore-bench` | The benchmark runner: drives hideCore and the other engines through the same scenarios and records the results. | `hidecore-core`. |
 
 Do not create crates before there is code for them. Split one out when the
@@ -117,8 +117,12 @@ permissions in hideCore's name ([ADR 0013](adr/0013-the-daemon-is-the-app-s-laun
 `hidecore start` registers it and `hidecore stop` unregisters it. An app built
 here has no signature that lasts, and so no agent: its `hidecore start` runs
 the daemon itself. Opening the app runs its `hidecore start` when no daemon
-answers. Closing its window leaves the app in the menu bar, unless the user
-turned that off; quitting the app leaves the daemon running.
+answers. Closing its window leaves the app in the menu bar, or in the tray of a
+Linux desktop that has one, unless the user turned that off; quitting the app
+leaves the daemon running. On Linux the window is then closed for good, since
+Wayland hides none, and what it showed waits for the next one (`shown.rs`). There
+the app has a name on the session's D-Bus: opened again, it shows the window of
+the one that runs (`instance.rs`).
 
 It owns everything with state: the VM, the forwarded ports, the shares, the
 environments. Clients never talk to the guest directly.

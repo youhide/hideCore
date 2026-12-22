@@ -31,7 +31,10 @@ identity in the app, the icon and the website:
   cell holds a green (`#50fa7b`) core. No terminal motif: hideCore is not a
   terminal. The two apps read as siblings, not as the same app.
 
-The menu-bar item uses `tray-icon`, since GPUI has no tray support.
+The menu-bar item uses `tray-icon`, since GPUI has no tray support. On Linux
+`tray-icon` would bring GTK and libappindicator into every package. There the item
+is `ksni`'s, which speaks the tray's own D-Bus protocol over the library that GPUI
+uses for D-Bus already. Both show the same menu, written once.
 
 ## Alternatives considered
 

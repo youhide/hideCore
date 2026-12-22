@@ -226,8 +226,9 @@ pub struct AppConfig {
     /// as `"iTerm"`, and a program's elsewhere. `None`: the system's own
     /// choice.
     pub terminal: Option<String>,
-    /// macOS: an item in the menu bar, where the app stays when its window is
-    /// closed. Without it, closing the window quits the app.
+    /// An item in the menu bar on macOS, and in the tray of a Linux desktop that
+    /// has one, where the app stays when its window is closed. Without it, closing
+    /// the window quits the app.
     pub menu_bar: bool,
 }
 

@@ -23,6 +23,7 @@ use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
 use crate::widgets::{button, icon_button, main_button, problem_bar, progress_bar, segmented};
 
+#[derive(Clone)]
 pub enum NewMachineEvent {
     Close,
     /// It is there, and runs.

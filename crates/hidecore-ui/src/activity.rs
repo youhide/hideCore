@@ -20,6 +20,7 @@ use hidecore_core::model::EngineState;
 use crate::engine;
 use crate::icons::{Icon, icon};
 use crate::list::ListEvent;
+use crate::shown;
 use crate::store::Store;
 use crate::table::{self, Width};
 use crate::theme::Colors;
@@ -179,9 +180,10 @@ impl Activity {
         Self {
             _subscriptions: [
                 cx.observe(&store, |this: &mut Self, _, cx| this.refresh(cx)),
-                cx.observe_window_visibility(window, |this, visibility, _, cx| {
-                    this.window_shows = visibility.is_visible();
-                    this.follow(cx);
+                shown::each(window, cx, |window, cx| {
+                    cx.observe_window_visibility(window, |this: &mut Self, visibility, _, cx| {
+                        this.set_window_shows(visibility.is_visible(), cx);
+                    })
                 }),
             ],
             store,
@@ -199,6 +201,11 @@ impl Activity {
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
         }
+    }
+
+    pub fn set_window_shows(&mut self, shows: bool, cx: &mut Context<Self>) {
+        self.window_shows = shows;
+        self.follow(cx);
     }
 
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {

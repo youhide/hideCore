@@ -6,10 +6,10 @@
 mod pictures;
 
 use gpui::{
-    Action, AnyView, AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle,
-    FontWeight, IntoElement, KeyDownEvent, Render, Role, SharedString, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, div, point,
-    prelude::*, px, size,
+    Action, AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
+    IntoElement, KeyDownEvent, MouseMoveEvent, PlatformInput, Render, Role, SharedString,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, div,
+    point, prelude::*, px, size,
 };
 
 use crate::activity::Activity;
@@ -21,13 +21,14 @@ use crate::icons::{Icon, icon};
 use crate::images::Images;
 use crate::list::{List, ListEvent};
 use crate::machines::{self, Machines};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
 use crate::new_machine::{NewMachine, NewMachineEvent};
 use crate::projects::Projects;
 use crate::remembered::Remembered;
 use crate::settings::{Settings, SettingsEvent};
+use crate::shown;
 use crate::sidebar::Sidebar;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
@@ -151,35 +152,35 @@ pub struct MainWindow {
     welcome: Entity<Welcome>,
     /// Whether the welcome is over everything else.
     welcoming: bool,
-    #[cfg(target_os = "macos")]
+    /// In a window that took another's place: GPUI has the pointer where it was in
+    /// that one, on what closed it, until it moves over this one.
+    pointer_is_old: bool,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     menu_bar: Entity<MenuBar>,
     _subscriptions: Vec<Subscription>,
-}
-
-/// The app's main window, whatever else is open.
-pub fn main(cx: &App) -> Option<AnyWindowHandle> {
-    let mut windows = cx.windows().into_iter();
-    windows.find(|window| window.downcast::<MainWindow>().is_some())
 }
 
 /// Brings the main window forward for what another one was asked and cannot do.
 pub fn hand_over(action: &impl Action, cx: &mut App) {
     let action = action.boxed_clone();
-    // After the event: the main window may be the one that handles it.
-    cx.defer(move |cx| {
-        let Some(window) = main(cx) else { return };
-        let _ = window.update(cx, |_, window, cx| {
-            window.activate_window();
-            window.dispatch_action(action, cx);
-        });
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    menu_bar::show_window(cx);
+    shown::in_window(cx, move |window, cx| {
+        window.activate_window();
+        window.dispatch_action(action, cx);
     });
 }
 
-pub fn open(cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(SIZE.0), px(SIZE.1)), cx);
+/// Opens the app's window. `main` is what one showed before it, and `bounds` where.
+pub fn open(before: Option<(Entity<MainWindow>, WindowBounds)>, cx: &mut App) {
+    let (main, bounds) = before.unzip();
+    let bounds = bounds.unwrap_or_else(|| {
+        let size = size(px(SIZE.0), px(SIZE.1));
+        WindowBounds::Windowed(Bounds::centered(None, size, cx))
+    });
     cx.open_window(
         WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {
                 title: Some(TITLE.into()),
                 appears_transparent: true,
@@ -196,20 +197,25 @@ pub fn open(cx: &mut App) {
             icon: crate::window_icon(),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| MainWindow::new(window, cx)),
+        |window, cx| match main {
+            Some(main) => {
+                main.update(cx, |main, cx| {
+                    main.pointer_is_old = true;
+                    main.show_in(window, cx);
+                });
+                main
+            }
+            None => cx.new(|cx| MainWindow::new(window, cx)),
+        },
     )
     .detach_and_log_err(cx);
 }
 
 impl MainWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.set_global(Colors::of(window.appearance()));
         let section = Section::Projects;
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
-        let mut sidebar = Sidebar::remembered(cx);
-        sidebar.fit(window.viewport_size().width.as_f32());
-        crate::set_menus(sidebar.shows(), cx);
+        let sidebar = Sidebar::remembered(cx);
         let store = cx.new(Store::new);
         let search =
             cx.new(|cx| TextField::new("", section.search_hint(), window, cx).into_search());
@@ -225,45 +231,46 @@ impl MainWindow {
         let updates = cx.new(|cx| Updates::new(store.clone(), cx));
         let welcome = cx.new(|cx| Welcome::new(store.clone(), cx));
         let settings = cx.new(|cx| Settings::new(&store, updates.clone(), window, cx));
-        #[cfg(target_os = "macos")]
-        let menu_bar = {
-            let window = window.window_handle();
-            cx.new(|cx| MenuBar::new(store.clone(), &settings, window, cx))
-        };
-        // The app is this one window: it is never removed on its own, which
-        // AppKit does not survive on a Mac with a Touch Bar (hideTerm's
-        // `close_window`).
-        let this = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
-            if this.update(cx, |this, cx| this.close(cx)).is_err() {
-                cx.quit();
-            }
-            false
-        });
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let menu_bar = cx.new(|cx| MenuBar::new(store.clone(), &settings, cx));
         let mut this = Self {
             section,
             sidebar,
             sidebar_button: cx.focus_handle(),
             focus_handle,
             _subscriptions: vec![
-                cx.observe_window_appearance(window, Self::appearance_changed),
-                cx.observe_window_bounds(window, |this, window, cx| {
-                    if this.sidebar.fit(window.viewport_size().width.as_f32()) {
-                        this.sidebar_changed(cx);
-                    }
+                shown::each(window, cx, |window, cx| {
+                    cx.observe_window_appearance(window, Self::appearance_changed)
+                }),
+                shown::each(window, cx, |window, cx| {
+                    cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
+                        if this.pointer_is_old {
+                            // It asks for the pointer again with every size.
+                            let nowhere = MouseMoveEvent {
+                                position: point(px(-1.), px(-1.)),
+                                ..MouseMoveEvent::default()
+                            };
+                            window.dispatch_event(PlatformInput::MouseMove(nowhere), cx);
+                        }
+                        if this.sidebar.fit(window.viewport_size().width.as_f32()) {
+                            this.sidebar_changed(cx);
+                        }
+                    })
                 }),
                 // What had the keyboard is gone, such as a pressed button: without
                 // this no shortcut would work until the next click.
-                cx.on_focus_lost(window, |this, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    // GPUI tells of a loss by comparing two frames: without
-                    // one that has the focus back, it misses the next loss.
-                    cx.defer_in(window, |_, window, _| window.refresh());
+                shown::each(window, cx, |window, cx| {
+                    cx.on_focus_lost(window, |this: &mut Self, window, cx| {
+                        window.focus(&this.focus_handle, cx);
+                        // GPUI tells of a loss by comparing two frames: without
+                        // one that has the focus back, it misses the next loss.
+                        cx.defer_in(window, |_, window, _| window.refresh());
+                    })
                 }),
-                cx.subscribe_in(&search, window, Self::search_changed),
-                cx.subscribe_in(&projects, window, Self::show_in_place),
-                cx.subscribe_in(&activity, window, Self::show_in_place),
-                cx.subscribe_in(&welcome, window, |this, _, event, window, cx| {
+                shown::subscribe(&search, cx, Self::search_changed),
+                shown::subscribe(&projects, cx, Self::show_in_place),
+                shown::subscribe(&activity, cx, Self::show_in_place),
+                shown::subscribe(&welcome, cx, |this, _, event, window, cx| {
                     this.welcome(*event == WelcomeEvent::Show, window, cx);
                 }),
                 cx.subscribe(&settings, |this, _, event, cx| {
@@ -295,9 +302,11 @@ impl MainWindow {
             updates,
             welcome,
             welcoming: false,
-            #[cfg(target_os = "macos")]
+            pointer_is_old: false,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             menu_bar,
         };
+        this.show_in(window, cx);
         #[cfg(feature = "pictures")]
         pictures::take(window, cx);
         if !Remembered::get(cx).welcomed {
@@ -307,10 +316,36 @@ impl MainWindow {
         this
     }
 
-    /// Closing the window quits, unless the app stays in the menu bar.
+    /// Makes `window` its own: the first, and on Linux each that comes after it.
+    fn show_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        shown::set(window, cx);
+        cx.set_global(Colors::of(window.appearance()));
+        self.sidebar.fit(window.viewport_size().width.as_f32());
+        crate::set_menus(self.sidebar.shows(), cx);
+        window.focus(&self.focus_handle, cx);
+        let visible = window.visibility().is_visible();
+        self.activity
+            .update(cx, |activity, cx| activity.set_window_shows(visible, cx));
+        // On macOS it is never removed, which AppKit does not survive on a Mac
+        // with a Touch Bar (hideTerm's `close_window`).
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            if this.update(cx, |this, cx| this.close(cx)).is_err() {
+                cx.quit();
+            }
+            false
+        });
+        cx.notify();
+    }
+
+    /// Closing the window quits, unless the app can be found in the menu bar or the
+    /// tray.
     fn close(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.menu_bar.read(cx).shows() {
+            #[cfg(target_os = "linux")]
+            self.activity
+                .update(cx, |activity, cx| activity.set_window_shows(false, cx));
             menu_bar::put_away(cx);
             return;
         }
@@ -407,7 +442,7 @@ impl MainWindow {
         if self.new_machine.is_none() {
             let store = self.store.clone();
             let form = cx.new(|cx| NewMachine::new(store, window, cx));
-            let events = cx.subscribe_in(&form, window, Self::form_asked);
+            let events = shown::subscribe(&form, cx, Self::form_asked);
             self.new_machine = Some((form, events));
         }
         self.new_machine_away = false;
@@ -659,6 +694,10 @@ impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
         let (section, pane) = self.content(cx);
+        let this = cx.weak_entity();
+        let close = move |_: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.close(cx));
+        };
         let captions = chrome::has_captions(window).then(|| {
             let captions = chrome::Captions {
                 text: colors.muted,
@@ -669,7 +708,7 @@ impl Render for MainWindow {
                 .top_0()
                 .right_0()
                 .h(px(chrome::BAR_HEIGHT))
-                .child(chrome::caption_buttons(window, captions, |_, cx| cx.quit()))
+                .child(chrome::caption_buttons(window, captions, close))
         });
         let views = div()
             .flex()
@@ -773,6 +812,7 @@ impl Render for MainWindow {
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &CloseWindow, _, cx| this.close(cx)))
+            .on_mouse_move(cx.listener(|this, _, _, _| this.pointer_is_old = false))
             .size_full()
             .child(chrome::Frame::of(window).around(content, window, colors))
     }

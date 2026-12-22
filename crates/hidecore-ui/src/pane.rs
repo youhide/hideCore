@@ -25,6 +25,7 @@ use crate::widgets::{button, caption, dot, icon_button, pressable};
 
 pub const LINE_HEIGHT: f32 = 18.;
 
+#[derive(Clone)]
 pub enum PaneEvent {
     Close,
     /// Something to do to the item the pane shows.

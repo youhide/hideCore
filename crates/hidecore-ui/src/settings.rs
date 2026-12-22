@@ -22,6 +22,7 @@ use hidecore_platform::Host;
 use crate::acknowledgements::{Acknowledgements, Closed};
 use crate::engine;
 use crate::icons::Icon;
+use crate::shown;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
@@ -138,10 +139,12 @@ impl Settings {
                     }
                 }),
                 // Back from an editor, maybe.
-                cx.observe_window_activation(window, |this, window, cx| {
-                    if window.is_window_active() {
-                        this.read(cx);
-                    }
+                shown::each(window, cx, |window, cx| {
+                    cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+                        if window.is_window_active() {
+                            this.read(cx);
+                        }
+                    })
                 }),
             ],
         };
@@ -151,7 +154,7 @@ impl Settings {
 
     /// Whether the app has an item in the menu bar. `None` until the file is
     /// read, and while it makes no sense.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn menu_bar(&self) -> Option<bool> {
         Some(self.config.as_ref()?.as_ref().ok()?.app.menu_bar)
     }
@@ -564,19 +567,29 @@ impl Settings {
     }
 
     fn menu_bar_row(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
-        const TITLE: &str = "Show in the menu bar";
-        if !cfg!(target_os = "macos") {
+        let (title, text) = if cfg!(target_os = "macos") {
+            (
+                "Show in the menu bar",
+                "hideCore stays there when its window is closed. Without it, closing the \
+                 window quits the app. The engine runs on either way.",
+            )
+        } else if cfg!(target_os = "linux") {
+            (
+                "Show in the tray",
+                "hideCore stays there when its window is closed. Without it, or on a desktop \
+                 that has no tray, closing the window quits the app. The engine runs on \
+                 either way.",
+            )
+        } else {
             return Vec::new();
-        }
+        };
         let on = config.app.menu_bar;
-        let control = toggle("menu-bar", TITLE, on, Colors::get(cx)).on_click(cx.listener(
+        let control = toggle("menu-bar", title, on, Colors::get(cx)).on_click(cx.listener(
             move |this, _: &ClickEvent, _, cx| {
                 this.change(Change::MenuBar(on.then_some(false)), cx);
             },
         ));
-        let text = "hideCore stays there when its window is closed. Without it, closing the \
-                    window quits the app. The engine runs on either way.";
-        self.row(TITLE, text, None, control, cx)
+        self.row(title, text, None, control, cx)
             .into_iter()
             .collect()
     }
@@ -1084,7 +1097,14 @@ impl Render for Settings {
                     ("When idle", self.idle(&config, cx)),
                     ("Network", self.domains(&config, cx)),
                     ("Shells", self.shells(&config, cx)),
-                    ("Menu bar", self.menu_bar_row(&config, cx)),
+                    (
+                        if cfg!(target_os = "linux") {
+                            "Tray"
+                        } else {
+                            "Menu bar"
+                        },
+                        self.menu_bar_row(&config, cx),
+                    ),
                     ("Updates", self.new_versions(&config, cx)),
                     ("Shared folders", self.shares(&config, cx)),
                     ("Linux machines", self.machines(&config, cx)),

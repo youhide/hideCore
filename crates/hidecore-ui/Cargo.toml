@@ -35,6 +35,10 @@ serde_json.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-icon.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni.workspace = true
+zbus.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 

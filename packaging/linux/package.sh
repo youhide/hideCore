@@ -39,6 +39,9 @@ root=$work/root
 app=$root/usr/lib/hidecore
 install -d "$app/bin" "$app/guest"
 install -m755 "$built/hidecore" "$built/hidecored" "$built/hidecore-ui" "$app/bin/"
+# For the tray, which is told of this folder: an AppImage puts none in the system's.
+install -Dm644 assets/icons/hidecore-tray-symbolic.svg \
+  "$app/share/icons/hidecore-tray-symbolic.svg"
 for file in "$guest"/pasta*; do
     printf "$machine" | cmp -s - <(dd if="$file" bs=1 skip=18 count=1 status=none) \
         || { echo "$file is for another processor" >&2; exit 1; }
