@@ -95,7 +95,7 @@ Current distributions have all of this:
   Ubuntu, or `shadow-utils` on Fedora.
 - A range of IDs for your user in `/etc/subuid` and `/etc/subgid`. Most systems give one to each new user.
 
-It was tried on Debian 13, Ubuntu 26.04 and Fedora 45, on Intel and AMD processors.
+It was tried on Debian 12 and 13, Ubuntu 26.04 and Fedora 45, on Intel and AMD processors.
 
 ## What is different on Linux
 

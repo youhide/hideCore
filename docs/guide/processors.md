@@ -3,14 +3,17 @@
 Images are made for Intel and AMD (`amd64`) or for ARM (`arm64`). Those for the other processor run too,
 slower: each of their programs is translated while it runs.
 
-On a Mac there is nothing to install. On Linux, hideCore uses the emulator of your computer:
+There is nothing to install on a Mac, nor on Linux 6.7 or later, as in Debian 13, Ubuntu 24.04 and
+current Fedoras. `uname -r` says which Linux you have.
 
-| | |
-| --- | --- |
-| Debian 13, Ubuntu 26.04 | `sudo apt install qemu-user-binfmt` |
-| Older Debian and Ubuntu, Fedora | the package `qemu-user-static` |
+On an older one, as in Debian 12, such a container ends at once with `exec format error`, until your
+computer has an emulator of its own:
 
-Without it, such a container ends at once with `exec format error`.
+```bash
+sudo apt install qemu-user-static
+```
+
+It works from then on, without starting hideCore again.
 
 ## Run one
 

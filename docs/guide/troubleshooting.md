@@ -40,7 +40,8 @@ If you said no, allow it in System Settings, Privacy & Security, Files and Folde
 
 ## A container says "exec format error"
 
-Its image is for another processor. See [images for another processor](processors.md).
+Its image is for another processor, and your Linux is older than 6.7. One package helps: see
+[images for another processor](processors.md).
 
 ## A mounted folder is empty, or not found
 
