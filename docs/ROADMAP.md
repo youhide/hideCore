@@ -105,7 +105,7 @@ Prove the hard parts before building on them.
       yet run from Docker Desktop.*
 - [ ] Optional takeover of `/var/run/docker.sock`, through the helper, and back.
 - [x] Menu-bar item: state, start and stop, pages and shells of what runs,
-      quit. The app stays there when its window is closed.
+      the machines, quit. The app stays there when its window is closed.
 - [ ] Releases from the Mac: `scripts/release.sh` builds the universal app with
       the guest that the Guest workflow built and booted, signs all of it with
       Developer ID, the bundled Docker tools too, notarizes it and publishes.

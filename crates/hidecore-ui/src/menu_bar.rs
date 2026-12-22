@@ -11,6 +11,7 @@ use gpui::{ActivationPolicy, AnyWindowHandle, App, Context, Entity, PromptLevel,
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::shell::Place;
 use hidecore_client::show;
+use hidecore_core::machine::Machine;
 use hidecore_core::model::EngineState;
 use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -26,7 +27,11 @@ enum Command {
     Open,
     Settings,
     Browse(String),
+    /// In a container.
     Shell(String),
+    MachineShell(String),
+    StartMachine(String),
+    StopMachine(String),
     Start,
     Wake,
     Sleep,
@@ -53,17 +58,23 @@ fn entries(snapshot: &Snapshot, start: &Start, can_start: bool) -> Vec<Entry> {
         }
         _ => Vec::new(),
     };
-    let containers = match up.len() {
-        0 => None,
-        1 => Some("1 Container".to_owned()),
-        many => Some(format!("{many} Containers")),
-    };
+    // Without a daemon nothing can be done with them.
+    let machines = snapshot.engine.map_or(&[][..], |_| &snapshot.machines);
+    let machines_up = machines.iter().filter(|machine| machine.running).count();
+    let runs: Vec<_> = [(up.len(), "Container"), (machines_up, "Machine")]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| match count {
+            1 => format!("1 {what}"),
+            _ => format!("{count} {what}s"),
+        })
+        .collect();
 
     let (state, _) = engine::state(snapshot, start);
-    let state = match &containers {
-        Some(containers) => format!("{state}, {}", containers.to_lowercase()),
-        None => state.to_owned(),
-    };
+    let state = std::iter::once(state.to_owned())
+        .chain(runs.iter().map(|runs| runs.to_lowercase()))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut entries = vec![
         Entry::Text(state),
         Entry::Separator,
@@ -89,16 +100,25 @@ fn entries(snapshot: &Snapshot, start: &Start, can_start: bool) -> Vec<Entry> {
             entries.push(Entry::Submenu(title.to_owned(), list));
         }
     }
-    if !up.is_empty() {
+    if !machines.is_empty() {
+        let machines = machines.iter().map(|one| machine(one, snapshot)).collect();
+        entries.push(Entry::Submenu("Machines".to_owned(), machines));
+    }
+    if entries.last() != Some(&Entry::Separator) {
         entries.push(Entry::Separator);
     }
 
     let engine = match snapshot.engine {
         None if can_start && *start != Start::Going => Some(item("Start hideCore", Command::Start)),
         Some(EngineState::Stopped) => Some(item("Wake Up", Command::Wake)),
-        Some(EngineState::Running | EngineState::Frozen) => Some(match containers {
-            Some(containers) => item(&format!("Stop {containers} and Sleep"), Command::Sleep),
-            None => item("Go to Sleep", Command::Sleep),
+        // What stops with it is said before the click.
+        Some(EngineState::Running | EngineState::Frozen) => Some(match &*runs {
+            [] => item("Go to Sleep", Command::Sleep),
+            [one] => item(&format!("Stop {one} and Sleep"), Command::Sleep),
+            more => item(
+                &format!("Stop {}, and Sleep", more.join(", ")),
+                Command::Sleep,
+            ),
         }),
         _ => None,
     };
@@ -107,6 +127,25 @@ fn entries(snapshot: &Snapshot, start: &Start, can_start: bool) -> Vec<Entry> {
     }
     entries.push(item("Quit hideCore", Command::Quit));
     entries
+}
+
+/// A machine, and what can be done with it as it is now.
+fn machine(machine: &Machine, snapshot: &Snapshot) -> Entry {
+    let name = &machine.name;
+    let item = |title: &str, command| Entry::Item(title.to_owned(), command);
+    let (state, _) = show::machine_state(machine);
+    let mut entries = vec![Entry::Text(state.to_owned()), Entry::Separator];
+    if let Some(url) = show::machine_address(machine, snapshot) {
+        entries.push(item("Open in Browser", Command::Browse(url)));
+    }
+    // It starts one that does not run.
+    entries.push(item("Open Shell", Command::MachineShell(name.clone())));
+    entries.push(if machine.running {
+        item("Stop", Command::StopMachine(name.clone()))
+    } else {
+        item("Start", Command::StartMachine(name.clone()))
+    });
+    Entry::Submenu(name.clone(), entries)
 }
 
 /// The system's items for `entries`, and what each means, by its ID. An ID
@@ -244,6 +283,11 @@ impl MenuBar {
             }
             Command::Browse(url) => cx.open_url(&url),
             Command::Shell(name) => self.act(Action::OpenShell(Place::Container(name)), cx),
+            Command::MachineShell(name) => {
+                self.act(Action::OpenShell(Place::Machine(name)), cx);
+            }
+            Command::StartMachine(name) => self.act(Action::StartMachine(name), cx),
+            Command::StopMachine(name) => self.act(Action::StopMachine(name), cx),
             Command::Start => self.store.update(cx, Store::start_daemon),
             Command::Wake => self.act(Action::StartEngine, cx),
             Command::Sleep => self.act(Action::StopEngine, cx),
@@ -386,5 +430,72 @@ mod tests {
                 .iter()
                 .any(|entry| matches!(entry, Entry::Submenu(..)))
         );
+    }
+
+    #[test]
+    fn it_has_every_machine() {
+        let machine = |name: &str, running, rest: &str, ports| -> Machine {
+            serde_json::from_value(serde_json::json!({
+                "name": name, "distro": "ubuntu", "release": "26.04", "running": running,
+                "rest": rest, "ports": ports,
+            }))
+            .unwrap()
+        };
+        let page = serde_json::json!([{ "port": 3000, "protocol": "tcp", "taken": false }]);
+        let none = serde_json::json!([]);
+        let mut now = Snapshot {
+            machines: Arc::new(vec![
+                machine("dev", true, "off", page),
+                machine("ubuntu", false, "asleep", none),
+            ]),
+            domains: Some(80),
+            ..snapshot(Some(EngineState::Running), &["db", "web"])
+        };
+        let shown = entries(&now, &Start::NotAsked, true);
+        assert_eq!(
+            shown[0],
+            Entry::Text("Running, 2 containers, 1 machine".into())
+        );
+        let title = "Stop 2 Containers, 1 Machine, and Sleep";
+        assert_eq!(engine_item(&shown), Some((title, &Command::Sleep)));
+        let item = |title: &str, command| Entry::Item(title.into(), command);
+        let dev = vec![
+            Entry::Text("Running".into()),
+            Entry::Separator,
+            item(
+                "Open in Browser",
+                Command::Browse("http://dev.hidecore.localhost".into()),
+            ),
+            item("Open Shell", Command::MachineShell("dev".into())),
+            item("Stop", Command::StopMachine("dev".into())),
+        ];
+        let ubuntu = vec![
+            Entry::Text("Asleep".into()),
+            Entry::Separator,
+            item("Open Shell", Command::MachineShell("ubuntu".into())),
+            item("Start", Command::StartMachine("ubuntu".into())),
+        ];
+        let machines = Entry::Submenu(
+            "Machines".into(),
+            vec![
+                Entry::Submenu("dev".into(), dev),
+                Entry::Submenu("ubuntu".into(), ubuntu),
+            ],
+        );
+        assert!(shown.contains(&machines), "{shown:?}");
+
+        // They can be started while the VM sleeps, and not without a daemon.
+        now.engine = Some(EngineState::Stopped);
+        let has_machines = |now: &Snapshot| {
+            let shown = entries(now, &Start::NotAsked, true);
+            let mut titles = shown.iter().filter_map(|entry| match entry {
+                Entry::Submenu(title, _) => Some(title.clone()),
+                _ => None,
+            });
+            titles.any(|title| title == "Machines")
+        };
+        assert!(has_machines(&now));
+        now.engine = None;
+        assert!(!has_machines(&now));
     }
 }
