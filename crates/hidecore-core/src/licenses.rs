@@ -28,6 +28,7 @@ impl Part {
     pub fn title(self) -> &'static str {
         match self {
             Self::HideCore => "In hideCore's own programs",
+            Self::Vm if cfg!(target_os = "linux") => "The Linux system that Docker runs in",
             Self::Vm => "The Linux system in the VM",
             Self::Docker => "Docker",
         }

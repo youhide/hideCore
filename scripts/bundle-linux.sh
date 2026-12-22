@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds hideCore's folder for Linux: the programs in bin/ and the guest in
-# guest/ (ADR 0028). For development; packages come later (M7).
+# guest/ (ADR 0028). For development: scripts/package-linux.sh makes packages.
 # Usage: scripts/bundle-linux.sh GUEST_DIR [OUT_DIR]
 #   GUEST_DIR  has base.img (guest/README.md)
 #   OUT_DIR    target/hideCore unless given
@@ -29,9 +29,9 @@ rm -rf "$out"
 mkdir -p "$out/bin" "$out/guest"
 cp "$target/$profile/hidecore" "$target/$profile/hidecored" "$target/$profile/hidecore-ui" "$out/bin/"
 cp "$target/$musl/$profile/hidecore-guest" "$out/guest/"
-if [ -f "$guest/pasta" ]; then
-  cp "$guest/pasta" "$out/guest/"
-fi
+for file in "$guest"/pasta*; do
+  [ ! -f "$file" ] || install -m 755 "$file" "$out/guest/"
+done
 
 # The box's base system: the VM's, unpacked, with this build's agent.
 work=$(mktemp -d)

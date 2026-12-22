@@ -78,6 +78,12 @@ pub fn canonical(license: &Expression) -> Vec<String> {
             if !texts.contains(&text) {
                 texts.push(text);
             }
+            if let Some(exception) = one.req.addition.as_ref().and_then(|one| one.id()) {
+                let text = clean(exception.text().as_bytes());
+                if !texts.contains(&text) {
+                    texts.push(text);
+                }
+            }
         }
     }
     texts

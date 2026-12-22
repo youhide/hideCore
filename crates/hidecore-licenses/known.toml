@@ -31,7 +31,7 @@ ours = [
 # Docker's static programs were built on Debian 13. Which of its revisions of
 # glibc cannot be read from them: this was the last one before the release.
 [[linked]]
-files = ["dockerd", "runc", "docker-init"]
+files = ["dockerd", "runc", "docker-init", "docker"]
 name = "glibc"
 version = "2.41-12+deb13u6"
 license = "LGPL-2.1-or-later"
@@ -62,6 +62,17 @@ from = "https://github.com/krallin/tini"
 sources = [
     { url = "https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/t/tini/tini_0.19.0.orig.tar.gz", sha256 = "0fd35a7030052acd9f58948d1d900fe1e432ee37103c5561554408bdac6bbf0d" },
 ]
+
+# What carries the network of the box on Linux (ADR 0028), as guest/build-pasta.sh
+# builds it: static, with musl, which the base image has too, and a few functions
+# of LLVM's.
+[pasta]
+files = ["pasta", "pasta.avx2"]
+version = "2026_12_04.a39d958"
+license = "GPL-2.0-or-later AND BSD-3-Clause"
+from = "https://passt.top"
+source = { url = "https://passt.top/passt/snapshot/passt-2026_12_04.a39d958.tar.gz", sha256 = "3dfd252344d7195bd924eb02959df002f6e6434c4b210a6f43b9330cbec187c7" }
+alpine = ["compiler-rt"]
 
 # Rust's musl targets bring their own.
 [[linked]]

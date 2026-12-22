@@ -175,4 +175,4 @@ freezes idle containers uses `cgroup.freeze`.
 - A hole in the kernel's user namespaces is a hole in the box. It leads to the
   user or to root, where on macOS it led to a VM. The documents have to say so.
 - Still to check: a VPN, `host.docker.internal`, start times on a real
-  processor, and Debian and Arch.
+  processor, and Arch.

@@ -104,7 +104,7 @@ pub fn gather(gathered: &mut Gathered, args: &Args) -> io::Result<PathBuf> {
 }
 
 /// Every file that has content of its own.
-fn files(folder: &Path) -> io::Result<Vec<PathBuf>> {
+pub fn files(folder: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
@@ -118,6 +118,9 @@ fn files(folder: &Path) -> io::Result<Vec<PathBuf>> {
     files.sort();
     Ok(files)
 }
+
+/// What the list calls it.
+pub const KERNEL: &str = "Linux";
 
 fn kernel(gathered: &mut Gathered, args: &Args) -> io::Result<()> {
     let version = fs::read_to_string(args.kernel.join("version"))?;
@@ -153,11 +156,9 @@ fn kernel(gathered: &mut Gathered, args: &Args) -> io::Result<()> {
     let mut texts = texts_in(&source)?;
     let parsed = texts::parse(license).map_err(io::Error::other)?;
     texts.extend(texts::canonical(&parsed));
-    let note = spdx::exception_id("Linux-syscall-note").expect("SPDX has it");
-    texts.push(texts::clean(note.text().as_bytes()));
     let program = Program {
         part: Part::Vm,
-        name: "Linux".to_owned(),
+        name: KERNEL.to_owned(),
         version: format!("{version}, with hideCore's patches"),
         license: license.to_owned(),
         from: "https://www.kernel.org".to_owned(),
@@ -169,7 +170,7 @@ fn kernel(gathered: &mut Gathered, args: &Args) -> io::Result<()> {
 }
 
 /// A library that is inside static programs.
-fn library(
+pub fn library(
     gathered: &mut Gathered,
     library: &Linked,
     index: &alpine::Index,

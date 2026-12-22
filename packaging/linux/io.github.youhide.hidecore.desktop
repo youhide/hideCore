@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=hideCore
+GenericName=Containers
+Comment=Docker containers, images and volumes, without root
+Exec=/usr/lib/hidecore/bin/hidecore-ui
+Icon=io.github.youhide.hidecore
+Terminal=false
+Categories=Development;
+Keywords=docker;container;compose;image;volume;
+StartupWMClass=io.github.youhide.hidecore
+StartupNotify=true

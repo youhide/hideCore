@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+profile=/etc/apparmor.d/hidecore
+if [ "$1" = configure ] && [ -f $profile ] && command -v apparmor_parser >/dev/null; then
+    if apparmor_parser --skip-kernel-load --skip-cache $profile >/dev/null 2>&1; then
+        ! aa-enabled --quiet 2>/dev/null || apparmor_parser -r -T -W $profile || true
+    else
+        # An AppArmor from before user namespaces, as in Debian 12: it has nothing
+        # to allow, and a profile it cannot read makes its service fail.
+        rm -f $profile
+    fi
+fi

@@ -234,7 +234,10 @@ How they work is decided in
       Ubuntu 26.04 and Fedora 45; no real computer yet.*
 - [ ] Linux machines as system containers in the same box.
 - [ ] The app and the CLI work the same as on macOS.
-- [ ] Packages: AppImage, `.deb`, `.rpm`.
+- [x] Packages: `.deb`, `.rpm` and AppImage, for both processors, built when a
+      version is tagged (ADR 0029). *x86_64 tried in QEMU:
+      installed, used and removed on fresh Ubuntu 26.04 and Debian 13 (`.deb`,
+      AppImage) and Fedora 45 (`.rpm`). The aarch64 ones have not been built yet.*
 
 ## M8: Windows host
 

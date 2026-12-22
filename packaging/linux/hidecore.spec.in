@@ -1,0 +1,38 @@
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+# Docker's own programs ask for nothing, and the box brings what is in it.
+%global __requires_exclude_from ^/usr/lib/hidecore/(docker|guest)/.*$
+%global __provides_exclude_from ^/usr/lib/hidecore/.*$
+Name: hidecore
+Version: @VERSION@
+Release: 1
+Summary: Docker containers without a virtual machine and without root
+License: MIT OR Apache-2.0
+URL: https://github.com/youhide/hideCore
+Requires: systemd
+Requires: /usr/bin/newuidmap
+Requires: libvulkan.so.1()(64bit)
+
+%description
+hideCore runs Docker for a user, in namespaces of their own: no virtual machine,
+no root, and nothing of the computer's own is changed. With an app for
+containers, images, volumes and builds, and a command line.
+
+%install
+cp -a @ROOT@/. %{buildroot}/
+
+%preun
+if [ "$1" = 0 ]; then
+@LEAVE@
+fi
+
+%files
+/usr/bin/hidecore
+/usr/lib/hidecore
+/usr/lib/systemd/user/hidecore.service
+/usr/share/applications/io.github.youhide.hidecore.desktop
+/usr/share/icons/hicolor/256x256/apps/io.github.youhide.hidecore.png
+/usr/share/icons/hicolor/scalable/apps/io.github.youhide.hidecore.svg
+%dir /usr/share/doc/hidecore
+%license /usr/share/doc/hidecore/LICENSE-MIT
+%license /usr/share/doc/hidecore/LICENSE-APACHE

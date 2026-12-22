@@ -50,7 +50,12 @@ A list kept by hand is wrong after the first update.
    have glibc, and `runc` libseccomp, linked into them. The LGPL gives whoever
    gets them the right to put in a changed one, and that takes the rest of the
    program.
-7. The guest's part is made by the Guest workflow, as the image is, and what it
+7. **On Linux every package's folder is read the same way** (`hidecore-licenses
+   linux`, [ADR 0029](0029-linux-packages-carry-one-folder.md)), and
+   `hideCore-<version>-linux-<processor>-sources.tar` goes beside the packages. It
+   has no kernel, which the computer brings, and it has passt, which `pasta` is
+   part of: that one we build ourselves.
+8. The guest's part is made by the Guest workflow, as the image is, and what it
    fetched is kept with it: a release carries the sources of what was tested.
 
 `guest/kernel/patches/` is under the kernel's license, GPL-2.0-only, and not

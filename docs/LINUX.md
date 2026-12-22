@@ -1,33 +1,70 @@
 # hideCore on Linux
 
 Docker without a VM and without root: it runs in a box of the user's own namespaces
-([ADR 0028](adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)). This is the
-first piece of [M7](ROADMAP.md): there are no packages yet, and no Linux machines.
+([ADR 0028](adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)). Linux machines
+come later ([M7](ROADMAP.md)).
+
+## Installing it
+
+There is no release for Linux yet. These are the packages that one will have, for x86_64 and
+aarch64 ([ADR 0029](adr/0029-linux-packages-carry-one-folder.md)):
+
+| | |
+| --- | --- |
+| Debian, Ubuntu and others with `apt` | `sudo apt install ./hidecore_VERSION_amd64.deb` |
+| Fedora and others with `dnf` | `sudo dnf install ./hidecore-VERSION-1.x86_64.rpm` |
+| Any of them, without root | `hideCore-VERSION-x86_64.AppImage`: make it executable, and open it |
+
+Then open hideCore, or run `hidecore start`. It also makes the Docker context `hidecore`; an
+installed Docker stays as it is.
+
+The AppImage copies hideCore to `~/.hidecore/app` and runs from there. What comes after its name
+goes to the command line: `./hideCore-VERSION-x86_64.AppImage status`. From then on
+`~/.hidecore/bin/hidecore` is the same command.
+
+A new version is a new package. Containers go on while it is installed, and `hidecore start`, or
+opening the app, changes to it.
+
+### Taking it away
+
+`sudo apt remove hidecore` or `sudo dnf remove hidecore`. With an AppImage:
+
+```bash
+~/.hidecore/bin/hidecore leave
+```
+
+and delete the file. Containers, images and volumes stay in `~/.hidecore`; `hidecore delete`,
+before any of this, deletes those. If the AppImage asked for a password, its AppArmor profile is
+`/etc/apparmor.d/hidecore-` and your user ID.
 
 ## What the computer needs
 
 | | |
 | --- | --- |
 | Linux 5.11 or later, with version 2 of the kernel's cgroups | Every current distribution has them. |
+| glibc 2.35 or later | Debian 12, Ubuntu 22.04 and Fedora 36 have it. Tried are Debian 13, Ubuntu 26.04 and Fedora 45. |
 | systemd, for the user | hideCore is a service of the user's: `hidecore.service`. |
-| `newuidmap` and `newgidmap` | The package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora. |
+| `newuidmap` and `newgidmap` | The packages ask for them. For an AppImage: the package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora. |
 | IDs in `/etc/subuid` and `/etc/subgid` | Most systems give a new user 65,536 of each. |
-| `pasta` | The package `passt`, unless it is in hideCore's own folder. |
 
-On Ubuntu, AppArmor keeps programs it does not know from making namespaces. Its profile for
-hideCore names the folder that hideCore is in:
+On Ubuntu, AppArmor keeps programs it does not know from making namespaces. The `.deb` brings a
+profile for hideCore. With an AppImage the first start asks for a password to add one.
+
+## Building it
+
+The guest comes from the Guest workflow, and everything else is built in a container:
 
 ```bash
-sed "s|/usr/lib/hidecore|$HOME/hideCore|" packaging/linux/apparmor-hidecore | sudo tee /etc/apparmor.d/hidecore
+scripts/fetch-guest.sh target/release-guest
 ```
 
 ```bash
-sudo apparmor_parser -r /etc/apparmor.d/hidecore
+scripts/package-linux.sh VERSION target/release-guest
 ```
 
-## Building and running it
-
-The guest's base image comes from [`guest/`](../guest/README.md), the same as for the Mac.
+The packages are in `dist/`. For development, `scripts/bundle-linux.sh` makes only the folder,
+from a guest built here ([`guest/`](../guest/README.md)); `pasta` is then the computer's own
+(package `passt`), unless the guest's folder has it:
 
 ```bash
 scripts/bundle-linux.sh guest/out/x86_64 ~/hideCore
@@ -36,9 +73,6 @@ scripts/bundle-linux.sh guest/out/x86_64 ~/hideCore
 ```bash
 ~/hideCore/bin/hidecore start
 ```
-
-`hidecore start` also makes the Docker context `hidecore`. An installed Docker stays as it is.
-`~/hideCore/bin/hidecore-ui` is the app.
 
 ## What is different from the Mac
 

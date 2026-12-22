@@ -14,8 +14,24 @@ pub struct Known {
     pub ours: Vec<String>,
     /// Go modules whose text does not say it clearly enough.
     pub go: BTreeMap<String, String>,
+    pub pasta: Pasta,
     /// Libraries inside static programs, which leave no trace there.
     pub linked: Vec<Linked>,
+}
+
+/// The program we build that is not ours.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pasta {
+    /// Its names in hideCore's folder.
+    pub files: Vec<String>,
+    pub version: String,
+    pub license: String,
+    pub from: String,
+    pub source: Source,
+    /// Alpine's packages that are linked into it, besides those of the base image,
+    /// under licenses that do not ask for sources.
+    pub alpine: Vec<String>,
 }
 
 #[derive(Clone, Deserialize)]

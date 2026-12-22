@@ -6,10 +6,11 @@
 //! ```text
 //! hidecore-licenses guest ROOT --kernel guest/kernel --alpine 3.25 …
 //! hidecore-licenses app hideCore.app --guest DIR …
+//! hidecore-licenses linux FOLDER --guest DIR/x86_64 …
 //! ```
 //!
 //! The first runs while the guest's base image is built, where its files still
-//! are files, and the second when the app is packaged. Both read what the
+//! are files, and the others when the app is packaged. Both read what the
 //! programs say of themselves: Cargo's lock file, the module list inside every
 //! Go program, Alpine's database. What none of them says is in `known.toml`.
 
@@ -20,6 +21,7 @@ mod crates;
 mod go;
 mod guest;
 mod known;
+mod linux;
 mod texts;
 
 use std::io;
@@ -52,6 +54,8 @@ enum Command {
     Guest(guest::Args),
     /// The app, with what the guest's own list says.
     App(app::Args),
+    /// hideCore's folder on Linux, with the same.
+    Linux(linux::Args),
 }
 
 /// What a run gathers.
@@ -114,6 +118,7 @@ fn run(args: Args) -> io::Result<()> {
     let out = match args.command {
         Command::Guest(args) => guest::gather(&mut gathered, &args)?,
         Command::App(args) => app::gather(&mut gathered, &args)?,
+        Command::Linux(args) => linux::gather(&mut gathered, &args)?,
     };
     if !gathered.problems.is_empty() {
         return Err(io::Error::other(format!(
