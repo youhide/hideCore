@@ -685,6 +685,17 @@ Point 7, tried in QEMU with a Linux host in the Mac's place:
   root of the VM, which was tried, and the VM's root can enter any machine: while one
   is allowed, such a container can run commands on the Mac too. Other containers and
   machines cannot.
+  Nothing cheap and sound narrows that. Closing the way that was tried
+  (`/proc/sys/kernel/core_pattern`) leaves the others: such a container also has the data
+  disk (`/dev/vdb`, read from one as a try), with the files of every machine, and may
+  load programs into the kernel. Refusing commands while one runs fails too, since it can
+  leave something behind in a machine's files. Users of its own for the Docker
+  environment would hold it, and break what `--privileged` is for. What is sound is
+  another VM for the machines that are allowed, which costs its memory a second time.
+  *Proposed instead: that the sentence shown where commands are allowed says it, "So can
+  a container started with `--privileged`".*
+- A session has `BROWSER=xdg-open` unless the user's profile sets another, for programs
+  that look for a browser themselves and see no desktop, as Python's do.
 - Tried on the Intel Mac: the user and never root, exit codes, words, pipes, 50 MB
   through one, a terminal with its size and Ctrl-C, zsh as the login shell, the same
   folder, and an address in the browser. What runs ends when it is no longer allowed,

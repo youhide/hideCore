@@ -189,6 +189,11 @@ fn code_of(exit: mpsc::Receiver<Exit>) -> Box<dyn FnOnce() -> i32 + Send> {
     Box::new(move || exit.recv().ok().and_then(|exit| exit.code).unwrap_or(1))
 }
 
+/// What opens web addresses for programs that look for a browser themselves and see
+/// no desktop, as Python's do. Set before the user's profile, which may say
+/// otherwise.
+const BROWSER: &str = "BROWSER=xdg-open";
+
 /// A unit of the machine's own systemd, which logs the user in with PAM.
 fn by_systemd(
     unit: &str,
@@ -212,6 +217,7 @@ fn by_systemd(
     run.push(format!("--unit={unit}"));
     run.push(format!("--uid={USER}"));
     run.push(format!("--working-directory={folder}"));
+    run.push(format!("--setenv={BROWSER}"));
     match terminal {
         Some(terminal) => {
             for property in ["StandardInput", "StandardOutput", "StandardError"] {
@@ -239,14 +245,18 @@ fn by_su(user: &User<'_>, folder: &str, kind: Option<&str>, program: &[String]) 
     let kind = format!("TERM={}", kind.unwrap_or("dumb"));
     // `su -l` starts the shell as a login's, but one that is given a command
     // reads the user's profile only if it is told to again.
-    const SHELL: &str = "cd \"$1\"; exec \"$SHELL\" -l";
-    const PROGRAM: &str = "folder=$1; shift; cd \"$folder\"; \
-                           exec \"$SHELL\" -l -c 'exec \"$@\"' \"$SHELL\" \"$@\"";
-    let script = if program.is_empty() { SHELL } else { PROGRAM };
+    let script = if program.is_empty() {
+        format!("cd \"$1\"; exec env {BROWSER} \"$SHELL\" -l")
+    } else {
+        format!(
+            "folder=$1; shift; cd \"$folder\"; \
+             exec env {BROWSER} \"$SHELL\" -l -c 'exec \"$@\"' \"$SHELL\" \"$@\""
+        )
+    };
     // What follows the name is the shell's, also when it looks like an option of
     // `su`'s own.
     let run = [
-        "env", &kind, "su", "-l", "--", user.name, "-c", script, "sh", folder,
+        "env", &kind, "su", "-l", "--", user.name, "-c", &script, "sh", folder,
     ];
     run.into_iter()
         .map(str::to_owned)
@@ -327,6 +337,37 @@ fn session_of(stat: &str) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_browser_for_who_has_said_no_other() {
+        let home = tempfile::tempdir().unwrap();
+        let user = User {
+            name: "ana",
+            home: "/home/ana",
+            shell: "/bin/sh",
+        };
+        let program = ["sh", "-c", "echo $BROWSER in $PWD"].map(str::to_owned);
+        let run = by_su(&user, "/usr", None, &program);
+        // Without `su`, which is root's: what it would run, from the script on.
+        let script = run.iter().position(|word| word == "-c").unwrap() + 1;
+        let said = || {
+            let output = std::process::Command::new("sh")
+                .arg("-c")
+                .args(&run[script..])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("SHELL", "/bin/sh")
+                .env("HOME", home.path())
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert_eq!(said(), "xdg-open in /usr\n");
+        std::fs::write(home.path().join(".profile"), "export BROWSER=lynx\n").unwrap();
+        assert_eq!(said(), "lynx in /usr\n");
+        let run = by_systemd("unit", &user, "/usr", None, None, &program);
+        assert!(run.contains(&"--setenv=BROWSER=xdg-open".to_owned()));
+    }
 
     #[test]
     fn the_session_of_a_process() {
