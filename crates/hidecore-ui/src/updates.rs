@@ -48,6 +48,19 @@ enum State {
     Failed(SharedString, String),
 }
 
+/// Whether another version takes this one's place now. This one then goes by itself,
+/// once it has seen the other open.
+#[cfg(target_os = "linux")]
+struct Replacing(bool);
+
+#[cfg(target_os = "linux")]
+impl gpui::Global for Replacing {}
+
+#[cfg(target_os = "linux")]
+pub fn is_replacing(cx: &gpui::App) -> bool {
+    cx.try_global::<Replacing>().is_some_and(|now| now.0)
+}
+
 pub struct Updates {
     store: Entity<Store>,
     /// `None` where there is nothing to update.
@@ -254,6 +267,8 @@ impl Updates {
             return;
         };
         self.state = State::Replacing(release.version.clone());
+        #[cfg(target_os = "linux")]
+        cx.set_global(Replacing(true));
         cx.notify();
         self.work = Some(cx.spawn(async move |this, cx| {
             let applied = cx.background_spawn(async move { updater.apply(&ready) });
@@ -271,6 +286,8 @@ impl Updates {
                          one and open it."
                     ),
                 };
+                #[cfg(target_os = "linux")]
+                cx.set_global(Replacing(false));
                 this.state = State::Failed(problem.into(), release.page);
                 cx.notify();
             });
