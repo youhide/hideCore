@@ -1,0 +1,429 @@
+//! News of a newer hideCore, in a line under the sections, and the way to it
+//! (ADR 0022): downloaded when the user says so, and put in this one's place
+//! when they say so again, since that stops what runs.
+//!
+//! There is nothing to update on a system without an engine. To see this
+//! there, build with the `testing` feature and start the app with
+//! `HIDECORE_TEST_UPDATE` naming a folder: a server in it says that there is a
+//! new version of an app that is only a folder.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use futures::StreamExt;
+use futures::channel::mpsc;
+use gpui::{
+    AnyElement, ClickEvent, Context, Entity, IntoElement, PromptButton, PromptLevel, Render, Role,
+    SharedString, Subscription, Task, Window, div, prelude::*,
+};
+use hidecore_client::config;
+use hidecore_client::show::{self, Size};
+use hidecore_core::paths::Paths;
+use hidecore_update::{Failure, RELEASES_PAGE, Ready, Release, Updater, Version};
+
+use crate::icons::Icon;
+use crate::store::Store;
+use crate::theme::Colors;
+use crate::widgets::{button, icon_button};
+
+/// The first look waits for the app to settle; then one an hour, a single
+/// request, well inside GitHub's 60 an hour.
+const FIRST: Duration = Duration::from_secs(10);
+const EVERY: Duration = Duration::from_secs(60 * 60);
+/// After a wake, time for the network to come back.
+const AFTER_WAKE: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Debug)]
+enum State {
+    Quiet,
+    Looking,
+    /// This is the latest.
+    Latest,
+    Available(Release),
+    Downloading(Release, u64),
+    Ready(Release, Ready),
+    Replacing(Version),
+    /// What went wrong, and the page to get a release from by hand.
+    Failed(SharedString, String),
+}
+
+pub struct Updates {
+    store: Entity<Store>,
+    /// `None` where there is nothing to update.
+    updater: Option<Arc<Updater>>,
+    /// Why this app cannot replace itself.
+    obstacle: Option<String>,
+    state: State,
+    /// The version the user does not want to hear of now.
+    dismissed: Option<Version>,
+    cancel: Arc<AtomicBool>,
+    work: Option<Task<()>>,
+    _looking: Task<()>,
+    _wake: Subscription,
+}
+
+impl Updates {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        let updater = updater().map(Arc::new);
+        let looking = match updater.clone() {
+            Some(updater) => cx.spawn(async move |this, cx| {
+                let obstacle = cx.background_spawn(async move {
+                    // The app that this one replaced, if it just did.
+                    updater.clean();
+                    updater.obstacle()
+                });
+                let obstacle = obstacle.await;
+                let _ = this.update(cx, |this, _| this.obstacle = obstacle);
+                cx.background_executor().timer(FIRST).await;
+                while this.update(cx, |this, cx| this.look(false, cx)).is_ok() {
+                    cx.background_executor().timer(EVERY).await;
+                }
+            }),
+            None => Task::ready(()),
+        };
+        // A computer that slept through a release hears of it on waking, not
+        // up to an hour later.
+        let this = cx.weak_entity();
+        let wake = cx.on_system_wake(move |cx| {
+            let this = this.clone();
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(AFTER_WAKE).await;
+                let _ = this.update(cx, |this, cx| this.look(false, cx));
+            })
+            .detach();
+        });
+        Self {
+            store,
+            updater,
+            obstacle: None,
+            state: State::Quiet,
+            dismissed: None,
+            cancel: Arc::default(),
+            work: None,
+            _looking: looking,
+            _wake: wake,
+        }
+    }
+
+    /// `hideCore 0.1.0`, where it can be updated.
+    pub fn version(&self) -> Option<String> {
+        let updater = self.updater.as_ref()?;
+        Some(format!("hideCore {}", updater.current()))
+    }
+
+    /// Looks because the user asked: the answer shows whatever it is.
+    pub fn look_now(&mut self, cx: &mut Context<Self>) {
+        self.look(true, cx);
+    }
+
+    fn look(&mut self, asked: bool, cx: &mut Context<Self>) {
+        let Some(updater) = self.updater.clone() else {
+            return;
+        };
+        // One that is on its way, or ready, is news enough.
+        let busy = matches!(
+            self.state,
+            State::Looking | State::Downloading(..) | State::Ready(..) | State::Replacing(_)
+        );
+        if asked {
+            self.dismissed = None;
+            cx.notify();
+        }
+        if busy {
+            return;
+        }
+        if asked {
+            self.state = State::Looking;
+        }
+        self.work = Some(cx.spawn(async move |this, cx| {
+            let look = cx.background_spawn(async move {
+                let wanted = asked || {
+                    let file = Paths::current().map(|paths| paths.config_file);
+                    let config = file.and_then(|file| config::read(&file).ok());
+                    config.is_none_or(|config| config.updates.check)
+                };
+                wanted.then(|| updater.look())
+            });
+            let Some(found) = look.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.state = match found {
+                    Ok(Some(release)) => State::Available(release),
+                    Ok(None) if asked => State::Latest,
+                    Err(error) if asked => State::Failed(
+                        format!("Could not look for a new version: {error}").into(),
+                        RELEASES_PAGE.to_owned(),
+                    ),
+                    // What nobody asked for says nothing unless it has news.
+                    Ok(None) => return,
+                    Err(error) => {
+                        log::warn!("could not look for a new version: {error}");
+                        return;
+                    }
+                };
+                cx.notify();
+            });
+        }));
+    }
+
+    fn download(&mut self, release: Release, cx: &mut Context<Self>) {
+        let Some(updater) = self.updater.clone() else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        self.state = State::Downloading(release.clone(), 0);
+        cx.notify();
+        let (tell, mut told) = mpsc::unbounded();
+        let wanted = release.clone();
+        let prepared = cx.background_spawn(async move {
+            // The bar has only so many steps to show.
+            let mut said = 0;
+            updater.prepare(&wanted, &cancel, &mut |bytes| {
+                if bytes - said >= 1_000_000 {
+                    said = bytes;
+                    let _ = tell.unbounded_send(bytes);
+                }
+            })
+        });
+        self.work = Some(cx.spawn(async move |this, cx| {
+            while let Some(bytes) = told.next().await {
+                let updated = this.update(cx, |this, cx| {
+                    if let State::Downloading(_, so_far) = &mut this.state {
+                        *so_far = bytes;
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+            let result = prepared.await;
+            let _ = this.update(cx, |this, cx| {
+                this.state = match result {
+                    Ok(ready) => State::Ready(release, ready),
+                    Err(error) => State::Failed(
+                        format!("Could not get hideCore {}: {error}", release.version).into(),
+                        release.page,
+                    ),
+                };
+                cx.notify();
+            });
+        }));
+    }
+
+    fn give_up(&mut self, release: Release, cx: &mut Context<Self>) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.work = None;
+        self.state = State::Available(release);
+        cx.notify();
+    }
+
+    /// Says what stops, if anything does, and updates once the user agrees.
+    fn update_app(
+        &mut self,
+        release: Release,
+        ready: Ready,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(stops) = show::what_stops(self.store.read(cx).snapshot()) else {
+            self.replace(release, ready, cx);
+            return;
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Update to hideCore {} now?", release.version),
+            Some(&format!(
+                "This stops {stops}. Docker starts again the containers with a restart policy. \
+                 Nothing in hideCore is deleted."
+            )),
+            &[PromptButton::ok("Update"), PromptButton::cancel("Later")],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |this, cx| this.replace(release, ready, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn replace(&mut self, release: Release, ready: Ready, cx: &mut Context<Self>) {
+        let Some(updater) = self.updater.clone() else {
+            return;
+        };
+        self.state = State::Replacing(release.version.clone());
+        cx.notify();
+        self.work = Some(cx.spawn(async move |this, cx| {
+            let applied = cx.background_spawn(async move { updater.apply(&ready) });
+            let result = applied.await;
+            let _ = this.update(cx, |this, cx| {
+                let version = &release.version;
+                let problem = match result {
+                    // The new one is open.
+                    Ok(()) => return cx.quit(),
+                    Err(Failure::Kept(error)) => {
+                        format!("Could not update to hideCore {version}: {error}")
+                    }
+                    Err(Failure::Replaced(error)) => format!(
+                        "hideCore {version} is installed, and did not open: {error}. Quit this \
+                         one and open it."
+                    ),
+                };
+                this.state = State::Failed(problem.into(), release.page);
+                cx.notify();
+            });
+        }));
+    }
+
+    fn dismiss(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match &self.state {
+            State::Available(release) | State::Ready(release, _) => {
+                self.dismissed = Some(release.version.clone());
+            }
+            _ => self.state = State::Quiet,
+        }
+        cx.notify();
+    }
+
+    /// What the line says, and its buttons.
+    fn line(&self, colors: Colors, cx: &mut Context<Self>) -> Option<(String, Vec<AnyElement>)> {
+        let page = |id: &'static str, label: &'static str, page: &str| {
+            let page = page.to_owned();
+            button(id, label, colors)
+                .on_click(move |_, _, cx| cx.open_url(&page))
+                .into_any_element()
+        };
+        let close = icon_button("dismiss-update", Icon::Close, "Dismiss", colors)
+            .on_click(cx.listener(Self::dismiss))
+            .into_any_element();
+        Some(match &self.state {
+            State::Quiet => return None,
+            State::Available(release) | State::Ready(release, _)
+                if self.dismissed.as_ref() == Some(&release.version) =>
+            {
+                return None;
+            }
+            State::Looking => ("Looking for a new version…".into(), Vec::new()),
+            State::Latest => {
+                let version = self.version().unwrap_or_default();
+                (format!("{version} is the latest version."), vec![close])
+            }
+            State::Available(release) => {
+                let mut text = format!("hideCore {} is out.", release.version);
+                let get = match (&release.package, &self.obstacle) {
+                    (Some(_), None) => {
+                        let release = release.clone();
+                        button("download-update", "Download", colors)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.download(release.clone(), cx);
+                            }))
+                            .into_any_element()
+                    }
+                    (package, obstacle) => {
+                        if let (Some(_), Some(obstacle)) = (package, obstacle) {
+                            text.push_str(&format!(
+                                " It cannot replace this one by itself: {obstacle}."
+                            ));
+                        }
+                        page("get-update", "Get It", &release.page)
+                    }
+                };
+                let news = page("update-news", "What's New", &release.page);
+                (text, vec![news, get, close])
+            }
+            State::Downloading(release, bytes) => {
+                let size = release.package.as_ref().map_or(0, |package| package.size);
+                let text = if *bytes + 1_000_000 > size && size > 0 {
+                    format!("Checking hideCore {}…", release.version)
+                } else {
+                    format!(
+                        "Downloading hideCore {}: {} of {}",
+                        release.version,
+                        Size(*bytes),
+                        Size(size)
+                    )
+                };
+                let release = release.clone();
+                let cancel = button("cancel-update", "Cancel", colors).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| this.give_up(release.clone(), cx),
+                ));
+                (text, vec![cancel.into_any_element()])
+            }
+            State::Ready(release, ready) => {
+                let text = format!(
+                    "hideCore {} is ready. Nothing stops until you update.",
+                    release.version
+                );
+                let (release, ready) = (release.clone(), ready.clone());
+                let update = button("apply-update", "Update and Reopen", colors).on_click(
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.update_app(release.clone(), ready.clone(), window, cx);
+                    }),
+                );
+                (text, vec![update.into_any_element(), close])
+            }
+            State::Replacing(version) => (
+                format!("Stopping hideCore to update it to {version}. It opens again by itself."),
+                Vec::new(),
+            ),
+            State::Failed(problem, from) => {
+                let get = page("get-update", "Releases", from);
+                (problem.to_string(), vec![get, close])
+            }
+        })
+    }
+}
+
+impl Render for Updates {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = Colors::get(cx);
+        let Some((text, actions)) = self.line(colors, cx) else {
+            return div().into_any_element();
+        };
+        let failed = matches!(self.state, State::Failed(..));
+        let color = if failed { colors.bad } else { colors.accent };
+        div()
+            .id("update")
+            .role(if failed { Role::Alert } else { Role::Status })
+            .aria_label(text.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .px_4()
+            .min_h(gpui::px(48.))
+            .py_2()
+            .border_t_1()
+            .border_color(color.opacity(0.5))
+            .bg(color.opacity(0.14))
+            .text_sm()
+            .child(div().min_w_0().child(text))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .children(actions),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(not(feature = "testing"))]
+fn updater() -> Option<Updater> {
+    Updater::of_this_app()
+}
+
+#[cfg(feature = "testing")]
+fn updater() -> Option<Updater> {
+    use hidecore_update::testing::{Fake, Server, updater};
+    let folder = std::path::PathBuf::from(std::env::var_os("HIDECORE_TEST_UPDATE")?);
+    // For as long as the app runs.
+    let server = Box::leak(Box::new(Server::start()));
+    server.publish("0.2.0", 40_000_000);
+    Some(updater(&folder, "0.1.0", server.feed(), &Fake::default()))
+}

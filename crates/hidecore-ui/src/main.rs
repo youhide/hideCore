@@ -25,6 +25,7 @@ mod store;
 mod table;
 mod text_field;
 mod theme;
+mod updates;
 mod volumes;
 mod widgets;
 mod window;
@@ -49,6 +50,7 @@ const MONOSPACE: &str = if cfg!(target_os = "macos") {
 actions!(
     hidecore,
     [
+        CheckForUpdates,
         CloseWindow,
         FocusNext,
         FocusPrevious,
@@ -113,6 +115,8 @@ fn set_menus(sidebar_shows: bool, cx: &mut App) {
     };
     cx.set_menus([
         Menu::new("hideCore").items([
+            #[cfg(target_os = "macos")]
+            MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
             #[cfg(target_os = "macos")]

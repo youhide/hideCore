@@ -146,6 +146,32 @@ pub fn published(container: &Container) -> String {
     ports.join(", ")
 }
 
+/// What stops with the VM: `web, db and a build`. `None` when nothing runs.
+pub fn what_stops(snapshot: &Snapshot) -> Option<String> {
+    const NAMED: usize = 6;
+    let up = snapshot.containers.iter().filter(|one| one.state.is_up());
+    let mut stops: Vec<_> = up.map(|container| container.name.clone()).collect();
+    stops.sort_by(|one, other| natural(one, other));
+    if stops.len() > NAMED {
+        let more = stops.split_off(NAMED - 1).len();
+        stops.push(format!("{more} more containers"));
+    }
+    let builds = snapshot.builds.iter();
+    match builds
+        .filter(|build| build.state == BuildState::Running)
+        .count()
+    {
+        0 => {}
+        1 => stops.push("a build".to_owned()),
+        count => stops.push(format!("{count} builds")),
+    }
+    let last = stops.pop()?;
+    Some(match stops.len() {
+        0 => last,
+        _ => format!("{} and {last}", stops.join(", ")),
+    })
+}
+
 /// The names of what runs, for the addresses.
 fn sites(snapshot: &Snapshot) -> Vec<Site> {
     let up = snapshot.containers.iter().filter(|one| one.state.is_up());
@@ -629,10 +655,53 @@ pub fn natural(one: &str, other: &str) -> Ordering {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use serde_json::json;
 
     use super::*;
     use crate::files::{Link, Name};
+
+    #[test]
+    fn what_an_update_stops() {
+        let container = |name: &str, state: &str| {
+            Container::read(&json!({ "Id": name, "Names": [format!("/{name}")], "State": state }))
+        };
+        let mut snapshot = Snapshot {
+            containers: vec![container("old", "exited")].into(),
+            ..Snapshot::default()
+        };
+        assert_eq!(what_stops(&snapshot), None);
+        let mut stops = |count: usize| {
+            let up = (1..=count).map(|number| container(&format!("web-{number}"), "running"));
+            snapshot.containers = Arc::new(up.collect());
+            what_stops(&snapshot).unwrap()
+        };
+        assert_eq!(stops(1), "web-1");
+        assert_eq!(stops(3), "web-1, web-2 and web-3");
+        assert_eq!(
+            stops(12),
+            "web-1, web-2, web-3, web-4, web-5 and 7 more containers"
+        );
+        snapshot.builds = Arc::new(vec![Build {
+            id: String::new(),
+            state: BuildState::Running,
+            images: Default::default(),
+            folder: None,
+            file: String::new(),
+            target: None,
+            arguments: Default::default(),
+            platforms: None,
+            source: None,
+            started: Default::default(),
+            ended: None,
+            steps: 0,
+            cached: 0,
+            warnings: 0,
+        }]);
+        snapshot.containers = Arc::default();
+        assert_eq!(what_stops(&snapshot).unwrap(), "a build");
+    }
 
     #[test]
     fn folders_come_first() {

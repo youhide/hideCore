@@ -17,6 +17,7 @@ hidecore-grpc = { path = "crates/hidecore-grpc" }
 hidecore-guest = { path = "crates/hidecore-guest" }
 hidecore-platform = { path = "crates/hidecore-platform" }
 hidecore-stream = { path = "crates/hidecore-stream" }
+hidecore-update = { path = "crates/hidecore-update" }
 
 block2 = "0.6"
 bollard = { version = "0.22", default-features = false, features = ["pipe"] }
@@ -42,6 +43,9 @@ objc2-virtualization = "0.3"
 prost = "0.14.6"
 nix = "0.31"
 rustix = "1"
+# Plain rustls with ring: no C toolchain beyond the one Rust needs.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -53,6 +57,8 @@ tokio = "1"
 tokio-vsock = "0.7"
 toml = "1"
 toml_edit = "0.25.22"
+# The system's own certificates: a company's network may add to them.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -22,6 +22,7 @@ pub struct Config {
     pub shares: SharesConfig,
     pub hybrid: HybridConfig,
     pub domains: DomainsConfig,
+    pub updates: UpdatesConfig,
     pub app: AppConfig,
 }
 
@@ -70,6 +71,20 @@ impl Default for DomainsConfig {
             enabled: true,
             port: None,
         }
+    }
+}
+
+/// New versions (ADR 0022).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdatesConfig {
+    /// Look for them now and then. The app still looks when asked.
+    pub check: bool,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self { check: true }
     }
 }
 
