@@ -25,7 +25,8 @@ start, light when idle, free and open source. Written in Rust, as a sibling of
 > hideCore is in early development and has no release yet. Built from source,
 > it runs on an Intel Mac today: Docker containers, with Compose, buildx,
 > published ports, bind mounts with hot reload and images for other
-> architectures; Linux machines; and the desktop app.
+> architectures; Linux machines, with `ssh`; names for web pages; and the
+> desktop app.
 > The first build on Apple silicon is still to come: the
 > [roadmap](docs/ROADMAP.md) says what is done and what is next.
 
@@ -80,13 +81,20 @@ No account, no cloud, no telemetry.
 - **Plays well with others.** Runs next to OrbStack, Docker Desktop or Colima,
   on its own Docker context. `hidecore migrate` copies their images and
   volumes.
+- **Names, not port numbers.** A project, container or machine with a web page is at
+  `http://shop.hidecore.localhost`, without `-p` (in Safari, from macOS 26 on).
+- **Commands of the Mac's from a machine.** Off, and turned on for one machine at a
+  time: `mac open report.pdf`. Web pages open in the Mac's browser either way.
+- **Activity that adds up.** What each container and machine uses, and where the VM's
+  memory goes, with what nobody uses
+  ([ADR 0026](docs/adr/0026-memory-is-shown-by-who-holds-it.md)).
 - **Projects first.** The app groups containers by Compose project, with their
   services, merged logs and domains.
 - **A shell in one click.** The app opens a shell in any container or machine, in
   your terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-Planned: HTTPS for the local domains, and what each container really costs the
-Mac in memory.
+Planned: containers reachable by IP, and Kubernetes. The [roadmap](docs/ROADMAP.md)
+has the order.
 
 ## Platforms
 

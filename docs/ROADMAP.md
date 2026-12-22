@@ -159,8 +159,7 @@ The sidebar, grouped:
       sort, start, stop, restart, delete, and a detail pane (ports with a
       link to `localhost`, mounts, environment, labels, inspect).
 - [x] Live logs and stats, for each container and for all together in
-      Activity, with what the VM itself costs the Mac. *The real cost of each
-      container is its own item, in M5.*
+      Activity, with what the VM itself costs the Mac.
 - [x] Volumes and images browsable as files, read only: folders, text files,
       and copies saved on the Mac and shown in Finder
       ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)).
@@ -193,10 +192,10 @@ The sidebar, grouped:
 - [ ] Local HTTPS for those domains, through a local CA the user installs.
       *Proposed in [ADR 0027](adr/0027-local-https-is-asked-for-and-limited-to-our-names.md),
       for the owner to decide.*
-- [ ] What each container and machine really costs in memory and CPU, and what the
+- [x] What each container and machine really costs in memory and CPU, and what the
       VM's memory goes to ([ADR 0026](adr/0026-memory-is-shown-by-who-holds-it.md)).
-      *In Activity and in `hidecore status --memory`; to compare with the VM's
-      process on a Mac.*
+      *In Activity and in `hidecore status --memory`; compared with the VM's
+      process on the Intel Mac.*
 - [ ] VPN compatibility: measure the NAT attachment against common VPNs; build
       the userspace network stack if it fails.
 - [ ] Lazy copy of hybrid-storage folders back to the Mac, for editors.

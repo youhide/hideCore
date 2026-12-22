@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>hideCore: Docker containers and Linux machines, natively</title>
-  <meta name="description" content="A native home for Docker containers and Linux machines, written in Rust. The real Docker Engine, asleep when nobody uses it. Free, open source and in early development.">
+  <meta name="description" content="A native home for Docker containers and Linux machines, written in Rust. The real Docker Engine, asleep when nobody uses it. Free, open source and in early development, with no release yet.">
   <meta name="theme-color" content="#16171f">
   <meta property="og:title" content="hideCore">
   <meta property="og:description" content="Run everything. Natively. Docker containers and Linux machines, written in Rust, free and open source.">
@@ -41,7 +41,7 @@
         <span class="dot"></span><span>In early development · no release yet</span><span class="arrow">→</span>
       </a>
       <h1>Run everything.<br><span class="grad">Natively.</span></h1>
-      <p class="lede">Docker containers today, Linux machines on the way. The real Docker Engine in a small Linux VM that sleeps when nobody uses it. Written in Rust, free and open source.</p>
+      <p class="lede">Docker containers and Linux machines, in one small VM that sleeps when nobody uses it, with an app to see and run them all. Written in Rust, free and open source. There is no release to download yet.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/youhide/hideCore">Follow it on GitHub</a>
         <a class="btn ghost" href="https://github.com/youhide/hideCore/blob/main/docs/ROADMAP.md">Read the roadmap</a>
@@ -54,11 +54,8 @@
 <pre><code><span class="p">$</span> hidecore start
 <span class="p">$</span> docker context use hidecore
 <span class="p">$</span> docker compose up --detach
-<span class="p">$</span> hidecore status
-<span class="o">hideCore is running.
-  docker: Docker, running
-Docker socket: /Users/ana/.hidecore/run/docker.sock
-Docker context: hidecore (in use)</span></code></pre>
+<span class="p">$</span> hidecore machine create ubuntu
+<span class="p">$</span> hidecore shell ubuntu</code></pre>
         </div>
         <div class="glow" aria-hidden="true"></div>
       </div>
@@ -75,7 +72,7 @@ Docker context: hidecore (in use)</span></code></pre>
       <div class="head reveal">
         <p class="kicker">Works today</p>
         <h2>Your Docker, unchanged.<br><span class="muted">Everything around it, rethought.</span></h2>
-        <p class="sub">All of this runs now, built from source, on the Intel Mac hideCore is developed on. Apple silicon gets its first build with the desktop app.</p>
+        <p class="sub">All of this runs now, built from source, on the Intel Mac hideCore is developed on. It has not run on Apple silicon yet: that starts with the first release.</p>
       </div>
 
       <div class="bento">
@@ -106,8 +103,8 @@ Docker context: hidecore (in use)</span></code></pre>
         </article>
         <article class="card reveal">
           <div class="copy">
-            <h3>Save on the Mac, reload in the container</h3>
-            <p>Edits reach file watchers inside containers, so hot reload works with no polling to turn on.</p>
+            <h3>Save on the Mac, reload in Linux</h3>
+            <p>Edits reach file watchers inside containers and machines, so hot reload works with no polling to turn on.</p>
           </div>
           <div class="term">
             <div class="titlebar"><i></i><i></i><i></i><span>zsh</span></div>
@@ -127,10 +124,65 @@ Docker context: hidecore (in use)</span></code></pre>
 <span class="s">"~/Git/api"</span> = [<span class="s">"target"</span>]</code></pre>
           </div>
         </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Linux machines, for when a container is not enough</h3>
+            <p>Ubuntu, Debian, Fedora, Arch or Alpine, with an init system of their own, your user, and your folders at the same paths. One that nobody uses goes to sleep, and the next shell wakes it.</p>
+          </div>
+          <div class="term">
+            <div class="titlebar"><i></i><i></i><i></i><span>zsh</span></div>
+<pre><code><span class="p">$</span> hidecore machine create ubuntu
+<span class="p">$</span> hidecore shell ubuntu
+<span class="p">$</span> hidecore shell ubuntu make test</code></pre>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>ssh, with nothing to set up inside</h3>
+            <p><code>ssh</code>, <code>scp</code>, <code>git</code> and tunnels reach a machine by its name. No port is opened for it, and no key is yours to manage.</p>
+          </div>
+          <div class="term">
+            <div class="titlebar"><i></i><i></i><i></i><span>zsh</span></div>
+<pre><code><span class="p">$</span> hidecore ssh setup
+<span class="p">$</span> ssh ubuntu.hidecore
+<span class="p">$</span> scp notes.txt ubuntu.hidecore:</code></pre>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Names, not port numbers</h3>
+            <p>Each project, container and machine with a web page has a name under <code>localhost</code>. No <code>-p</code>, no <code>/etc/hosts</code>, and two projects can both use port 3000. In Safari it takes macOS 26.</p>
+          </div>
+          <div class="term">
+            <div class="titlebar"><i></i><i></i><i></i><span>Compose project “shop”</span></div>
+<pre><code><span class="s">http://shop.hidecore.localhost</span>
+<span class="s">http://api.shop.hidecore.localhost</span>
+<span class="s">http://ubuntu.hidecore.localhost</span></code></pre>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>The Mac’s commands, if you allow it</h3>
+            <p>Web pages that a program in a machine opens show in the Mac’s browser. Running commands on the Mac is off, and you turn it on for one machine at a time.</p>
+          </div>
+          <div class="term">
+            <div class="titlebar"><i></i><i></i><i></i><span>ubuntu</span></div>
+<pre><code><span class="c"># On the Mac, once:</span>
+<span class="p">$</span> hidecore machine set ubuntu mac-commands on
+<span class="c"># In the machine:</span>
+<span class="p">$</span> mac open report.pdf</code></pre>
+          </div>
+        </article>
+        <article class="card wide reveal">
+          <div class="copy">
+            <h3>An app that starts with your projects</h3>
+            <p>Each Compose project is one item, with its services, merged logs, addresses and actions. Images, volumes, networks, builds and machines have their own lists, and the files in a volume or an image open without starting anything. Activity shows what each container and machine uses, and where the VM’s memory goes, the part that nobody uses included. It is a native window, drawn on the GPU, with an item in the menu bar.</p>
+          </div>
+        </article>
       </div>
 
       <ul class="grid-list reveal">
-        <li><b>Published ports</b>, TCP and UDP, answer on the Mac's <code>localhost</code>.</li>
+        <li><b>Published ports</b>, TCP and UDP, and those a machine listens on, answer on the Mac's <code>localhost</code>.</li>
         <li><b>Bind mounts</b> from your home, other disks and the temporary folders.</li>
         <li><b>Other architectures</b> run too: arm64 images on an Intel Mac, through QEMU's user emulator.</li>
         <li><b>Lives next to other engines</b>, on its own Docker context. <code>hidecore migrate</code> copies their images and volumes, and leaves them as they were.</li>
@@ -146,11 +198,11 @@ Docker context: hidecore (in use)</span></code></pre>
         <p class="sub">None of this can be used today. The <a href="https://github.com/youhide/hideCore/blob/main/docs/ROADMAP.md">roadmap</a> says what is done, what is next and what is not planned.</p>
       </div>
       <ol class="next">
-        <li class="reveal"><span class="tag now">Next</span><h3>A first release</h3><p>A signed, notarized app that updates itself, with a menu-bar item and a Homebrew cask.</p></li>
-        <li class="reveal"><span class="tag">v0.2</span><h3>The desktop app</h3><p>Projects first: each Compose project with its services, logs, ports and what it costs. A native window, drawn on the GPU.</p></li>
-        <li class="reveal"><span class="tag">v0.2</span><h3>Apple silicon</h3><p>The first build on an M5, with amd64 images through Rosetta. It is the machine that decides when hideCore is ready.</p></li>
-        <li class="reveal"><span class="tag">v0.3</span><h3>Names, not ports</h3><p>A local domain for each container and project, with HTTPS, and containers reachable by IP.</p></li>
-        <li class="reveal"><span class="tag">v0.4</span><h3>Linux machines</h3><p>Ubuntu, Debian, Fedora, Arch or Alpine, with systemd, your user and your files, for when a container is not enough.</p></li>
+        <li class="reveal"><span class="tag now">Next</span><h3>A first release</h3><p>A signed, notarized app that updates itself when you say so, and a Homebrew cask.</p></li>
+        <li class="reveal"><span class="tag">After it</span><h3>Apple silicon</h3><p>The first run on an M5, with amd64 images through Rosetta. It is the machine that decides when hideCore is ready.</p></li>
+        <li class="reveal"><span class="tag">After it</span><h3>Published benchmarks</h3><p>The scenarios of the method, on both Macs, with their raw results in the repository.</p></li>
+        <li class="reveal"><span class="tag">v0.3</span><h3>Containers by IP</h3><p>Every port and protocol of a container from the Mac, without publishing it, and a network that gets along with company VPNs.</p></li>
+        <li class="reveal"><span class="tag">v0.4</span><h3>Editors in a machine</h3><p>VS Code, Zed and JetBrains' IDEs working in a Linux machine over <code>ssh</code>, checked one by one.</p></li>
         <li class="reveal"><span class="tag">Later</span><h3>Linux and Windows</h3><p>The same app and the same commands: on the native kernel on Linux, and on WSL2 on Windows.</p></li>
       </ol>
     </section>
