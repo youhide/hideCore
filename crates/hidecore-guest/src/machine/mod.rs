@@ -316,6 +316,12 @@ impl Machines {
         tell: &mut dyn FnMut(Progress),
         gone: &Arc<AtomicBool>,
     ) -> io::Result<()> {
+        // Their user IDs are more than a user of the computer has.
+        if crate::init::boxed() {
+            return Err(io::Error::other(
+                "hideCore makes no machines on Linux yet: only containers",
+            ));
+        }
         check_name(&new.name).map_err(io::Error::other)?;
         let asked = format!("{}:{}", new.distro, new.release);
         let (distro, release) = find(&asked).map_err(io::Error::other)?;

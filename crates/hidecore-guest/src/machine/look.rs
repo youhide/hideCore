@@ -311,9 +311,7 @@ pub struct Shared {
 }
 
 fn shares() -> Vec<Shared> {
-    let config = fs::read_to_string("/proc/cmdline")
-        .map(|line| hidecore_core::guest::BootConfig::from_kernel_args(&line))
-        .unwrap_or_default();
+    let config = crate::init::boot_config().unwrap_or_default();
     let open_one = |path: PathBuf| -> io::Result<Shared> {
         // Not `O_PATH`: with one of those the kernel opens nothing by handle.
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;

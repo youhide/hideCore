@@ -61,6 +61,28 @@ pub fn mount_fs(
         .map_err(|error| io::Error::other(format!("mounting {fstype} on {target}: {error}")))
 }
 
+/// In the box that takes the VM's place on Linux (ADR 0028), how it is set up:
+/// what the VM is told on its kernel's command line.
+pub const BOXED: &str = "/etc/hidecore-box";
+
+/// Whether this is such a box: there is no kernel of our own, and what is of
+/// the kernel is the computer's.
+pub fn boxed() -> bool {
+    Path::new(BOXED).exists()
+}
+
+/// What the daemon wants of the system, in the VM, the box and the
+/// environments of either.
+pub fn boot_config() -> io::Result<BootConfig> {
+    let told = match fs::read_to_string(BOXED) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::read_to_string("/proc/cmdline")?
+        }
+        told => told?,
+    };
+    Ok(BootConfig::from_kernel_args(&told))
+}
+
 /// Puts a writable tmpfs over the read-only root and runs the agent again
 /// from the new root. Returns only if that fails.
 pub fn overlay_root() -> io::Error {
@@ -109,6 +131,14 @@ pub struct System {
 /// Mounts what the system needs, from the root left by [`overlay_root`].
 /// The boot configuration is read once `/proc` is there.
 pub fn system() -> io::Result<System> {
+    if boxed() {
+        // Its launcher made the rest.
+        delegate_controllers(Path::new("/sys/fs/cgroup"))?;
+        return Ok(System {
+            data: true,
+            rosetta: false,
+        });
+    }
     let nosuid_nodev = MountFlags::NOSUID | MountFlags::NODEV;
     let mounts: [(&str, &str, &str, MountFlags, &str); 10] = [
         (
@@ -163,7 +193,7 @@ pub fn system() -> io::Result<System> {
         mount_fs(source, target, fstype, flags, data)?;
     }
 
-    let config = BootConfig::from_kernel_args(&fs::read_to_string("/proc/cmdline")?);
+    let config = boot_config()?;
     let _ = rustix::system::sethostname(b"hidecore");
     fs::write("/etc/hostname", "hidecore\n")?;
     fs::write(
@@ -268,6 +298,9 @@ const TRIM_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// the image gives them back. Mounted with `discard`, ext4 says so whenever it
 /// frees some, but forgets what it had yet to say when the VM powers off.
 pub fn trim_data() {
+    if boxed() {
+        return;
+    }
     let last = Path::new(DATA).join(".trimmed");
     let recent = fs::metadata(&last)
         .and_then(|file| file.modified())
@@ -314,6 +347,13 @@ pub fn delegate_controllers(dir: &Path) -> io::Result<()> {
 /// Brings the system down: syncs, stops writing to the data disk and powers
 /// off.
 pub fn power_off() -> ! {
+    if boxed() {
+        if let Ok(data) = fs::File::open(DATA) {
+            let _ = rustix::fs::syncfs(&data);
+        }
+        // Everything in the box ends with its PID 1.
+        std::process::exit(0);
+    }
     rustix::fs::sync();
     let _ = rustix::mount::mount_remount(DATA, MountFlags::RDONLY, "");
     let _ = rustix::system::reboot(rustix::system::RebootCommand::PowerOff);

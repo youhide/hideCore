@@ -1,0 +1,38 @@
+//! What the daemon tells the launcher of a box: on Linux the user's own
+//! namespaces take the VM's place (ADR 0028).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// A box, as `hidecore-guest box` is asked for one: this, as JSON, is its only
+/// argument.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spec {
+    /// The guest's base system, unpacked. It belongs to the user.
+    pub base: PathBuf,
+    /// What is kept: what the VM has on its data disk.
+    pub data: PathBuf,
+    /// Only the box's: where its root is put together and its sockets are.
+    pub run: PathBuf,
+    /// An empty cgroup that the box may do with as it likes.
+    pub cgroup: PathBuf,
+    /// The program that carries its network.
+    pub pasta: PathBuf,
+    /// The most memory it may hold, in bytes. `None`: what the computer has.
+    pub memory: Option<u64>,
+    /// How many processors' time it may take. `None`: all of them.
+    pub cpus: Option<u32>,
+    /// What the VM reads on its kernel's command line
+    /// ([`crate::guest::BootConfig`]).
+    pub boot: String,
+}
+
+/// The folder of [`Spec::run`] with the agent's sockets, one for each port it
+/// has in the VM.
+pub const DOOR: &str = "door";
+
+/// The socket for `port` in the folder `door`.
+pub fn socket(door: &Path, port: u32) -> PathBuf {
+    door.join(format!("{port}.sock"))
+}

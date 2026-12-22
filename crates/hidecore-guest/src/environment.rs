@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use hidecore_core::guest::BootConfig;
 use hidecore_guest::places::Engine;
 use rustix::fs::{Mode, OFlags, open, openat};
 use rustix::mount::{
@@ -28,7 +27,7 @@ use rustix::mount::{
 use rustix::process::{chroot, getpid, pivot_root};
 use rustix::thread::UnshareFlags;
 
-use crate::init::{AGENT, BASE, DATA, NETWORK, delegate_controllers, mount_fs, shared};
+use crate::init::{self, AGENT, BASE, DATA, NETWORK, delegate_controllers, mount_fs, shared};
 use crate::reaper::{reaper, supervise};
 
 /// The environments' state on the VM's `/run`.
@@ -146,7 +145,7 @@ pub fn launch(args: &[String]) -> ExitCode {
 
 fn launch_inner(name: &str) -> io::Result<ExitCode> {
     let spec = spec(name)?;
-    let config = BootConfig::from_kernel_args(&fs::read_to_string("/proc/cmdline")?);
+    let config = init::boot_config()?;
     // Its own cgroup, which becomes the root of its cgroup namespace. The
     // launcher then steps into a leaf of it, so the init can hand every
     // controller down: a cgroup with processes in it cannot. Whatever a
@@ -207,6 +206,9 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
         ),
     )?;
     let inside = |path: &str| root.join(path.trim_start_matches('/'));
+    if init::boxed() {
+        fs::copy(init::BOXED, inside(init::BOXED))?;
+    }
     mount_bind_recursive("/dev", inside("/dev"))?;
     fs::create_dir_all(inside("/run"))?;
     mount_bind(&run, inside("/run"))?;

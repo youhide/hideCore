@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use crate::init::NETWORK;
+use crate::init::{self, NETWORK};
 use crate::reaper::{Service, reaper, supervise};
 
 /// How long the first address may take before the VM is used without one.
@@ -17,13 +17,17 @@ const FIRST: Duration = Duration::from_secs(10);
 /// When the network was started.
 static BEGUN: OnceLock<Instant> = OnceLock::new();
 
-pub fn start() -> Service {
+/// Brings the network up. In the VM something keeps it so; the box that takes the
+/// VM's place was given its network whole (ADR 0028).
+pub fn start() -> Option<Service> {
     let _ = BEGUN.set(Instant::now());
     // The VM routes for its containers, whichever firewall Docker uses.
     if let Err(error) = std::fs::write("/proc/sys/net/ipv4/ip_forward", "1") {
         log!("IPv4 forwarding: {error}");
     }
-    for interface in ["lo", "eth0"] {
+    let boxed = init::boxed();
+    let interfaces: &[&str] = if boxed { &["lo"] } else { &["lo", "eth0"] };
+    for interface in interfaces {
         match reaper().output(Command::new("/sbin/ip").args(["link", "set", interface, "up"])) {
             Ok((exit, _, stderr)) if exit.code != Some(0) => {
                 log!("{interface}: {exit}: {}", stderr.trim());
@@ -32,7 +36,10 @@ pub fn start() -> Service {
             Ok(_) => {}
         }
     }
-    supervise("udhcpc", || {
+    if boxed {
+        return None;
+    }
+    Some(supervise("udhcpc", || {
         let mut command = Command::new("/sbin/udhcpc");
         command.args([
             "-f",
@@ -52,7 +59,7 @@ pub fn start() -> Service {
             "1",
         ]);
         command
-    })
+    }))
 }
 
 /// Waits for the VM's first address, which mostly is there before Docker is:

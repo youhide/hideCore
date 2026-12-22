@@ -33,6 +33,8 @@ mod binfmt;
 #[cfg(target_os = "linux")]
 mod costs;
 #[cfg(target_os = "linux")]
+mod door;
+#[cfg(target_os = "linux")]
 mod environment;
 #[cfg(target_os = "linux")]
 mod events;

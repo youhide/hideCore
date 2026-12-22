@@ -25,8 +25,8 @@ use rustix::system::uname;
 use rustix::time::{ClockId, Timespec, clock_settime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
-use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener, VsockStream};
 
+use crate::door::{Listener, Stream};
 use crate::machine::{All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
 use crate::{binfmt, costs, environment, events, init, limits, network, ports, replaced};
@@ -85,7 +85,7 @@ fn start_system(agent: &Agent) {
     log!("system ready");
     let _ = reaper();
     let mut services = agent.services.lock().expect("never poisoned");
-    services.push(network::start());
+    services.extend(network::start());
     if let Err(error) = environment::prepare() {
         log!("environments: {error}");
     } else if data {
@@ -100,7 +100,9 @@ fn start_system(agent: &Agent) {
             std::thread::sleep(Duration::from_secs(60));
             init::trim_data();
         });
-        if let Err(error) = agent.machines.load() {
+        if !init::boxed()
+            && let Err(error) = agent.machines.load()
+        {
             log!("machines: {error}");
         }
     }
@@ -150,17 +152,16 @@ fn halt() -> ExitCode {
 }
 
 async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
-    let requests = listen(AGENT_PORT)?;
-    let streams = listen(STREAM_PORT)?;
-    log!("listening on vsock ports {AGENT_PORT} and {STREAM_PORT}");
+    let requests = Listener::bind(AGENT_PORT)?;
+    let streams = Listener::bind(STREAM_PORT)?;
+    log!("listening on ports {AGENT_PORT} and {STREAM_PORT}");
     tokio::spawn(agent.machines.clone().look());
     let running = ports::watch();
     let machines = agent.machines.clone();
     tokio::spawn(async move {
         loop {
             match streams.accept().await {
-                Ok((_, peer)) if !is_host(peer) => log!("stream from {peer:?}: refused"),
-                Ok((stream, _)) => {
+                Ok(stream) => {
                     let machines = machines.clone();
                     tokio::spawn(async move {
                         if let Err(error) = forward(stream, machines).await {
@@ -173,22 +174,18 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
         }
     });
     loop {
-        let (stream, peer) = match requests.accept().await {
-            Ok(accepted) => accepted,
+        let stream = match requests.accept().await {
+            Ok(stream) => stream,
             Err(error) => {
                 refused("requests", &error).await;
                 continue;
             }
         };
-        if !is_host(peer) {
-            log!("connection from {peer:?}: refused");
-            continue;
-        }
         let agent = agent.clone();
         let running = running.clone();
         tokio::spawn(async move {
             if let Err(error) = connection(stream, agent, running).await {
-                log!("connection from {peer:?}: {error}");
+                log!("connection: {error}");
             }
         });
     }
@@ -202,24 +199,8 @@ async fn refused(what: &str, error: &std::io::Error) {
     tokio::time::sleep(Duration::from_millis(100)).await;
 }
 
-/// Listens on `port` for the host. What comes while the queue is full is refused, not kept
-/// waiting as over TCP, and the library's queue of 128 is short for a browser or a load
-/// test at a published port. Listening again makes it longer.
-fn listen(port: u32) -> std::io::Result<VsockListener> {
-    const QUEUE: i32 = 4096;
-    let listener = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, port))?;
-    rustix::net::listen(&listener, QUEUE)?;
-    Ok(listener)
-}
-
-/// Vsock has no namespaces, so a container or a machine could ask too. The
-/// kernel gives them no way here, and this does not depend on it.
-fn is_host(peer: VsockAddr) -> bool {
-    peer.cid() == VMADDR_CID_HOST
-}
-
 /// One stream: its target, then bytes both ways until either side closes.
-async fn forward(mut stream: VsockStream, machines: Arc<Machines>) -> std::io::Result<()> {
+async fn forward(mut stream: Stream, machines: Arc<Machines>) -> std::io::Result<()> {
     let mut decoder = FrameDecoder::new();
     let mut buffer = vec![0; 4096];
     let target = loop {
@@ -332,7 +313,7 @@ async fn forward(mut stream: VsockStream, machines: Arc<Machines>) -> std::io::R
 
 /// Makes a machine and says how it goes. Whoever asked leaves to give it up.
 async fn make_machine(
-    stream: VsockStream,
+    stream: Stream,
     machine: NewMachine,
     machines: Arc<Machines>,
 ) -> std::io::Result<()> {
@@ -383,7 +364,7 @@ async fn make_machine(
 
 /// Runs a program in a machine, for as long as it and whoever asked are there.
 async fn begin(
-    mut stream: VsockStream,
+    mut stream: Stream,
     early: Vec<u8>,
     session: Session,
     machines: Arc<Machines>,
@@ -413,7 +394,7 @@ async fn begin(
 
 /// Tells the host what machines ask of it, until it leaves.
 async fn pass_asks(
-    mut stream: VsockStream,
+    mut stream: Stream,
     mut asks: tokio::sync::mpsc::UnboundedReceiver<AgentMessage>,
 ) -> std::io::Result<()> {
     let mut more = [0];
@@ -438,7 +419,7 @@ async fn pass_asks(
 
 /// Joins the host to a program in a machine that asked it for something.
 async fn answer_ask(
-    mut stream: VsockStream,
+    mut stream: Stream,
     early: Vec<u8>,
     id: u64,
     machines: Arc<Machines>,
@@ -473,7 +454,7 @@ async fn answer_ask(
 
 /// Starts an SSH server in a machine and carries its connection to the end.
 async fn begin_ssh(
-    mut stream: VsockStream,
+    mut stream: Stream,
     early: Vec<u8>,
     machine: String,
     machines: Arc<Machines>,
@@ -537,7 +518,7 @@ async fn read_files(place: Place, stream: tokio::net::UnixStream) -> std::io::Re
 /// The stream, with what came right behind its first frame put back.
 fn early_first(
     early: Vec<u8>,
-    stream: VsockStream,
+    stream: Stream,
 ) -> impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {
     let (reader, writer) = tokio::io::split(stream);
     tokio::io::join(std::io::Cursor::new(early).chain(reader), writer)
@@ -546,7 +527,7 @@ fn early_first(
 /// One Mac client's datagrams to and from a UDP port, until the host
 /// closes the stream (it does when the client has been quiet a while).
 async fn relay_udp(
-    stream: VsockStream,
+    stream: Stream,
     early: Vec<u8>,
     udp: tokio::net::UdpSocket,
 ) -> std::io::Result<()> {
@@ -621,7 +602,7 @@ async fn connect(socket: &Path) -> std::io::Result<tokio::net::UnixStream> {
 }
 
 async fn connection(
-    mut stream: VsockStream,
+    mut stream: Stream,
     agent: Arc<Agent>,
     running: watch::Receiver<ports::Running>,
 ) -> std::io::Result<()> {
@@ -678,7 +659,7 @@ async fn connection(
 /// A subscription: what runs now and after every change, until the host
 /// hangs up.
 async fn feed(
-    mut stream: VsockStream,
+    mut stream: Stream,
     mut running: watch::Receiver<ports::Running>,
     mut machines: watch::Receiver<All>,
 ) -> std::io::Result<()> {
@@ -787,6 +768,8 @@ fn handle(
         HostMessage::MemInfo => {
             AgentMessage::MemInfo(MemInfo::parse(&fs::read_to_string("/proc/meminfo")?))
         }
+        // The computer's own.
+        HostMessage::SetClock { .. } if init::boxed() => AgentMessage::Done,
         HostMessage::SetClock { secs, nanos } => {
             let time = Timespec {
                 tv_sec: i64::try_from(secs).map_err(std::io::Error::other)?,

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use hidecore_core::costs::{Cost, Inside, held};
 
-use crate::{environment, machine};
+use crate::{environment, init, machine};
 
 /// Looks once. The numbers are read one after the other, so they are not of the
 /// very same moment.
@@ -28,11 +28,25 @@ pub fn look() -> io::Result<Inside> {
             machines.insert(name, cost);
         }
     }
+    let total = kib("MemTotal");
+    // Files that are only in memory are among the cached ones.
+    let mut cache =
+        (kib("Cached") + kib("Buffers") + kib("SReclaimable")).saturating_sub(kib("Shmem"));
+    let mut free = kib("MemFree");
+    if init::boxed() {
+        // The computer's memory is not the box's: what others use of it is
+        // free to the box, or is not, and none of it is here.
+        let whole = Path::new("/sys/fs/cgroup");
+        let current = fs::read_to_string(whole.join("memory.current"))?;
+        let current: u64 = current.trim().parse().map_err(io::Error::other)?;
+        let mine = cost(whole).unwrap_or_default().memory;
+        cache = current.saturating_sub(mine);
+        free = total.saturating_sub(current);
+    }
     Ok(Inside {
-        total: kib("MemTotal"),
-        free: kib("MemFree"),
-        // Files that are only in memory are among the cached ones.
-        cache: (kib("Cached") + kib("Buffers") + kib("SReclaimable")).saturating_sub(kib("Shmem")),
+        total,
+        free,
+        cache,
         containers,
         engine: Cost {
             memory: all.memory.saturating_sub(containers.memory),

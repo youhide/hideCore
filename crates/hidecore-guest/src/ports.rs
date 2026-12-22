@@ -15,12 +15,12 @@ use bollard::models::PortBinding;
 use bollard::query_parameters::{EventsOptions, InspectImageOptions, ListContainersOptions};
 use futures_util::StreamExt;
 use hidecore_core::domains::{PROJECT_LABEL, Site};
-use hidecore_core::guest::{BootConfig, Exposure, Protocol, PublishedPort};
+use hidecore_core::guest::{Exposure, Protocol, PublishedPort};
 use hidecore_guest::containers;
 use tokio::sync::watch;
 
-use crate::environment;
 use crate::replaced::Mounted;
+use crate::{environment, init};
 
 /// What runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,8 +47,8 @@ pub fn watch() -> watch::Receiver<Running> {
 /// whenever the engine restarts.
 async fn follow(running: watch::Sender<Running>) {
     let socket = environment::docker_socket();
-    let shares: Vec<String> = std::fs::read_to_string("/proc/cmdline")
-        .map(|cmdline| BootConfig::from_kernel_args(&cmdline).shares)
+    let shares: Vec<String> = init::boot_config()
+        .map(|config| config.shares)
         .unwrap_or_default()
         .into_iter()
         .map(|share| share.path)

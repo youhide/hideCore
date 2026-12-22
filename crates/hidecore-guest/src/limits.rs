@@ -4,7 +4,7 @@
 
 use std::io;
 
-use rustix::process::{Resource, Rlimit, setrlimit};
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
 /// The most that a program may ask for: what systemd gives, and with it most systems
 /// that Docker runs on.
@@ -25,11 +25,21 @@ pub fn of_programs() {
 }
 
 fn set(current: u64) {
-    let limit = Rlimit {
-        current: Some(current),
-        maximum: Some(MOST),
+    let to = |current, maximum| {
+        let limit = Rlimit {
+            current: Some(current),
+            maximum: Some(maximum),
+        };
+        setrlimit(Resource::Nofile, limit)
     };
-    if let Err(error) = setrlimit(Resource::Nofile, limit) {
+    // In the box that takes the VM's place nobody may ask for more than the user's
+    // limit (ADR 0028), which systemd makes the same.
+    let limited = to(current, MOST).or_else(|_| {
+        let given = getrlimit(Resource::Nofile).maximum;
+        let given = given.map_or(MOST, |given| given.min(MOST));
+        to(current.min(given), given)
+    });
+    if let Err(error) = limited {
         log!("the limit on open files: {}", io::Error::from(error));
     }
 }

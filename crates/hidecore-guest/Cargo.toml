@@ -9,7 +9,7 @@ publish.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bollard.workspace = true
-flate2 = "1.1"
+flate2.workspace = true
 futures-util = { version = "0.3", default-features = false }
 hidecore-core.workspace = true
 hidecore-grpc.workspace = true
@@ -23,7 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 ssh-key.workspace = true
-tar = "0.4.47"
+tar.workspace = true
 tokio = { workspace = true, features = ["rt", "io-util", "macros", "net", "process", "signal", "sync", "time"] }
 tokio-vsock.workspace = true
 # Without TLS: what comes over it is signed.

@@ -25,6 +25,7 @@ bollard = { version = "0.22", default-features = false, features = ["pipe"] }
 clap = { version = "4", features = ["derive"] }
 dispatch2 = "0.3"
 env_logger = "0.11"
+flate2 = "1.1"
 futures = "0.3"
 # GPUI is pre-1.0 and breaks its API between releases: pinned to the exact
 # version hideTerm uses, and upgraded together with it (ADR 0002).
@@ -63,6 +64,7 @@ socket2 = { version = "0.6", features = ["all"] }
 ssh-key = { version = "0.7.1", default-features = false, features = ["ed25519", "getrandom", "std"] }
 spdx = { version = "0.13.8", features = ["detection-inline-cache", "text"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+tar = "0.4.47"
 tempfile = "3"
 thiserror = "2"
 tokio = "1"

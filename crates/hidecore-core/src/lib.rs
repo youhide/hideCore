@@ -11,6 +11,7 @@
 //! socket or a system call lives in `hidecore-platform` or the daemon.
 
 pub mod asks;
+pub mod boxed;
 pub mod config;
 pub mod costs;
 pub mod data;

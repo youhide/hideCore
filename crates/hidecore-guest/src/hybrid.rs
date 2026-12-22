@@ -12,7 +12,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use hidecore_core::guest::BootConfig;
+use crate::init;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -57,7 +57,7 @@ fn created_bundle(args: &[String]) -> Option<PathBuf> {
 }
 
 fn prepare(bundle: &Path) -> io::Result<()> {
-    let folders = BootConfig::from_kernel_args(&fs::read_to_string("/proc/cmdline")?).hybrid;
+    let folders = init::boot_config()?.hybrid;
     if folders.is_empty() {
         return Ok(());
     }
@@ -172,8 +172,8 @@ fn entry_name(folder: &Path) -> String {
 /// Deletes what the store keeps for folders no longer configured: they are
 /// generated, and nothing else would ever free their space.
 pub fn clean() {
-    let folders = match fs::read_to_string("/proc/cmdline") {
-        Ok(cmdline) => BootConfig::from_kernel_args(&cmdline).hybrid,
+    let folders = match init::boot_config() {
+        Ok(config) => config.hybrid,
         Err(error) => {
             log!("hybrid folders: {error}");
             return;
