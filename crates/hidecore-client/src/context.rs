@@ -104,6 +104,18 @@ pub fn is_current(docker_config: &Path) -> bool {
     current(docker_config).as_deref() == Some(NAME)
 }
 
+/// The variable by which Docker commands go elsewhere, whatever its configuration
+/// says.
+pub fn overruled() -> Option<&'static str> {
+    let set = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    if set("DOCKER_HOST").is_some() {
+        return Some("DOCKER_HOST");
+    }
+    set("DOCKER_CONTEXT")
+        .filter(|name| name != NAME)
+        .map(|_| "DOCKER_CONTEXT")
+}
+
 /// The context that Docker's configuration names. `None` for the default.
 pub fn current(docker_config: &Path) -> Option<String> {
     let text = fs::read_to_string(docker_config.join("config.json")).ok()?;
