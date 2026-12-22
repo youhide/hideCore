@@ -36,9 +36,7 @@ use super::net::{Address, interface};
 use super::{CGROUPS, HELPERS, PATH, STATE, asks, ssh};
 use crate::init::{AGENT, HOST, NETWORK, mount_fs};
 use crate::sys;
-
-/// How many user IDs a machine has. Its root is the first of them.
-const IDS: u32 = 1 << 20;
+use hidecore_guest::ids::{self, Ids};
 
 /// What outside ends with when the machine asked to be started again.
 pub const AGAIN: u8 = 64;
@@ -47,8 +45,9 @@ pub const AGAIN: u8 = 64;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Launch {
     pub name: String,
-    /// Which range of IDs it has.
+    /// Which of the machines it is, by which its interface is called.
     pub number: u32,
+    pub ids: Ids,
     pub root: PathBuf,
     pub shares: Vec<Share>,
     /// Folders of the host's that no machine sees, whatever it is given.
@@ -82,11 +81,6 @@ impl Launch {
     fn gifts(&self) -> PathBuf {
         self.state().join("gifts.json")
     }
-}
-
-/// The VM's ID for one of a machine's.
-pub fn id_outside(number: u32, id: u32) -> u32 {
-    IDS * (number + 1) + id
 }
 
 /// Runs one of the three, and says why it could not.
@@ -135,12 +129,10 @@ pub fn outside(args: &[String]) -> io::Result<u8> {
         None => Err(io::Error::other(format!("it ended before {what}"))),
     };
 
-    let owner = id_outside(launch.number, 0);
+    let owner = launch.ids.outside(0);
     let prepared = (|| {
         hear("users")?;
-        let map = format!("0 {owner} {IDS}\n");
-        fs::write(format!("/proc/{pid}/uid_map"), &map)?;
-        fs::write(format!("/proc/{pid}/gid_map"), &map)?;
+        launch.ids.give(pid)?;
         attach_root(&launch, pid)?;
         // Its root may arrange its own cgroup, and nothing above.
         fs::write(cgroup.join("cgroup.procs"), pid.to_string())?;
@@ -199,8 +191,8 @@ fn give(launch: &Launch) -> io::Result<()> {
     fs::write(launch.gifts(), gifts)
 }
 
-/// Mounts the machine's files where inside finds them, each owned by the ID it
-/// has on the disk, but in the machine's own range.
+/// Mounts the machine's files where inside finds them. In the VM each belongs
+/// there to the ID it has on the disk, but in the machine's own range.
 fn attach_root(launch: &Launch, pid: u32) -> io::Result<()> {
     let users = open(
         format!("/proc/{pid}/ns/user"),
@@ -212,7 +204,9 @@ fn attach_root(launch: &Launch, pid: u32) -> io::Result<()> {
         &launch.root,
         OpenTreeFlags::OPEN_TREE_CLONE | OpenTreeFlags::OPEN_TREE_CLOEXEC,
     )?;
-    sys::map_owners(tree.as_fd(), users.as_fd())?;
+    if launch.ids.are_translated() {
+        sys::map_owners(tree.as_fd(), users.as_fd())?;
+    }
     let root = launch.state().join("root");
     fs::create_dir_all(&root)?;
     move_mount(
@@ -245,13 +239,7 @@ pub fn inside(args: &[String]) -> io::Result<u8> {
     // The change of user took it away.
     rustix::process::set_parent_process_death_signal(Some(Signal::KILL))?;
     let launch = Launch::read(args)?;
-    sys::unshare(
-        UnshareFlags::NEWNS
-            | UnshareFlags::NEWUTS
-            | UnshareFlags::NEWIPC
-            | UnshareFlags::NEWNET
-            | UnshareFlags::NEWCGROUP,
-    )?;
+    sys::unshare(ids::NAMESPACES)?;
     say("namespaces")?;
     wait_for("namespaces")?;
     launch.address.configure()?;

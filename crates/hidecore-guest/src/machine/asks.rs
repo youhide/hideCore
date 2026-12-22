@@ -23,15 +23,14 @@ use std::time::{Duration, Instant};
 use hidecore_core::asks::{Answer, Ask};
 use hidecore_core::guest::AgentMessage;
 use hidecore_core::protocol::{FrameDecoder, encode};
-use hidecore_guest::root::Root;
 use hidecore_guest::users::USER;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::net::sockopt::socket_peercred;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::Machines;
-use super::launch::id_outside;
 use super::session::Open;
+use hidecore_guest::ids::Ids;
 
 /// Where a machine has the folder with its socket.
 pub const FOLDER: &str = "/run/hidecore/asks";
@@ -143,7 +142,7 @@ fn refuse(mut program: &UnixStream, message: &str) {
 pub fn listen(
     machines: &Arc<Machines>,
     name: &str,
-    number: u32,
+    ids: Ids,
     folder: &Path,
 ) -> io::Result<PipeWriter> {
     fs::create_dir_all(folder)?;
@@ -178,7 +177,7 @@ pub fn listen(
             };
             let (machines, name) = (machines.clone(), name.clone());
             std::thread::spawn(move || {
-                if let Err(error) = hear(&machines, &name, number, program, place) {
+                if let Err(error) = hear(&machines, &name, ids, program, place) {
                     log!("machine {name}: asking the host: {error}");
                 }
             });
@@ -191,11 +190,11 @@ pub fn listen(
 fn hear(
     machines: &Arc<Machines>,
     name: &str,
-    number: u32,
+    ids: Ids,
     program: UnixStream,
     place: Place,
 ) -> io::Result<()> {
-    if !is_of(number, socket_peercred(&program)?.uid.as_raw()) {
+    if !is_of(&ids, socket_peercred(&program)?.uid.as_raw()) {
         refuse(&program, "only the machine's user and its root can ask");
         return Ok(());
     }
@@ -216,10 +215,11 @@ fn hear(
 }
 
 /// Whether `user`, as the VM has it, is the user or the root of the machine with
-/// that number. Its services are neither: one that was broken into has no
+/// those IDs. On Linux the user is the same in every machine that is given a
+/// folder: there only the socket tells them apart. Its services are neither: one that was broken into has no
 /// business on the host.
-fn is_of(number: u32, user: u32) -> bool {
-    [0, USER].iter().any(|id| user == id_outside(number, *id))
+fn is_of(ids: &Ids, user: u32) -> bool {
+    [0, USER].iter().any(|id| user == ids.outside(*id))
 }
 
 /// Reads what is asked. `None` if the program left first.
@@ -246,8 +246,8 @@ fn read(mut program: &UnixStream) -> io::Result<Option<Ask>> {
 
 /// Puts the programs on the path of the machine whose files are in `root`, unless
 /// it has others of those names.
-pub fn put_tools(root: &Path) -> io::Result<()> {
-    let root = Root::at(root)?;
+pub fn put_tools(root: &Path, ids: &Ids) -> io::Result<()> {
+    let root = ids.files(root)?;
     for tool in TOOLS {
         let path = format!("/usr/local/bin/{tool}");
         // Ours leads to where nothing is before the machine runs.
@@ -279,17 +279,21 @@ mod tests {
 
     #[test]
     fn only_its_own_user_and_root() {
-        for own in [0, USER] {
-            assert!(is_of(3, id_outside(3, own)));
-            // Another machine's, and the VM's own: that is what a container has.
-            assert!(!is_of(3, id_outside(2, own)));
-            assert!(!is_of(3, id_outside(4, own)));
-            assert!(!is_of(3, own));
-            assert!(!is_of(0, own));
-        }
-        // A service, and a container without root in the machine.
-        for other in [1, 33, 65_534, 100_000, USER + 1] {
-            assert!(!is_of(3, id_outside(3, other)));
+        for (given, boxed) in [(true, false), (false, true), (true, true)] {
+            let ids = |number| Ids::of(number, given, boxed);
+            for own in [0, USER] {
+                assert!(is_of(&ids(3), ids(3).outside(own)));
+                // Another machine's, and the VM's own: that is what a container has.
+                let shared = given && boxed && own == USER;
+                assert_eq!(is_of(&ids(3), ids(2).outside(own)), shared);
+                assert_eq!(is_of(&ids(3), ids(4).outside(own)), shared);
+                assert!(!is_of(&ids(3), USER));
+                assert!(!is_of(&ids(0), USER));
+            }
+            // A service, and a container without root in the machine.
+            for other in [1, 33, 65_534, USER + 1] {
+                assert!(!is_of(&ids(3), ids(3).outside(other)));
+            }
         }
     }
 
@@ -299,7 +303,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let machines = Arc::new(Machines::default());
         let mut told = machines.asks.follow();
-        let until = listen(&machines, "dev", 3, folder.path()).unwrap();
+        let ids = Ids::of(3, false, false);
+        let until = listen(&machines, "dev", ids, folder.path()).unwrap();
         let mut program = UnixStream::connect(folder.path().join("socket")).unwrap();
         let ask = Ask::Open {
             address: "https://example.com".into(),
@@ -370,7 +375,7 @@ mod tests {
         fs::create_dir_all(&bin).unwrap();
         fs::write(bin.join("mac"), "the user's own").unwrap();
         for _ in 0..2 {
-            put_tools(root.path()).unwrap();
+            put_tools(root.path(), &Ids::of(0, false, false)).unwrap();
         }
         assert_eq!(
             fs::read_to_string(bin.join("mac")).unwrap(),

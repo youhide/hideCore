@@ -19,7 +19,7 @@ use rustix::fs::{Gid, Mode, OFlags, Uid, fchmod, fchown};
 use rustix::process::Signal;
 use rustix::pty::{OpenptFlags, ioctl_tiocgptpeer, ptsname, unlockpt};
 
-use super::launch::{Beside, id_outside};
+use super::launch::Beside;
 use super::look::each_process;
 use super::system::Init;
 use super::{Kept, Machines};
@@ -77,7 +77,7 @@ impl Machines {
     pub fn session(self: &Arc<Self>, session: &Session) -> io::Result<Begun> {
         let open = Open::new(self, &session.machine)?;
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let (pid, number, init) = self.running(&session.machine)?;
+        let (pid, ids, init) = self.running(&session.machine)?;
         let root = Root::at(&PathBuf::from(format!("/proc/{pid}/root")))?;
         let passwd = root.read("/etc/passwd")?;
         let user = user_in(&passwd)
@@ -90,7 +90,7 @@ impl Machines {
         let id = format!("session-{}", NEXT.fetch_add(1, Ordering::Relaxed));
 
         let give = |file: &OwnedFd, group: u32| {
-            let (user, group) = (id_outside(number, USER), id_outside(number, group));
+            let (user, group) = (ids.outside(USER), ids.outside(group));
             fchown(file, Some(Uid::from_raw(user)), Some(Gid::from_raw(group)))
         };
         let mut streams = None;

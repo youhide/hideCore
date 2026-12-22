@@ -15,9 +15,11 @@ use hidecore_client::live::{Make, Making};
 use hidecore_client::machines;
 use hidecore_client::show::{self, Mood, Size};
 use hidecore_core::machine::{Choices, DISTROS, Distro, Progress, STEPS};
+use hidecore_core::subids;
 
 use crate::choices::ChoicesEditor;
 use crate::chrome;
+use crate::daemon;
 use crate::icons::{Icon, icon};
 use crate::machines::config;
 use crate::pane::{self, group};
@@ -46,10 +48,20 @@ pub struct NewMachine {
     named: bool,
     editor: Entity<ChoicesEditor>,
     going: Option<Going>,
+    allowed: Allowed,
     problem: Option<SharedString>,
     /// Whether that is why the last one could not be made.
     failed: bool,
     _name: Subscription,
+}
+
+/// Whether this computer lets hideCore make machines, which on Linux it is asked
+/// for once.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Allowed {
+    No,
+    Asking,
+    Yes,
 }
 
 struct Going {
@@ -130,6 +142,11 @@ impl NewMachine {
             named: false,
             editor: cx.new(|_| ChoicesEditor::new(Choices::default(), config)),
             going: None,
+            allowed: if daemon::machines_are_allowed() {
+                Allowed::Yes
+            } else {
+                Allowed::No
+            },
             problem: None,
             failed: false,
             _name: events,
@@ -221,6 +238,52 @@ impl NewMachine {
         cx.notify();
     }
 
+    fn allow(&mut self, cx: &mut Context<Self>) {
+        if self.allowed != Allowed::No {
+            return;
+        }
+        self.allowed = Allowed::Asking;
+        self.problem = None;
+        let asked = cx.background_spawn(async { daemon::allow_machines() });
+        cx.spawn(async move |this, cx| {
+            let answer = asked.await;
+            let _ = this.update(cx, |this, cx| {
+                match answer {
+                    Ok(()) => this.allowed = Allowed::Yes,
+                    Err(error) => {
+                        this.allowed = Allowed::No;
+                        this.problem = Some(error.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn render_allow(&self, cx: &mut Context<Self>) -> Div {
+        let colors = Colors::get(cx);
+        let label = if self.allowed == Allowed::Asking {
+            "Waiting…"
+        } else {
+            "Allow Machines"
+        };
+        group("Before the first machine", colors)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(colors.muted)
+                    .child(machines::ALLOW),
+            )
+            .child(
+                div().flex().child(
+                    button("allow", label, colors)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.allow(cx))),
+                ),
+            )
+    }
+
     fn heard(&mut self, news: Make, cx: &mut Context<Self>) {
         let Some(going) = &mut self.going else {
             return;
@@ -247,6 +310,10 @@ impl NewMachine {
                 match result {
                     Ok(()) => cx.emit(NewMachineEvent::Made(name)),
                     Err(error) => {
+                        // The engine may run since before they were set aside.
+                        if error.to_string() == subids::MISSING {
+                            self.allowed = Allowed::No;
+                        }
                         self.problem = Some(format!("Could not create {name}: {error}").into());
                         self.failed = true;
                         cx.emit(NewMachineEvent::Failed);
@@ -408,7 +475,8 @@ impl NewMachine {
             };
             segmented("Release", &releases, self.release, choose, colors)
         });
-        let groups = vec![
+        let allow = (self.allowed != Allowed::Yes).then(|| self.render_allow(cx));
+        let form = [
             group("System", colors)
                 .child(div().flex().child(system))
                 .children(release.map(|release| div().flex().child(release))),
@@ -420,8 +488,11 @@ impl NewMachine {
             ),
             div().child(self.editor.clone()),
         ];
-        let make = main_button("make", "Create Machine", colors)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.make(cx)));
+        let groups = allow.into_iter().chain(form).collect();
+        let make = (self.allowed == Allowed::Yes).then(|| {
+            main_button("make", "Create Machine", colors)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.make(cx)))
+        });
         div()
             .size_full()
             .flex()
@@ -432,7 +503,7 @@ impl NewMachine {
                     .min_h_0()
                     .child(pane::scrolling("new-machine", "", groups)),
             )
-            .child(
+            .children(make.map(|make| {
                 div()
                     .flex()
                     .flex_none()
@@ -441,8 +512,8 @@ impl NewMachine {
                     .py_2()
                     .border_t_1()
                     .border_color(colors.border)
-                    .child(make),
-            )
+                    .child(make)
+            }))
     }
 }
 

@@ -17,16 +17,18 @@ use std::time::{Duration, Instant, SystemTime};
 use hidecore_core::machine::{
     Archive, Choices, Machine, NewMachine, Progress, Rest, STEPS, Share, Ssh, check_name, find,
 };
+use hidecore_core::subids;
+use hidecore_guest::ids::{self, Ids};
 use hidecore_guest::images::Images;
-use hidecore_guest::{archive, copy, signed, users};
+use hidecore_guest::{archive, copy, owners, signed, users};
 use look::{Seen, Watched};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::environment;
-use crate::init::{AGENT, DATA};
+use crate::init::{AGENT, DATA, boxed};
 use crate::reaper::{reaper, signal};
-use launch::{AGAIN, Launch, id_outside};
+use launch::{AGAIN, Launch};
 use system::Init;
 
 pub mod asks;
@@ -82,6 +84,26 @@ struct Later {
     choices: Choices,
     #[serde(default)]
     rest: Rest,
+    #[serde(default, skip_serializing_if = "Owner::is_usual")]
+    owner: Owner,
+}
+
+/// Whose the files of a machine's user are on the disk: on Linux they follow whom
+/// that user is (ADR 0030).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Owner {
+    #[default]
+    Machine,
+    Host,
+    /// They were being changed.
+    Either,
+}
+
+impl Owner {
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -161,6 +183,23 @@ impl Kept {
         }
     }
 
+    /// Has the files of the machine's user belong to whom that user is now.
+    fn hand_over(&self, ids: &Ids, root: &Path, given: bool) -> io::Result<()> {
+        if ids.are_translated() {
+            return Ok(());
+        }
+        let wanted = if given { Owner::Host } else { Owner::Machine };
+        if self.later.lock().expect("never poisoned").owner == wanted {
+            return Ok(());
+        }
+        // One that is interrupted is done again.
+        self.change(|later| later.owner = Owner::Either)?;
+        let owner = ids.on_disk(users::USER);
+        let either = ids.owners_of_the_users();
+        owners::change(root, &|id| if either.contains(&id) { owner } else { id })?;
+        self.change(|later| later.owner = wanted)
+    }
+
     /// Writes down how it is while it does not run, which is no reason to fail.
     fn now(&self, rest: Rest) {
         if let Err(error) = self.change(|later| later.rest = rest) {
@@ -170,6 +209,7 @@ impl Kept {
 }
 
 struct Running {
+    ids: Ids,
     /// The machine's PID 1.
     init: i32,
     /// Set before the agent stops it, so that its end is no surprise.
@@ -235,7 +275,8 @@ impl Machines {
         // Open to every user, as on any Linux: what they do there is their own
         // machine's. There is no udev in the VM to say so.
         for device in ["/dev/fuse", "/dev/net/tun"] {
-            if Path::new(device).exists() {
+            // In the box they are the computer's, which has one.
+            if Path::new(device).exists() && !boxed() {
                 fs::set_permissions(device, fs::Permissions::from_mode(0o666))?;
             }
         }
@@ -317,12 +358,6 @@ impl Machines {
         tell: &mut dyn FnMut(Progress),
         gone: &Arc<AtomicBool>,
     ) -> io::Result<()> {
-        // Their user IDs are more than a user of the computer has.
-        if crate::init::boxed() {
-            return Err(io::Error::other(
-                "hideCore makes no machines on Linux yet: only containers",
-            ));
-        }
         check_name(&new.name).map_err(io::Error::other)?;
         let asked = format!("{}:{}", new.distro, new.release);
         let (distro, release) = find(&asked).map_err(io::Error::other)?;
@@ -346,12 +381,18 @@ impl Machines {
                 "there is a machine called {name}"
             )));
         }
-        let number = (0..net::MOST)
+        let room = ids::room(boxed())?.min(net::MOST);
+        if room == 0 {
+            return Err(io::Error::other(subids::MISSING));
+        }
+        let number = (0..room)
             .find(|number| {
                 kept.values().all(|one| one.settings.number != *number)
                     && making.iter().all(|(_, one)| one != number)
             })
-            .ok_or_else(|| io::Error::other("there are too many machines"))?;
+            .ok_or_else(|| {
+                io::Error::other(format!("there are {room} machines, and no room for more"))
+            })?;
         making.push((name.to_owned(), number));
         Ok(number)
     }
@@ -369,18 +410,20 @@ impl Machines {
         let place = folder().join(format!(".new-{}", new.name));
         remove(&place);
         fs::create_dir(&place)?;
+        // Without folders, so without the host's user.
+        let ids = Ids::of(number, false, boxed());
         let made = (|| {
             let root = place.join("root");
             let image = match distro.archive_here() {
-                Some(archive) => files_in(archive, &place, &root, tell, gone)?,
-                None => files_of(distro, release, &root, tell, gone)?,
+                Some(archive) => files_in(archive, &ids, &place, &root, tell, gone)?,
+                None => files_of(distro, release, &ids, &root, tell, gone)?,
             };
             step(tell, 2);
             let id = system::new_id()?;
-            system::before(&root, &new.name)?;
+            system::before(&root, &ids, &new.name)?;
             let script = system::script(distro.id).to_owned();
             self.run_script(&new.name, number, &root, script, tell, gone)?;
-            system::after(&root, new, &id)?;
+            system::after(&root, &ids, new, &id)?;
             let settings = Settings {
                 name: new.name.clone(),
                 distro: new.distro.clone(),
@@ -392,6 +435,7 @@ impl Machines {
             let later = Later {
                 choices: new.choices.clone(),
                 rest: Rest::Off,
+                owner: Owner::Machine,
             };
             let file = File { settings, later };
             file.write(&place)?;
@@ -422,6 +466,7 @@ impl Machines {
         let launch = Launch {
             name: name.to_owned(),
             number,
+            ids: Ids::of(number, false, boxed()),
             root: root.to_owned(),
             shares: Vec::new(),
             hidden: Vec::new(),
@@ -505,11 +550,19 @@ impl Machines {
             .choices
             .shares
             .clone();
+        let shares = own.unwrap_or_else(|| given.shares.clone());
+        if settings.number >= ids::room(boxed())? {
+            return Err(io::Error::other(subids::MISSING));
+        }
+        let ids = Ids::of(settings.number, !shares.is_empty(), boxed());
+        let root = folder().join(name).join("root");
+        kept.hand_over(&ids, &root, !shares.is_empty())?;
         let launch = Launch {
             name: name.clone(),
             number: settings.number,
-            root: folder().join(name).join("root"),
-            shares: own.unwrap_or_else(|| given.shares.clone()),
+            ids,
+            root,
+            shares,
             hidden: given.hidden.clone(),
             address: net::Address::new(net::bridge()?, settings.number),
             system: Some(settings.id.clone()),
@@ -519,12 +572,12 @@ impl Machines {
         ssh::prepare(
             &folder().join(name),
             &Path::new(STATE).join(name),
-            settings.number,
+            &ids,
             given.key.as_deref(),
         )?;
         let state = Path::new(STATE).join(name);
-        let asks = asks::listen(self, name, settings.number, &state.join("asks"))?;
-        if let Err(error) = asks::put_tools(&launch.root) {
+        let asks = asks::listen(self, name, ids, &state.join("asks"))?;
+        if let Err(error) = asks::put_tools(&launch.root, &ids) {
             log!("machine {name}: {error}");
         }
         let shared = state.join("shared");
@@ -541,6 +594,7 @@ impl Machines {
             .ok_or_else(|| io::Error::other(format!("{name} did not start: see the VM's log")))?;
 
         let running = Running {
+            ids,
             init,
             stopping: Arc::default(),
             ended: Arc::default(),
@@ -704,15 +758,15 @@ impl Machines {
         Ok(())
     }
 
-    /// The PID 1 of a machine that runs, its number, and what that PID 1 is.
-    fn running(&self, name: &str) -> io::Result<(i32, u32, Init)> {
+    /// The PID 1 of a machine that runs, its IDs, and what that PID 1 is.
+    fn running(&self, name: &str) -> io::Result<(i32, Ids, Init)> {
         let kept = self.get(name)?;
         let run = kept.run.lock().expect("never poisoned");
         let running = run
             .as_ref()
             .ok_or_else(|| io::Error::other(format!("{name} does not run")))?;
         let init = Init::of(&kept.settings.distro);
-        Ok((running.init, kept.settings.number, init))
+        Ok((running.init, running.ids, init))
     }
 }
 
@@ -740,6 +794,7 @@ fn step(tell: &mut dyn FnMut(Progress), index: usize) {
 /// which one it was.
 fn files_in(
     archive: &Archive,
+    ids: &Ids,
     place: &Path,
     root: &Path,
     tell: &mut dyn FnMut(Progress),
@@ -762,6 +817,17 @@ fn files_in(
     // Its space comes back as soon as it is unpacked.
     fs::remove_file(&file)?;
     archive::unpack(opened, root, &stop)?;
+    if !ids.are_translated() {
+        // Those of the box, until here.
+        let theirs = |id| {
+            if id < subids::MACHINE {
+                ids.on_disk(id)
+            } else {
+                id
+            }
+        };
+        owners::change(root, &theirs)?;
+    }
     Ok(format!("{} signed at {}", archive.url, signed.at))
 }
 
@@ -770,6 +836,7 @@ fn files_in(
 fn files_of(
     distro: &hidecore_core::machine::Distro,
     release: &str,
+    ids: &Ids,
     root: &Path,
     tell: &mut dyn FnMut(Progress),
     gone: &Arc<AtomicBool>,
@@ -808,7 +875,9 @@ fn files_of(
         })?;
         step(tell, 1);
         let files = images.open(&reference).await?;
-        let copied = copy::tree(files.root.as_fd(), root, &|| gone.load(Ordering::SeqCst));
+        let copied = copy::tree(files.root.as_fd(), root, &|id| ids.of_a_file(id), &|| {
+            gone.load(Ordering::SeqCst)
+        });
         files.close().await;
         copied?;
         if let Err(error) = images.forget_old().await {
@@ -824,7 +893,7 @@ fn prepare(launch: &Launch) -> io::Result<PathBuf> {
     clear(&launch.name)?;
     let state = Path::new(STATE).join(&launch.name);
     fs::create_dir_all(state.join("shared"))?;
-    let root = id_outside(launch.number, 0);
+    let root = launch.ids.outside(0);
     for name in ["console", "ready", "down"] {
         let file = state.join("shared").join(name);
         fs::write(&file, "")?;

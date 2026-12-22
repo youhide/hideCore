@@ -6,16 +6,20 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use hidecore_core::machine::NewMachine;
-use hidecore_guest::root::Root;
 use hidecore_guest::users::{Files, USER};
 
 use super::user_of;
+use hidecore_guest::ids::Ids;
 
 /// Units that a machine has no use for, or that fail in one. Those that a
 /// distribution does not have do no harm.
-const MASKED: [&str; 11] = [
+const MASKED: [&str; 14] = [
     // The VM's kernel has no modules.
     "systemd-modules-load.service",
+    // Of the whole kernel, where it has them: no machine may mount them.
+    "sys-kernel-config.mount",
+    "sys-kernel-debug.mount",
+    "sys-kernel-tracing.mount",
     // Asks on a console that nobody reads.
     "systemd-firstboot.service",
     "console-getty.service",
@@ -72,8 +76,8 @@ pub fn new_id() -> io::Result<String> {
 }
 
 /// What the script needs, before it runs.
-pub fn before(root: &Path, name: &str) -> io::Result<()> {
-    let root = Root::at(root)?;
+pub fn before(root: &Path, ids: &Ids, name: &str) -> io::Result<()> {
+    let root = ids.files(root)?;
     root.link("/run/hidecore/network/resolv.conf", "/etc/resolv.conf")?;
     root.write("/etc/hostname", &format!("{name}\n"), 0o644)?;
     let hosts = format!(
@@ -82,9 +86,20 @@ pub fn before(root: &Path, name: &str) -> io::Result<()> {
     root.write("/etc/hosts", &hosts, 0o644)
 }
 
+/// Where the machine's user has its home. A Linux computer's user has theirs at
+/// `/home/NAME`, too, and a machine that is given that folder has it there: one
+/// home for two systems would have both write the same settings and caches.
+fn home_of(user: &str, on_linux: bool) -> String {
+    if on_linux {
+        format!("/home/{user}.machine")
+    } else {
+        format!("/home/{user}")
+    }
+}
+
 /// The rest, after it.
-pub fn after(path: &Path, new: &NewMachine, id: &str) -> io::Result<()> {
-    let root = Root::at(path)?;
+pub fn after(path: &Path, ids: &Ids, new: &NewMachine, id: &str) -> io::Result<()> {
+    let root = ids.files(path)?;
     root.write("/etc/machine-id", &format!("{id}\n"), 0o444)?;
     if Init::of(&new.distro) == Init::Systemd {
         for unit in MASKED {
@@ -103,6 +118,7 @@ pub fn after(path: &Path, new: &NewMachine, id: &str) -> io::Result<()> {
     }
 
     let user = user_of(new);
+    let home = home_of(&user, crate::init::boxed());
     let before = Files {
         passwd: root.read("/etc/passwd")?,
         group: root.read("/etc/group")?,
@@ -112,7 +128,7 @@ pub fn after(path: &Path, new: &NewMachine, id: &str) -> io::Result<()> {
         // Nothing runs in the machine: its paths lead where they say.
         let _ = fs::remove_dir_all(path.join(home.trim_start_matches('/')));
     }
-    let after = before.with_user(&user, "/bin/bash");
+    let after = before.with_user(&user, &home, "/bin/bash");
     root.write("/etc/passwd", &after.passwd, 0o644)?;
     root.write("/etc/group", &after.group, 0o644)?;
     root.write("/etc/shadow", &after.shadow, 0o640)?;
@@ -123,16 +139,15 @@ pub fn after(path: &Path, new: &NewMachine, id: &str) -> io::Result<()> {
         &format!("#{USER} ALL=(ALL:ALL) NOPASSWD:ALL\n"),
         0o440,
     )?;
-    let home = format!("/home/{user}");
     root.folder(&home)?;
     for name in [".bashrc", ".profile", ".bash_profile", ".bash_logout"] {
         if let Ok(text) = root.read(&format!("/etc/skel/{name}")) {
             let file = format!("{home}/{name}");
             root.write(&file, &text, 0o644)?;
-            root.give(&file, USER, 0o644)?;
+            root.give(&file, ids.on_disk(USER), 0o644)?;
         }
     }
-    root.give(&home, USER, 0o750)
+    root.give(&home, ids.on_disk(USER), 0o750)
 }
 
 #[cfg(test)]

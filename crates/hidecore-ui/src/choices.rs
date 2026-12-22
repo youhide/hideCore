@@ -197,8 +197,7 @@ impl ChoicesEditor {
         });
         group("Folders", colors)
             .child(about(
-                "It has them at the same paths. In one it can write to, a program in it can \
-                 change what runs on this computer, such as your shell's settings.",
+                format!("It has them at the same paths. {}", machines::FOLDERS),
                 colors,
             ))
             .child(
@@ -273,8 +272,8 @@ impl ChoicesEditor {
     }
 }
 
-fn about(text: &'static str, colors: Colors) -> Div {
-    div().text_xs().text_color(colors.muted).child(text)
+fn about(text: impl Into<SharedString>, colors: Colors) -> Div {
+    div().text_xs().text_color(colors.muted).child(text.into())
 }
 
 impl Render for ChoicesEditor {

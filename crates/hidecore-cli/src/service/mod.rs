@@ -19,6 +19,9 @@ pub use system::{
     COMPUTER, HOST, TOOLS, app, editor, is_on, is_ours, remove_data, start, stop, tidy,
 };
 
+#[cfg(not(target_os = "macos"))]
+pub use system::set_ids_aside;
+
 /// Waits for an unregistered daemon to exit: it was only
 /// signaled, and it powers the engine's host off first.
 fn wait_until_gone(paths: &Paths) -> io::Result<()> {

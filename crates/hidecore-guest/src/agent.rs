@@ -100,9 +100,7 @@ fn start_system(agent: &Agent) {
             std::thread::sleep(Duration::from_secs(60));
             init::trim_data();
         });
-        if !init::boxed()
-            && let Err(error) = agent.machines.load()
-        {
+        if let Err(error) = agent.machines.load() {
             log!("machines: {error}");
         }
     }

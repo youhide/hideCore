@@ -25,11 +25,17 @@ struct Copying<'a> {
     /// thousands of these.
     links: HashMap<(u64, u64), CString>,
     stop: &'a dyn Fn() -> bool,
+    whose: &'a dyn Fn(u32) -> u32,
 }
 
-/// Copies what is in `from` into the new folder `to`. Gives up when `stop`
-/// says so.
-pub fn tree(from: BorrowedFd, to: &Path, stop: &dyn Fn() -> bool) -> io::Result<()> {
+/// Copies what is in `from` into the new folder `to`. Each file belongs there to
+/// whom `whose` says for its owner. Gives up when `stop` says so.
+pub fn tree(
+    from: BorrowedFd,
+    to: &Path,
+    whose: &dyn Fn(u32) -> u32,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<()> {
     std::fs::create_dir(to)?;
     let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     // It may be only a path, which cannot be listed.
@@ -40,9 +46,10 @@ pub fn tree(from: BorrowedFd, to: &Path, stop: &dyn Fn() -> bool) -> io::Result<
         path: Vec::new(),
         links: HashMap::new(),
         stop,
+        whose,
     };
     contents(&from, &to, &mut copying)?;
-    dress(&from, &to, &rustix::fs::fstat(&from)?)
+    dress(&from, &to, &rustix::fs::fstat(&from)?, whose)
 }
 
 fn contents(from: &OwnedFd, to: &OwnedFd, copying: &mut Copying<'_>) -> io::Result<()> {
@@ -93,7 +100,7 @@ fn one(from: &OwnedFd, to: &OwnedFd, name: &CStr, copying: &mut Copying<'_>) -> 
             let mut reader = File::from(source);
             let mut writer = File::from(copy);
             io::copy(&mut reader, &mut writer)?;
-            dress(&reader.into(), &writer.into(), &stat)
+            dress(&reader.into(), &writer.into(), &stat, copying.whose)
         }
         FileType::Directory => {
             let folder = old | OFlags::DIRECTORY;
@@ -102,16 +109,16 @@ fn one(from: &OwnedFd, to: &OwnedFd, name: &CStr, copying: &mut Copying<'_>) -> 
             let copy = openat(to, name, folder, Mode::empty())?;
             contents(&source, &copy, copying)?;
             // Last, since what goes into it changes its time.
-            dress(&source, &copy, &stat)
+            dress(&source, &copy, &stat, copying.whose)
         }
         FileType::Symlink => {
             let target = readlinkat(from, name, Vec::new())?;
             symlinkat(&target, to, name)?;
-            own(to, name, &stat)
+            own(to, name, &stat, copying.whose)
         }
         FileType::Fifo | FileType::Socket => {
             mknodat(to, name, kind, Mode::from_raw_mode(stat.st_mode), 0)?;
-            own(to, name, &stat)
+            own(to, name, &stat, copying.whose)
         }
         // A machine has no right to devices, and gets its few from outside.
         _ => Ok(()),
@@ -119,8 +126,8 @@ fn one(from: &OwnedFd, to: &OwnedFd, name: &CStr, copying: &mut Copying<'_>) -> 
 }
 
 /// Gives a copy that is open what the original has besides its content.
-fn dress(from: &OwnedFd, to: &OwnedFd, stat: &Stat) -> io::Result<()> {
-    let (user, group) = owner(stat);
+fn dress(from: &OwnedFd, to: &OwnedFd, stat: &Stat, whose: &dyn Fn(u32) -> u32) -> io::Result<()> {
+    let (user, group) = owner(stat, whose);
     fchown(to, user, group)?;
     // A change of owner takes these away: they come after it.
     fchmod(to, Mode::from_raw_mode(stat.st_mode))?;
@@ -129,17 +136,17 @@ fn dress(from: &OwnedFd, to: &OwnedFd, stat: &Stat) -> io::Result<()> {
     Ok(())
 }
 
-fn own(folder: &OwnedFd, name: &CStr, stat: &Stat) -> io::Result<()> {
-    let (user, group) = owner(stat);
+fn own(folder: &OwnedFd, name: &CStr, stat: &Stat, whose: &dyn Fn(u32) -> u32) -> io::Result<()> {
+    let (user, group) = owner(stat, whose);
     chownat(folder, name, user, group, AtFlags::SYMLINK_NOFOLLOW)?;
     utimensat(folder, name, &times(stat), AtFlags::SYMLINK_NOFOLLOW)?;
     Ok(())
 }
 
-fn owner(stat: &Stat) -> (Option<Uid>, Option<Gid>) {
+fn owner(stat: &Stat, whose: &dyn Fn(u32) -> u32) -> (Option<Uid>, Option<Gid>) {
     (
-        Some(Uid::from_raw(stat.st_uid)),
-        Some(Gid::from_raw(stat.st_gid)),
+        Some(Uid::from_raw(whose(stat.st_uid))),
+        Some(Gid::from_raw(whose(stat.st_gid))),
     )
 }
 
@@ -210,7 +217,7 @@ mod tests {
 
         let to = place.path().join("to");
         let source = folder(&from).unwrap();
-        tree(source.as_fd(), &to, &|| false).unwrap();
+        tree(source.as_fd(), &to, &|id| id, &|| false).unwrap();
         let sudo = fs::metadata(to.join("usr/bin/sudo")).unwrap();
         assert_eq!(sudo.mode() & 0o7777, 0o4755);
         assert_eq!(sudo.nlink(), 2);
@@ -228,7 +235,7 @@ mod tests {
         assert_eq!(&value[..len], b"kept");
 
         let given_up = place.path().join("no");
-        assert!(tree(source.as_fd(), &given_up, &|| true).is_err());
+        assert!(tree(source.as_fd(), &given_up, &|id| id, &|| true).is_err());
     }
 
     #[test]
@@ -249,7 +256,7 @@ mod tests {
             links.filter(|link| link.starts_with(&to)).count()
         };
         // The top twice, a folder, and the file that is written.
-        tree(source.as_fd(), &to, &|| ours() > 4).unwrap();
+        tree(source.as_fd(), &to, &|id| id, &|| ours() > 4).unwrap();
         let last = fs::metadata(to.join("99/b")).unwrap();
         assert_eq!(last.nlink(), 2);
     }

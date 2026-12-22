@@ -28,7 +28,7 @@ pub struct Files {
 impl Files {
     /// Adds the user, in the place of whoever has the number or the name.
     /// Without a password, which nobody can type then.
-    pub fn with_user(&self, name: &str, shell: &str) -> Self {
+    pub fn with_user(&self, name: &str, home: &str, shell: &str) -> Self {
         let number = USER.to_string();
         let taken: Vec<&str> = self
             .passwd
@@ -51,7 +51,7 @@ impl Files {
         };
         Self {
             passwd: without(&self.passwd, Some(2))
-                + &format!("{name}:x:{USER}:{USER}:{name}:/home/{name}:{shell}\n"),
+                + &format!("{name}:x:{USER}:{USER}:{name}:{home}:{shell}\n"),
             group: without(&self.group, Some(2)) + &format!("{name}:x:{USER}:\n"),
             shadow: without(&self.shadow, None) + &format!("{name}:*:20000:0:99999:7:::\n"),
         }
@@ -109,7 +109,7 @@ mod tests {
             shadow: "root:*:1:0:99999:7:::\nubuntu:!:1:0:99999:7:::\n".into(),
         };
         assert_eq!(before.homes_in_the_way(), ["/home/ubuntu"]);
-        let after = before.with_user("ana", "/bin/bash");
+        let after = before.with_user("ana", "/home/ana", "/bin/bash");
         assert_eq!(
             after.passwd,
             "root:x:0:0:root:/root:/bin/bash\nana:x:1000:1000:ana:/home/ana:/bin/bash\n"
@@ -117,7 +117,7 @@ mod tests {
         assert_eq!(after.group, "root:x:0:\nsudo:x:27:ubuntu\nana:x:1000:\n");
         assert!(!after.shadow.contains("ubuntu") && after.shadow.contains("ana:*:"));
         // Once more changes nothing.
-        assert_eq!(after.with_user("ana", "/bin/bash"), after);
+        assert_eq!(after.with_user("ana", "/home/ana", "/bin/bash"), after);
         let user = User {
             name: "ana",
             home: "/home/ana",

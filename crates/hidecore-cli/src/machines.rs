@@ -10,6 +10,8 @@ use hidecore_client::machines;
 use hidecore_client::{show, ssh};
 use hidecore_core::machine::{Choices, InUse, Progress, Session};
 use hidecore_core::paths::Paths;
+#[cfg(not(target_os = "macos"))]
+use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
 #[derive(Subcommand)]
 pub enum MachineCommand {
@@ -22,7 +24,8 @@ pub enum MachineCommand {
         #[arg(long)]
         distro: Option<String>,
         /// A folder it sees at the same path, instead of those in the
-        /// settings. `:ro` after it: only to read. Can be repeated.
+        /// settings. `:ro` after it: only to read. Can be repeated. On Linux
+        /// what breaks out of a machine with a folder can do what you can.
         #[arg(long, value_name = "PATH[:ro]")]
         share: Vec<String>,
         /// It sees none of this computer's folders.
@@ -46,6 +49,14 @@ pub enum MachineCommand {
         /// own folders, each PATH or PATH:ro; for when it starts next.
         #[arg(required = true)]
         value: Vec<String>,
+    },
+    /// Has this computer set user IDs aside for machines, which it asks your
+    /// password for once. Making the first machine asks the same.
+    #[cfg(not(target_os = "macos"))]
+    Allow {
+        /// Do not ask before the engine starts again.
+        #[arg(long)]
+        yes: bool,
     },
     /// The machines there are.
     #[command(visible_alias = "ls")]
@@ -109,6 +120,12 @@ fn connect(paths: &Paths) -> io::Result<Client> {
 pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()> {
     let mut client = connect(paths)?;
     match command {
+        #[cfg(not(target_os = "macos"))]
+        MachineCommand::Allow { yes } => {
+            if !allow(&mut client, yes)? {
+                println!("Nothing changed.");
+            }
+        }
         MachineCommand::Create {
             name,
             distro,
@@ -128,6 +145,16 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 keep_running: keep_running.then_some(true),
             };
             let new = machines::new(&name, distro.as_deref(), choices, home)?;
+            #[cfg(not(target_os = "macos"))]
+            if !machines::are_allowed() {
+                if !io::stdin().is_terminal() {
+                    return Err(io::Error::other(hidecore_core::subids::MISSING));
+                }
+                if !allow(&mut client, false)? {
+                    println!("No machine was made.");
+                    return Ok(());
+                }
+            }
             let mut line = Line::default();
             let made = machines::create(&mut client, new, |progress| line.show(&progress));
             line.end();
@@ -211,6 +238,42 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
         }
     }
     Ok(())
+}
+
+/// Sees to user IDs for machines, and has the engine start again with them. `false`
+/// if the user would rather not.
+#[cfg(not(target_os = "macos"))]
+fn allow(client: &mut Client, yes: bool) -> io::Result<bool> {
+    let set_aside = machines::are_allowed();
+    println!(
+        "{}",
+        if set_aside {
+            "User IDs are set aside for machines already. The engine has to start again to have \
+             them: containers that run now stop, and those with a restart policy come back."
+        } else {
+            machines::ALLOW
+        }
+    );
+    if !yes {
+        print!("Go on? [y/N] ");
+        io::stdout().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            return Ok(false);
+        }
+    }
+    if !set_aside {
+        crate::service::set_ids_aside()?;
+    }
+    // What is asked of it next starts it.
+    match client.ask(&ClientMessage::Stop)? {
+        ServerMessage::Error { message } => Err(io::Error::other(message)),
+        _ => {
+            println!("Machines have user IDs of their own now.");
+            Ok(true)
+        }
+    }
 }
 
 fn sure(name: &str) -> io::Result<bool> {

@@ -16,6 +16,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use hidecore_core::boxed::{DOOR, Spec};
 use hidecore_core::guest::BootConfig;
+use hidecore_core::subids::{self, Given};
 use rustix::fs::Mode;
 use rustix::mount::{
     MountFlags, MountPropagationFlags, UnmountFlags, mount_bind, mount_bind_recursive,
@@ -109,8 +110,7 @@ pub fn launch(spec: &Spec) -> io::Result<ExitCode> {
 struct Ids {
     program: &'static str,
     own: u32,
-    first: u32,
-    count: u32,
+    given: Given,
 }
 
 impl Ids {
@@ -127,9 +127,9 @@ impl Ids {
         let names = fs::read_to_string("/etc/passwd").unwrap_or_default();
         // Whom /etc/passwd does not have, such as a user of a company's
         // directory, the session names.
-        let name = name_of(&names, user).or_else(|| std::env::var("USER").ok());
-        let given = fs::read_to_string(file).unwrap_or_default();
-        let (first, count) = range(&given, user, name.as_deref()).ok_or_else(|| {
+        let name = subids::name_of(&names, user).or_else(|| std::env::var("USER").ok());
+        let text = fs::read_to_string(file).unwrap_or_default();
+        let given = subids::given(&text, user, name.as_deref()).ok_or_else(|| {
             io::Error::other(format!(
                 "{file} sets no IDs aside for you: \
                  sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 {}",
@@ -139,15 +139,26 @@ impl Ids {
         Ok(Self {
             program,
             own,
-            first,
-            count,
+            given,
         })
     }
 
+    /// Each line of the map: the first ID in the box, the first on the computer,
+    /// and how many.
+    fn map(&self) -> Vec<[u32; 3]> {
+        let Given {
+            containers,
+            machines,
+        } = self.given;
+        let mut map = vec![[0, self.own, 1], [1, containers.first, containers.count]];
+        map.extend(machines.map(|range| [subids::MACHINE, range.first, range.count]));
+        map
+    }
+
     fn give(&self, pid: u32) -> io::Result<()> {
-        let numbers = [pid, 0, self.own, 1, 1, self.first, self.count];
         let output = Command::new(self.program)
-            .args(numbers.map(|number| number.to_string()))
+            .arg(pid.to_string())
+            .args(self.map().as_flattened().iter().map(u32::to_string))
             .output()
             .map_err(|error| match error.kind() {
                 io::ErrorKind::NotFound => io::Error::other(format!(
@@ -163,28 +174,6 @@ impl Ids {
         let said = String::from_utf8_lossy(&output.stderr);
         Err(failed(self.program, said.trim()))
     }
-}
-
-/// The name of the user `id` in the text of `/etc/passwd`.
-fn name_of(passwd: &str, id: u32) -> Option<String> {
-    passwd.lines().find_map(|line| {
-        let mut fields = line.split(':');
-        let name = fields.next()?;
-        (fields.nth(1)?.parse() == Ok(id)).then(|| name.to_owned())
-    })
-}
-
-/// The largest range that the text of `/etc/subuid` gives the user: its first
-/// ID and how many.
-fn range(given: &str, user: u32, name: Option<&str>) -> Option<(u32, u32)> {
-    let ranges = given.lines().filter_map(|line| {
-        let mut fields = line.trim().split(':');
-        let whose = fields.next()?;
-        let mine = Some(whose) == name || whose.parse() == Ok(user);
-        let (first, count) = (fields.next()?.parse().ok()?, fields.next()?.parse().ok()?);
-        (mine && count > 0).then_some((first, count))
-    });
-    ranges.max_by_key(|(_, count): &(u32, u32)| *count)
 }
 
 /// Has `pasta` carry the network of the process `pid`. It leaves by itself with
@@ -557,14 +546,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_ids_a_user_was_given() {
-        let passwd = "root:x:0:0::/root:/bin/sh\nana:x:1000:1000:Ana:/home/ana:/bin/bash\n";
-        assert_eq!(name_of(passwd, 1000).as_deref(), Some("ana"));
-        assert_eq!(name_of(passwd, 1001), None);
-        let given = "rui:100000:65536\nana:165536:10\n1000:300000:65536\nana:1:0\nana:x\n";
-        assert_eq!(range(given, 1000, Some("ana")), Some((300_000, 65536)));
-        assert_eq!(range(given, 7, Some("ana")), Some((165_536, 10)));
-        assert_eq!(range(given, 7, None), None);
+    fn a_machine_has_its_place_above_the_containers() {
+        let text = "ana:100000:65536\nana:2097152:4194304\n";
+        let ids = Ids {
+            program: "newuidmap",
+            own: 1000,
+            given: subids::given(text, 1000, Some("ana")).unwrap(),
+        };
+        let machines = [65536, 2_097_152, 4_194_304];
+        assert_eq!(ids.map(), [[0, 1000, 1], [1, 100_000, 65535], machines]);
     }
 
     #[test]

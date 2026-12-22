@@ -132,6 +132,34 @@ pub fn choose(client: &mut Client, name: &str, choices: Choices) -> io::Result<(
     done(client, &ClientMessage::SetMachine { name, choices })
 }
 
+/// Whether this computer lets hideCore make machines. On Linux it has to set user
+/// IDs aside for them first (ADR 0030).
+pub fn are_allowed() -> bool {
+    #[cfg(target_os = "linux")]
+    return hidecore_core::subids::has_machines(
+        Path::new("/etc"),
+        rustix::process::getuid().as_raw(),
+    );
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
+/// What allowing them on Linux means, for who is asked.
+pub const ALLOW: &str = "Each machine gets user IDs of its own, so that what breaks out of one \
+                         is nobody on this computer. Setting them aside asks for your password, \
+                         this once. Then the engine starts again: containers that run now stop, \
+                         and those with a restart policy come back.";
+
+/// What it means that a machine has folders of this computer.
+pub const FOLDERS: &str = if cfg!(target_os = "linux") {
+    "In one it can write to, a program in it can change what runs on this computer, such as your \
+     shell's settings. With a folder, its user is you on this computer, too: what breaks out of \
+     such a machine can do what you can. Without any, it is nobody here."
+} else {
+    "In one it can write to, a program in it can change what runs on this computer, such as your \
+     shell's settings."
+};
+
 /// What it means that a machine's programs may run commands here.
 pub const COMMANDS: &str = "A program in it that can run commands on this computer is a program \
                             on this computer: it can do all that you can. So can a container \

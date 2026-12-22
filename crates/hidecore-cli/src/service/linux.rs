@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use hidecore_core::paths::Paths;
+use hidecore_core::subids;
 
 use super::{quit_daemon, wait_until_gone};
 
@@ -216,6 +217,56 @@ fn add_profile(launcher: &Path) -> io::Result<()> {
     }))
 }
 
+/// Has root set user IDs aside for machines, which it asks for once (ADR 0030).
+/// They stay when hideCore goes: files elsewhere could be theirs.
+pub fn set_ids_aside() -> io::Result<()> {
+    let etc = |file: &str| fs::read_to_string(Path::new("/etc").join(file)).unwrap_or_default();
+    let user = rustix::process::getuid().as_raw();
+    let range = subids::wanted(&etc("subuid"), &etc("subgid"))
+        .ok_or_else(|| io::Error::other("this computer has no user IDs left to set aside"))?;
+    let Some(name) = subids::name_of(&etc("passwd"), user) else {
+        // `usermod` knows only those in the file.
+        let name = std::env::var("USER").unwrap_or_else(|_| user.to_string());
+        return Err(io::Error::other(format!(
+            "your account is not in /etc/passwd, so this is for root to do. Add this line to both \
+             /etc/subuid and /etc/subgid, then try again:\n\n{name}:{}:{}",
+            range.first, range.count
+        )));
+    };
+    let command = usermod(&name, range);
+    let by_hand = format!("sudo {}", command.join(" "));
+    let status = Command::new("pkexec")
+        .args(&command)
+        .stdin(Stdio::null())
+        .status();
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        asked => Err(io::Error::other(format!(
+            "{}. Do it yourself, then try again:\n\n{by_hand}",
+            match asked {
+                Ok(_) => "no user IDs were set aside",
+                Err(_) => "there is no pkexec here to ask with",
+            }
+        ))),
+    }
+}
+
+/// What root is asked to run.
+fn usermod(name: &str, range: subids::Range) -> Vec<String> {
+    let ids = format!("{}-{}", range.first, range.first + range.count - 1);
+    let words = [
+        "/usr/sbin/usermod",
+        "--add-subuids",
+        &ids,
+        "--add-subgids",
+        &ids,
+        "--",
+        name,
+    ];
+    words.map(str::to_owned).to_vec()
+}
+
 /// A profile that confines nothing and lets `launcher` make user namespaces.
 fn profile(name: &str, launcher: &Path) -> io::Result<String> {
     let path = launcher
@@ -346,6 +397,15 @@ mod tests {
         assert!(ran.status.success(), "{ran:?}");
         let said = String::from_utf8(ran.stdout).unwrap();
         assert_eq!(said, "server: /usr/lib/hidecore/bin/hidecore leave\n");
+    }
+
+    #[test]
+    fn what_root_is_asked_for() {
+        let range = subids::wanted("ana:100000:65536\n", "").unwrap();
+        assert_eq!(
+            usermod("ana", range).join(" "),
+            "/usr/sbin/usermod --add-subuids 1048576-5242879 --add-subgids 1048576-5242879 -- ana"
+        );
     }
 
     #[test]

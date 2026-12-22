@@ -38,7 +38,7 @@ async fn an_image_becomes_a_folder_and_docker_does_not_see_it() {
     let place = tempfile::tempdir().unwrap();
     let root = place.path().join("root");
     let files = images.open(&reference).await.unwrap();
-    copy::tree(files.root.as_fd(), &root, &|| false).unwrap();
+    copy::tree(files.root.as_fd(), &root, &|id| id, &|| false).unwrap();
     files.close().await;
     let release = std::fs::read_to_string(root.join("usr/lib/os-release")).unwrap();
     assert!(release.contains("VERSION_ID=\"26.04\""), "{release}");

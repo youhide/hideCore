@@ -23,6 +23,7 @@ pub mod machine;
 pub mod model;
 pub mod paths;
 pub mod protocol;
+pub mod subids;
 
 pub use config::Config;
 pub use model::{EngineState, Environment, EnvironmentKind, Status, VmUsage};

@@ -7,19 +7,44 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 
 use rustix::fs::{
-    AtFlags, Gid, Mode, OFlags, ResolveFlags, Uid, fchmod, fchown, mkdirat, openat2, symlinkat,
-    unlinkat,
+    AtFlags, Gid, Mode, OFlags, ResolveFlags, Uid, chownat, fchmod, fchown, mkdirat, openat2,
+    symlinkat, unlinkat,
 };
 
 /// The most that is read of a file whose size a machine decides.
 const MOST: u64 = 1 << 20;
 
-pub struct Root(OwnedFd);
+pub struct Root {
+    folder: OwnedFd,
+    /// Whose is what is made in it, if not the caller's.
+    owner: Option<u32>,
+}
 
 impl Root {
     pub fn at(path: &Path) -> io::Result<Self> {
         let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        Ok(Self(rustix::fs::open(path, flags, Mode::empty())?))
+        Ok(Self {
+            folder: rustix::fs::open(path, flags, Mode::empty())?,
+            owner: None,
+        })
+    }
+
+    /// Has whatever it makes from now on belong to `owner`. What is there keeps its
+    /// own.
+    pub fn owned_by(self, owner: u32) -> Self {
+        Self {
+            owner: Some(owner),
+            ..self
+        }
+    }
+
+    fn give_new(&self, folder: &OwnedFd, name: &str) -> io::Result<()> {
+        if let Some(owner) = self.owner {
+            let (user, group) = (Uid::from_raw(owner), Gid::from_raw(owner));
+            let flags = AtFlags::SYMLINK_NOFOLLOW;
+            chownat(folder, name, Some(user), Some(group), flags)?;
+        }
+        Ok(())
     }
 
     /// Opens a path as a program inside would.
@@ -28,7 +53,7 @@ impl Root {
         let path = if path.is_empty() { "." } else { path };
         let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS;
         Ok(openat2(
-            &self.0,
+            &self.folder,
             path,
             flags | OFlags::CLOEXEC,
             mode,
@@ -56,6 +81,7 @@ impl Root {
             folder = match self.open(&so_far, flags, Mode::empty()) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     mkdirat(&folder, part, Mode::from_raw_mode(0o755))?;
+                    self.give_new(&folder, part)?;
                     self.open(&so_far, flags, Mode::empty())?
                 }
                 found => found?,
@@ -77,8 +103,22 @@ impl Root {
     pub fn write(&self, path: &str, text: &str, mode: u32) -> io::Result<()> {
         let (folder, _) = split(path);
         self.folder(folder)?;
-        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC;
-        let file = self.open(path, flags, Mode::from_raw_mode(mode))?;
+        let flags = OFlags::WRONLY | OFlags::CREATE;
+        let mode = Mode::from_raw_mode(mode);
+        let file = match self.open(path, flags | OFlags::EXCL, mode) {
+            Ok(file) => {
+                if let Some(owner) = self.owner {
+                    let (user, group) = (Uid::from_raw(owner), Gid::from_raw(owner));
+                    fchown(&file, Some(user), Some(group))?;
+                }
+                file
+            }
+            // Also behind a link, which is followed inside.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                self.open(path, flags | OFlags::TRUNC, mode)?
+            }
+            Err(error) => return Err(error),
+        };
         File::from(file).write_all(text.as_bytes())
     }
 
@@ -90,7 +130,8 @@ impl Root {
             Ok(()) | Err(rustix::io::Errno::NOENT) => {}
             Err(error) => return Err(error.into()),
         }
-        Ok(symlinkat(target, &folder, name)?)
+        symlinkat(target, &folder, name)?;
+        self.give_new(&folder, name)
     }
 
     pub fn remove(&self, path: &str) -> io::Result<()> {
@@ -114,7 +155,7 @@ impl Root {
 
 impl AsFd for Root {
     fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.as_fd()
+        self.folder.as_fd()
     }
 }
 

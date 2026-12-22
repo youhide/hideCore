@@ -32,5 +32,10 @@ ureq = { version = "3.6", default-features = false }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile.workspace = true
 
+# Makes user namespaces, which takes a process with one thread.
+[[test]]
+name = "escape"
+harness = false
+
 [lints]
 workspace = true

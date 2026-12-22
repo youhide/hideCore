@@ -804,12 +804,16 @@ impl Settings {
 
     /// What Linux machines see of this computer, and whether they sleep.
     fn machines(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
-        if !crate::machines::AVAILABLE {
-            return Vec::new();
-        }
-        const TEXT: &str = "The folders Linux machines see, at the same paths, unless one has \
-                            its own. In one they can write to, a program in a machine can \
-                            change what runs on this computer, such as your shell's settings.";
+        const TEXT: &str = if cfg!(target_os = "linux") {
+            "The folders Linux machines see, at the same paths, unless one has its own. In one \
+             they can write to, a program in a machine can change what runs on this computer, such \
+             as your shell's settings. With a folder, a machine's user is you on this computer, \
+             too: what breaks out of it can do what you can."
+        } else {
+            "The folders Linux machines see, at the same paths, unless one has its own. In one \
+             they can write to, a program in a machine can change what runs on this computer, such \
+             as your shell's settings."
+        };
         const SLEEP: &str = "Sleep when nobody uses them";
         let colors = Colors::get(cx);
         let on = config.machines.sleep;

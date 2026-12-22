@@ -30,10 +30,11 @@ use ssh_key::rand_core::UnwrapErr;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 
 use super::Machines;
-use super::launch::{Beside, id_outside};
+use super::launch::Beside;
 use super::session::Open;
 use super::system::Init;
 use crate::reaper::{Exit, reaper};
+use hidecore_guest::ids::Ids;
 
 /// Where a machine has the keys.
 pub const KEYS: &str = "/run/hidecore/ssh";
@@ -85,7 +86,7 @@ fn write_private(file: &Path, key: &PrivateKey) -> io::Result<()> {
 }
 
 /// Puts the keys where the machine in `place` finds them when it starts.
-pub fn prepare(place: &Path, state: &Path, number: u32, key: Option<&str>) -> io::Result<()> {
+pub fn prepare(place: &Path, state: &Path, ids: &Ids, key: Option<&str>) -> io::Result<()> {
     let folder = state.join("ssh");
     fs::create_dir_all(&folder)?;
     let host = folder.join("host_key");
@@ -98,7 +99,7 @@ pub fn prepare(place: &Path, state: &Path, number: u32, key: Option<&str>) -> io
     fs::set_permissions(&users, fs::Permissions::from_mode(0o644))?;
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
     // The server takes only what is its root's.
-    let root = id_outside(number, 0);
+    let root = ids.outside(0);
     for path in [&host, &users, &folder] {
         chown(path, Some(root), Some(root))?;
     }
