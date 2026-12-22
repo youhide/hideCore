@@ -2,7 +2,9 @@
 # Publishes the version in Cargo.toml. Run it on a Mac, from main, once the
 # version bump is pushed and the Guest workflow is done with it: it builds the
 # macOS app here, puts the guest that the workflow built and tested in it,
-# signs and notarizes it, pushes the tag and publishes the release.
+# signs and notarizes it, puts it in a draft release and pushes the tag. The
+# Release workflow then builds the Linux packages on GitHub, adds them and
+# publishes the release.
 #
 # The app is built here because a macOS runner costs ten times a Linux one.
 # Usage: scripts/release.sh [--draft]
@@ -78,5 +80,7 @@ fi
 
 git tag "$tag"
 git push origin "refs/tags/$tag"
-gh release edit "$tag" --draft=false
-echo "Published $tag. The Homebrew cask follows within six hours."
+echo
+echo "Pushed $tag. The Release workflow adds the Linux packages and publishes the"
+echo "release: gh run watch \$(gh run list -w release.yml -L 1 --json databaseId -q '.[0].databaseId')"
+echo "The Homebrew cask follows within six hours of that."

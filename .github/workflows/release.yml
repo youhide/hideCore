@@ -1,0 +1,102 @@
+name: Release
+
+# scripts/release.sh, run on the Mac, builds the macOS app, puts it in a draft
+# release and pushes a tag like v0.1.0. That tag runs this, and nothing else
+# does: it builds hideCore for Linux, adds the packages to the draft and
+# publishes it. No macOS runner: one costs ten times a Linux one.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    permissions:
+      contents: read
+      # For the guest that the Guest workflow built and booted.
+      actions: read
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # To see that the guest's sources are the ones of its run.
+          fetch-depth: 0
+
+      - name: The guest of these sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-guest.sh target/release-guest
+
+      # It fails if the tag is not the version in Cargo.toml.
+      - name: Packages
+        run: scripts/package-linux.sh "${GITHUB_REF_NAME#v}" target/release-guest ${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          # Only the publish job reads them, minutes later; the packages are
+          # compressed already.
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: The macOS app and its sources, from the draft
+        run: |
+          gh release download "$TAG" --dir draft --pattern '*.dmg' \
+            --pattern "hideCore-${TAG#v}-sources.tar" || true
+          ls "draft/hideCore-${TAG#v}-macos-universal.dmg" "draft/hideCore-${TAG#v}-sources.tar" || {
+            echo "::error::no draft release $TAG with the macOS app: run scripts/release.sh on the Mac"
+            exit 1
+          }
+
+      # Copies without the version, so that releases/latest/download/<name>
+      # always gives the newest: a website's button links there. The Mac's is in
+      # the draft.
+      - name: Latest copies
+        run: |
+          cd dist
+          for arch in amd64 arm64; do
+            cp hidecore_*_$arch.deb hidecore_$arch.deb
+          done
+          for arch in x86_64 aarch64; do
+            cp hidecore-*-1.$arch.rpm hidecore.$arch.rpm
+            cp hideCore-*-$arch.AppImage hideCore-$arch.AppImage
+          done
+
+      - name: Checksums
+        run: |
+          { (cd draft && sha256sum *); (cd dist && sha256sum *); } | sort -k 2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish
+        run: |
+          gh release upload "$TAG" dist/* SHA256SUMS --clobber
+          gh release edit "$TAG" --draft=false

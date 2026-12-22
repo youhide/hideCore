@@ -49,8 +49,11 @@ time. None of the three things above survives that.
    `.deb`. GPUI uses the
    system's Vulkan, fonts and keyboard libraries, so those are dependencies and
    not in the package.
-7. **A tag builds them, for both processors, and publishes nothing.** The guest in
-   them is the one that the Guest workflow built and booted.
+7. **A tag builds them, for both processors, and publishes the release.** The Mac
+   has put its app in a draft before it pushes the tag; the Release workflow adds
+   the packages, their sources and `SHA256SUMS`, and then publishes. If one
+   package fails there is no release, only the draft. The guest in them is the
+   one that the Guest workflow built and booted.
 
 *Considered:*
 
