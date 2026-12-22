@@ -19,8 +19,9 @@ came out as 209 MB.
 
 ## Decision
 
-The command line talks to both engines' sockets and streams from one to the
-other. Nothing is written to the Mac in between.
+A client of both engines' sockets streams from one to the other: `hidecore
+migrate` and the app's welcome, through the same code in `hidecore-client`.
+It first plans, which changes nothing, and then copies what the plan says. Nothing is written to the Mac in between.
 
 - **Images** go through `/images/get` and `/images/load`, one image at a time
   with all its tags. An image the target has is skipped; its ID differs
@@ -36,6 +37,8 @@ other. Nothing is written to the Mac in between.
   carries a label and exists before the volume does: creating it creates the
   volume. It is removed once the volume is whole. The next run finds what an
   interrupted one left, empties that volume and copies it again.
+- **Stopping leaves no half copy.** What was being copied fails and goes
+  away, what was whole stays, and the next run copies the rest.
 - The API is asked for at version 1.51 at most, by a small client of our own,
   so that old and new engines answer in the same shape.
 
@@ -55,7 +58,12 @@ other. Nothing is written to the Mac in between.
 
 ## Consequences
 
-- Any Docker context works as a source, not only the two engines named.
+- Any Docker context works as a source, not only the engines hideCore knows by
+  name. The app offers those it finds, without asking them anything: a
+  question would wake one that sleeps.
+- How much room a copy needs is known only as a ceiling, since images share
+  layers. The app shows it next to what the disk has free.
+- Closing the app during a copy is an interruption like any other.
 - Kept in volumes: names, labels, options, owners, modes, times, symbolic
   and hard links, devices, ACLs, extended attributes and holes. Sockets are
   not files to copy, and are left out.

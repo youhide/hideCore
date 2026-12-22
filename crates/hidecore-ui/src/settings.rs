@@ -526,6 +526,22 @@ impl Settings {
         [automatic, about].into_iter().flatten().collect()
     }
 
+    fn help(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let colors = Colors::get(cx);
+        let show = button("show-welcome", "Show", colors)
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowWelcome), cx));
+        self.row(
+            "Welcome page",
+            "What hideCore said the first time, and copying images and volumes from another \
+             engine.",
+            None,
+            show,
+            cx,
+        )
+        .into_iter()
+        .collect()
+    }
+
     fn shells(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
         const TITLE: &str = "Terminal";
         let colors = Colors::get(cx);
@@ -848,6 +864,7 @@ impl Render for Settings {
                     ("Shared folders", self.shares(&config, cx)),
                     ("Fast folders", self.hybrid(&config, window, cx)),
                     ("Configuration file", self.file_row(cx)),
+                    ("Help", self.help(cx)),
                 ];
                 (
                     self.render_notice(&config, cx),

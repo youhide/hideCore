@@ -19,12 +19,18 @@ required-features = ["testing"]
 hidecore-core.workspace = true
 hidecore-grpc.workspace = true
 prost.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt"] }
 toml_edit.workspace = true
 
 [dev-dependencies]
 hidecore-client = { path = ".", features = ["testing"] }
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
 
 # The engines for tests run on Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -34,7 +40,6 @@ tempfile = { workspace = true, optional = true }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 bollard.workspace = true
 hidecore-guest.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]

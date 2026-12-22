@@ -1,65 +1,26 @@
 //! Whether the sidebar shows: as the user left it, also in the last run, and
 //! out of the way while the window is narrow.
 
-use std::path::{Path, PathBuf};
+use gpui::App;
 
-use gpui::{App, AppContext, Task};
-use hidecore_core::paths::Paths;
-use serde::{Deserialize, Serialize};
+use crate::remembered::Remembered;
 
 /// Below this width of the window, the sidebar makes room for the rest.
 const NARROW: f32 = 960.;
-
-/// What the app remembers between runs.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-struct Remembered {
-    sidebar: bool,
-}
-
-impl Default for Remembered {
-    fn default() -> Self {
-        Self { sidebar: true }
-    }
-}
-
-impl Remembered {
-    /// The defaults for a file that is missing or makes no sense.
-    fn read(file: &Path) -> Self {
-        std::fs::read(file)
-            .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default()
-    }
-
-    fn write(&self, file: &Path) -> std::io::Result<()> {
-        if let Some(folder) = file.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        std::fs::write(file, serde_json::to_vec(self)?)
-    }
-}
-
-fn file() -> Option<PathBuf> {
-    Some(Paths::current()?.data_dir.join("app.json"))
-}
 
 pub struct Sidebar {
     wanted: bool,
     narrow: bool,
     /// Asked for in a narrow window, until it is wide again.
     over: bool,
-    saving: Option<Task<()>>,
 }
 
 impl Sidebar {
-    pub fn remembered() -> Self {
-        let remembered = file().map_or_else(Remembered::default, |file| Remembered::read(&file));
+    pub fn remembered(cx: &App) -> Self {
         Self {
-            wanted: remembered.sidebar,
+            wanted: Remembered::get(cx).sidebar,
             narrow: false,
             over: false,
-            saving: None,
         }
     }
 
@@ -89,26 +50,13 @@ impl Sidebar {
         self.shows() != before
     }
 
-    pub fn toggle(&mut self, cx: &App) {
+    pub fn toggle(&mut self, cx: &mut App) {
         if self.narrow {
             self.over = !self.over;
             return;
         }
         self.wanted = !self.wanted;
-        let Some(file) = file() else { return };
-        let remembered = Remembered {
-            sidebar: self.wanted,
-        };
-        // One after the other, so that the last one stays.
-        let before = self.saving.take();
-        self.saving = Some(cx.background_spawn(async move {
-            if let Some(before) = before {
-                before.await;
-            }
-            if let Err(error) = remembered.write(&file) {
-                log::warn!("could not write {}: {error}", file.display());
-            }
-        }));
+        Remembered::change(cx, |remembered| remembered.sidebar = self.wanted);
     }
 }
 
@@ -121,7 +69,6 @@ mod tests {
             wanted,
             narrow: false,
             over: false,
-            saving: None,
         }
     }
 
@@ -138,17 +85,5 @@ mod tests {
         assert!(!hidden.fit(800.));
         assert!(!hidden.fit(1080.));
         assert!(!hidden.shows());
-    }
-
-    #[test]
-    fn what_is_remembered_survives_a_run() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("new").join("app.json");
-        assert_eq!(Remembered::read(&file), Remembered::default());
-        let hidden = Remembered { sidebar: false };
-        hidden.write(&file).unwrap();
-        assert_eq!(Remembered::read(&file), hidden);
-        std::fs::write(&file, "{").unwrap();
-        assert_eq!(Remembered::read(&file), Remembered::default());
     }
 }

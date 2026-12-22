@@ -14,7 +14,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, IntoElement, PromptButton, PromptLevel, Render, Role,
+    AnyElement, ClickEvent, Context, Entity, IntoElement, PromptButton, PromptLevel, Render,
     SharedString, Subscription, Task, Window, div, prelude::*,
 };
 use hidecore_client::config;
@@ -25,7 +25,7 @@ use hidecore_update::{Failure, RELEASES_PAGE, Ready, Release, Updater, Version};
 use crate::icons::Icon;
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{button, icon_button};
+use crate::widgets::{button, icon_button, strip};
 
 /// The first look waits for the app to settle; then one an hour, a single
 /// request, well inside GitHub's 60 an hour.
@@ -383,33 +383,7 @@ impl Render for Updates {
             return div().into_any_element();
         };
         let failed = matches!(self.state, State::Failed(..));
-        let color = if failed { colors.bad } else { colors.accent };
-        div()
-            .id("update")
-            .role(if failed { Role::Alert } else { Role::Status })
-            .aria_label(text.clone())
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .px_4()
-            .min_h(gpui::px(48.))
-            .py_2()
-            .border_t_1()
-            .border_color(color.opacity(0.5))
-            .bg(color.opacity(0.14))
-            .text_sm()
-            .child(div().min_w_0().child(text))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_2()
-                    .children(actions),
-            )
-            .into_any_element()
+        strip("update", text, failed, actions, colors).into_any_element()
     }
 }
 

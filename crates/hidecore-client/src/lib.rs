@@ -16,11 +16,13 @@ pub mod activity;
 mod buildkit;
 pub mod builds;
 pub mod config;
+pub mod context;
 pub mod control;
 pub mod docker;
 pub mod files;
 pub mod live;
 pub mod logs;
+pub mod migrate;
 pub mod model;
 pub mod shell;
 pub mod show;
@@ -28,3 +30,4 @@ mod socket;
 #[cfg(all(target_os = "linux", feature = "testing"))]
 pub mod testing;
 pub mod time;
+pub mod welcome;

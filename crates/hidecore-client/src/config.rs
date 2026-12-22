@@ -141,13 +141,22 @@ pub fn make(file: &Path) -> io::Result<()> {
 
 /// Replaces the file in one step, so nobody reads half of it. A link, as in
 /// many dotfiles, stays one: what it points to is written.
-fn save(file: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn save(file: &Path, text: &str) -> io::Result<()> {
     let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    let temporary = file.with_extension("toml.saving");
-    std::fs::write(&temporary, text)?;
+    let mut temporary = file.clone().into_os_string();
+    temporary.push(".saving");
+    let temporary = std::path::PathBuf::from(temporary);
+    let _ = std::fs::remove_file(&temporary);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Docker's configuration may hold passwords: never readable by others,
+    // unless it already was.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(&temporary)?, text.as_bytes())?;
     if let Ok(old) = file.metadata() {
         std::fs::set_permissions(&temporary, old.permissions())?;
     }

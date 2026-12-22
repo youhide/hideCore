@@ -13,20 +13,15 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
-hidecore-client.workspace = true
-hidecore-core.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+hidecore-client.workspace = true
+hidecore-core.workspace = true
 hidecore-platform.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-hidecore-client = { workspace = true, features = ["testing"] }
-rustix = { workspace = true, features = ["fs"] }
 
 [lints]
 workspace = true

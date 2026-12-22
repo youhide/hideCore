@@ -19,6 +19,7 @@ mod networks;
 mod pane;
 mod projects;
 mod prompt;
+mod remembered;
 mod settings;
 mod sidebar;
 mod store;
@@ -27,6 +28,7 @@ mod text_field;
 mod theme;
 mod updates;
 mod volumes;
+mod welcome;
 mod widgets;
 mod window;
 
@@ -60,6 +62,7 @@ actions!(
         OpenSettings,
         Search,
         ShowAll,
+        ShowWelcome,
         ToggleSidebar,
     ]
 );
@@ -101,6 +104,7 @@ fn main() {
             cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
             cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
             prompt::init(cx);
+            remembered::init(cx);
             window::open(cx);
             cx.activate(true);
         });
@@ -132,6 +136,7 @@ fn set_menus(sidebar_shows: bool, cx: &mut App) {
         Menu::new("Edit").items([MenuItem::action("Search", Search)]),
         Menu::new("View").items([MenuItem::action(sidebar, ToggleSidebar)]),
         Menu::new("Window").items([MenuItem::action("Close", CloseWindow)]),
+        Menu::new("Help").items([MenuItem::action("Welcome to hideCore", ShowWelcome)]),
     ]);
 }
 

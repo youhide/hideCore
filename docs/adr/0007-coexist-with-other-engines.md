@@ -25,6 +25,10 @@ gives them back exactly as it found them.
 ## Consequences
 
 - Switching engines is one command, so is comparing them.
+- The app's welcome offers to make `hidecore` the current context, and to undo
+  it. It changes that one entry of Docker's `config.json`. `hidecore delete`
+  goes back to the default context if `hidecore` was the current one, since
+  Docker fails on a context that is gone.
 - `hidecore migrate --from orbstack | docker-desktop` copies images and volumes
   without removing the source.
 - Tools that ignore Docker contexts and hard-code `/var/run/docker.sock` need the

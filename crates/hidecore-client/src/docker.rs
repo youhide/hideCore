@@ -91,8 +91,22 @@ impl Engine {
     /// Runs a request whose answer is a log of JSON lines, to its end: such
     /// an answer starts as a success and reports its failure on the way.
     pub fn follow(&self, path: &str, query: &[(&str, &str)], body: Payload) -> io::Result<()> {
+        self.follow_while(path, query, body, || true)
+    }
+
+    /// [`Self::follow`], given up at the first line for which `on` says no.
+    pub fn follow_while(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Payload,
+        mut on: impl FnMut() -> bool,
+    ) -> io::Result<()> {
         for line in BufReader::new(self.stream("POST", path, query, body)?).lines() {
             let line = line?;
+            if !on() {
+                return Err(io::Error::other("stopped"));
+            }
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };

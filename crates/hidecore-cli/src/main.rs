@@ -11,11 +11,7 @@
 //!                     images and volumes from another engine
 //! ```
 
-#[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod context;
-#[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(target_os = "macos")]
 mod migrate;
 #[cfg(target_os = "macos")]
 mod tools;
@@ -112,8 +108,10 @@ mod macos {
     use hidecore_core::paths::Paths;
     use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
-    use crate::migrate::{self, Side};
-    use crate::{Command, context, tools};
+    use hidecore_client::context;
+    use hidecore_client::migrate::{Side, find_source};
+
+    use crate::{Command, migrate, tools};
 
     pub fn run(command: Command) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -134,11 +132,10 @@ mod macos {
                 dry_run,
                 anonymous_volumes,
             } => {
-                let options = migrate::Options {
-                    dry_run,
-                    anonymous_volumes,
-                };
-                migrate_from(&paths, &home, &from, options)
+                let (name, socket) = find_source(&from, &context::docker_config(&home), &home)?;
+                let source = Side::connect(&name, &socket)?;
+                let target = Side::connect("hideCore", &paths.docker_socket)?;
+                migrate::run(&source, &target, dry_run, anonymous_volumes)
             }
         }
     }
@@ -436,32 +433,18 @@ mod macos {
                 "a hidecored started by hand still runs: stop it first",
             ));
         }
-        context::remove(&context::docker_config(home))?;
-        tools::withdraw(&context::docker_config(home), &paths.data_dir)?;
+        let docker_config = context::docker_config(home);
+        // Docker fails on a context that is gone.
+        if context::current(&docker_config).as_deref() == Some(context::NAME) {
+            context::switch_to(&docker_config, None)?;
+        }
+        context::remove(&docker_config)?;
+        tools::withdraw(&docker_config, &paths.data_dir)?;
         match fs::remove_dir_all(&paths.data_dir) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
         println!("hideCore's data is gone. `hidecore start` begins anew.");
         Ok(())
-    }
-
-    fn migrate_from(
-        paths: &Paths,
-        home: &Path,
-        from: &str,
-        options: migrate::Options,
-    ) -> io::Result<()> {
-        let (name, socket) = migrate::find_source(from, &context::docker_config(home), home)?;
-        let source = Side::connect(&name, &socket)?;
-        let target = Side::connect("hideCore", &paths.docker_socket)?;
-        let report = migrate::migrate(&source, &target, options)?;
-        report.print(&source.name, &target.name, options.dry_run);
-        match report.failed.len() {
-            0 => Ok(()),
-            failed => Err(io::Error::other(format!(
-                "{failed} could not be copied; running this again copies only what is missing"
-            ))),
-        }
     }
 }

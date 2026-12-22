@@ -2429,9 +2429,7 @@ dependencies = [
  "hidecore-client",
  "hidecore-core",
  "hidecore-platform",
- "rustix",
  "serde_json",
- "sha2",
  "tempfile",
 ]
 
@@ -2445,7 +2443,10 @@ dependencies = [
  "hidecore-grpc",
  "hidecore-guest",
  "prost",
+ "rustix",
+ "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "toml_edit 0.25.22+spec-1.1.0",

@@ -166,9 +166,11 @@ The sidebar, grouped:
       Windows come next (`hideterm -e`).*
 - [x] Settings writing `config.toml` without losing its comments. *Changes
       apply when the daemon starts again, and the window says so.*
-- [ ] Onboarding: the first start explains the Docker context and macOS's
-      question about reading other disks, and offers to
-      move existing Docker Desktop or OrbStack data.
+- [x] Onboarding: at the first start, one page shows how the start goes, offers
+      to switch the Docker context (never by itself), copies images and volumes
+      from another engine on the Mac, and explains the pages' names and macOS's
+      question about folders. It opens again from Settings and the Help menu.
+      *Tested on Linux between two real engines; to be seen on a Mac.*
 - [ ] On the M5, with the app installed from a release: the boot, a cold
       `docker version` within a second
       ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)), amd64 images
