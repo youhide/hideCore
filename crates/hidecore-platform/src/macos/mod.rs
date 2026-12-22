@@ -18,4 +18,4 @@ mod usage;
 mod vm;
 
 pub use usage::{Usage, usage, vm_process};
-pub use vm::{Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState, rosetta};
+pub use vm::{Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState, limits, rosetta};

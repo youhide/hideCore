@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::panic::AssertUnwindSafe;
@@ -316,6 +317,18 @@ impl Vm {
         receive
             .recv()
             .map_err(|_| "the VM queue went away".to_owned())?
+    }
+}
+
+/// The processors and the bytes of memory that this Mac lets a VM have.
+pub fn limits() -> (RangeInclusive<usize>, RangeInclusive<u64>) {
+    type Limits = VZVirtualMachineConfiguration;
+    // SAFETY: class methods without arguments, that only answer a number.
+    unsafe {
+        (
+            Limits::minimumAllowedCPUCount()..=Limits::maximumAllowedCPUCount(),
+            Limits::minimumAllowedMemorySize()..=Limits::maximumAllowedMemorySize(),
+        )
     }
 }
 
