@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use hidecore_core::machine::{
-    DISTROS, MAX_PIECE, Machine, NewMachine, Piece, Pieces, Progress, Session, Share, check_name,
-    find,
+    Choices, DISTROS, MAX_PIECE, Machine, NewMachine, Piece, Pieces, Progress, Session, Share,
+    check_name, find,
 };
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
@@ -24,11 +24,10 @@ pub fn list(client: &mut Client) -> io::Result<Vec<Machine>> {
 
 /// What to make a machine called `name` with. `distro` is `ubuntu` or
 /// `ubuntu:24.04`; without it the name says it, or it is the first there is.
-/// `shares` is its own list of this computer's folders, if it has one.
 pub fn new(
     name: &str,
     distro: Option<&str>,
-    shares: Option<Vec<Share>>,
+    choices: Choices,
     home: &Path,
 ) -> io::Result<NewMachine> {
     check_name(name).map_err(io::Error::other)?;
@@ -42,7 +41,6 @@ pub fn new(
     };
     let user = home.file_name().unwrap_or_default().to_string_lossy();
     Ok(NewMachine {
-        ports: true,
         name: name.to_owned(),
         distro: distro.id.to_owned(),
         release: release.to_owned(),
@@ -50,7 +48,7 @@ pub fn new(
         zone: std::fs::read_link("/etc/localtime")
             .ok()
             .and_then(|file| zone_of(&file)),
-        shares,
+        choices,
     })
 }
 
@@ -119,6 +117,12 @@ pub fn start(client: &mut Client, name: &str) -> io::Result<()> {
 pub fn stop(client: &mut Client, name: &str) -> io::Result<()> {
     let name = name.to_owned();
     done(client, &ClientMessage::StopMachine { name })
+}
+
+/// Changes what was chosen for a machine.
+pub fn choose(client: &mut Client, name: &str, choices: Choices) -> io::Result<()> {
+    let name = name.to_owned();
+    done(client, &ClientMessage::SetMachine { name, choices })
 }
 
 pub fn delete(client: &mut Client, name: &str) -> io::Result<()> {
@@ -212,7 +216,7 @@ mod tests {
     #[test]
     fn a_new_machine_from_little() {
         let home = Path::new("/Users/ana");
-        let made = |name, distro| new(name, distro, None, home);
+        let made = |name, distro| new(name, distro, Choices::default(), home);
         let machine = made("ubuntu", None).unwrap();
         assert_eq!((&*machine.distro, &*machine.user), ("ubuntu", "ana"));
         let machine = made("work", Some("ubuntu:24.04")).unwrap();

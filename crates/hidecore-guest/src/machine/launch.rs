@@ -510,9 +510,10 @@ pub fn enter(args: &[String]) -> io::Result<u8> {
     // Counted as the machine's, and gone with it.
     fs::create_dir_all(cgroup)?;
     fs::write(Path::new(cgroup).join("cgroup.procs"), "0")?;
+    // By it what a client leaves behind is told from what was to stay.
+    setsid()?;
     if input == "terminal" {
         // Ctrl-C reaches what is at it, and closing it ends that.
-        setsid()?;
         ioctl_tiocsctty(rustix::stdio::stdin())?;
     }
     move_into_thread_name_spaces(

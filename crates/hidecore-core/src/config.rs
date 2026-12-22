@@ -158,6 +158,10 @@ pub struct MachinesConfig {
     /// own: each writable, or read-only with `:ro` at the end. `~` stands for
     /// the user's home. The VM must have them too (`[shares]`).
     pub shares: Vec<String>,
+    /// Whether a machine that nobody uses stops after the time in `[idle]`:
+    /// without a shell, anything a shell left running, or a port it listens
+    /// on. The next shell starts it. A machine can have a choice of its own.
+    pub sleep: bool,
 }
 
 impl Default for MachinesConfig {
@@ -169,6 +173,7 @@ impl Default for MachinesConfig {
         };
         Self {
             shares: shares.iter().map(|path| (*path).to_owned()).collect(),
+            sleep: true,
         }
     }
 }
@@ -426,6 +431,7 @@ mod tests {
 
             [machines]
             shares = ["~/Git:ro"]
+            sleep = false
 
             [hybrid.projects]
             "~/Git/shop" = ["node_modules", "packages/web/node_modules"]
@@ -443,6 +449,7 @@ mod tests {
         assert_eq!(config.idle.after, Duration::from_secs(90));
         assert_eq!(config.shares.paths, ["~", "/Volumes/Work"]);
         assert_eq!(config.machines.shares, ["~/Git:ro"]);
+        assert!(!config.machines.sleep);
         assert_eq!(config.app.terminal.as_deref(), Some("iTerm"));
         assert_eq!(
             config.hybrid.projects["~/Git/shop"],

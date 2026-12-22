@@ -15,7 +15,7 @@ hidecore-grpc.workspace = true
 hidecore-stream.workspace = true
 libc.workspace = true
 prost.workspace = true
-rustix = { workspace = true, features = ["fs", "mount", "process", "pty", "stdio", "system", "termios", "thread", "time"] }
+rustix = { workspace = true, features = ["event", "fs", "mount", "process", "pty", "stdio", "system", "termios", "thread", "time"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -2,12 +2,14 @@
 //! the agent, and what the agent last said is remembered for while the VM is
 //! stopped.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, StreamTarget};
-use hidecore_core::machine::{Machine, NewMachine, Progress, Session, Share};
+use hidecore_core::machine::{Machine, NewMachine, Progress, Rest, Session, Share};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{FrameDecoder, ServerMessage, encode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -24,7 +26,7 @@ pub async fn remember<B: Backend>(engine: Arc<Engine<B>>, file: PathBuf) {
         Ok(text) => match serde_json::from_slice::<Vec<Machine>>(&text) {
             Ok(mut machines) => {
                 for machine in &mut machines {
-                    machine.running = false;
+                    machine.without_the_vm();
                 }
                 engine.note_machines(machines);
             }
@@ -50,10 +52,111 @@ pub async fn remember<B: Backend>(engine: Arc<Engine<B>>, file: PathBuf) {
     }
 }
 
+/// Puts the machines to sleep that nobody has used for `after`. `sleep` is what
+/// the setting says for machines without a choice of their own. For as long as
+/// the daemon runs.
+pub async fn watch_idle<B: Backend>(engine: Arc<Engine<B>>, after: Duration, sleep: bool) {
+    let tick = (after / 4).clamp(Duration::from_secs(1), Duration::from_secs(30));
+    let mut machines = engine.machines();
+    let mut quiet: HashMap<String, Instant> = HashMap::new();
+    loop {
+        tokio::select! {
+            changed = machines.changed() => if changed.is_err() {
+                return;
+            },
+            () = tokio::time::sleep(tick) => {}
+        }
+        let now = machines.borrow_and_update().clone();
+        for name in due(&now, &mut quiet, sleep, after, Instant::now()) {
+            match put_to_sleep(&engine, &name, sleep).await {
+                Ok(()) => log!(
+                    "nothing used machine {name} for {} s: asleep",
+                    after.as_secs()
+                ),
+                Err(error) => log!("machine {name}: {error}"),
+            }
+            // Tried again after as long, if it did not work.
+            quiet.remove(&name);
+        }
+    }
+}
+
+/// The machines whose time has come. `quiet` is since when each is not in use.
+fn due(
+    machines: &[Machine],
+    quiet: &mut HashMap<String, Instant>,
+    sleep: bool,
+    after: Duration,
+    now: Instant,
+) -> Vec<String> {
+    let idle = |machine: &&Machine| machine.running && machine.in_use(sleep).is_none();
+    let idle: Vec<_> = machines.iter().filter(idle).collect();
+    quiet.retain(|name, _| idle.iter().any(|machine| machine.name == *name));
+    idle.into_iter()
+        .filter(|machine| {
+            let since = quiet.entry(machine.name.clone()).or_insert(now);
+            now.duration_since(*since) >= after
+        })
+        .map(|machine| machine.name.clone())
+        .collect()
+}
+
+async fn put_to_sleep<B: Backend>(
+    engine: &Arc<Engine<B>>,
+    name: &str,
+    sleep: bool,
+) -> io::Result<()> {
+    // No session begins meanwhile, and one that began is seen.
+    let _alone = engine.sleep.write().await;
+    let machines = engine.machines();
+    let idle = machines
+        .borrow()
+        .iter()
+        .any(|machine| machine.name == name && machine.in_use(sleep).is_none());
+    if !idle {
+        return Err(io::Error::other("in use again"));
+    }
+    // Not activity: nobody asked for it.
+    let Some(stream) = engine.connect_up(AGENT_PORT).await? else {
+        return Ok(());
+    };
+    let stop = HostMessage::StopMachine {
+        name: name.to_owned(),
+        asleep: true,
+    };
+    answer(Agent::greet(stream).await?, stop).await
+}
+
+/// Starts the machines that are to run whenever the VM does, unless the user
+/// turned them off. `machines` is what the guest says when it has started.
+pub async fn start_kept<B: Backend>(
+    engine: Arc<Engine<B>>,
+    machines: Vec<Machine>,
+    shares: Arc<[Share]>,
+) {
+    for machine in machines {
+        let kept = machine.choices.keep_running == Some(true);
+        if !kept || machine.running || machine.rest == Rest::Off {
+            continue;
+        }
+        let start = HostMessage::StartMachine {
+            name: machine.name.clone(),
+            shares: shares.to_vec(),
+        };
+        if let Err(error) = ask(&engine, start).await {
+            log!("machine {}: {error}", machine.name);
+        }
+    }
+}
+
 /// Asks the agent for something that is done or not. Starts the VM.
 pub async fn ask<B: Backend>(engine: &Arc<Engine<B>>, message: HostMessage) -> io::Result<()> {
     let _activity = engine.activity();
-    let mut agent = Agent::greet(engine.connect(AGENT_PORT).await?).await?;
+    let agent = Agent::greet(engine.connect(AGENT_PORT).await?).await?;
+    answer(agent, message).await
+}
+
+async fn answer(mut agent: Agent, message: HostMessage) -> io::Result<()> {
     agent.send(&message).await?;
     match agent.next().await? {
         AgentMessage::Done => Ok(()),
@@ -123,6 +226,8 @@ pub async fn session<B: Backend>(
             name: session.machine.clone(),
             shares: shares.to_vec(),
         };
+        // Until it is open, and the guest has said so.
+        let _awake = engine.sleep.read().await;
         ask(engine, start).await?;
         let mut guest = open(engine, StreamTarget::Session { session }).await?;
         // The answer, and no byte more: what comes after it is the session.
@@ -169,4 +274,97 @@ async fn open<B: Backend>(engine: &Arc<Engine<B>>, target: StreamTarget) -> io::
         .write_all(&encode(&target).map_err(io::Error::other)?)
         .await?;
     Ok(guest)
+}
+
+#[cfg(test)]
+mod tests {
+    use hidecore_core::guest::Protocol;
+    use hidecore_core::machine::{Choices, Port};
+
+    use super::*;
+
+    fn machine(name: &str) -> Machine {
+        Machine {
+            name: name.into(),
+            distro: "alpine".into(),
+            release: "3.25".into(),
+            running: true,
+            ports: Vec::new(),
+            shells: 0,
+            left: Vec::new(),
+            rest: Rest::WithTheVm,
+            choices: Choices::default(),
+        }
+    }
+
+    #[test]
+    fn sleeps_once_nobody_used_it_for_long_enough() {
+        let after = Duration::from_secs(300);
+        let begin = Instant::now();
+        let at = |secs| begin + Duration::from_secs(secs);
+        let mut quiet = HashMap::new();
+        let idle = [machine("a")];
+        assert!(due(&idle, &mut quiet, true, after, at(0)).is_empty());
+        assert!(due(&idle, &mut quiet, true, after, at(299)).is_empty());
+        // A shell in between starts the time anew.
+        let used = [Machine {
+            shells: 1,
+            ..machine("a")
+        }];
+        assert!(due(&used, &mut quiet, true, after, at(301)).is_empty());
+        assert!(due(&idle, &mut quiet, true, after, at(400)).is_empty());
+        assert_eq!(due(&idle, &mut quiet, true, after, at(700)), ["a"]);
+        // The setting says never.
+        assert!(due(&idle, &mut quiet, false, after, at(9999)).is_empty());
+    }
+
+    #[test]
+    fn what_keeps_one_awake() {
+        let port = |taken| {
+            vec![Port {
+                port: 5432,
+                protocol: Protocol::Tcp,
+                taken,
+            }]
+        };
+        let kept = |keep_running| Choices {
+            keep_running,
+            ..Choices::default()
+        };
+        let awake = [
+            Machine {
+                ports: port(false),
+                ..machine("port")
+            },
+            Machine {
+                left: vec!["tmux: server".into()],
+                ..machine("left")
+            },
+            Machine {
+                choices: kept(Some(true)),
+                ..machine("kept")
+            },
+            Machine {
+                running: false,
+                ..machine("off")
+            },
+        ];
+        let asleep = [
+            Machine {
+                ports: port(true),
+                ..machine("taken")
+            },
+            machine("idle"),
+        ];
+        let all: Vec<_> = awake.into_iter().chain(asleep).collect();
+        let mut quiet = HashMap::new();
+        let now = Instant::now();
+        let due = due(&all, &mut quiet, true, Duration::ZERO, now);
+        assert_eq!(due, ["taken", "idle"]);
+        let own = Machine {
+            choices: kept(Some(false)),
+            ..machine("own")
+        };
+        assert!(own.in_use(false).is_none(), "its own choice goes first");
+    }
 }

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domains::Site;
 use crate::files::Place;
-use crate::machine::{Machine, NewMachine, Session, Share};
+use crate::machine::{Choices, Machine, NewMachine, Session, Share};
 
 /// The vsock port the agent listens on.
 pub const AGENT_PORT: u32 = 1024;
@@ -128,6 +128,14 @@ pub enum HostMessage {
     /// Shuts a machine down.
     StopMachine {
         name: String,
+        /// It is only to sleep: not if a shell is open in it by now.
+        asleep: bool,
+    },
+    /// Changes what was chosen for a machine. Its folders change when it
+    /// starts next.
+    SetMachine {
+        name: String,
+        choices: Choices,
     },
     /// Stops a machine and deletes it with its files.
     DeleteMachine {
