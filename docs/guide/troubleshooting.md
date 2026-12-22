@@ -56,7 +56,7 @@ Its image is for another processor. See [images for another processor](processor
 ## A name does not open
 
 - On Linux the address ends in `:7080`. The app shows the right one.
-- Safari finds the names from macOS 26 on. Use another browser before that.
+- Safari does not find the names before macOS 26. Use another browser there.
 - A page of hideCore's that lists ports means that it cannot tell which one has the pages.
   [Say which](ports.md#say-which-port-has-the-pages).
 - `http://hidecore.localhost` lists the names there are now.

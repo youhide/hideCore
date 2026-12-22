@@ -66,9 +66,10 @@ services:
 ### Where the names work
 
 - **Chrome, Edge and Firefox:** everywhere.
-- **Safari:** from macOS 26 on. It asks the system, which does not know such names before.
+- **Safari:** not before macOS 26. It asks the system, which does not know such names there.
 - **`curl`:** everywhere, in its current versions.
-- **Other programs** ask the system: macOS 26, or a Linux with systemd-resolved, knows the names.
+- **Other programs** ask the system. A Linux with systemd-resolved knows the names, and macOS does not
+  before version 26.
 - **Inside a container** they do not work. There, call a service by its name, as in `http://api:3000`.
 
 Only this computer reaches them. Databases have no names of this kind: publish their port.

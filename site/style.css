@@ -240,6 +240,14 @@ h2 { margin: 0; font-size: clamp(34px, 4.6vw, 56px); line-height: 1.08; letter-s
 .platforms { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
 .platform { padding: 28px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--line); }
 .platform svg { display: block; width: 36px; height: 36px; margin-bottom: 18px; color: #e9e9f2; }
+a.dl { display: flex; flex-direction: column; padding: 28px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--line); text-decoration: none; color: inherit; transition: transform .2s, border-color .2s; }
+.dl:hover { transform: translateY(-4px); border-color: rgba(189,147,249,0.45); }
+.dl svg { display: block; width: 36px; height: 36px; margin-bottom: 18px; color: #e9e9f2; }
+.dl h3 { margin: 0 0 6px; font-size: 21px; }
+.dl p { margin: 0 0 16px; color: var(--muted); font-size: 15.5px; }
+.dl .go { margin-top: auto; font-weight: 600; color: var(--purple); }
+.dl .go::after { content: " ↓"; }
+.dl.mine { border-color: rgba(189,147,249,0.6); }
 .platform h3 { margin: 0 0 6px; font-size: 21px; }
 .platform p { margin: 0 0 16px; color: var(--muted); font-size: 15.5px; }
 

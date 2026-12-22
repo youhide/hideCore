@@ -6,7 +6,7 @@ come later ([M7](ROADMAP.md)).
 
 ## Installing it
 
-There is no release for Linux yet. These are the packages that one will have, for x86_64 and
+Every [release](https://github.com/youhide/hideCore/releases) has these packages, for x86_64 and
 aarch64 ([ADR 0029](adr/0029-linux-packages-carry-one-folder.md)):
 
 | | |

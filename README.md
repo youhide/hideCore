@@ -24,13 +24,30 @@ start, light when idle, free and open source. Written in Rust, as a sibling of
 </div>
 
 > [!NOTE]
-> hideCore is in early development and has no release yet. Built from source,
-> it runs on an Intel Mac today: Docker containers, with Compose, buildx,
-> published ports, bind mounts with hot reload and images for other
-> architectures; Linux machines, with `ssh`; names for web pages; and the
-> desktop app.
-> The first build on Apple silicon is still to come: the
-> [roadmap](docs/ROADMAP.md) says what is done and what is next.
+> hideCore is young: this is its first release. It was made and tried on an Intel
+> Mac, and on Linux in virtual machines. The app for Apple silicon is built and
+> signed with it, but has run on none yet. On Linux there are no Linux machines yet.
+> The [roadmap](docs/ROADMAP.md) says what is done and what is next.
+
+## Install
+
+On macOS 13 or later, with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask youhide/tap/hidecore
+```
+
+| System | File |
+|---|---|
+| macOS, Apple silicon and Intel | [`hideCore-macos.dmg`](https://github.com/youhide/hideCore/releases/latest/download/hideCore-macos.dmg) |
+| Debian, Ubuntu | `.deb` for [x86_64](https://github.com/youhide/hideCore/releases/latest/download/hidecore_amd64.deb) and [ARM](https://github.com/youhide/hideCore/releases/latest/download/hidecore_arm64.deb) |
+| Fedora | `.rpm` for [x86_64](https://github.com/youhide/hideCore/releases/latest/download/hidecore.x86_64.rpm) and [ARM](https://github.com/youhide/hideCore/releases/latest/download/hidecore.aarch64.rpm) |
+| Other Linux | AppImage for [x86_64](https://github.com/youhide/hideCore/releases/latest/download/hideCore-x86_64.AppImage) and [ARM](https://github.com/youhide/hideCore/releases/latest/download/hideCore-aarch64.AppImage) |
+
+Open hideCore, or run `hidecore start`. Your other Docker stays the default:
+`docker context use hidecore` changes to hideCore, and `hidecore migrate` copies
+images and volumes over. What Linux needs is in [its own page](docs/LINUX.md).
+The app tells of new versions and installs them when you say so.
 
 ## Why hideCore
 
@@ -102,9 +119,9 @@ has the order.
 
 | Platform | How | When |
 |---|---|---|
-| macOS 13+ (Apple silicon and Intel) | Virtualization.framework | First |
-| Linux | Native kernel, no VM | After macOS |
-| Windows 10/11 | WSL2 | After Linux |
+| macOS 13+ (Apple silicon and Intel) | Virtualization.framework | Now |
+| Linux | Native kernel, no VM | Containers now, Linux machines next |
+| Windows 10/11 | WSL2 | Later |
 
 ## Building
 

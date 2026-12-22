@@ -62,6 +62,26 @@ document.querySelectorAll(".card").forEach((card) =>
   }),
 );
 
+// The main button downloads for the system that asks. A phone gets the section.
+const system = (navigator.userAgentData?.platform || navigator.platform).toLowerCase();
+const phone = /iphone|ipad|android/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
+const os = phone ? null : system.includes("mac") ? "mac" : system.includes("linux") ? "linux" : null;
+const mine = document.querySelector(`.dl[data-os="${os}"]`);
+if (mine) {
+  mine.classList.add("mine");
+  document.querySelector("[data-primary-label]").textContent = `Download for ${mine.querySelector("h3").textContent}`;
+  document.querySelector("[data-primary-download]").href = mine.href;
+}
+
+// Which version that is, when GitHub answers.
+fetch(`https://api.github.com/repos/${REPO}/releases/latest`)
+  .then((r) => (r.ok ? r.json() : Promise.reject()))
+  .then((release) => {
+    document.querySelector("[data-release-label]").textContent = `hideCore ${release.tag_name.replace(/^v/, "")} is out`;
+    document.querySelector("[data-release-pill]").href = release.html_url;
+  })
+  .catch(() => {});
+
 // How many stars, when GitHub answers.
 fetch(`https://api.github.com/repos/${REPO}`)
   .then((r) => (r.ok ? r.json() : Promise.reject()))
