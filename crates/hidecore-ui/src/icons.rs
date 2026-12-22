@@ -55,6 +55,7 @@ icons! {
     File => "file",
     Folder => "folder",
     Link => "link",
+    Machine => "machine",
     Minus => "minus",
     Play => "play",
     Plus => "plus",

@@ -8,10 +8,7 @@ use clap::{Subcommand, ValueEnum};
 use hidecore_client::control::Client;
 use hidecore_client::machines::{self, Running};
 use hidecore_client::show;
-use hidecore_core::guest::Protocol;
-use hidecore_core::machine::{
-    Choices, DISTROS, InUse, Machine, Piece, Port, Progress, Rest, Session, Size, Terminal,
-};
+use hidecore_core::machine::{Choices, InUse, Piece, Progress, Session, Size, Terminal};
 use hidecore_core::paths::Paths;
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
 use signal_hook::consts::SIGWINCH;
@@ -146,38 +143,31 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 println!("No machines yet: hidecore machine create ubuntu makes one.");
                 return Ok(());
             }
-            let system = |machine: &Machine| {
-                let distro = DISTROS.iter().find(|distro| distro.id == machine.distro);
-                let title = distro.map_or(&*machine.distro, |distro| distro.title);
-                format!("{title} {}", machine.release)
-            };
             let widest = |title: &str, lengths: &mut dyn Iterator<Item = usize>| {
                 lengths.max().unwrap_or(0).max(title.len())
             };
             let name = widest("NAME", &mut machines.iter().map(|one| one.name.len()));
-            let kind = widest("SYSTEM", &mut machines.iter().map(|one| system(one).len()));
+            let kind = widest(
+                "SYSTEM",
+                &mut machines.iter().map(|one| show::system(one).len()),
+            );
             println!(
                 "{:name$}  {:kind$}  {:7}  {:12}  PORTS",
                 "NAME", "SYSTEM", "STATE", "IN USE BY"
             );
             for machine in &machines {
-                let state = match machine.rest {
-                    _ if machine.running => "running",
-                    Rest::Asleep => "asleep",
-                    Rest::Off | Rest::WithTheVm => "off",
-                };
+                let state = show::machine_state(machine).0.to_lowercase();
                 // Its ports say more in their own column.
                 let used = match machine.in_use(true) {
                     Some(InUse::Port(_)) | None => String::new(),
                     Some(_) if !machine.running => String::new(),
                     Some(used) => used.to_string(),
                 };
-                let ports: Vec<_> = machine.ports.iter().map(port).collect();
                 let line = format!(
                     "{:name$}  {:kind$}  {state:7}  {used:12}  {}",
                     machine.name,
-                    system(machine),
-                    ports.join(", ")
+                    show::system(machine),
+                    show::machine_ports(machine)
                 );
                 println!("{}", line.trim_end());
             }
@@ -324,16 +314,6 @@ impl Drop for Raw {
     fn drop(&mut self) {
         let _ = tcsetattr(io::stdin(), OptionalActions::Drain, &self.0);
     }
-}
-
-/// A port a machine listens on, as `3000`, `1194/udp` or `5432 (taken)`.
-fn port(port: &Port) -> String {
-    let protocol = match port.protocol {
-        Protocol::Tcp => "",
-        Protocol::Udp => "/udp",
-    };
-    let taken = if port.taken { " (taken)" } else { "" };
-    format!("{}{protocol}{taken}", port.port)
 }
 
 #[cfg(test)]

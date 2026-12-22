@@ -353,6 +353,7 @@ impl Fake {
                             last = Some(*state);
                             drop(state);
                             send(&ServerMessage::Status(Status {
+                                machines: Vec::new(),
                                 state: last.expect("just set"),
                                 environments: Vec::new(),
                                 domains: Some(80),
@@ -363,6 +364,7 @@ impl Fake {
                     }
                     // A VM that uses half a processor.
                     "status" => send(&ServerMessage::Status(Status {
+                        machines: Vec::new(),
                         state: self.state(),
                         environments: Vec::new(),
                         domains: Some(80),

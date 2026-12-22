@@ -6,6 +6,7 @@
 mod acknowledgements;
 mod activity;
 mod builds;
+mod choices;
 mod chrome;
 mod commands;
 mod container;
@@ -16,9 +17,12 @@ mod files;
 mod icons;
 mod images;
 mod list;
+mod machine;
+mod machines;
 #[cfg(target_os = "macos")]
 mod menu_bar;
 mod networks;
+mod new_machine;
 mod pane;
 mod projects;
 mod prompt;

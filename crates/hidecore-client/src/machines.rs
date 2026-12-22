@@ -52,6 +52,15 @@ pub fn new(
     })
 }
 
+/// A name for a new machine that none of `machines` has: `ubuntu`, `ubuntu-2`.
+pub fn free_name(distro: &str, machines: &[Machine]) -> String {
+    let taken = |name: &str| machines.iter().any(|machine| machine.name == name);
+    std::iter::once(distro.to_owned())
+        .chain((2..).map(|number| format!("{distro}-{number}")))
+        .find(|name| !taken(name))
+        .expect("there is always one more number")
+}
+
 /// `America/Sao_Paulo`, from the file that `/etc/localtime` is a link to.
 fn zone_of(file: &Path) -> Option<String> {
     let (_, zone) = file.to_str()?.split_once("/zoneinfo/")?;
@@ -63,9 +72,9 @@ fn zone_of(file: &Path) -> Option<String> {
 pub fn share(text: &str, home: &Path) -> io::Result<Share> {
     let share = Share::parse(text);
     let path = match share.path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            home.join(rest.trim_start_matches('/'))
-        }
+        // Joined with nothing, a path gets a slash at its end.
+        Some("" | "/") => home.to_owned(),
+        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
         _ => PathBuf::from(&share.path),
     };
     let path = std::path::absolute(path)?;
@@ -248,5 +257,28 @@ mod tests {
         assert_eq!(got.path, home.path().join("Git").to_str().unwrap());
         assert!(got.read_only);
         assert!(share("~/Nothing", home.path()).is_err());
+        let whole = share("~", home.path()).unwrap();
+        assert_eq!(whole.path, home.path().to_str().unwrap());
+    }
+
+    #[test]
+    fn a_name_nobody_has() {
+        assert_eq!(free_name("ubuntu", &[]), "ubuntu");
+        let mut machines = Vec::new();
+        for expected in ["alpine", "alpine-2", "alpine-3"] {
+            let name = free_name("alpine", &machines);
+            assert_eq!(name, expected);
+            machines.push(Machine {
+                name,
+                distro: "alpine".into(),
+                release: "3.25".into(),
+                running: false,
+                ports: Vec::new(),
+                shells: 0,
+                left: Vec::new(),
+                rest: Default::default(),
+                choices: Choices::default(),
+            });
+        }
     }
 }

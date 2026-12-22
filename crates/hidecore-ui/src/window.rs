@@ -16,9 +16,11 @@ use crate::engine;
 use crate::icons::{Icon, icon};
 use crate::images::Images;
 use crate::list::{List, ListEvent};
+use crate::machines::Machines;
 #[cfg(target_os = "macos")]
 use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
+use crate::new_machine::{NewMachine, NewMachineEvent};
 use crate::projects::Projects;
 use crate::remembered::Remembered;
 use crate::settings::{Settings, SettingsEvent};
@@ -47,6 +49,7 @@ pub enum Section {
     Volumes,
     Networks,
     Builds,
+    Machines,
     Activity,
     Commands,
     Settings,
@@ -54,7 +57,7 @@ pub enum Section {
 
 impl Section {
     /// The sidebar's groups, in order.
-    const GROUPS: [(&str, &[Self]); 2] = [
+    const GROUPS: [(&str, &[Self]); 3] = [
         (
             "Docker",
             &[
@@ -66,6 +69,7 @@ impl Section {
                 Self::Builds,
             ],
         ),
+        ("Linux", &[Self::Machines]),
         ("General", &[Self::Activity, Self::Commands, Self::Settings]),
     ];
 
@@ -77,6 +81,7 @@ impl Section {
             Self::Volumes => "Volumes",
             Self::Networks => "Networks",
             Self::Builds => "Builds",
+            Self::Machines => "Machines",
             Self::Activity => "Activity",
             Self::Commands => "Commands",
             Self::Settings => "Settings",
@@ -91,6 +96,7 @@ impl Section {
             Self::Volumes => Icon::Volume,
             Self::Networks => Icon::Network,
             Self::Builds => Icon::Build,
+            Self::Machines => Icon::Machine,
             Self::Activity => Icon::Activity,
             Self::Commands => Icon::Terminal,
             Self::Settings => Icon::Settings,
@@ -105,6 +111,7 @@ impl Section {
             Self::Volumes => "Search volumes",
             Self::Networks => "Search networks",
             Self::Builds => "Search builds",
+            Self::Machines => "Search machines",
             Self::Activity => "Search containers",
             Self::Commands => "Search commands",
             Self::Settings => crate::settings::SEARCH_HINT,
@@ -126,6 +133,11 @@ pub struct MainWindow {
     volumes: Entity<List<Volumes>>,
     networks: Entity<List<Networks>>,
     builds: Entity<List<Builds>>,
+    machines: Entity<List<Machines>>,
+    /// The form that makes one, while it is open or making.
+    new_machine: Option<(Entity<NewMachine>, Subscription)>,
+    /// Whether it is out of sight, while it makes one.
+    new_machine_away: bool,
     activity: Entity<Activity>,
     commands: Entity<Commands>,
     settings: Entity<Settings>,
@@ -182,6 +194,7 @@ impl MainWindow {
         let volumes = cx.new(|cx| List::new(store.clone(), cx));
         let networks = cx.new(|cx| List::new(store.clone(), cx));
         let builds = cx.new(|cx| List::new(store.clone(), cx));
+        let machines = cx.new(|cx| List::new(store.clone(), cx));
         let activity = cx.new(|cx| Activity::new(store.clone(), window, cx));
         let commands = cx.new(|_| Commands::new());
         let updates = cx.new(|cx| Updates::new(store.clone(), cx));
@@ -248,6 +261,9 @@ impl MainWindow {
             volumes,
             networks,
             builds,
+            machines,
+            new_machine: None,
+            new_machine_away: false,
             activity,
             commands,
             settings,
@@ -322,6 +338,7 @@ impl MainWindow {
                     Section::Volumes => filter!(volumes),
                     Section::Networks => filter!(networks),
                     Section::Builds => filter!(builds),
+                    Section::Machines => filter!(machines),
                     Section::Activity => filter!(activity),
                     Section::Commands => filter!(commands),
                     Section::Settings => filter!(settings),
@@ -355,6 +372,58 @@ impl MainWindow {
             Section::Settings => self.settings.update(cx, |settings, cx| settings.opened(cx)),
             _ => {}
         }
+        cx.notify();
+    }
+
+    /// Shows the form that makes a machine, or how the one it makes goes.
+    fn make_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_machine.is_none() {
+            let store = self.store.clone();
+            let form = cx.new(|cx| NewMachine::new(store, window, cx));
+            let events = cx.subscribe_in(&form, window, Self::form_asked);
+            self.new_machine = Some((form, events));
+        }
+        self.new_machine_away = false;
+        // An open machine gives its place to it.
+        self.machines
+            .update(cx, |machines, cx| machines.make_room(true, cx));
+        if let Some((form, _)) = &self.new_machine {
+            form.update(cx, |form, cx| form.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn form_asked(
+        &mut self,
+        form: &Entity<NewMachine>,
+        event: &NewMachineEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Something else may have been opened meanwhile.
+        let in_its_place = self.machines.read(cx).pane(cx).is_some();
+        match event {
+            // What is being made goes on, and + shows it again.
+            NewMachineEvent::Close if form.read(cx).is_making() => self.new_machine_away = true,
+            NewMachineEvent::Close => self.new_machine = None,
+            NewMachineEvent::Failed if in_its_place => return,
+            NewMachineEvent::Failed => {
+                self.new_machine_away = false;
+                self.machines
+                    .update(cx, |machines, cx| machines.make_room(true, cx));
+                return cx.notify();
+            }
+            NewMachineEvent::Made(name) => {
+                self.new_machine = None;
+                if !in_its_place && self.section == Section::Machines {
+                    self.machines.update(cx, |machines, cx| {
+                        machines.select(name.clone(), window, cx);
+                    });
+                }
+            }
+        }
+        self.machines
+            .update(cx, |machines, cx| machines.make_room(false, cx));
         cx.notify();
     }
 
@@ -484,6 +553,14 @@ impl MainWindow {
         } else {
             0.
         };
+        let making = self.section == Section::Machines && self.store.read(cx).live().is_some();
+        let new = making.then(|| {
+            chrome::controls().pl_2().child(
+                icon_button("new-machine", Icon::Plus, "New machine", colors).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.make_machine(window, cx)),
+                ),
+            )
+        });
         let button = (!self.sidebar.shows()).then(|| self.render_sidebar_button(window, cx));
         let left = if button.is_some() { 10. } else { 16. };
         chrome::bar("section-bar", colors)
@@ -511,6 +588,7 @@ impl MainWindow {
                         .child(self.search.clone()),
                 ),
             )
+            .children(new)
     }
 
     /// The section's view, and the item open in it.
@@ -527,6 +605,11 @@ impl MainWindow {
             Section::Volumes => list!(volumes),
             Section::Networks => list!(networks),
             Section::Builds => list!(builds),
+            Section::Machines => {
+                let (list, pane) = list!(machines);
+                let form = self.new_machine.as_ref().filter(|_| !self.new_machine_away);
+                (list, pane.or(form.map(|(form, _)| form.clone().into())))
+            }
             Section::Activity => (self.activity.clone().into(), None),
             Section::Commands => (self.commands.clone().into(), None),
             Section::Settings => (self.settings.clone().into(), None),

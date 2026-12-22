@@ -9,6 +9,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{ActivationPolicy, AnyWindowHandle, App, Context, Entity, PromptLevel, Task};
 use hidecore_client::live::{Action, Snapshot};
+use hidecore_client::shell::Place;
 use hidecore_client::show;
 use hidecore_core::model::EngineState;
 use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -242,7 +243,7 @@ impl MenuBar {
                 });
             }
             Command::Browse(url) => cx.open_url(&url),
-            Command::Shell(name) => self.act(Action::OpenShell(name), cx),
+            Command::Shell(name) => self.act(Action::OpenShell(Place::Container(name)), cx),
             Command::Start => self.store.update(cx, Store::start_daemon),
             Command::Wake => self.act(Action::StartEngine, cx),
             Command::Sleep => self.act(Action::StopEngine, cx),

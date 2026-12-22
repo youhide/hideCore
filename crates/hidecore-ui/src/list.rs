@@ -113,6 +113,11 @@ pub trait Kind: Sized + 'static {
     /// What to ask before deleting, and what is lost.
     fn question(item: &Self::Item) -> (String, String);
 
+    /// Whether the list can be told, now. Those of Docker once it was asked.
+    fn is_known(snapshot: &Snapshot) -> bool {
+        snapshot.loaded
+    }
+
     /// The user turned to the section.
     fn opened(_: &Store) {}
 
@@ -146,6 +151,8 @@ pub struct List<K: Kind> {
     shown: Vec<K::Item>,
     selected: Option<String>,
     pane: Option<(Entity<K::Pane>, Subscription)>,
+    /// Whether the window has something of its own beside the list.
+    beside: bool,
     /// What is being done, by item.
     busy: HashMap<String, Verb>,
     problem: Option<SharedString>,
@@ -168,6 +175,7 @@ impl<K: Kind> List<K> {
             shown: Vec::new(),
             selected: None,
             pane: None,
+            beside: false,
             busy: HashMap::new(),
             problem: None,
             clock: None,
@@ -181,9 +189,31 @@ impl<K: Kind> List<K> {
     /// also while there is no list to show.
     pub fn pane(&self, cx: &gpui::App) -> Option<AnyView> {
         let (pane, _) = self.pane.as_ref()?;
+        self.instead(cx).is_none().then(|| pane.clone().into())
+    }
+
+    /// What shows while there is no list to show.
+    fn instead(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
+        if K::is_known(self.store.read(cx).snapshot()) {
+            return None;
+        }
         engine::instead_of_list(&self.store, cx)
-            .is_none()
-            .then(|| pane.clone().into())
+    }
+
+    /// Makes room for something of the window's beside the list, in the place
+    /// of the open item, or takes it back.
+    pub fn make_room(&mut self, room: bool, cx: &mut Context<Self>) {
+        self.beside = room;
+        if room {
+            self.selected = None;
+            self.pane = None;
+        }
+        cx.notify();
+    }
+
+    /// Whether the list has only part of the width.
+    fn is_narrow(&self) -> bool {
+        self.beside || self.pane.is_some()
     }
 
     pub fn opened(&mut self, cx: &mut Context<Self>) {
@@ -201,7 +231,7 @@ impl<K: Kind> List<K> {
         self.shown = K::find(snapshot, &self.filter, column, descending);
         // The pane stays while its item exists, found or not.
         if let Some(id) = &self.selected
-            && snapshot.loaded
+            && K::is_known(snapshot)
             && K::get(snapshot, id).is_none()
         {
             self.selected = None;
@@ -401,7 +431,7 @@ impl<K: Kind> List<K> {
             Vec::new()
         } else {
             let mut verbs = K::verbs(item);
-            verbs.retain(|verb| *verb != Verb::Shell || self.pane.is_none());
+            verbs.retain(|verb| *verb != Verb::Shell || !self.is_narrow());
             verbs
         };
         let buttons: Vec<_> = verbs
@@ -421,7 +451,7 @@ impl<K: Kind> List<K> {
         table::row(index, self.shown.len(), label.join(", "), selected, colors)
             .children(cells)
             .child(
-                table::cell(K::actions(self.pane.is_some()))
+                table::cell(K::actions(self.is_narrow()))
                     .pr_0()
                     .flex()
                     .justify_end()
@@ -436,7 +466,7 @@ impl<K: Kind> List<K> {
     fn render_table(&self, cx: &mut Context<Self>) -> impl IntoElement + use<K> {
         let colors = Colors::get(cx);
         // Next to the pane there is room for the essential.
-        let columns: &'static [_] = if self.pane.is_some() {
+        let columns: &'static [_] = if self.is_narrow() {
             &K::COLUMNS[..K::BESIDE]
         } else {
             K::COLUMNS
@@ -482,7 +512,7 @@ impl<K: Kind> List<K> {
             .child(
                 table::header_row(colors)
                     .children(headers)
-                    .child(table::cell(K::actions(self.pane.is_some())).pr_0()),
+                    .child(table::cell(K::actions(self.is_narrow())).pr_0()),
             )
             .child(
                 table::body("table", K::NAME, count, &self.focus, colors)
@@ -514,7 +544,7 @@ impl<K: Kind> Derived for K {}
 impl<K: Kind> Render for List<K> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
-        let content = match engine::instead_of_list(&self.store, cx) {
+        let content = match self.instead(cx) {
             Some(instead) => instead,
             None => self.render_table(cx).into_any_element(),
         };
