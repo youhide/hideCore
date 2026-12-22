@@ -51,6 +51,8 @@ scripts/check-linux.sh
 the guest agent is Linux-only, so the Mac's own clippy never sees it. CI runs the same on Linux and Windows only. Do not add a macOS job: a macOS
 runner costs ten times a Linux one, and hosted macOS runners cannot run
 Virtualization.framework anyway. macOS is checked on the Macs before pushing.
+After a change to `hidecore-client`, `scripts/check-docker-client.sh [TEST…]`
+runs its tests against a real Docker engine, in a container: no CI does.
 `unsafe_code` is denied in the workspace; only
 `crates/hidecore-platform/src/macos/` (the framework's Objective-C calls) and
 `crates/hidecore-guest/src/sys.rs` (namespaces, and a child's parent-death
