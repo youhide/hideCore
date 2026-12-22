@@ -8,7 +8,8 @@ use clap::Subcommand;
 use hidecore_client::control::Client;
 use hidecore_client::machines::{self, Running};
 use hidecore_client::show;
-use hidecore_core::machine::{DISTROS, Machine, Piece, Progress, Session, Size, Terminal};
+use hidecore_core::guest::Protocol;
+use hidecore_core::machine::{DISTROS, Machine, Piece, Port, Progress, Session, Size, Terminal};
 use hidecore_core::paths::Paths;
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
 use signal_hook::consts::SIGWINCH;
@@ -31,6 +32,9 @@ pub enum MachineCommand {
         /// It sees none of this computer's folders.
         #[arg(long, conflicts_with = "share")]
         no_share: bool,
+        /// The ports it listens on are not on this computer's localhost.
+        #[arg(long)]
+        no_ports: bool,
     },
     /// The machines there are.
     #[command(visible_alias = "ls")]
@@ -65,13 +69,15 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             distro,
             share,
             no_share,
+            no_ports,
         } => {
             let shares = share
                 .iter()
                 .map(|share| machines::share(share, home))
                 .collect::<io::Result<Vec<_>>>()?;
             let own = no_share || !shares.is_empty();
-            let new = machines::new(&name, distro.as_deref(), own.then_some(shares), home)?;
+            let mut new = machines::new(&name, distro.as_deref(), own.then_some(shares), home)?;
+            new.ports = !no_ports;
             let mut line = Line::default();
             let made = machines::create(&mut client, new, |progress| line.show(&progress));
             line.end();
@@ -97,14 +103,21 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             };
             let name = widest("NAME", &mut machines.iter().map(|one| one.name.len()));
             let kind = widest("SYSTEM", &mut machines.iter().map(|one| system(one).len()));
-            println!("{:name$}  {:kind$}  STATE", "NAME", "SYSTEM");
+            println!("{:name$}  {:kind$}  {:7}  PORTS", "NAME", "SYSTEM", "STATE");
             for machine in &machines {
                 let state = if machine.running {
                     "running"
                 } else {
                     "stopped"
                 };
-                println!("{:name$}  {:kind$}  {state}", machine.name, system(machine));
+                let ports: Vec<_> = machine.ports.iter().map(port).collect();
+                let line = format!(
+                    "{:name$}  {:kind$}  {state}  {}",
+                    machine.name,
+                    system(machine),
+                    ports.join(", ")
+                );
+                println!("{}", line.trim_end());
             }
         }
         MachineCommand::Start { name } => machines::start(&mut client, &name)?,
@@ -237,4 +250,14 @@ impl Drop for Raw {
     fn drop(&mut self) {
         let _ = tcsetattr(io::stdin(), OptionalActions::Drain, &self.0);
     }
+}
+
+/// A port a machine listens on, as `3000`, `1194/udp` or `5432 (taken)`.
+fn port(port: &Port) -> String {
+    let protocol = match port.protocol {
+        Protocol::Tcp => "",
+        Protocol::Udp => "/udp",
+    };
+    let taken = if port.taken { " (taken)" } else { "" };
+    format!("{}{protocol}{taken}", port.port)
 }

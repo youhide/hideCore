@@ -1,23 +1,25 @@
 //! File events from the Mac (ADR 0015). An edit made on the Mac reaches the
 //! guest's files through virtio-fs, but raises no inotify event: the agent
 //! makes the guest's kernel raise one, by setting each changed file's mode to
-//! the mode it already has. Watchers in containers then see `IN_ATTRIB`.
+//! the mode it already has. Watchers in containers and machines then see
+//! `IN_ATTRIB`.
 //!
-//! Paths are resolved inside the docker environment, from its root, so they
-//! reach the same mount and inode as the containers' bind mounts, whatever
-//! symlinks they cross.
+//! Paths are resolved where the guest system has the host's folders, as if that
+//! were the root, so that symlinks lead where they do on the host. The inodes
+//! are those that containers and machines have: it is one file system.
 
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 
-use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, chmod, fstat, openat2};
+use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, chmod, fstat, open, openat2};
 
-use crate::environment;
+use crate::init::HOST;
 
 /// Raises an event for every path; returns how many it reached.
 pub fn raise(paths: &[String]) -> io::Result<usize> {
-    let root = environment::root("docker")?;
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let root = open(HOST, flags, Mode::empty())?;
     let mut raised = 0;
     for path in paths {
         // A path that is gone (removed, or a rename's old name): its folder,

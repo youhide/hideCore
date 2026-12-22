@@ -489,6 +489,32 @@ the times are not a benchmark:
 - Right after the engine starts, Docker takes connections before its containerd
   runs. The agent waits for both.
 
+## Ports and file events
+
+Added after the first step, and tried in QEMU:
+
+- **Ports.** The agent reads `/proc/PID/net/{tcp,tcp6,udp,udp6}` of the machine's
+  init, once a second at most and only when the machine's cgroup has used the
+  processor since. A connection is made from a thread that has entered the
+  machine's network, so what listens on its `127.0.0.1` only is reached too.
+- UDP does not say of a port that someone listens on it. Those from 32768 are left
+  out: Linux gives them to programs that only ask, for a name for example.
+- A container publishes a port because it was asked to; a machine only happens to
+  use one. So a container's goes first, and one that a program on the Mac has is
+  left to it. It has to be looked for: macOS lets a socket on `127.0.0.1` take the
+  connections from one that listens on every address. The number is tried again
+  every five seconds, and `hidecore machine list` says "taken" meanwhile.
+- **File events.** `/proc/PID/fdinfo` has for each inotify watch the file system and
+  the kernel's handle of the file. `open_by_handle_at` opens it, and its link in
+  `/proc/self/fd` is the path.
+- But a watch does not hold a name. FUSE forgets one as soon as the server's
+  answer is a second old and nobody has the folder open, and after that the
+  handle opens nothing. The guest's kernel has a patch for it,
+  `0002-fuse-watched-files-keep-their-names.patch`. What is forgotten because
+  memory is short, the agent remembers from before.
+- Only what is directly in a watched folder is passed on: `node_modules`, which
+  watchers leave out, costs nothing in the machine.
+
 ## What the owner chose
 
 On 2026-12-22, as proposed, and with the folders as a setting besides.

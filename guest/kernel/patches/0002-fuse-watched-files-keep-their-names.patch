@@ -1,0 +1,29 @@
+fuse: a watched file keeps its name
+
+FUSE drops a name from the cache once the server's answer for it is too old
+and nobody has the file open. An inotify watch holds the inode, not its name,
+so a moment after a program began to watch a folder the kernel cannot say any
+more which folder that is.
+
+hideCore has to: the watch is on a folder of the Mac's, where the changes
+happen, and only what is watched in a machine is followed there (ADRs 0015
+and 0023). So a name stays as long as something watches what it names. It is
+still looked up again when it is used, and still goes when memory is short.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/fs/fuse/dir.c	2026-12-22 05:20:08
++++ b/fs/fuse/dir.c	2026-12-22 05:20:08
+@@ -313,6 +313,12 @@
+ 
+ static int fuse_dentry_delete(const struct dentry *dentry)
+ {
++#ifdef CONFIG_FSNOTIFY
++	/* Something watches it: its name says where. */
++	if (d_really_is_positive(dentry) &&
++	    READ_ONCE(d_inode(dentry)->i_fsnotify_mask))
++		return 0;
++#endif
+ 	return time_before64(fuse_dentry_time(dentry), get_jiffies_64());
+ }
+ 

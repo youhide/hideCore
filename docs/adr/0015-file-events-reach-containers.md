@@ -34,16 +34,19 @@ loop. The candidates on the guest's side:
    the host folders and files the running containers bind-mount, within the
    shares. The daemon watches exactly those on the Mac, with FSEvents through
    the `notify` crate (CC0, also inotify on Linux and the Windows API, for M7
-   and M8), and nothing else: the rest of the home stays out.
+   and M8), and nothing else: the rest of the home stays out. A Linux machine
+   has the whole home: of it, the feed lists the folders that a program in the
+   machine watches, and only what is directly in them is passed on
+   ([ADR 0023](0023-linux-machines.md)).
 2. **Batches:** the daemon gathers the changed paths for 20 ms, maps them
    back to the paths the containers mounted (`/tmp/x` rather than
    `/private/tmp/x`, a symlinked folder rather than its target), and sends
    them to the agent (`HostMessage::FileChanges`). A change counts as use: it
    resumes a frozen VM, and never boots a stopped one.
-3. **Raising the event:** the agent resolves each path inside the docker
-   environment, from its root (`/proc/<pid>/root` with `openat2` and
-   `RESOLVE_IN_ROOT`), so it reaches the same mount and inode as the
-   container's bind mount, whatever symlinks the path crosses. It then sets
+3. **Raising the event:** the agent resolves each path where the guest system
+   has the Mac's folders (`/mnt/host` with `openat2` and `RESOLVE_IN_ROOT`), so
+   symlinks lead where they do on the Mac. The inode is the one the container's
+   bind mount has, since both are the same file system. It then sets
    the file's mode to the mode it has: the guest's kernel raises `IN_ATTRIB`
    for the file and for its folder's watchers. A path that no longer exists
    (removed, or the old name of a rename) raises it on its folder instead,
