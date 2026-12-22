@@ -201,6 +201,7 @@ mod tests {
             }],
             machines: Vec::new(),
             domains: None,
+            https: None,
             config: None,
             vm: None,
         })

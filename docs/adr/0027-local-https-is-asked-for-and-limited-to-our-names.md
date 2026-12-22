@@ -1,7 +1,8 @@
 # 0027. Local HTTPS is asked for, and can only speak for our own names
 
-- **Status:** Proposed. It asks the user to trust a certificate authority (CA), so the
-  owner decides. Nothing of it is built.
+- **Status:** Accepted for the user's own certificate and the proxy (points 11 to 15), which
+  are built. The CA of our own (points 1 to 10) is proposed: it is decided after a trial of
+  what macOS and its browsers do with one.
 - **Date:** 2026-12-22
 
 ## Context
@@ -29,7 +30,7 @@ Browsers treat `localhost` as secure already. Tried with Chromium 159, on
 
 So it is for some projects, and most need nothing.
 
-## Proposal
+## Decision
 
 1. **Off, and one step of its own.** `hidecore https on`, and a button in Settings that says
    what is about to be trusted before the system asks. Never in the welcome, never by
@@ -102,24 +103,39 @@ So it is for some projects, and most need nothing.
 11. The daemon listens on 443 as it does on 80, with the same fallback to a high port
     and the same rule for a container that publishes 443. What asks in the handshake for a
     name that is not ours goes to that container, unread.
-12. It ends TLS and passes HTTP on, to the same place as the name over HTTP. HTTP/1.1
-    first.
-13. **The app behind has to be told that it was HTTPS** (`X-Forwarded-Proto`), or one that
-    insists on it sends the browser in circles. The daemon only passes bytes today, and
-    a connection carries many requests, so this needs a real HTTP proxy for these
-    connections, which takes such headers out when the client sends them. It is most of
-    the work here, more than the certificates.
+12. It ends TLS and passes each request on by its own `Host`, to the same place as the name
+    over HTTP. The browser may speak HTTP/2, since what is routed is a request and not a
+    connection: that it uses one connection for several names does no harm. The server
+    behind gets HTTP/1.1, and WebSockets go through. A connection to a server is closed two
+    seconds after its last answer, whatever the browser keeps open: an open one would keep
+    the VM from going to sleep.
+13. **The app behind is told that it was HTTPS,** in `X-Forwarded-Proto`, `-Host`, `-Port`
+    and `-For`, or one that insists on HTTPS sends the browser in circles. Such headers from
+    the client are taken out.
 14. HTTP stays, and is not redirected. An app's own `Strict-Transport-Security`, sent over
     HTTPS, makes a browser refuse HTTP for that name from then on, also once this is
-    off. The proxy drops that header.
+    off. The proxy drops that header, and `Alt-Svc`, which would lead to a port that is not
+    there.
+
+### The user's own certificate
+
+15. Two paths in `config.toml` turn it on, and nothing has to be trusted for hideCore:
+
+    ```toml
+    [domains.https]
+    certificate = "~/certs/hidecore.pem"
+    key = "~/certs/hidecore-key.pem"
+    ```
+
+    The certificate is for the names the user wants: `*.hidecore.localhost` covers
+    projects and containers, not `api.shop.hidecore.localhost`. The daemon reads it when it
+    starts. If something is wrong with it, Settings and `hidecore status` say what, and the
+    names over HTTP are not affected. The app shows both addresses.
 
 ## Alternatives considered
 
 - **Nothing.** It costs nothing and is right for most projects. It leaves Safari until its
-  fix is out, sign-in providers, and HTTP/2. If the owner does not want to ask for this
-  trust, it is a good answer.
-- **The user's own certificate:** two paths in `config.toml`, for who has a CA already.
-  Points 11 to 14 are the same, and hideCore asks for no trust at all. It could come first.
+  fix is out, sign-in providers, and HTTP/2.
 - **A CA without limits, as local tools commonly make.** Its key is
   [complete power](https://github.com/FiloSottile/mkcert) over the user's secure
   connections, in a file.
@@ -130,14 +146,16 @@ So it is for some projects, and most need nothing.
   revoked.
 - **One key for all users, or one CA made by us:** the same, and worse.
 
-## What to decide
-
-Whether hideCore should ask for this trust at all. **Recommended: yes, as proposed, after
-the user's own certificate,** which brings the proxy and is of use by itself; then the CA.
-macOS passed the check of point 3.
-
 ## Checked, and open
 
+- The proxy, in QEMU with a certificate of a CA of ours for the test: Chromium 159 opens a
+  container's page over HTTP/2 with a `__Host-` cookie, and a WebSocket; HTTP still works
+  after an app sent `Strict-Transport-Security`; `curl` gets 30 MB in about the time it takes
+  over HTTP.
+- The same on the Intel Mac, with Chrome: a `__Host-` cookie, a WebSocket, and Vite's hot
+  reload, which changes the page without loading it again. 100 MB take 1.77 s, and 1.69 s over
+  HTTP. A container that publishes 443 keeps it beside the names. Not yet Safari, which has
+  no way to trust a certificate for one trial only.
 - Checked on Linux: the table above, and that without the exclusion of addresses they are
   accepted. The versions are OpenSSL 3.0, `curl` 8.5, Node 22.24, Go 1.27, Java 21 and
   Chromium 159, the last with the CA in its user database.

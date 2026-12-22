@@ -34,6 +34,9 @@ mod engine;
 mod files;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod https;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod limits;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -107,6 +110,7 @@ mod run {
     use hidecore_core::config::Config;
     use hidecore_core::data;
     use hidecore_core::machine::Share;
+    use hidecore_core::model::Https;
     use hidecore_core::paths::Paths;
     use tokio::net::UnixListener;
     use tokio::signal::unix::{SignalKind, signal};
@@ -117,7 +121,7 @@ mod run {
     use crate::machines::ForMachines;
     use crate::macos::VzBackend;
     use crate::ssh::Ssh;
-    use crate::{Args, commands, control, docker, files, limits, machines, ports, ssh, web};
+    use crate::{Args, commands, control, docker, files, https, limits, machines, ports, ssh, web};
 
     pub async fn run(args: Args) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -186,6 +190,19 @@ mod run {
             .enabled
             .then(|| web::start(&engine, config.domains.port))
             .flatten();
+        if let (Some(web), Some(own)) = (&web, &config.domains.https) {
+            let started = https::load(&paths.expand(&own.certificate), &paths.expand(&own.key))
+                .and_then(|tls| https::start(&engine, web, tls, own.port));
+            let _ = engine.https.set(match started {
+                Ok(port) => Https::On { port },
+                Err(error) => {
+                    log!("names over HTTPS: {error}");
+                    Https::Failed {
+                        why: error.to_string(),
+                    }
+                }
+            });
+        }
         tokio::spawn(ports::forward(engine.clone(), web, for_machines));
         tokio::spawn(files::forward(engine.clone()));
         tokio::spawn(engine.clone().watch_idle(config.idle.clone()));

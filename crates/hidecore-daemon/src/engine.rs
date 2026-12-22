@@ -17,7 +17,7 @@ use hidecore_core::costs::Costs;
 use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::machine;
-use hidecore_core::model::{EngineState, Environment, EnvironmentKind, Status, VmUsage};
+use hidecore_core::model::{EngineState, Environment, EnvironmentKind, Https, Status, VmUsage};
 use tokio::net::UnixStream;
 use tokio::sync::{Mutex, RwLock, watch};
 
@@ -72,7 +72,7 @@ pub struct Engine<B: Backend> {
     machine: Mutex<Option<Arc<B::Machine>>>,
     state: watch::Sender<EngineState>,
     /// Connections in flight, for idle detection.
-    active: AtomicUsize,
+    pub(crate) active: AtomicUsize,
     /// When something last used the engine: a connection opened or closed,
     /// a container started or stopped, a boot.
     used: std::sync::Mutex<Instant>,
@@ -89,6 +89,8 @@ pub struct Engine<B: Backend> {
     pub(crate) sleep: RwLock<()>,
     /// The port the names of containers are on (ADR 0021).
     pub domains: OnceLock<u16>,
+    /// The same over HTTPS, if it was asked for (ADR 0027).
+    pub https: OnceLock<Https>,
     /// The text of `config.toml` the daemon started with.
     pub config: OnceLock<String>,
     /// Which machines may run commands here. Without it, none.
@@ -109,6 +111,7 @@ impl<B: Backend> Engine<B> {
             sites: Default::default(),
             sleep: RwLock::default(),
             domains: OnceLock::new(),
+            https: OnceLock::new(),
             config: OnceLock::new(),
             commands: OnceLock::new(),
         })
@@ -134,6 +137,7 @@ impl<B: Backend> Engine<B> {
             .collect(),
             machines: self.machines.borrow().clone(),
             domains: self.domains.get().copied(),
+            https: self.https.get().cloned(),
             config: self.config.get().cloned(),
             vm: None,
         }

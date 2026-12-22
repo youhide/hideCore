@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use hidecore_core::config::Config;
 use hidecore_core::machine::{Choices, Machine, NewMachine, Progress as MachineProgress};
-use hidecore_core::model::EngineState;
+use hidecore_core::model::{EngineState, Https};
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::ClientMessage;
 use serde_json::{Value, json};
@@ -98,6 +98,8 @@ pub struct Snapshot {
     pub machines: Arc<Vec<Machine>>,
     /// The port of the names under `hidecore.localhost`, when there are any.
     pub domains: Option<u16>,
+    /// The same over HTTPS, if the user set it up.
+    pub https: Option<Https>,
     /// The text of `config.toml` that the daemon started with.
     pub config: Option<String>,
 }
@@ -534,10 +536,12 @@ impl Shared {
                     *retry = RETRY.0;
                     self.update(|snapshot| {
                         let changed = snapshot.domains != status.domains
+                            || snapshot.https != status.https
                             || snapshot.config != status.config
                             || *snapshot.machines != status.machines;
                         snapshot.machines = Arc::new(status.machines);
                         snapshot.domains = status.domains;
+                        snapshot.https = status.https;
                         snapshot.config = status.config;
                         changed
                     });

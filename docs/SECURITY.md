@@ -58,6 +58,8 @@ request for the user's word.
 - **Port 80 leads by `Host`,** and only a name under our suffix leads anywhere by itself. A
   site that makes its own name lead to `127.0.0.1` gets what the user published on port 80, or
   a page that says nothing of what runs.
+- Over HTTPS, if the user set it up, each request goes by its own `Host`, and a handshake for
+  another name is passed on unread or closed.
 - What hideCore answers itself has no scripts, and every name in it is escaped.
 - From the network the port answers only what a container published for every address.
 - **All names are one site to the browser.** A page of one project can set a cookie for all of

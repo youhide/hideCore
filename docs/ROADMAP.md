@@ -189,9 +189,10 @@ The sidebar, grouped:
       and `<container>.hidecore.localhost`, without `-p`
       ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)).
 - [ ] Containers reachable by IP from the Mac.
-- [ ] Local HTTPS for those domains, through a local CA the user installs.
-      *Proposed in [ADR 0027](adr/0027-local-https-is-asked-for-and-limited-to-our-names.md),
-      for the owner to decide.*
+- [ ] Local HTTPS for those domains
+      ([ADR 0027](adr/0027-local-https-is-asked-for-and-limited-to-our-names.md)): with the
+      user's own certificate, and through a local CA the user installs. *The first is
+      done; the CA waits for a trial on the Mac and the owner's word.*
 - [x] What each container and machine really costs in memory and CPU, and what the
       VM's memory goes to ([ADR 0026](adr/0026-memory-is-shown-by-who-holds-it.md)).
       *In Activity and in `hidecore status --memory`; compared with the VM's

@@ -358,6 +358,7 @@ impl Fake {
                                 state: last.expect("just set"),
                                 environments: Vec::new(),
                                 domains: Some(80),
+                                https: None,
                                 config: Some(String::new()),
                                 vm: None,
                             }))?;
@@ -368,6 +369,7 @@ impl Fake {
                         state: self.state(),
                         environments: Vec::new(),
                         domains: Some(80),
+                        https: None,
                         config: Some(String::new()),
                         vm: None,
                     }))?,

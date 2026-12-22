@@ -38,7 +38,7 @@ moving the boundary between crates, or defining a protocol.
 | [0024](0024-on-a-share-the-owner-is-whoever-asks.md) | On a share the owner is whoever asks, by a patch to the guest's kernel | Accepted |
 | [0025](0025-licenses-are-read-from-what-is-packaged.md) | Licenses are read from what is packaged, and the sources go with each release | Accepted |
 | [0026](0026-memory-is-shown-by-who-holds-it.md) | Memory is shown by who holds it, and what nobody holds is shown too | Accepted |
-| [0027](0027-local-https-is-asked-for-and-limited-to-our-names.md) | Local HTTPS is asked for, and can only speak for our own names | Proposed |
+| [0027](0027-local-https-is-asked-for-and-limited-to-our-names.md) | Local HTTPS is asked for, and can only speak for our own names | Accepted |
 
 ## Template
 

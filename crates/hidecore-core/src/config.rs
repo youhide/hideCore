@@ -64,6 +64,21 @@ pub struct DomainsConfig {
     /// The loopback port they are on. `None`: 80, or 7080 when that cannot be
     /// had.
     pub port: Option<u16>,
+    /// The same pages over HTTPS (ADR 0027). `None`: not.
+    pub https: Option<HttpsConfig>,
+}
+
+/// A certificate that the user has for the names.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HttpsConfig {
+    /// A PEM file with the certificate, and those between it and its CA.
+    pub certificate: String,
+    /// A PEM file with its key.
+    pub key: String,
+    /// `None`: 443, or 7443 when that cannot be had.
+    #[serde(default)]
+    pub port: Option<u16>,
 }
 
 impl Default for DomainsConfig {
@@ -71,6 +86,7 @@ impl Default for DomainsConfig {
         Self {
             enabled: true,
             port: None,
+            https: None,
         }
     }
 }

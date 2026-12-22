@@ -287,8 +287,10 @@ seconds and megabytes, not a new VM.
   `<container>.hidecore.localhost` always are the loopback, so there is no DNS
   server and nothing privileged. The daemon listens on port 80 there and leads
   each connection to its container by the name in its first request
-  ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)). Local
-  HTTPS through a local CA comes later.
+  ([ADR 0021](adr/0021-local-domains-are-names-under-localhost.md)). With a
+  certificate of the user's the names answer over HTTPS too, on 443, through a proxy in the
+  daemon that reads HTTP
+  ([ADR 0027](adr/0027-local-https-is-asked-for-and-limited-to-our-names.md)).
 - **Container IPs** (M5): containers reachable by IP from the Mac. This needs a
   route, which only the privileged helper may install
   ([ADR 0006](adr/0006-per-user-daemon-and-helper.md)).
