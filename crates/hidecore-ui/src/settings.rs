@@ -633,17 +633,26 @@ impl Settings {
         );
         let show = button("show-welcome", "Show", colors)
             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowWelcome), cx));
-        self.row(
+        let welcome = self.row(
             "Welcome page",
             "What hideCore said the first time, and copying images and volumes from another \
              engine.",
             None,
             show,
             cx,
-        )
-        .into_iter()
-        .chain(acknowledgements)
-        .collect()
+        );
+        let who = button("show-about", "Show", colors).on_click(|_, _, cx| crate::about::open(cx));
+        let who = self.row(
+            "About hideCore",
+            "Its version, who makes it, and where to find and support it.",
+            None,
+            who,
+            cx,
+        );
+        [welcome, acknowledgements, who]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     fn acknowledge(&mut self, window: &mut Window, cx: &mut Context<Self>) {

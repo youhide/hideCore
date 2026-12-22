@@ -6,9 +6,10 @@
 mod pictures;
 
 use gpui::{
-    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
-    KeyDownEvent, Render, Role, SharedString, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowDecorations, WindowOptions, div, point, prelude::*, px, size,
+    Action, AnyView, AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle,
+    FontWeight, IntoElement, KeyDownEvent, Render, Role, SharedString, Subscription,
+    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, div, point,
+    prelude::*, px, size,
 };
 
 use crate::activity::Activity;
@@ -153,6 +154,25 @@ pub struct MainWindow {
     #[cfg(target_os = "macos")]
     menu_bar: Entity<MenuBar>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The app's main window, whatever else is open.
+pub fn main(cx: &App) -> Option<AnyWindowHandle> {
+    let mut windows = cx.windows().into_iter();
+    windows.find(|window| window.downcast::<MainWindow>().is_some())
+}
+
+/// Brings the main window forward for what another one was asked and cannot do.
+pub fn hand_over(action: &impl Action, cx: &mut App) {
+    let action = action.boxed_clone();
+    // After the event: the main window may be the one that handles it.
+    cx.defer(move |cx| {
+        let Some(window) = main(cx) else { return };
+        let _ = window.update(cx, |_, window, cx| {
+            window.activate_window();
+            window.dispatch_action(action, cx);
+        });
+    });
 }
 
 pub fn open(cx: &mut App) {

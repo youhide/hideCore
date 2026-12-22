@@ -146,6 +146,31 @@ pub struct Captions {
     pub hover: Hsla,
 }
 
+/// Closes a window that is not the main one. Every such window goes this way:
+/// see `AppWindow::put_away`.
+pub fn close(window: &mut Window, cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    {
+        /// A few screen updates.
+        const DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+        let shown = hidecore_platform::macos::AppWindow::of(window);
+        let window = window.window_handle();
+        cx.spawn(async move |cx| {
+            if let Some(shown) = shown {
+                shown.put_away();
+            }
+            cx.background_executor().timer(DELAY).await;
+            let _ = cx.update_window(window, |_, window, _| window.remove_window());
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = cx;
+        window.remove_window();
+    }
+}
+
 /// The minimize, maximize and close buttons, as Windows draws them. On
 /// Windows the system handles them; on Linux they act on a click. `close`
 /// closes the window.
@@ -186,10 +211,17 @@ pub fn caption_buttons(
                     .map(|button| act(button, Caption::Maximize)),
             )
         })
-        .child(
-            button("caption-close", Icon::CaptionClose, text, hover, true)
-                .map(|button| act(button, Caption::Close(Box::new(close)))),
-        )
+        .child(close_button(captions, close))
+}
+
+/// Only the close button, for a window that has no other.
+pub fn close_button(
+    captions: Captions,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let Captions { text, hover } = captions;
+    button("caption-close", Icon::CaptionClose, text, hover, true)
+        .map(|button| act(button, Caption::Close(Box::new(close))))
 }
 
 /// What closes the window.
@@ -255,7 +287,7 @@ fn button(
 
 /// Makes `area` move the window when dragged, and do on a double click what
 /// the system's title bar does. On Windows the system does it, for a drag area.
-fn drag_area(id: &'static str, area: Div) -> Stateful<Div> {
+pub fn drag_area(id: &'static str, area: Div) -> Stateful<Div> {
     let area = area
         .id(id)
         .window_control_area(gpui::WindowControlArea::Drag);

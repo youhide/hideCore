@@ -16,6 +16,8 @@
 pub mod agent;
 mod usage;
 mod vm;
+mod window;
 
 pub use usage::{Usage, usage, vm_process};
 pub use vm::{Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState, limits, rosetta};
+pub use window::AppWindow;

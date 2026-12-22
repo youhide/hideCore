@@ -3,6 +3,7 @@
 // Opened from Explorer, it needs no console window behind it.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod about;
 mod acknowledgements;
 mod activity;
 mod builds;
@@ -46,6 +47,7 @@ use gpui_platform::application;
 use image::RgbaImage;
 
 const APP_ID: &str = "io.github.youhide.hidecore";
+const ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/hidecore.png");
 
 /// The system's own font for code.
 const MONOSPACE: &str = if cfg!(target_os = "macos") {
@@ -59,6 +61,7 @@ const MONOSPACE: &str = if cfg!(target_os = "macos") {
 actions!(
     hidecore,
     [
+        About,
         CheckForUpdates,
         CloseWindow,
         FocusNext,
@@ -91,8 +94,8 @@ fn main() {
     // Opened again, from the Finder or the Dock, while its window is away.
     #[cfg(target_os = "macos")]
     application.on_reopen(|cx| {
-        if let Some(window) = cx.windows().first() {
-            menu_bar::show_window(*window, cx);
+        if let Some(window) = window::main(cx) {
+            menu_bar::show_window(window, cx);
         }
     });
     application.run(|cx: &mut App| {
@@ -112,6 +115,13 @@ fn main() {
         ]);
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([KeyBinding::new("ctrl-b", ToggleSidebar, None)]);
+        cx.on_action(|_: &About, cx| about::open(cx));
+        // While another window is in front.
+        cx.on_action(|action: &CheckForUpdates, cx| window::hand_over(action, cx));
+        cx.on_action(|action: &OpenSettings, cx| window::hand_over(action, cx));
+        cx.on_action(|action: &Search, cx| window::hand_over(action, cx));
+        cx.on_action(|action: &ShowWelcome, cx| window::hand_over(action, cx));
+        cx.on_action(|action: &ToggleSidebar, cx| window::hand_over(action, cx));
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &Hide, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -132,6 +142,7 @@ fn set_menus(sidebar_shows: bool, cx: &mut App) {
     };
     cx.set_menus([
         Menu::new("hideCore").items([
+            MenuItem::action("About hideCore", About),
             #[cfg(target_os = "macos")]
             MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::action("Settings…", OpenSettings),
@@ -158,8 +169,7 @@ fn set_menus(sidebar_shows: bool, cx: &mut App) {
 fn window_icon() -> Option<Arc<RgbaImage>> {
     static ICON: OnceLock<Option<Arc<RgbaImage>>> = OnceLock::new();
     ICON.get_or_init(|| {
-        let png = include_bytes!("../../../assets/icons/hidecore.png");
-        image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        image::load_from_memory_with_format(ICON_PNG, image::ImageFormat::Png)
             .inspect_err(|error| log::warn!("could not decode the icon: {error}"))
             .ok()
             .map(|icon| Arc::new(icon.into_rgba8()))
@@ -175,5 +185,28 @@ mod tests {
             super::window_icon().expect("an icon").dimensions(),
             (256, 256)
         );
+    }
+
+    /// Its dark gradient goes one shade at a time. Drawn through an SVG filter it
+    /// jumps three or four, which shows as bands: see `assets/icons/hidecore.svg`.
+    #[test]
+    fn the_icon_has_no_bands() {
+        let icon = super::window_icon().expect("an icon");
+        // Left of the cells, between the corners.
+        for y in 64..192 {
+            let (above, here) = (icon.get_pixel(40, y - 1), icon.get_pixel(40, y));
+            let jump = above.0.iter().zip(here.0).map(|(a, b)| a.abs_diff(b)).max();
+            assert!(jump <= Some(1), "at {y}: {above:?}, then {here:?}");
+        }
+        // The browsers draw these themselves.
+        for svg in [
+            include_str!("../../../assets/icons/hidecore.svg"),
+            include_str!("../../../site/logo.svg"),
+            include_str!("../../../site/tile.svg"),
+        ] {
+            let mut lines = svg.lines();
+            let filtered = |line: &str| line.contains("url(#body)") && line.contains("filter=");
+            assert!(!lines.any(filtered), "a gradient goes through a filter");
+        }
     }
 }

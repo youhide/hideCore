@@ -54,6 +54,7 @@ icons! {
     Copy => "copy",
     File => "file",
     Folder => "folder",
+    Heart => "heart",
     Link => "link",
     Machine => "machine",
     Minus => "minus",
