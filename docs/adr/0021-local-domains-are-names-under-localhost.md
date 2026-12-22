@@ -143,6 +143,8 @@ being told.
       connection. At first it would offer HTTP/1.1 only.
     - The CA would be made on each machine, limited to `.hidecore.localhost` by a
       name constraint, so that its key is worth nothing elsewhere.
+      [ADR 0027](0027-local-https-is-asked-for-and-limited-to-our-names.md) proposes how;
+      a constraint of names alone is not enough.
 
 ## Alternatives considered
 
