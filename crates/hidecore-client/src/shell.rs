@@ -24,11 +24,19 @@ pub enum Place {
 }
 
 impl Place {
-    #[cfg(any(target_os = "macos", all(test, unix)))]
     fn name(&self) -> &str {
         match self {
             Self::Container(name) | Self::Machine(name) => name,
         }
+    }
+
+    /// Whether it is a name as Docker and hideCore give them.
+    fn is_plain(&self) -> bool {
+        let name = self.name();
+        name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
     }
 
     /// The command, whose first word is the program.
@@ -69,6 +77,11 @@ fn hidecore() -> String {
 /// Opens a shell in `place`. `data_dir` is hideCore's, and `terminal` what the
 /// user chose.
 pub(crate) fn open(place: &Place, data_dir: &Path, terminal: Option<&str>) -> io::Result<()> {
+    // Docker has no other names, but who took over the VM could say so: this one goes
+    // into the name of a file and to terminals that split words again.
+    if !place.is_plain() {
+        return Err(io::Error::other("this name cannot be one of a container"));
+    }
     system::open(place, data_dir, terminal)
 }
 
@@ -438,6 +451,18 @@ mod tests {
         assert_eq!(words[..2], ["--context", "hidecore"]);
         assert!(!script.exists());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_name_that_is_none_opens_nothing() {
+        for name in ["shop-web-1", "a.b_c", "0x"] {
+            assert!(Place::Container(name.to_owned()).is_plain(), "{name}");
+        }
+        for name in ["", "-it", "../x", "a/b", "a b", "a&calc", "é", ".x"] {
+            let place = Place::Container(name.to_owned());
+            let error = open(&place, Path::new("/nowhere"), None).unwrap_err();
+            assert!(error.to_string().contains("cannot be one"), "{name}");
+        }
     }
 
     #[test]
