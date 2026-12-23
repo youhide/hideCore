@@ -91,8 +91,26 @@ macro_rules! command {
     };
 }
 
+/// Where there is none, as over ssh, GPUI would go on without a window, and nobody
+/// would know.
+#[cfg(target_os = "linux")]
+fn has_a_screen() -> bool {
+    ["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
 fn main() {
     env_logger::init();
+    #[cfg(target_os = "linux")]
+    if !has_a_screen() {
+        let command = daemon::command().unwrap_or_else(|| "hidecore".into());
+        eprintln!(
+            "hideCore's window needs a desktop, and there is none here. Without the window: {} start",
+            command.display()
+        );
+        std::process::exit(1);
+    }
     // An app by itself is somebody's work on it, beside the one they use.
     #[cfg(target_os = "linux")]
     let instance = match daemon::command().map(|_| instance::find()) {

@@ -31,7 +31,8 @@ Where the user's login shell finds no `docker`, or no `hidecore`, the start also
 marked line at the end of the file that the shell reads: `~/.zprofile` or bash's on a Mac,
 `~/.zshrc` or `~/.bashrc` on Linux, a file of its own for fish. It puts `~/.hidecore/bin`
 at the end of the `PATH`, so a `docker` that the user installs comes first. It is written
-once: who takes it out does not get it back. `leave` and `delete` take it out.
+once: who takes it out does not get it back. `leave` and `delete` take it out, and the file
+is then what it was, byte for byte.
 
 ## Alternatives considered
 
@@ -49,6 +50,7 @@ once: who takes it out does not get it back. `leave` and `delete` take it out.
 ## Consequences
 
 - An upgrade from 0.1.0 switches too, once: that version kept no such file.
-- `DOCKER_HOST` and `DOCKER_CONTEXT` still win over the context, as Docker has it.
+- `DOCKER_HOST` and `DOCKER_CONTEXT` still win over the context, as Docker has it. The start
+  says so in a terminal that has one.
 - A `config.json` that Docker cannot read is left alone. hideCore starts all the same,
   and says why the context stays.
