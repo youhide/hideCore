@@ -39,8 +39,11 @@ if [[ $(cat "$dest/run" 2>/dev/null) == "$run" ]]; then
     exit
 fi
 rm -f "$dest/run"
-work=$(mktemp -d)
+# Beside what it becomes, gh's archives too: the Mac's own disk may have no room.
+mkdir -p "$dest"
+work=$(mktemp -d "$(cd "$dest" && pwd)/.work.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+export TMPDIR=$work
 gh run download "$run" --dir "$work"
 rm -rf "$dest/sources"
 mkdir -p "$dest/sources"
