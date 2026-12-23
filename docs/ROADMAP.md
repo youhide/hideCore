@@ -299,7 +299,8 @@ behind its **+**, and in the middle of the page while it is empty.
 - [x] **What all pages share, second part:** work that takes time shown while it goes, with its
       output, and stopped by the user; *Delete Unused…*, which first says what goes and how much
       space comes back.
-- [ ] **What all pages share, the rest:** several items chosen at once.
+- [x] **What all pages share, third part:** several items chosen at once, by the mouse and by
+      the keyboard, and done to together.
 - [x] **No page of commands.** What it had to copy is done by the app: *Settings* says where
       `docker` goes and changes it, copies Docker's address for other tools, has hideCore sleep
       or wake up, and shows the logs. The commands themselves are in the guide.

@@ -174,7 +174,6 @@ pub fn delete(engine: &Engine, what: What, chosen: &[Unused], worker: &Worker) -
         if worker.is_stopped() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        worker.step(format!("Deleting {}", one.name));
         worker.part(Part::Items {
             done: done as u64,
             total,

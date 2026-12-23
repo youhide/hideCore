@@ -8,7 +8,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -93,6 +93,22 @@ impl Daemon {
             String::from_utf8_lossy(&output.stderr)
         );
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// Gives the engine an image of a registry. The tests of a program download it once, as
+    /// a registry refuses those that ask too often.
+    pub fn have(&self, image: &str) {
+        static ARCHIVE: OnceLock<(String, tempfile::TempDir)> = OnceLock::new();
+        let (downloaded, folder) = ARCHIVE.get_or_init(|| {
+            self.docker(&["pull", "--quiet", image]);
+            let folder = tempfile::tempdir().unwrap();
+            let file = folder.path().join("image.tar");
+            self.docker(&["save", "--output", file.to_str().unwrap(), image]);
+            (image.to_owned(), folder)
+        });
+        assert_eq!(downloaded, image, "one image for all of them");
+        let file = folder.path().join("image.tar");
+        self.docker(&["load", "--quiet", "--input", file.to_str().unwrap()]);
     }
 
     /// A volume's files, on the disk of this machine.

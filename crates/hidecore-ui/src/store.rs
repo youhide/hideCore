@@ -8,13 +8,20 @@ use std::sync::Mutex;
 
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
-use gpui::{App, AppContext as _, Context, Entity, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task};
 use hidecore_client::docker::Engine;
 use hidecore_client::live::{Action, Live, Snapshot, Sockets};
 use hidecore_core::paths::Paths;
 
 use crate::daemon::{self, Start};
+use crate::quit;
 use crate::work::{Job, Work};
+
+/// Work goes on, or is over.
+#[derive(Clone, Copy)]
+pub struct WorkNews;
+
+impl EventEmitter<WorkNews> for Store {}
 
 type AskDocker = Box<dyn FnOnce(&Engine) -> io::Result<()> + Send>;
 
@@ -96,6 +103,7 @@ impl Store {
             let _ = this.update(cx, begin);
         })
         .detach();
+        quit::follow(cx.weak_entity(), cx);
         Self {
             live,
             snapshot: Snapshot::default(),
@@ -216,22 +224,35 @@ impl Store {
         !self.doing.is_empty() || works.any(|(_, work)| !work.read(cx).is_over())
     }
 
+    /// The work that is not over, as the user knows it.
+    pub fn under_way(&self, cx: &App) -> Vec<String> {
+        let works = self.works.iter().map(|(_, work)| work.read(cx));
+        let going = works.filter(|work| !work.is_over());
+        going.map(|work| work.doing().to_string()).collect()
+    }
+
     /// Begins work that takes time. It goes on while something else shows, and the page of
     /// `kind` can show it: [`List::show_work`](crate::list::List::show_work).
     pub fn begin(&mut self, kind: &'static str, job: Job, cx: &mut Context<Self>) -> Entity<Work> {
         let sockets = self.live.as_ref().map(|live| live.sockets().clone());
         let work = cx.new(|cx| Work::begin(job, sockets, cx));
+        self.follow(kind, work.clone(), cx);
+        work
+    }
+
+    /// Has work of a page among what goes on, until nobody needs to hear of it.
+    pub fn follow(&mut self, kind: &'static str, work: Entity<Work>, cx: &mut Context<Self>) {
         cx.observe(&work, |this, work, cx| {
             // Whoever shows it keeps it for as long as that.
             if work.read(cx).is_forgotten() {
                 this.works.retain(|(_, one)| *one != work);
             }
-            cx.notify();
+            // Not a change of the store: every list would be read again for each word.
+            cx.emit(WorkNews);
         })
         .detach();
-        self.works.push((kind, work.clone()));
-        cx.notify();
-        work
+        self.works.push((kind, work));
+        cx.emit(WorkNews);
     }
 
     /// The work of a page, the oldest first.

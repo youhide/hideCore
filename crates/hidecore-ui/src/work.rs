@@ -29,6 +29,9 @@ use crate::scroll_bar;
 use crate::theme::Colors;
 use crate::widgets::{Tone, button, dot, icon_button, problem_bar, progress_bar};
 
+/// Between two looks at what is new: output may come faster than it can be drawn.
+const PAUSE: Duration = Duration::from_millis(50);
+
 /// The lines of output kept.
 const MOST_LINES: usize = 10_000;
 
@@ -126,7 +129,6 @@ impl Work {
         );
         let follow = cx.spawn(async move |this, cx| {
             while let Some(news) = told.next().await {
-                // All there is by now at once: output may come faster than it is drawn.
                 let mut all = vec![news];
                 while let Ok(news) = told.try_recv() {
                     all.push(news);
@@ -134,6 +136,7 @@ impl Work {
                 if this.update(cx, |this, cx| this.hear(all, cx)).is_err() {
                     return;
                 }
+                cx.background_executor().timer(PAUSE).await;
             }
         });
         Self {
@@ -151,6 +154,19 @@ impl Work {
             scroll: UniformListScrollHandle::new(),
             working: Some((working, follow)),
         }
+    }
+
+    /// Where there is no engine: the job must not ask it for anything.
+    #[cfg(test)]
+    pub fn for_a_test(job: Job, cx: &mut Context<Self>) -> Self {
+        // The worker is a thread of its own.
+        cx.background_executor().allow_parking();
+        let nowhere = Sockets {
+            control: "control".into(),
+            watch: "watch".into(),
+            docker: "docker".into(),
+        };
+        Self::begin(job, Some(nowhere), cx)
     }
 
     fn hear(&mut self, news: Vec<News>, cx: &mut Context<Self>) {
@@ -175,6 +191,11 @@ impl Work {
         self.lines.drain(..excess);
         self.dropped += excess;
         cx.notify();
+    }
+
+    /// Such as `Pulling nginx`.
+    pub fn doing(&self) -> &SharedString {
+        &self.doing
     }
 
     pub fn is_over(&self) -> bool {
@@ -363,7 +384,13 @@ impl Render for Work {
             _ => None,
         };
         let output = if self.lines.is_empty() {
-            engine::message("No output", "", colors).into_any_element()
+            let nothing = self.is_over();
+            div()
+                .size_full()
+                .when(nothing, |empty| {
+                    empty.child(engine::message("No output", "", colors))
+                })
+                .into_any_element()
         } else {
             self.render_lines(cx).into_any_element()
         };
@@ -414,15 +441,8 @@ mod tests {
         run: impl FnOnce(&Sockets, &Worker) -> io::Result<()> + Send + 'static,
     ) -> (Entity<Work>, &mut VisualTestContext) {
         cx.update(|cx| cx.set_global(Colors::of(WindowAppearance::Dark)));
-        // The worker is a thread of its own.
-        cx.executor().allow_parking();
-        let nowhere = Sockets {
-            control: "control".into(),
-            watch: "watch".into(),
-            docker: "docker".into(),
-        };
         let job = Job::new("Pulling nginx", "pull nginx", run);
-        let (work, cx) = cx.add_window_view(|_, cx| Work::begin(job, Some(nowhere), cx));
+        let (work, cx) = cx.add_window_view(|_, cx| Work::for_a_test(job, cx));
         cx.simulate_resize(size(px(400.), px(500.)));
         (work, cx)
     }
@@ -432,6 +452,7 @@ mod tests {
         while !work.read_with(cx, |work, _| what(work)) {
             assert!(Instant::now() < deadline, "it never came");
             std::thread::sleep(Duration::from_millis(5));
+            cx.executor().advance_clock(PAUSE);
             cx.run_until_parked();
         }
     }

@@ -31,12 +31,13 @@ use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
 use crate::placement::Placement;
 use crate::projects::Projects;
+use crate::quit;
 use crate::remembered::Remembered;
 use crate::scroll_bar;
 use crate::settings::{Settings, SettingsEvent};
 use crate::shown;
 use crate::sidebar::Sidebar;
-use crate::store::Store;
+use crate::store::{Store, WorkNews};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
 use crate::updates::Updates;
@@ -339,6 +340,8 @@ impl MainWindow {
                 }),
                 // Its line shows how a copy goes while it is closed.
                 cx.observe(&welcome, |_, _, cx| cx.notify()),
+                // The lines at the foot tell how work goes that is out of sight.
+                cx.subscribe(&store, |_, _, _: &WorkNews, cx| cx.notify()),
                 // The foot of the sidebar tells the engine's state.
                 cx.observe(&store, |_, _, cx| cx.notify()),
             ],
@@ -449,7 +452,7 @@ impl MainWindow {
             menu_bar::put_away(cx);
             return;
         }
-        cx.quit();
+        quit::quit(cx);
     }
 
     /// Shows the welcome over everything else, or puts it away.

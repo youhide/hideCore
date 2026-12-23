@@ -41,7 +41,6 @@ impl Kind for Networks {
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Networks,
         about: "No container is in these, running or not.",
-        lost: "A container made for one of them needs it to be created again.",
     });
     const VERBS: usize = 1;
     const HINT: &'static str = "Try: docker network create shared";
@@ -144,6 +143,10 @@ impl Kind for Networks {
             format!("Delete the network {}?", used.item.name),
             format!("{users}Docker keeps it while a running container is in it."),
         )
+    }
+
+    fn lost(_: Verb, _: &[Used<Network>]) -> String {
+        "A container made for one of them needs it to be created again.".to_owned()
     }
 }
 

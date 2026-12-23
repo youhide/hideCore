@@ -68,7 +68,11 @@ pub fn icon_button(
 }
 
 /// A button with a word on it.
-pub fn button(id: impl Into<ElementId>, label: &'static str, colors: Colors) -> Stateful<Div> {
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    colors: Colors,
+) -> Stateful<Div> {
     worded(id, label, colors)
         .px_3()
         .h(px(26.))

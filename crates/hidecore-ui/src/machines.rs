@@ -104,6 +104,19 @@ impl Kind for Machines {
         )
     }
 
+    fn lost(_: Verb, items: &[Machine]) -> String {
+        let running = items.iter().any(|item| item.running);
+        let stopped = if running {
+            "Those that run now will be stopped. "
+        } else {
+            ""
+        };
+        format!(
+            "{stopped}Everything in them is lost: their programs, their settings and the files in \
+             their own homes. This computer's folders that they see stay as they are."
+        )
+    }
+
     /// The daemon knows them also while the VM is stopped.
     fn is_known(snapshot: &Snapshot) -> bool {
         snapshot.engine.is_some()
