@@ -52,7 +52,7 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long an event may take, where one took milliseconds.
 const HEARS: Duration = Duration::from_millis(500);
 
-/// What a mount of `drvfs` has besides, for a nudge to be heard below the folder that a
+/// What a mount of `drvfs` has besides, in place of the `cache=mmap` that WSL gives it: for a nudge
 /// program watches. In no documentation: tried at each start.
 const DEEP: &str = ",cache=0x7";
 
@@ -225,8 +225,10 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
     else {
         return Err(io::Error::other("it is to be started first"));
     };
+    let vm = vm()?;
     let cgroup = make_cgroup(memory, cpus)?;
     leave_drives()?;
+    be_mount(guest)?;
     let deep = trial.is_some_and(|trial| match hears_deep_changes(&trial) {
         Ok(hears) => hears,
         Err(error) => {
@@ -265,7 +267,6 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
         sealed: true,
         machines: deep.then_some(machines),
     };
-    let vm = vm()?;
     let mut child = boxed::start(&spec, ids(), Some(OWNER))?;
     sys::become_user(OWNER)?;
     let agent = shared_box::socket(&door, STREAM_PORT.max(AGENT_PORT));
@@ -389,6 +390,18 @@ fn drive_of(line: &str) -> Option<String> {
     (is_drive && is_ours).then_some(target)
 }
 
+/// Puts this program where WSL looks for `mount`. Not the one that the distribution came
+/// with, which may be older than that.
+fn be_mount(guest: &Path) -> io::Result<()> {
+    let (link, new) = (Path::new("/bin/mount"), Path::new("/bin/.mount"));
+    match fs::remove_file(new) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    std::os::unix::fs::symlink(guest.join(NAME), new)?;
+    fs::rename(new, link).map_err(|error| failed("/bin/mount", error))
+}
+
 /// Mounts a folder of Windows'. Its files are the owner's, so they are root's in the box.
 fn mount_drive(folder: &Folder, target: &Path, more: &str) -> io::Result<()> {
     fs::create_dir_all(target)?;
@@ -451,7 +464,7 @@ fn hears_nudges(root: &Path) -> io::Result<bool> {
 
 /// What Windows calls the VM.
 fn vm() -> io::Result<String> {
-    let helper = ["/usr/bin/wslinfo", "/bin/wslinfo"]
+    let helper = ["/bin/wslinfo", "/usr/bin/wslinfo"]
         .into_iter()
         .find(|path| Path::new(path).exists())
         .unwrap_or("/init");

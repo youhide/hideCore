@@ -7,7 +7,7 @@
 //! `environment-init NAME`) and of the machines (`machine-…`), as
 //! `hidecore-runtime` what dockerd runs containers with, and as `mac` and
 //! `xdg-open` a program in a machine. As `hidecore-launch` it starts the box in
-//! WSL, from outside of it. Run by hand as any other PID (for a test), it skips
+//! WSL, from outside of it, and as `mount` that program for WSL there. Run by hand as any other PID (for a test), it skips
 //! the init duties and only listens.
 
 /// Logs to the console with the time since boot, as the kernel does. Each
@@ -50,6 +50,8 @@ mod limits;
 #[cfg(target_os = "linux")]
 mod machine;
 #[cfg(target_os = "linux")]
+mod mount;
+#[cfg(target_os = "linux")]
 mod network;
 #[cfg(target_os = "linux")]
 mod ports;
@@ -76,6 +78,9 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = args.collect();
     if std::path::Path::new(&name).file_name() == Some(hybrid::RUNTIME.as_ref()) {
         return hybrid::runtime(&args);
+    }
+    if std::path::Path::new(&name).file_name() == Some(mount::NAME.as_ref()) {
+        return mount::run();
     }
     if std::path::Path::new(&name).file_name() == Some(wsl::NAME.as_ref()) {
         limits::of_programs();
