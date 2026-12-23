@@ -922,6 +922,9 @@ impl Settings {
 
     /// What Linux machines see of this computer, and whether they sleep.
     fn machines(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        if !hidecore_client::machines::ARE_THERE {
+            return Vec::new();
+        }
         const TEXT: &str = if cfg!(target_os = "linux") {
             "The folders Linux machines see, at the same paths, unless one has its own. In one \
              they can write to, a program in a machine can change what runs on this computer, such \
