@@ -202,13 +202,13 @@ mod system {
 mod system {
     use std::ffi::{OsStr, OsString};
     use std::io;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
     use super::Place;
 
     /// How a system starts the terminal its user chose.
-    const SYSTEM_CHOICE: [&str; 3] = ["xdg-terminal-exec", "x-terminal-emulator", "cmd"];
+    const SYSTEM_CHOICE: [&str; 2] = ["xdg-terminal-exec", "x-terminal-emulator"];
 
     /// Terminals, and what each wants before the command to run.
     #[cfg(not(windows))]
@@ -226,9 +226,9 @@ mod system {
         ("xterm", &["-e"]),
     ];
 
-    /// The console the user set as the default one opens it.
+    /// The one the user set as the default opens for any program that asks for a window.
     #[cfg(windows)]
-    const TERMINALS: [(&str, &[&str]); 1] = [("cmd", &["/C", "start", "hideCore"])];
+    const TERMINALS: [(&str, &[&str]); 0] = [];
 
     pub fn terminals() -> Vec<String> {
         let hideterm = super::hideterm::program().map(|_| super::hideterm::NAME.to_owned());
@@ -258,12 +258,12 @@ mod system {
             let (system, others): (Vec<_>, Vec<_>) = named
                 .into_iter()
                 .partition(|(name, _)| SYSTEM_CHOICE.iter().any(|one| *one == name));
-            // Windows always has its own: hideTerm would never have a turn.
-            let all: Vec<_> = if cfg!(windows) {
-                hideterm().into_iter().chain(system).collect()
-            } else {
-                system.into_iter().chain(hideterm()).chain(others).collect()
-            };
+            // Windows always has its own: before it, hideTerm would never have a turn.
+            #[cfg(windows)]
+            if hideterm().is_none() {
+                return window(place, &path);
+            }
+            let all: Vec<_> = system.into_iter().chain(hideterm()).chain(others).collect();
             return start(&all, place, &path);
         };
         if terminal.eq_ignore_ascii_case(super::hideterm::NAME) {
@@ -289,16 +289,7 @@ mod system {
         // A terminal that is open already runs the command with the `PATH` it
         // has itself, so the program goes by its full path.
         let words = place.command();
-        let (program, arguments) = words.split_first().expect("a command has a program");
-        let name = match Path::new(program).extension() {
-            None => format!("{program}{}", std::env::consts::EXE_SUFFIX),
-            Some(_) => program.clone(),
-        };
-        // One that has a path already is found as it is.
-        let program = std::env::split_paths(path)
-            .map(|folder| folder.join(&name))
-            .find(|program| program.is_file())
-            .unwrap_or_else(|| name.into());
+        let (program, arguments) = found(&words, path);
         for (terminal, before) in terminals {
             let mut command = Command::new(terminal);
             apart(&mut command);
@@ -325,6 +316,38 @@ mod system {
             io::ErrorKind::NotFound,
             "no terminal was found",
         ))
+    }
+
+    /// The program of `words` by its full path, as `path` has it, and what follows.
+    fn found<'a>(words: &'a [String], path: &OsStr) -> (PathBuf, &'a [String]) {
+        let (program, arguments) = words.split_first().expect("a command has a program");
+        let name = match Path::new(program).extension() {
+            None => format!("{program}{}", std::env::consts::EXE_SUFFIX),
+            Some(_) => program.clone(),
+        };
+        // One that has a path already is found as it is.
+        let found = std::env::split_paths(path)
+            .map(|folder| folder.join(&name))
+            .find(|program| program.is_file())
+            .unwrap_or_else(|| name.into());
+        (found, arguments)
+    }
+
+    /// The shell in a window as Windows opens them.
+    #[cfg(windows)]
+    fn window(place: &Place, path: &OsStr) -> io::Result<()> {
+        let words = place.command();
+        let (program, arguments) = found(&words, path);
+        let arguments: Vec<_> = arguments.iter().map(OsStr::new).collect();
+        let more = vec![("PATH".into(), path.to_owned())];
+        hidecore_platform::windows::window::open("hideCore", &program, &arguments, more).map_err(
+            |error| match error.kind() {
+                io::ErrorKind::NotFound => {
+                    io::Error::other(format!("{} was not found", program.display()))
+                }
+                _ => error,
+            },
+        )
     }
 
     /// The terminal may go on as an application of its own: what ends this

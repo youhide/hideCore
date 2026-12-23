@@ -129,14 +129,7 @@ pub fn start(
     drop((from_us, to_us));
     let job = Job::new()?;
 
-    let mut line = Vec::new();
-    for word in std::iter::once(program.as_os_str()).chain(args.iter().copied()) {
-        if !line.is_empty() {
-            line.push(u16::from(b' '));
-        }
-        quote(word, &mut line);
-    }
-    line.push(0);
+    let mut line = command_line(program, args);
     let environment = environment(more);
     let (program, folder) = (wide(program), wide(folder));
     let attributes = Attributes::new(&console)?;
@@ -232,6 +225,19 @@ impl Drop for Attributes {
     }
 }
 
+/// What a program finds its words in, `program` first.
+pub(super) fn command_line(program: &Path, args: &[&OsStr]) -> Vec<u16> {
+    let mut line = Vec::new();
+    for word in std::iter::once(program.as_os_str()).chain(args.iter().copied()) {
+        if !line.is_empty() {
+            line.push(u16::from(b' '));
+        }
+        quote(word, &mut line);
+    }
+    line.push(0);
+    line
+}
+
 /// A word of a command line, as programs take one apart: backslashes count only before a
 /// quotation mark.
 fn quote(word: &OsStr, line: &mut Vec<u16>) {
@@ -251,7 +257,7 @@ fn quote(word: &OsStr, line: &mut Vec<u16>) {
 }
 
 /// This process's variables with `more`, as one that is started takes them.
-fn environment(more: Vec<(OsString, OsString)>) -> Vec<u16> {
+pub(super) fn environment(more: Vec<(OsString, OsString)>) -> Vec<u16> {
     // Windows wants them in order, and knows no capitals in a name.
     let mut all: BTreeMap<OsString, (OsString, OsString)> = BTreeMap::new();
     for (name, value) in std::env::vars_os().chain(more) {
