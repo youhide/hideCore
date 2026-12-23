@@ -104,4 +104,4 @@ Some tools want the address of Docker's socket:
 export DOCKER_HOST=unix://$HOME/.hidecore/run/docker.sock
 ```
 
-The app has this line, and others, under **Commands**.
+The app has the address under **Settings**, **Docker**, with a button that copies it.
