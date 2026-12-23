@@ -316,6 +316,38 @@ behind its **+**, and in the middle of the page while it is empty.
 - [ ] **Machines.** Menu: the `ssh` command, its files, its folder on the host, clone and
       snapshots once ADR 0037 is there.
 
+## M10: hideOS
+
+[hideOS](https://youhide.github.io/hideOS/) is this project's sibling: a sealed Linux
+workstation system with [oxinit](https://github.com/youhide/oxinit) as its PID 1. It is one more
+system in *New Machine*, with its editions, Minimal and Workstation, where the others have
+releases. It starts with an ADR and a trial of each part, after Windows (M8) is on `main`.
+
+There are two ways to have it, and the app says which one a machine is:
+
+- **Light**, as every machine is today: hideOS's own files and oxinit on hideCore's kernel. It
+  starts at once, sees the user's folders and shares the memory, on macOS, Linux and Windows. It
+  has no boot of its own, so neither the seal nor the updates that go back by themselves: hideCore
+  brings a new image, and keeps `/etc`, `/var` and `/home`.
+- **Whole**, on a Mac: a virtual machine of its own that starts as a computer does, from UEFI
+  through hideBoot, with the seal, the updates and the way back, and the desktop in a window.
+
+- [ ] **The image.** hideOS is already at `ghcr.io/youhide/hideos`, by edition and channel. For a
+      light machine hideCore needs it without kernel, firmware and modules, which are most of
+      Minimal's 1.25 GB, and signed or named by its digest. In hideOS.
+- [ ] **For ARM.** hideOS is published for x86_64 only, and a Mac with Apple silicon needs aarch64
+      (hideOS's H6). In hideOS.
+- [ ] **Minimal, light:** oxinit as a machine's init (ready, sessions, sleep, stop), the user,
+      folders, ports, names, `ssh` and *Files* as in the other machines.
+- [ ] **An SSH server in hideOS,** off until asked for, with keys only. In hideOS.
+- [ ] **Workstation, whole:** installed on a disk of its own without questions, shown in a window
+      that gives the size, the keyboard, the pointer, sound and the clipboard; folders of the Mac;
+      its own amount of memory, said before it is made; snapshots before an update.
+- [ ] **From elsewhere.** A hideOS machine is reached from another computer over SSH, and its
+      screen too, only when the user turns that on, and never open to the network without a key.
+- [ ] **A hideOS computer in hideCore.** One on the network is shown beside the machines: its
+      containers through Podman's socket (ADR 0039), a shell, its state, and the update that waits.
+
 ## Next, in this order
 
 Each starts with an ADR. What needs no Mac goes on beside the milestones above. Windows
@@ -327,7 +359,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] Snapshots and clones, of machines first and then of volumes
       ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)).
 - [ ] Kubernetes (k3s) as an environment, off until asked for.
-- [ ] Remote engines over SSH, in the app and through a context of their own.
+- [ ] Remote engines over SSH, in the app and through a context of their own. hideOS's
+      computers (M10) need them.
 - [ ] Windows of graphical Linux programs, shown on the host.
 - [ ] `/dev/kvm` in containers and machines, on Macs with an M3 or newer: Android's emulator
       and virtual machines at full speed.
@@ -342,6 +375,7 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 
 - **Virtual machines with a desktop on Linux hosts.** Linux has good programs for that
   already, and Linux machines (M7) cover the rest: hideCore's own would add little.
+  Whole hideOS (M10) is for Macs for the same reason.
 - **Android and iOS as hosts.** Neither lets third-party apps create VMs
   (Android's Virtualization Framework needs a system permission), and
   emulating Linux there would be too slow to keep hideCore's promise. GPUI
