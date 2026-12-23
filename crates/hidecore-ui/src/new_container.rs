@@ -8,11 +8,14 @@ use gpui::{
     App, ClickEvent, Context, Div, Entity, EventEmitter, Global, IntoElement, PathPromptOptions,
     PromptButton, PromptLevel, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
+use hidecore_client::config;
 use hidecore_client::containers::{
     self, Mount, NewContainer as Asked, Published, Restart, Settings, Variable,
 };
 use hidecore_client::docker::Engine;
 use hidecore_client::model::Container;
+use hidecore_core::paths::Paths;
+use hidecore_core::shared::Shared;
 
 use crate::containers::Containers;
 use crate::engine;
@@ -336,7 +339,7 @@ impl NewContainer {
             }
             // Enter, and not the keyboard that went elsewhere.
             TextFieldEvent::Confirmed if field.read(cx).has_keyboard(window) => {
-                self.go_on(window, cx);
+                self.go_on(cx);
             }
             TextFieldEvent::Confirmed => {}
             TextFieldEvent::Cancelled => cx.emit(FormEvent::Close),
@@ -375,7 +378,7 @@ impl NewContainer {
     }
 
     /// Does what the form is for, if its fields say enough.
-    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn go_on(&mut self, cx: &mut Context<Self>) {
         let can = match &self.again {
             Some(again) => matches!(again.read, Some(Ok(()))),
             None => true,
@@ -388,9 +391,43 @@ impl NewContainer {
                 self.problem = Some(format!("{problem}.").into());
                 cx.notify();
             }
-            Ok(asked) if self.again.is_some() => self.ask_to_replace(asked, window, cx),
-            Ok(asked) => self.run(asked, cx),
+            Ok(asked) => self.look_at_folders(asked, cx),
         }
+    }
+
+    /// The engine has only those that are shared, and Docker's words on another would not
+    /// say what to do.
+    fn look_at_folders(&mut self, asked: Asked, cx: &mut Context<Self>) {
+        (self.creating, self.problem) = (true, None);
+        cx.notify();
+        let looked = cx.background_spawn(async move {
+            let shared = Paths::current().and_then(|paths| {
+                // What is wrong with the file, Settings says.
+                let config = config::read(&paths.config_file).ok()?;
+                Some(Shared::of(&config, &paths))
+            });
+            let found = shared.map_or(Ok(()), |shared| asked.check_folders(&shared));
+            found.map(|()| asked)
+        });
+        cx.spawn(async move |this, cx| {
+            let looked = looked.await;
+            cx.update(|cx| {
+                shown::in_window(cx, move |window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.creating = false;
+                        cx.notify();
+                        match looked {
+                            Ok(asked) if this.again.is_some() => {
+                                this.ask_to_replace(asked, window, cx);
+                            }
+                            Ok(asked) => this.run(asked, cx),
+                            Err(problem) => this.problem = Some(format!("{problem}.").into()),
+                        }
+                    });
+                });
+            });
+        })
+        .detach();
     }
 
     fn run(&mut self, asked: Asked, cx: &mut Context<Self>) {
@@ -742,8 +779,8 @@ impl Render for NewContainer {
                     } else {
                         "Run"
                     };
-                    let go_on = cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.go_on(window, cx);
+                    let go_on = cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.go_on(cx);
                     });
                     div().child(main_button("run", label, colors).on_click(go_on))
                 };

@@ -10,6 +10,7 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hidecore_core::shared::Shared;
 use serde_json::{Map, Value, json};
 
 use crate::command_line;
@@ -269,6 +270,18 @@ impl NewContainer {
             }
         }
         Ok(())
+    }
+
+    /// What is wrong with the folders it is to have. It looks at the disk.
+    pub fn check_folders(&self, shared: &Shared) -> Result<(), String> {
+        let folders = self.mounts.iter().filter(|mount| mount.is_folder());
+        match folders
+            .map(|mount| shared.refusal(&mount.source))
+            .find(Option::is_some)
+        {
+            Some(Some(why)) => Err(why),
+            _ => Ok(()),
+        }
     }
 
     /// What Docker is asked for.
