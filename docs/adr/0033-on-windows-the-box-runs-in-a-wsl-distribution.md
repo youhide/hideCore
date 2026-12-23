@@ -155,9 +155,9 @@ a disk to WSL by hand (`wsl --mount`) is for administrators [R24].
   `wsl.exe`, many streams in one, which needs `hidecore-stream` to carry more than one.
   **Not** TCP on `localhost`: any program of any
   user of the computer could connect, and Docker is all that the user can do.
-- **At login:** an entry of the user's in the registry's `Run` key [R13], written by
-  `hidecore start` and removed by `hidecore stop`, as the launch agent and the systemd
-  service are. Nothing starts the daemon again if it crashes: the app and the command
+- **At login:** an entry of the user's in the registry's `Run` key [R13], which opens the app, and the app
+  starts the daemon. The daemon writes it and `hidecore stop` removes it
+  ([ADR 0035](0035-hidecore-starts-at-login-unless-told-not-to.md)). Nothing starts the daemon again if it crashes: the app and the command
   line do when they find it gone.
 
 *Considered:* a Windows service. It is installed by an administrator, runs as somebody
