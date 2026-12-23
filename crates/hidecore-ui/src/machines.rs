@@ -8,6 +8,7 @@ use hidecore_core::machine::Machine;
 
 use crate::list::{Cell, Kind, Verb};
 use crate::machine::MachinePane;
+use crate::store::Deed;
 use crate::table::Width;
 
 pub struct Machines;
@@ -73,18 +74,19 @@ impl Kind for Machines {
         }
     }
 
-    fn action(verb: Verb, item: &Machine) -> Action {
+    fn action(verb: Verb, item: &Machine) -> Deed {
         let name = item.name.clone();
-        match verb {
+        let action = match verb {
             Verb::Shell => Action::OpenShell(Place::Machine(name)),
             Verb::Start | Verb::Resume => Action::StartMachine(name),
             Verb::Stop => Action::StopMachine(name),
             Verb::Restart => Action::RestartMachine(name),
             Verb::Delete => Action::DeleteMachine(name),
-        }
+        };
+        action.into()
     }
 
-    fn question(item: &Machine) -> (String, String) {
+    fn question(_: Verb, item: &Machine) -> (String, String) {
         let running = if item.running {
             "It runs now, and will be stopped. "
         } else {

@@ -205,6 +205,19 @@ impl Live {
         spawn("action", move || done(act(&sockets, &action)));
     }
 
+    /// Asks Docker for what no [`Action`] stands for, on a thread of its own, then
+    /// calls `done` there. This is use: it wakes the VM.
+    pub fn docker<T>(
+        &self,
+        ask: impl FnOnce(&Engine) -> io::Result<T> + Send + 'static,
+        done: impl FnOnce(io::Result<T>) + Send + 'static,
+    ) {
+        let docker = self.shared.sockets.docker.clone();
+        spawn("ask", move || {
+            done(Engine::connect(&docker).and_then(|engine| ask(&engine)));
+        });
+    }
+
     /// Looks closer at a container, on a thread of its own.
     pub fn details(&self, id: &str, done: impl FnOnce(io::Result<Details>) + Send + 'static) {
         let (watch, id) = (self.shared.sockets.watch.clone(), id.to_owned());
@@ -699,7 +712,8 @@ impl Shared {
     /// for what they touch.
     fn docker_session(&self) -> io::Result<()> {
         let engine = Engine::connect(&self.sockets.watch)?;
-        let kinds = json!({ "type": Kind::ALL.map(Kind::name) }).to_string();
+        let kinds = json!({ "type": Kind::ALL.iter().map(|kind| kind.name()).collect::<Vec<_>>() })
+            .to_string();
         // Before the lists, or a change in between would be missed.
         let events = engine.stream("GET", "/events", &[("filters", &kinds)], Payload::Nothing)?;
         {
@@ -716,14 +730,14 @@ impl Shared {
                 else {
                     return;
                 };
-                if let Some(kind) = touched(&event)
-                    && tell.send(kind).is_err()
-                {
-                    return;
+                for kind in touched(&event) {
+                    if tell.send(*kind).is_err() {
+                        return;
+                    }
                 }
             }
         });
-        let mut touched = BTreeSet::from(Kind::ALL);
+        let mut touched = BTreeSet::from_iter(Kind::ALL.iter().copied());
         loop {
             self.read_lists(&engine, &touched)?;
             // The containers are still to be read once more, now or with what comes first.
@@ -950,7 +964,7 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 4] = [Self::Container, Self::Image, Self::Volume, Self::Network];
+    const ALL: &[Self] = &[Self::Container, Self::Image, Self::Volume, Self::Network];
 
     fn name(self) -> &'static str {
         match self {
@@ -962,18 +976,23 @@ impl Kind {
     }
 }
 
-/// The list an event changes, if any. A health check alone makes three
+/// The lists an event changes, if any. A health check alone makes three
 /// events that change none, every few seconds.
-fn touched(event: &Value) -> Option<Kind> {
+fn touched(event: &Value) -> &'static [Kind] {
     let kind = text(&event["Type"]);
     let action = text(&event["Action"]);
     let idle = [
         "exec_", "attach", "detach", "resize", "top", "copy", "export",
     ];
     if idle.iter().any(|prefix| action.starts_with(prefix)) {
-        return None;
+        return &[];
     }
-    Kind::ALL.into_iter().find(|one| one.name() == kind)
+    // Which networks a container is in is in the list of the containers.
+    if kind == Kind::Network.name() && matches!(action.as_str(), "connect" | "disconnect") {
+        return &[Kind::Container, Kind::Network];
+    }
+    let place = Kind::ALL.iter().position(|one| one.name() == kind);
+    place.map_or(&[], |at| &Kind::ALL[at..=at])
 }
 
 fn details(engine: &Engine, id: &str) -> io::Result<Details> {
@@ -1436,14 +1455,18 @@ mod tests {
     #[test]
     fn events_touch_lists() {
         let event = |kind: &str, action: &str| touched(&json!({ "Type": kind, "Action": action }));
-        assert_eq!(event("container", "start"), Some(Kind::Container));
+        assert_eq!(event("container", "start"), [Kind::Container]);
         assert_eq!(
             event("container", "health_status: healthy"),
-            Some(Kind::Container)
+            [Kind::Container]
         );
-        assert_eq!(event("container", "exec_start: /bin/sh -c true"), None);
-        assert_eq!(event("network", "connect"), Some(Kind::Network));
-        assert_eq!(event("builder", "prune"), None);
+        assert_eq!(event("container", "exec_start: /bin/sh -c true"), []);
+        assert_eq!(event("network", "create"), [Kind::Network]);
+        assert_eq!(
+            event("network", "connect"),
+            [Kind::Container, Kind::Network]
+        );
+        assert_eq!(event("builder", "prune"), []);
     }
 
     #[test]

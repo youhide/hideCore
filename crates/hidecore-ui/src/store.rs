@@ -9,11 +9,32 @@ use std::sync::Mutex;
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
 use gpui::{AppContext as _, Context, Task};
+use hidecore_client::docker::Engine;
 use hidecore_client::live::{Action, Live, Snapshot, Sockets};
 use hidecore_core::paths::Paths;
 
 use crate::daemon::{self, Start};
-use crate::list::Verb;
+
+type AskDocker = Box<dyn FnOnce(&Engine) -> io::Result<()> + Send>;
+
+/// Something the engine is asked to do.
+pub enum Deed {
+    Action(Action),
+    Docker(AskDocker),
+}
+
+impl Deed {
+    /// Asks Docker itself, on a thread of its own. This wakes the VM.
+    pub fn docker(ask: impl FnOnce(&Engine) -> io::Result<()> + Send + 'static) -> Self {
+        Self::Docker(Box::new(ask))
+    }
+}
+
+impl From<Action> for Deed {
+    fn from(action: Action) -> Self {
+        Self::Action(action)
+    }
+}
 
 pub struct Store {
     live: Option<Live>,
@@ -21,8 +42,8 @@ pub struct Store {
     start: Start,
     /// Why terminals or Docker may be without hideCore, though it runs.
     unfinished: Option<String>,
-    /// What is being done, by the kind of item and its ID.
-    doing: HashMap<(&'static str, String), Verb>,
+    /// What is being done, such as `Stopping`, by the kind of item and its ID.
+    doing: HashMap<(&'static str, String), &'static str>,
     _news: Task<()>,
 }
 
@@ -79,6 +100,25 @@ impl Store {
             doing: HashMap::new(),
             _news: news,
         }
+    }
+
+    /// What `snapshot` says, with no engine to ask for anything.
+    #[cfg(test)]
+    pub fn for_a_test(snapshot: Snapshot, _: &mut Context<Self>) -> Self {
+        Self {
+            live: None,
+            snapshot,
+            start: Start::NotAsked,
+            unfinished: None,
+            doing: HashMap::new(),
+            _news: Task::ready(()),
+        }
+    }
+
+    /// As if something were being done to an item.
+    #[cfg(test)]
+    pub fn begin_for_a_test(&mut self, kind: &'static str, id: &str, doing: &'static str) {
+        self.doing.insert((kind, id.to_owned()), doing);
     }
 
     /// How far starting the daemon from here has come.
@@ -153,21 +193,21 @@ impl Store {
     }
 
     /// What is being done to an item, for all who show it.
-    pub fn doing(&self, kind: &'static str, id: &str) -> Option<Verb> {
+    pub fn doing(&self, kind: &'static str, id: &str) -> Option<&'static str> {
         self.doing.get(&(kind, id.to_owned())).copied()
     }
 
-    /// Does `action`, which is `verb` for an item; the task ends with it.
+    /// Does `deed` to an item, which is `doing` meanwhile; the task ends with it.
     pub fn act_on(
         &mut self,
         kind: &'static str,
         id: String,
-        verb: Verb,
-        action: Action,
+        doing: &'static str,
+        deed: Deed,
         cx: &mut Context<Self>,
     ) -> Task<io::Result<()>> {
-        let done = self.act(action);
-        self.doing.insert((kind, id.clone()), verb);
+        let done = self.act(deed);
+        self.doing.insert((kind, id.clone()), doing);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = done.await;
@@ -179,13 +219,16 @@ impl Store {
         })
     }
 
-    /// Does `action`; the task ends with it.
-    pub fn act(&self, action: Action) -> impl Future<Output = io::Result<()>> + use<> {
+    /// Does `deed`; the task ends with it.
+    pub fn act<D: Into<Deed>>(&self, deed: D) -> impl Future<Output = io::Result<()>> + use<D> {
         let (tell, done) = oneshot::channel();
-        if let Some(live) = &self.live {
-            live.act(action, move |result| {
-                let _ = tell.send(result);
-            });
+        let tell = move |result| {
+            let _ = tell.send(result);
+        };
+        match (&self.live, deed.into()) {
+            (Some(live), Deed::Action(action)) => live.act(action, tell),
+            (Some(live), Deed::Docker(ask)) => live.docker(ask, tell),
+            (None, _) => drop(tell),
         }
         async move {
             done.await

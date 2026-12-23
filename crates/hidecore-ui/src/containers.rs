@@ -7,6 +7,7 @@ use hidecore_client::show::{self, ContainerColumn as Column};
 
 use crate::container::ContainerPane;
 use crate::list::{Cell, Kind, Verb};
+use crate::store::Deed;
 use crate::table::Width;
 
 pub struct Containers;
@@ -65,19 +66,20 @@ impl Kind for Containers {
         }
     }
 
-    fn action(verb: Verb, item: &Container) -> Action {
+    fn action(verb: Verb, item: &Container) -> Deed {
         let id = item.id.clone();
-        match verb {
+        let action = match verb {
             Verb::Shell => Action::OpenShell(Place::Container(item.name.clone())),
             Verb::Start => Action::StartContainer(id),
             Verb::Resume => Action::UnpauseContainer(id),
             Verb::Stop => Action::StopContainer(id),
             Verb::Restart => Action::RestartContainer(id),
             Verb::Delete => Action::RemoveContainer(id),
-        }
+        };
+        action.into()
     }
 
-    fn question(item: &Container) -> (String, String) {
+    fn question(_: Verb, item: &Container) -> (String, String) {
         let running = if item.state.is_up() {
             "It runs now, and will be killed. "
         } else {

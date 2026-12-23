@@ -3,8 +3,8 @@
 //! keyboard.
 
 use gpui::{
-    App, ClickEvent, Div, FocusHandle, FontWeight, KeyDownEvent, Role, SharedString, Stateful,
-    UniformListScrollHandle, Window, div, prelude::*, px,
+    App, ClickEvent, Div, FocusHandle, FontWeight, KeyDownEvent, Pixels, Point, Role, SharedString,
+    Stateful, UniformListScrollHandle, Window, div, point, prelude::*, px,
 };
 
 use crate::icons::{Icon, icon};
@@ -161,6 +161,16 @@ fn target(key: &str, selected: Option<usize>, count: usize) -> Option<usize> {
         ("end", _) => last,
         _ => return None,
     })
+}
+
+/// The left end of a row's lower edge, in the window: where what a key asks of the row
+/// opens. It stays inside the table.
+pub fn under(scroll: &UniformListScrollHandle, index: usize) -> Point<Pixels> {
+    let table = &scroll.0.borrow().base_handle;
+    let (bounds, scrolled) = (table.bounds(), table.offset().y);
+    let edge = bounds.top() + scrolled + px((index + 1) as f32 * ROW_HEIGHT);
+    let edge = edge.min(bounds.bottom()).max(bounds.top());
+    point(bounds.left(), edge)
 }
 
 /// Brings a row into view.

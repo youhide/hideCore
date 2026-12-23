@@ -49,14 +49,14 @@ pub fn header<P: Pane>(
     state: Option<(String, Mood)>,
     about: String,
     verbs: Vec<Verb>,
-    doing: Option<Verb>,
+    doing: Option<&'static str>,
     window: &Window,
     cx: &mut Context<P>,
 ) -> impl IntoElement + use<P> {
     let colors = Colors::get(cx);
     // What is being done stands for the state, and nothing else can be asked for.
     let (state, verbs) = match doing {
-        Some(verb) => (Some((verb.doing().to_owned(), Mood::Going)), Vec::new()),
+        Some(doing) => (Some((doing.to_owned(), Mood::Going)), Vec::new()),
         None => (state, verbs),
     };
     let buttons: Vec<_> = verbs

@@ -15,7 +15,7 @@ use crate::engine;
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{self, LINE_HEIGHT, Pane, PaneEvent, code_line, group, pair};
 use crate::scroll_bar;
-use crate::store::Store;
+use crate::store::{Deed, Store};
 use crate::table::Width;
 use crate::theme::Colors;
 use crate::widgets::{button, dot};
@@ -82,11 +82,19 @@ impl Kind for Builds {
         }
     }
 
-    fn action(_: Verb, build: &Build) -> Action {
-        Action::RemoveBuild(build.id.clone())
+    fn refused(build: &Build) -> Vec<(Verb, &'static str)> {
+        if build.state == BuildState::Running {
+            vec![(Verb::Delete, "it runs")]
+        } else {
+            Vec::new()
+        }
     }
 
-    fn question(build: &Build) -> (String, String) {
+    fn action(_: Verb, build: &Build) -> Deed {
+        Action::RemoveBuild(build.id.clone()).into()
+    }
+
+    fn question(_: Verb, build: &Build) -> (String, String) {
         (
             format!("Delete the build {} from the history?", build.name()),
             "Its steps and their output go. The image it made and the build cache stay.".to_owned(),

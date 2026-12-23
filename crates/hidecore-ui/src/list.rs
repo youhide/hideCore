@@ -1,28 +1,58 @@
 //! The view of every section that lists what Docker holds: a table that
 //! sorts, filters and moves with the keyboard, what can be done to each
 //! item, and a pane with one of them up close, which the window puts beside
-//! it. A [`Kind`] says what is its
-//! own about containers, images and the others.
+//! it. A [`Kind`] says what is its own about containers, images and the others.
+//!
+//! What can be done to an item is one list, [`Kind::verbs`]: the buttons of its
+//! row and its pane, the first lines of its menu and the keyboard all take it
+//! from there.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyView, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, KeyDownEvent,
-    PromptButton, PromptLevel, Render, SharedString, Subscription, Task, UniformListScrollHandle,
-    Window, div, prelude::*, uniform_list,
+    AnyView, App, ClickEvent, ClipboardItem, Context, DismissEvent, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, PromptButton, PromptLevel, Render, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
 };
-use hidecore_client::live::{Action, Snapshot};
+use hidecore_client::live::Snapshot;
 use hidecore_client::show::Mood;
 
 use crate::engine;
+use crate::extra::{self, Asked, Does, Extra, Offer};
 use crate::icons::Icon;
+use crate::menu::{self, Menu, MenuItem};
 use crate::pane::{Pane, PaneEvent};
 use crate::scroll_bar;
 use crate::shown;
-use crate::store::Store;
+use crate::store::{Deed, Store};
 use crate::table::{self, Width};
 use crate::theme::Colors;
 use crate::widgets::{dot, icon_button, problem_bar};
+
+const KEY_CONTEXT: &str = "List";
+
+/// The keys that do the same as an entry of the menu, as it shows them.
+const COPY_KEYS: &str = if cfg!(target_os = "macos") {
+    "⌘C"
+} else {
+    "Ctrl+C"
+};
+const DELETE_KEYS: &str = if cfg!(target_os = "macos") {
+    "⌫"
+} else {
+    "Del"
+};
+
+/// The ones the app's own menu shows too.
+pub fn bind_keys(cx: &mut App) {
+    let list = Some(KEY_CONTEXT);
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([KeyBinding::new("cmd-c", crate::Copy, list)]);
+    } else {
+        cx.bind_keys([KeyBinding::new("ctrl-c", crate::Copy, list)]);
+    }
+}
 
 /// What the user can do to an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +75,25 @@ impl Verb {
             Self::Restart => "Restart",
             Self::Delete => "Delete",
         }
+    }
+
+    /// In a menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Shell => "Open a Shell",
+            Self::Delete => "Delete…",
+            _ => self.name(),
+        }
+    }
+
+    /// The keys for it while an item is chosen.
+    pub fn keys(self) -> Option<&'static str> {
+        (self == Self::Delete).then_some(DELETE_KEYS)
+    }
+
+    /// Whether it loses something, so that [`Kind::question`] comes first.
+    pub fn asks(self) -> bool {
+        self == Self::Delete
     }
 
     /// While it is being done.
@@ -109,10 +158,20 @@ pub trait Kind: Sized + 'static {
     fn id(item: &Self::Item) -> &str;
     fn name(item: &Self::Item) -> String;
     fn cell(item: &Self::Item, column: Self::Column, snapshot: &Snapshot, now: i64) -> Cell;
+    /// What can be done to it now: a button each, and the first lines of its menu.
     fn verbs(item: &Self::Item) -> Vec<Verb>;
-    fn action(verb: Verb, item: &Self::Item) -> Action;
-    /// What to ask before deleting, and what is lost.
-    fn question(item: &Self::Item) -> (String, String);
+    /// What cannot be done to it now, and why, such as `it runs`. The menu says so
+    /// where it would be.
+    fn refused(_: &Self::Item) -> Vec<(Verb, &'static str)> {
+        Vec::new()
+    }
+    /// What its menu has after the verbs. Copying the name and the ID comes by itself.
+    fn extras(_: &Self::Item, _: &Snapshot) -> Vec<Extra> {
+        Vec::new()
+    }
+    fn action(verb: Verb, item: &Self::Item) -> Deed;
+    /// What to ask before a verb that [asks](Verb::asks), and what is lost.
+    fn question(verb: Verb, item: &Self::Item) -> (String, String);
 
     /// Whether the list can be told, now. Those of Docker once it was asked.
     fn is_known(snapshot: &Snapshot) -> bool {
@@ -162,11 +221,19 @@ pub struct List<K: Kind> {
     /// What is being made, by name: an item once it is there.
     new: Option<SharedString>,
     problem: Option<SharedString>,
+    menu: Option<OpenMenu>,
     /// Draws the table again every second, while it moves.
     clock: Option<Task<()>>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     _news: Subscription,
+}
+
+struct OpenMenu {
+    /// The item it is about, whose row is marked meanwhile.
+    of: String,
+    view: Entity<Menu>,
+    _closed: Subscription,
 }
 
 impl<K: Kind> EventEmitter<ListEvent> for List<K> {}
@@ -184,6 +251,7 @@ impl<K: Kind> List<K> {
             beside: false,
             new: None,
             problem: None,
+            menu: None,
             clock: None,
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
@@ -327,7 +395,10 @@ impl<K: Kind> List<K> {
         if let Some(index) = table::moved(event, index, self.shown.len()) {
             self.select(K::id(&self.shown[index]).to_owned(), window, cx);
         } else {
+            let shift = event.keystroke.modifiers.shift;
             match (event.keystroke.key.as_str(), self.selected.clone()) {
+                ("menu", Some(id)) => self.open_menu_by_key(id, window, cx),
+                ("f10", Some(id)) if shift => self.open_menu_by_key(id, window, cx),
                 ("escape", Some(_)) => self.close_pane(window, cx),
                 ("delete" | "backspace", Some(id)) => self.ask(Verb::Delete, &id, window, cx),
                 _ => return,
@@ -341,47 +412,203 @@ impl<K: Kind> List<K> {
         let Some(item) = K::get(self.store.read(cx).snapshot(), id) else {
             return;
         };
-        if self.store.read(cx).doing(K::NAME, id).is_some() || !K::verbs(&item).contains(&verb) {
+        let offered = K::verbs(&item).contains(&verb)
+            || extra::offered(&K::extras(&item, self.store.read(cx).snapshot()), verb);
+        if self.store.read(cx).doing(K::NAME, id).is_some() || !offered {
             return;
         }
-        if verb != Verb::Delete {
+        if !verb.asks() {
             self.act(verb, &item, cx);
             return;
         }
-        let (question, lost) = K::question(&item);
+        let (question, lost) = K::question(verb, &item);
         let answer = window.prompt(
             PromptLevel::Warning,
             &question,
             Some(&lost),
-            &[PromptButton::ok("Delete"), PromptButton::cancel("Cancel")],
+            &[
+                PromptButton::ok(verb.name()),
+                PromptButton::cancel("Cancel"),
+            ],
             cx,
         );
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
-                let _ = this.update(cx, |this, cx| this.act(Verb::Delete, &item, cx));
+                let _ = this.update(cx, |this, cx| this.act(verb, &item, cx));
             }
         })
         .detach();
     }
 
     fn act(&mut self, verb: Verb, item: &K::Item, cx: &mut Context<Self>) {
-        let (id, name) = (K::id(item).to_owned(), K::name(item));
-        let done = self.store.update(cx, |store, cx| {
-            store.act_on(K::NAME, id, verb, K::action(verb, item), cx)
-        });
+        let what = format!("{} {}", verb.name().to_lowercase(), K::name(item));
+        let id = K::id(item).to_owned();
+        self.begin(id, verb.doing(), what, K::action(verb, item), cx);
+    }
+
+    /// Does `deed` to an item, and says what could not be done.
+    fn begin(
+        &mut self,
+        id: String,
+        doing: &'static str,
+        what: String,
+        deed: Deed,
+        cx: &mut Context<Self>,
+    ) {
+        let done = self
+            .store
+            .update(cx, |store, cx| store.act_on(K::NAME, id, doing, deed, cx));
         self.problem = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = done.await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
-                    let verb = verb.name().to_lowercase();
-                    this.problem = Some(format!("Could not {verb} {name}: {error}").into());
+                    this.problem = Some(format!("Could not {what}: {error}").into());
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Opens the menu of an item at a point of the window.
+    fn open_menu(
+        &mut self,
+        id: String,
+        at: Point<Pixels>,
+        by_key: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = self.menu_of(&id, cx);
+        if entries.is_empty() {
+            return;
+        }
+        let view = Menu::open(entries, at, by_key, window, cx);
+        let closed = cx.subscribe_in(&view, window, |this, view, _: &DismissEvent, window, cx| {
+            // Not from what took the keyboard, such as the search that was pressed.
+            if view.focus_handle(cx).contains_focused(window, cx) {
+                window.focus(&this.focus, cx);
+            }
+            this.menu = None;
+            cx.notify();
+        });
+        self.menu = Some(OpenMenu {
+            of: id,
+            view,
+            _closed: closed,
+        });
+        cx.notify();
+    }
+
+    /// Under the row of the item, as nothing points anywhere.
+    fn open_menu_by_key(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self.shown.iter().position(|item| K::id(item) == id);
+        let at = table::under(&self.scroll, index.unwrap_or_default());
+        self.open_menu(id, at + point(px(24.), px(0.)), true, window, cx);
+    }
+
+    /// Everything that can be done to an item: its verbs as its buttons have them, what
+    /// else its kind offers, and what can be copied.
+    fn menu_of(&self, id: &str, cx: &mut Context<Self>) -> Vec<menu::Entry> {
+        let store = self.store.read(cx);
+        let Some(item) = K::get(store.snapshot(), id) else {
+            return Vec::new();
+        };
+        let busy = store.doing(K::NAME, id).map(SharedString::from);
+        let refused = K::refused(&item).into_iter();
+        let refused = refused.map(|(verb, why)| (verb, Some(why.into())));
+        let verbs = K::verbs(&item).into_iter().map(|verb| (verb, None));
+        let verbs = verbs.chain(refused).map(|(verb, off)| Offer {
+            off,
+            ..Offer::verb(verb)
+        });
+        let verbs: Vec<_> = verbs.map(Extra::Item).collect();
+        let name = K::name(&item);
+        let mut copies = vec![Extra::Item(Offer {
+            keys: Some(COPY_KEYS),
+            ..Offer::copy("Copy Name", name.clone())
+        })];
+        if id != name {
+            copies.push(Offer::copy("Copy ID", id.to_owned()).into());
+        }
+        let extras = K::extras(&item, store.snapshot());
+        let mut groups = vec![&verbs[..]];
+        groups.extend(extras.split(|extra| matches!(extra, Extra::Rule)));
+        groups.push(&copies);
+        groups.retain(|group| !group.is_empty());
+        let entries = groups.join(&Extra::Rule);
+        self.menu_entries(id, &entries, busy.as_ref(), cx)
+    }
+
+    /// `busy` is what is being done to the item: nothing else can be asked of it then.
+    fn menu_entries(
+        &self,
+        id: &str,
+        extras: &[Extra],
+        busy: Option<&SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Vec<menu::Entry> {
+        let mut entries = Vec::new();
+        for extra in extras {
+            entries.push(match extra {
+                Extra::Rule => menu::Entry::Rule,
+                Extra::Item(offer) => menu::Entry::Item(self.menu_item(id, offer, busy, cx)),
+            });
+        }
+        entries
+    }
+
+    fn menu_item(
+        &self,
+        id: &str,
+        offer: &Offer,
+        busy: Option<&SharedString>,
+        cx: &mut Context<Self>,
+    ) -> MenuItem {
+        let label = offer.label.clone();
+        let (this, id) = (cx.weak_entity(), id.to_owned());
+        let asks = matches!(offer.does, Does::Verb(_) | Does::Ask(_));
+        let busy_with = busy.filter(|_| asks).cloned();
+        let loses = matches!(offer.does, Does::Verb(verb) if verb.asks());
+        let item = match offer.does.clone() {
+            Does::Verb(verb) => MenuItem::new(label, move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.ask(verb, &id, window, cx));
+            }),
+            Does::Ask(asked) => MenuItem::new(label, move |_, cx| {
+                let _ = this.update(cx, |this, cx| this.begin_asked(&id, &asked, cx));
+            }),
+            Does::Tell(event) => MenuItem::new(label, move |_, cx| {
+                let _ = this.update(cx, |_, cx| cx.emit(event.clone()));
+            }),
+            Does::Call(call) => {
+                let store = self.store.clone();
+                MenuItem::new(label, move |window, cx| call(&store, window, cx))
+            }
+            Does::Open(extras) => {
+                MenuItem::submenu(label, self.menu_entries(&id, &extras, busy, cx))
+            }
+        };
+        item.icon(offer.icon)
+            .keys(offer.keys)
+            .danger(loses)
+            .off(offer.off.clone().or(busy_with))
+    }
+
+    fn begin_asked(&mut self, id: &str, asked: &Asked, cx: &mut Context<Self>) {
+        if self.store.read(cx).doing(K::NAME, id).is_none() {
+            let (what, deed) = (asked.what.clone(), asked.deed());
+            self.begin(id.to_owned(), asked.doing, what, deed, cx);
+        }
+    }
+
+    fn copy_name(&mut self, _: &crate::Copy, _: &mut Window, cx: &mut Context<Self>) {
+        let id = self.selected.as_deref();
+        let item = id.and_then(|id| K::get(self.store.read(cx).snapshot(), id));
+        if let Some(item) = item {
+            cx.write_to_clipboard(ClipboardItem::new_string(K::name(&item)));
+        }
     }
 
     fn row(
@@ -407,12 +634,12 @@ impl<K: Kind> List<K> {
                 let cell = table::cell(width);
                 let mut content = K::cell(item, column, snapshot, now);
                 // In the place of the state, or after the name.
-                if let (Some(verb), Cell::State(..)) = (busy, &content) {
-                    content = Cell::State(verb.doing().to_owned(), Mood::Going);
-                } else if let (Some(verb), 0, Cell::Text(name)) = (busy, place, &content)
+                if let (Some(doing), Cell::State(..)) = (busy, &content) {
+                    content = Cell::State(doing.to_owned(), Mood::Going);
+                } else if let (Some(doing), 0, Cell::Text(name)) = (busy, place, &content)
                     && !K::has_state()
                 {
-                    let text = format!("{name} ({})", verb.doing().to_lowercase());
+                    let text = format!("{name} ({})", doing.to_lowercase());
                     content = Cell::State(text, Mood::Going);
                 }
                 match content {
@@ -472,6 +699,18 @@ impl<K: Kind> List<K> {
                     .justify_end()
                     .children(buttons),
             )
+            .when(
+                self.menu.as_ref().is_some_and(|menu| menu.of == id),
+                // It may be another one than the chosen.
+                |row| row.bg(colors.hover),
+            )
+            .on_mouse_down(MouseButton::Right, {
+                let id = id.clone();
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_menu(id.clone(), event.position, false, window, cx);
+                })
+            })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.select(id.clone(), window, cx);
                 window.focus(&this.focus, cx);
@@ -568,6 +807,8 @@ impl<K: Kind> List<K> {
             )
             .child(
                 table::body("table", K::NAME, count, &self.focus, colors)
+                    .key_context(KEY_CONTEXT)
+                    .on_action(cx.listener(Self::copy_name))
                     .on_key_down(cx.listener(Self::on_key))
                     .map(|body| match empty {
                         Some(empty) => body.child(empty),
@@ -615,5 +856,9 @@ impl<K: Kind> Render for List<K> {
                 )
             }))
             .child(div().flex_1().min_h_0().child(content))
+            .children(self.menu.as_ref().map(|menu| menu.view.clone()))
     }
 }
+
+#[cfg(test)]
+mod tests;

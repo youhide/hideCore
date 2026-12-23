@@ -11,6 +11,7 @@
 //! - [`terminal`]: hideCore's commands on the `PATH` of the user's terminals;
 //! - [`files`]: the files of volumes and images;
 //! - [`machines`]: Linux machines, and a program in one;
+//! - [`networks`]: making a network, and who is in it;
 //! - [`live`]: what runs now, kept up to date without keeping the VM awake
 //!   (ADR 0018).
 
@@ -27,6 +28,7 @@ pub mod logs;
 pub mod machines;
 pub mod migrate;
 pub mod model;
+pub mod networks;
 pub mod shell;
 pub mod show;
 mod socket;
