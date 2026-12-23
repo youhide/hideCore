@@ -76,11 +76,14 @@ pub struct Status {
     pub vm: Option<VmUsage>,
 }
 
-/// The certificates that were added to this computer, and that the engine trusts too.
+/// The certificates that were added to this computer, and that the engine has too.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Certificates {
     /// Whose they are, in order.
     pub names: Vec<String>,
+    /// The registries that have files of their own in `certs.d`.
+    #[serde(default)]
+    pub registries: Vec<String>,
     /// The computer has others by now, which the engine takes when it starts next.
     pub changed: bool,
 }

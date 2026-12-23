@@ -1,15 +1,55 @@
 //! The certificates that were added to this computer, for the engine to trust too
 //! (ADR 0032). Only read, and only those that the computer's user or whoever manages it
-//! added: never the rest of its list.
+//! added: never the rest of its list. And what the user gave Docker for single
+//! registries, in `~/.docker/certs.d`.
 
-use std::io;
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
+use hidecore_core::guest::RegistryFile;
 use x509_parser::prelude::{FromDer, X509Certificate, X509Name};
 
-/// Finds them, as [`added`] does. It may take its time.
-pub type Look = Arc<dyn Fn() -> io::Result<Vec<Added>> + Send + Sync>;
+/// Finds them. It may take its time.
+pub type Look = Arc<dyn Fn() -> io::Result<Found> + Send + Sync>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub added: Vec<Added>,
+    /// In order, those of a registry together.
+    pub files: Vec<RegistryFile>,
+}
+
+impl Found {
+    /// The registries that have files.
+    pub fn registries(&self) -> Vec<String> {
+        let mut names: Vec<_> = self
+            .files
+            .iter()
+            .map(|file| file.registry.clone())
+            .collect();
+        names.dedup();
+        names
+    }
+}
+
+/// Looks on this computer, for the user with this home.
+pub fn look(home: PathBuf) -> Look {
+    Arc::new(move || {
+        // Where a Docker of this computer's own has them, and the user's over them.
+        let folders = [
+            PathBuf::from("/etc/docker/certs.d"),
+            home.join(".docker").join("certs.d"),
+        ];
+        Ok(Found {
+            added: sorted(of_this_computer()?),
+            files: for_registries(&folders),
+        })
+    })
+}
 
 /// More than anybody adds. What is beyond them is left out, and said in the log.
 const MOST: usize = 500;
@@ -61,11 +101,57 @@ fn name(subject: &X509Name) -> String {
     }
 }
 
-/// Those of this computer that are good now, each once and in order.
-pub fn added() -> io::Result<Vec<Added>> {
-    Ok(sorted(of_this_computer()?))
+/// More files than a registry's three or four, and larger than they are.
+const MOST_FILES: usize = 1000;
+const LONGEST_FILE: u64 = 256 << 10;
+
+/// The files that Docker reads for single registries. In a later folder they take the
+/// place of an earlier one's. One that cannot be read is as if it was not there.
+fn for_registries(folders: &[PathBuf]) -> Vec<RegistryFile> {
+    let entries = |folder: &Path| {
+        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+        entries.filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+    };
+    let mut files = BTreeMap::new();
+    for folder in folders {
+        for (registry, folder) in entries(folder) {
+            for (name, path) in entries(&folder) {
+                let mut file = RegistryFile {
+                    registry: registry.clone(),
+                    name,
+                    text: String::new(),
+                };
+                if files.len() < MOST_FILES
+                    && file.is_sound()
+                    && path.is_file()
+                    && let Ok(opened) = File::open(&path)
+                    && opened
+                        .take(LONGEST_FILE)
+                        .read_to_string(&mut file.text)
+                        .is_ok()
+                {
+                    files.insert((registry.clone(), file.name.clone()), file);
+                }
+            }
+        }
+    }
+    // Docker refuses a registry where one of the two is missing, as when only root may
+    // read the key.
+    let pairs: Vec<_> = files.keys().cloned().collect();
+    for (registry, name) in pairs {
+        let other = match name.rsplit_once('.') {
+            Some((name, "cert")) => format!("{name}.key"),
+            Some((name, "key")) => format!("{name}.cert"),
+            _ => continue,
+        };
+        if !files.contains_key(&(registry.clone(), other)) {
+            files.remove(&(registry, name));
+        }
+    }
+    files.into_values().collect()
 }
 
+/// Those that are good now, each once and in order.
 fn sorted(found: Vec<Vec<u8>>) -> Vec<Added> {
     let mut added: Vec<Added> = found.into_iter().filter_map(Added::new).collect();
     added.sort();
@@ -261,6 +347,42 @@ pub(crate) mod tests {
             b.der.clone(),
         ];
         assert_eq!(sorted(found), [a, b]);
+    }
+
+    #[test]
+    fn registries_with_files_of_their_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = folder.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write("computer/shop.test/ca.crt", "the computer's");
+        write("computer/shop.test/client.key", "a key");
+        write("user/shop.test/client.cert", "with its key");
+        write("user/shop.test/other.cert", "its key is missing");
+        write("computer/office.test/ca.crt", "office");
+        write("user/shop.test/ca.crt", "the user's");
+        write("user/shop.test/hosts.toml", "not Docker's");
+        write("user/README.crt", "no registry");
+        let folders = ["computer", "user", "nowhere"].map(|name| folder.path().join(name));
+        let found = Found {
+            added: Vec::new(),
+            files: for_registries(&folders),
+        };
+        let files: Vec<_> = found
+            .files
+            .iter()
+            .map(|file| (&*file.registry, &*file.name, &*file.text))
+            .collect();
+        let expected = [
+            ("office.test", "ca.crt", "office"),
+            ("shop.test", "ca.crt", "the user's"),
+            ("shop.test", "client.cert", "with its key"),
+            ("shop.test", "client.key", "a key"),
+        ];
+        assert_eq!(files, expected);
+        assert_eq!(found.registries(), ["office.test", "shop.test"]);
     }
 
     #[test]
