@@ -12,6 +12,8 @@
 //! - [`files`]: the files of volumes and images;
 //! - [`machines`]: Linux machines, and a program in one;
 //! - [`networks`]: making a network, and who is in it;
+//! - [`work`]: what takes time, with its progress and its output, until it is stopped;
+//! - [`unused`]: what nothing uses, and deleting it;
 //! - [`live`]: what runs now, kept up to date without keeping the VM awake
 //!   (ADR 0018).
 
@@ -37,4 +39,6 @@ pub mod terminal;
 #[cfg(all(target_os = "linux", feature = "testing"))]
 pub mod testing;
 pub mod time;
+pub mod unused;
 pub mod welcome;
+pub mod work;

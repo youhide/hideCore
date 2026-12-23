@@ -3,8 +3,8 @@
 //! [`Form`] has the fields, and says how the making goes.
 
 use gpui::{
-    ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, IntoElement, KeyDownEvent, Render,
-    Role, SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, IntoElement,
+    KeyDownEvent, Render, Role, SharedString, Stateful, Window, div, prelude::*, px,
 };
 
 use crate::chrome;
@@ -14,6 +14,7 @@ use crate::store::Store;
 use crate::text_field::TextField;
 use crate::theme::Colors;
 use crate::widgets::{Tone, icon_button, problem_bar, toggle};
+use crate::work::Work;
 
 #[derive(Clone)]
 pub enum FormEvent {
@@ -21,6 +22,8 @@ pub enum FormEvent {
     Close,
     /// It is there: the ID of the item, which the list opens.
     Made(String),
+    /// It began work, with [`Store::begin`], which takes its place.
+    Began(Entity<Work>),
     /// It could not be made: the form says why, and comes back for it.
     Failed,
 }
@@ -62,17 +65,29 @@ impl Render for NoForm {
     }
 }
 
-/// A form around its groups: its title and the way out, what went wrong, and at the foot
+/// What is in a [`frame`].
+pub enum Content {
+    /// Groups of fields, which scroll.
+    Groups(Vec<Div>),
+    /// One thing in all of the room, such as a word in its middle.
+    Whole(AnyElement),
+}
+
+/// A form around its content: its title and the way out, what went wrong, and at the foot
 /// the button that makes it, or what stands for it meanwhile.
-pub fn frame<F: Form>(
-    title: &'static str,
+pub fn frame<F: EventEmitter<FormEvent>>(
+    title: SharedString,
     problem: Option<SharedString>,
-    groups: Vec<Div>,
-    foot: Div,
+    content: Content,
+    foot: Option<Div>,
     window: &Window,
     cx: &mut Context<F>,
 ) -> impl IntoElement + use<F> {
     let colors = Colors::get(cx);
+    let content = match content {
+        Content::Groups(groups) => pane::scrolling("form", &title, groups).into_any_element(),
+        Content::Whole(whole) => whole,
+    };
     let close = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(FormEvent::Close));
     div()
         .size_full()
@@ -95,7 +110,7 @@ pub fn frame<F: Form>(
                         .id("form-title")
                         .role(Role::Heading)
                         .aria_level(2)
-                        .aria_label(title)
+                        .aria_label(title.clone())
                         .min_w_0()
                         .truncate()
                         .text_sm()
@@ -108,13 +123,8 @@ pub fn frame<F: Form>(
                 ),
         )
         .children(problem.map(|problem| problem_bar(problem, colors).pr_3().py_2()))
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(pane::scrolling("form", title, groups)),
-        )
-        .child(
+        .child(div().flex_1().min_h_0().child(content))
+        .children(foot.map(|foot| {
             div()
                 .flex()
                 .flex_none()
@@ -123,8 +133,8 @@ pub fn frame<F: Form>(
                 .py_2()
                 .border_t_1()
                 .border_color(colors.border)
-                .child(foot),
-        )
+                .child(foot)
+        }))
 }
 
 /// A field of text under its name, and a word on what goes in it.

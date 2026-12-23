@@ -292,9 +292,10 @@ behind its **+**, and in the middle of the page while it is empty.
       *Copy ID* everywhere.
 - [x] **The icon in the menu bar or the tray** moves while hideCore starts or works, and tells
       when a container came up or failed. On Windows with the tray there (M8).
-- [ ] **What all pages share, the rest:** work that takes time shown while it goes, with its
-      output, and stopped by the user; several items chosen at once; *Delete unused…*, which
-      first says what goes and how much space comes back.
+- [x] **What all pages share, second part:** work that takes time shown while it goes, with its
+      output, and stopped by the user; *Delete Unused…*, which first says what goes and how much
+      space comes back.
+- [ ] **What all pages share, the rest:** several items chosen at once.
 - [ ] **Projects.** + opens a Compose file or its folder and starts it. Menu: open each
       service in the browser, logs of all services, the folder, the Compose file, pull and
       recreate, delete with or without the volumes.

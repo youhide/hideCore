@@ -4,12 +4,14 @@ use hidecore_client::files::Place;
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::Image;
 use hidecore_client::show::{self, ImageColumn as Column, Size, Used};
+use hidecore_client::unused::What;
 
 use crate::form::NoForm;
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{Facts, FactsPane, HasFacts, now};
 use crate::store::Deed;
 use crate::table::Width;
+use crate::unused::Leftovers;
 
 pub struct Images;
 
@@ -26,6 +28,11 @@ impl Kind for Images {
         (Column::Used, "Used by", Width::Fixed(130.)),
         (Column::Created, "Created", Width::Fixed(130.)),
     ];
+    const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
+        what: What::Images,
+        about: "No container is made of these, running or not.",
+        lost: "An image you did not push has to be built again.",
+    });
     const VERBS: usize = 1;
     const HINT: &'static str = "Try: docker pull alpine";
 

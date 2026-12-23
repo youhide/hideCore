@@ -22,13 +22,15 @@ use crate::extra::{self, Asked, Does, Extra, Offer};
 use crate::form::{Form, FormEvent};
 use crate::icons::Icon;
 use crate::menu::{self, Menu, MenuItem};
-use crate::pane::{Pane, PaneEvent};
+use crate::pane::{self, Pane, PaneEvent};
 use crate::scroll_bar;
 use crate::shown;
 use crate::store::{Deed, Store};
 use crate::table::{self, Width};
 use crate::theme::Colors;
-use crate::widgets::{Tone, dot, icon_button, main_button, problem_bar};
+use crate::unused::{Leftovers, UnusedPane};
+use crate::widgets::{Tone, button, dot, icon_button, main_button, problem_bar};
+use crate::work::{Job, Work, WorkEvent};
 
 const KEY_CONTEXT: &str = "List";
 
@@ -144,6 +146,8 @@ pub trait Kind: Sized + 'static {
     const BESIDE: usize = 2;
     /// What its **+** says, such as `New Network`, for a page that makes something.
     const MAKES: Option<&'static str> = None;
+    /// What is said of those that nothing uses, for a page that can delete them together.
+    const UNUSED: Option<&'static Leftovers> = None;
     /// The most verbs an item can have at once.
     const VERBS: usize;
     /// Whether a shell is one of them. Beside the open pane, which has it
@@ -241,6 +245,29 @@ enum Beside<K: Kind> {
         _events: Subscription,
     },
     Form,
+    /// What nothing uses, before it is deleted.
+    Unused {
+        pane: Entity<UnusedPane>,
+        _events: Subscription,
+    },
+    /// Work of this page, under way or over.
+    Work {
+        work: Entity<Work>,
+        _events: Subscription,
+    },
+}
+
+/// Something that goes on, or went wrong, out of sight.
+pub struct Line {
+    pub text: String,
+    pub tone: Tone,
+    pub of: Away,
+}
+
+#[derive(Clone)]
+pub enum Away {
+    Form,
+    Work(Entity<Work>),
 }
 
 struct OpenMenu {
@@ -280,6 +307,8 @@ impl<K: Kind> List<K> {
         match self.beside.as_ref()? {
             Beside::Item { pane, .. } => self.instead(cx).is_none().then(|| pane.clone().into()),
             Beside::Form => self.form.as_ref().map(|(form, _)| form.clone().into()),
+            Beside::Unused { pane, .. } => Some(pane.clone().into()),
+            Beside::Work { work, .. } => Some(work.clone().into()),
         }
     }
 
@@ -346,6 +375,13 @@ impl<K: Kind> List<K> {
             FormEvent::Failed => return self.put_beside(Some(Beside::Form), cx),
             // What is being made goes on, and + shows it again.
             FormEvent::Close if form.read(cx).making().is_some() => {}
+            FormEvent::Began(work) => {
+                self.form = None;
+                if !in_its_place {
+                    self.show_work(work.clone(), cx);
+                }
+                return cx.notify();
+            }
             FormEvent::Close | FormEvent::Made(_) => self.form = None,
         }
         if in_its_place {
@@ -372,11 +408,91 @@ impl<K: Kind> List<K> {
         }
     }
 
-    /// How the making goes, in a line, while the form is out of sight.
-    pub fn line(&self, cx: &gpui::App) -> Option<(String, Tone)> {
-        let (form, _) = self.form.as_ref()?;
-        let in_sight = self.on_screen && matches!(self.beside, Some(Beside::Form));
-        form.read(cx).line().filter(|_| !in_sight)
+    /// Asks Docker what nothing uses, and shows it.
+    fn show_unused(&mut self, cx: &mut Context<Self>) {
+        let Some(of) = K::UNUSED else {
+            return;
+        };
+        let store = self.store.clone();
+        let pane = cx.new(|cx| UnusedPane::new(store, K::NAME, of, cx));
+        let events = shown::subscribe(&pane, cx, Self::unused_asked);
+        self.put_beside(
+            Some(Beside::Unused {
+                pane,
+                _events: events,
+            }),
+            cx,
+        );
+    }
+
+    fn unused_asked(
+        &mut self,
+        _: &Entity<UnusedPane>,
+        event: &FormEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FormEvent::Began(work) => self.show_work(work.clone(), cx),
+            _ => {
+                self.put_beside(None, cx);
+                window.focus(&self.focus, cx);
+            }
+        }
+    }
+
+    /// Begins work that takes time, and shows how it goes.
+    pub fn begin_work(&mut self, job: Job, cx: &mut Context<Self>) {
+        let work = self
+            .store
+            .update(cx, |store, cx| store.begin(K::NAME, job, cx));
+        self.show_work(work, cx);
+    }
+
+    /// Shows how work of this page goes, or went.
+    pub fn show_work(&mut self, work: Entity<Work>, cx: &mut Context<Self>) {
+        let events = shown::subscribe(&work, cx, Self::work_asked);
+        self.put_beside(
+            Some(Beside::Work {
+                work,
+                _events: events,
+            }),
+            cx,
+        );
+    }
+
+    fn work_asked(
+        &mut self,
+        work: &Entity<Work>,
+        event: &WorkEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let WorkEvent::Close = event;
+        // Why it failed was in sight.
+        work.update(cx, |work, cx| work.dismiss(cx));
+        self.put_beside(None, cx);
+        window.focus(&self.focus, cx);
+    }
+
+    /// What goes on or went wrong while it is out of sight, each in a line.
+    fn lines(&self, cx: &gpui::App) -> Vec<Line> {
+        let beside = self.beside.as_ref().filter(|_| self.on_screen);
+        let form = self.form.as_ref();
+        let form = form.filter(|_| !matches!(beside, Some(Beside::Form)));
+        let form = form.and_then(|(form, _)| Some((form.read(cx).line()?, Away::Form)));
+        let in_sight = match beside {
+            Some(Beside::Work { work, .. }) => Some(work),
+            _ => None,
+        };
+        let works = self.store.read(cx).works(K::NAME);
+        let works = works.filter(|work| in_sight != Some(*work));
+        let works =
+            works.filter_map(|work| Some((work.read(cx).line()?, Away::Work(work.clone()))));
+        form.into_iter()
+            .chain(works)
+            .map(|((text, tone), of)| Line { text, tone, of })
+            .collect()
     }
 
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
@@ -663,6 +779,9 @@ impl<K: Kind> List<K> {
             Does::Ask(asked) => MenuItem::new(label, move |_, cx| {
                 let _ = this.update(cx, |this, cx| this.begin_asked(&id, &asked, cx));
             }),
+            Does::Work(job) => MenuItem::new(label, move |_, cx| {
+                let _ = this.update(cx, |this, cx| this.begin_work(job(), cx));
+            }),
             Does::Tell(event) => MenuItem::new(label, move |_, cx| {
                 let _ = this.update(cx, |_, cx| cx.emit(event.clone()));
             }),
@@ -848,6 +967,17 @@ impl<K: Kind> List<K> {
             }))
     }
 
+    /// The line under the table: how many there are, and what can be done to all.
+    fn render_foot(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        K::UNUSED?;
+        let colors = Colors::get(cx);
+        let clean = button("unused", "Delete Unused…", colors)
+            .debug_selector(|| "unused".into())
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_unused(cx)));
+        let count = count(K::NAME, self.shown.len());
+        Some(pane::bar(colors).child(count).child(clean))
+    }
+
     fn render_table(&self, cx: &mut Context<Self>) -> impl IntoElement + use<K> {
         let colors = Colors::get(cx);
         // Next to the pane there is room for the essential.
@@ -913,6 +1043,24 @@ impl<K: Kind> List<K> {
                         None => body.child(rows),
                     }),
             )
+            .children(self.render_foot(cx))
+    }
+}
+
+/// `3 networks`, by the name of their [`Kind`].
+pub fn count(name: &str, count: usize) -> String {
+    match count {
+        1 => format!("1 {}", name.trim_end_matches('s')),
+        count => format!("{count} {name}"),
+    }
+}
+
+/// Names one after the other, but no more than a question has room for.
+pub fn names(all: &[&str]) -> String {
+    const MOST: usize = 8;
+    match all.len().checked_sub(MOST) {
+        None | Some(0) => all.join(", "),
+        Some(more) => format!("{} and {more} more", all[..MOST].join(", ")),
     }
 }
 
@@ -923,7 +1071,9 @@ pub trait Page {
     /// What its **+** says.
     fn makes(&self) -> Option<&'static str>;
     fn make(&self, window: &mut Window, cx: &mut App);
-    fn line(&self, cx: &App) -> Option<(String, Tone)>;
+    fn lines(&self, cx: &App) -> Vec<Line>;
+    /// Shows what a line is of.
+    fn show(&self, away: Away, window: &mut Window, cx: &mut App);
     fn set_on_screen(&self, on_screen: bool, cx: &mut App);
     fn set_filter(&self, filter: &str, cx: &mut App);
 }
@@ -943,8 +1093,15 @@ impl<K: Kind> Page for Entity<List<K>> {
         });
     }
 
-    fn line(&self, cx: &App) -> Option<(String, Tone)> {
-        self.read(cx).line(cx)
+    fn lines(&self, cx: &App) -> Vec<Line> {
+        self.read(cx).lines(cx)
+    }
+
+    fn show(&self, away: Away, window: &mut Window, cx: &mut App) {
+        match away {
+            Away::Form => self.make(window, cx),
+            Away::Work(work) => self.update(cx, |list, cx| list.show_work(work, cx)),
+        }
     }
 
     fn set_on_screen(&self, on_screen: bool, cx: &mut App) {
