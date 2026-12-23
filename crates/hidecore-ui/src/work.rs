@@ -156,6 +156,19 @@ impl Work {
         }
     }
 
+    /// Where there is no engine: the job must not ask it for anything.
+    #[cfg(test)]
+    pub fn for_a_test(job: Job, cx: &mut Context<Self>) -> Self {
+        // The worker is a thread of its own.
+        cx.background_executor().allow_parking();
+        let nowhere = Sockets {
+            control: "control".into(),
+            watch: "watch".into(),
+            docker: "docker".into(),
+        };
+        Self::begin(job, Some(nowhere), cx)
+    }
+
     fn hear(&mut self, news: Vec<News>, cx: &mut Context<Self>) {
         for news in news {
             match news {
@@ -428,15 +441,8 @@ mod tests {
         run: impl FnOnce(&Sockets, &Worker) -> io::Result<()> + Send + 'static,
     ) -> (Entity<Work>, &mut VisualTestContext) {
         cx.update(|cx| cx.set_global(Colors::of(WindowAppearance::Dark)));
-        // The worker is a thread of its own.
-        cx.executor().allow_parking();
-        let nowhere = Sockets {
-            control: "control".into(),
-            watch: "watch".into(),
-            docker: "docker".into(),
-        };
         let job = Job::new("Pulling nginx", "pull nginx", run);
-        let (work, cx) = cx.add_window_view(|_, cx| Work::begin(job, Some(nowhere), cx));
+        let (work, cx) = cx.add_window_view(|_, cx| Work::for_a_test(job, cx));
         cx.simulate_resize(size(px(400.), px(500.)));
         (work, cx)
     }

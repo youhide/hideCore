@@ -238,6 +238,12 @@ impl Store {
     pub fn begin(&mut self, kind: &'static str, job: Job, cx: &mut Context<Self>) -> Entity<Work> {
         let sockets = self.live.as_ref().map(|live| live.sockets().clone());
         let work = cx.new(|cx| Work::begin(job, sockets, cx));
+        self.follow(kind, work.clone(), cx);
+        work
+    }
+
+    /// Has work of a page among what goes on, until nobody needs to hear of it.
+    pub fn follow(&mut self, kind: &'static str, work: Entity<Work>, cx: &mut Context<Self>) {
         cx.observe(&work, |this, work, cx| {
             // Whoever shows it keeps it for as long as that.
             if work.read(cx).is_forgotten() {
@@ -247,9 +253,8 @@ impl Store {
             cx.emit(WorkNews);
         })
         .detach();
-        self.works.push((kind, work.clone()));
+        self.works.push((kind, work));
         cx.emit(WorkNews);
-        work
     }
 
     /// The work of a page, the oldest first.

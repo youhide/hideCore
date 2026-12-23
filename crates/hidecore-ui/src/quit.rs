@@ -81,7 +81,7 @@ mod tests {
     use hidecore_client::live::Snapshot;
 
     use super::*;
-    use crate::work::Job;
+    use crate::work::{Job, Work};
 
     #[gpui::test]
     fn it_asks_while_something_goes_on(cx: &mut TestAppContext) {
@@ -100,7 +100,8 @@ mod tests {
             }
             Err(io::ErrorKind::Interrupted.into())
         });
-        let work = store.update(cx, |store, cx| store.begin("images", job, cx));
+        let work = cx.new(|cx| Work::for_a_test(job, cx));
+        store.update(cx, |store, cx| store.follow("images", work.clone(), cx));
         // Twice, with one question.
         cx.update(|_, cx| quit(cx));
         cx.update(|_, cx| quit(cx));

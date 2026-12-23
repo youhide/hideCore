@@ -76,7 +76,7 @@ fn run(docker: &Daemon, args: &[&str], script: &str) -> String {
 #[ignore = "starts a Docker engine"]
 fn the_picture_follows_the_engine() {
     let docker = Daemon::start(&[]);
-    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    docker.have(BUSYBOX);
     let daemon = FakeDaemon::start(&docker, EngineState::Stopped);
     let window = Window::open(&daemon);
 
@@ -165,7 +165,7 @@ fn the_picture_follows_the_engine() {
 #[ignore = "starts a Docker engine"]
 fn a_container_from_close() {
     let docker = Daemon::start(&[]);
-    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    docker.have(BUSYBOX);
     let daemon = FakeDaemon::start(&docker, EngineState::Running);
     let window = Window::open(&daemon);
 
@@ -260,7 +260,7 @@ fn a_container_from_close() {
 fn a_whole_project() {
     // With its network, which the other tests do without.
     let docker = Daemon::start(&[]);
-    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    docker.have(BUSYBOX);
     let daemon = FakeDaemon::start(&docker, EngineState::Running);
     let window = Window::open(&daemon);
     let folder = tempfile::tempdir().unwrap();
@@ -358,7 +358,7 @@ fn a_whole_project() {
 #[ignore = "starts a Docker engine"]
 fn a_project_that_waits() {
     let docker = Daemon::start(&[]);
-    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    docker.have(BUSYBOX);
     let daemon = FakeDaemon::start(&docker, EngineState::Running);
     let window = Window::open(&daemon);
     let folder = tempfile::tempdir().unwrap();
@@ -443,7 +443,7 @@ fn a_project_that_waits() {
 #[ignore = "starts a Docker engine"]
 fn what_all_of_them_use() {
     let docker = Daemon::start(&[]);
-    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    docker.have(BUSYBOX);
     let daemon = FakeDaemon::start(&docker, EngineState::Running);
     let window = Window::open(&daemon);
     let busy = run(&docker, &["--cpus", "0.5"], "while true; do :; done");
@@ -495,7 +495,7 @@ fn what_all_of_them_use() {
 #[ignore = "starts a Docker engine"]
 fn builds_as_they_happen() {
     let docker = Daemon::start(&[]);
-    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    docker.have(BUSYBOX);
     let daemon = FakeDaemon::start(&docker, EngineState::Running);
     let window = Window::open(&daemon);
     window.until("the lists", |now| now.loaded);
@@ -626,7 +626,7 @@ fn builds_as_they_happen() {
 #[ignore = "starts a Docker engine"]
 fn the_files_of_volumes_and_images() {
     let docker = Daemon::start(&[]);
-    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    docker.have(BUSYBOX);
     docker.docker(&["volume", "create", "data"]);
     let daemon = FakeDaemon::start(&docker, EngineState::Stopped);
     let live = Live::start(daemon.sockets(), || {});

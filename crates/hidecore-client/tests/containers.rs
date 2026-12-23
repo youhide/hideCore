@@ -27,7 +27,7 @@ async fn get(daemon: &Daemon, id: &str, port: u16) -> std::io::Result<String> {
 #[ignore = "starts a Docker engine"]
 async fn pages_of_containers_that_publish_nothing() {
     let daemon = Daemon::start(&[]);
-    daemon.docker(&["pull", "--quiet", BUSYBOX]);
+    daemon.have(BUSYBOX);
     daemon.docker(&["network", "create", "one"]);
     daemon.docker(&["network", "create", "--internal", "two"]);
     // Two projects with a `web` each, on the same port, and what else a
