@@ -64,7 +64,7 @@ impl Kind for Containers {
     });
     const VERBS: usize = 4;
     const SHELL: bool = true;
-    const HINT: &'static str = "Try: docker run -d -p 8080:80 nginx";
+    const HINT: &'static str = "An image that is not here yet is pulled first.";
 
     fn find(snapshot: &Snapshot, filter: &str, column: Column, descending: bool) -> Vec<Container> {
         show::containers(&snapshot.containers, filter, column, descending)

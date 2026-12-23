@@ -42,7 +42,8 @@ impl Kind for Projects {
     ];
     const MAKES: Option<&'static str> = Some("Open a Compose File");
     const VERBS: usize = 3;
-    const HINT: &'static str = "In a folder with a compose.yaml: docker compose up -d";
+    const HINT: &'static str =
+        "A project is the services of a Compose file, started and stopped together.";
 
     fn find(snapshot: &Snapshot, filter: &str, column: Column, descending: bool) -> Vec<Project> {
         show::projects(snapshot, filter, column, descending)
