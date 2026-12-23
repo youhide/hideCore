@@ -1,4 +1,4 @@
-//! The files of a volume, an image or a container, folder by folder, in its pane: read
+//! The files of a volume, an image, a container or a machine, folder by folder, in its pane: read
 //! only, with a copy of any of it to be saved on this machine (ADR 0020).
 
 use std::io;

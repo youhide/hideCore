@@ -12,7 +12,7 @@
 //! - [`docker`]: a Docker engine's API;
 //! - [`shell`]: a shell in a container, in the user's terminal;
 //! - [`terminal`]: hideCore's commands on the `PATH` of the user's terminals;
-//! - [`files`]: the files of volumes, images and containers;
+//! - [`files`]: the files of volumes, images, containers and machines;
 //! - [`hidden`]: what a build was given, left out of what it says;
 //! - [`images`]: naming, pulling, pushing, saving and loading images;
 //! - [`machines`]: Linux machines, and a program in one;

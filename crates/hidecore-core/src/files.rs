@@ -1,4 +1,4 @@
-//! How the app reads the files of volumes, images and containers (ADR 0020).
+//! How the app reads the files of volumes, images, containers and Linux machines (ADR 0020).
 //!
 //! The app sends [`ClientMessage::Files`](crate::protocol::ClientMessage) with
 //! a [`Place`] to the daemon, which passes on what follows between it and the
@@ -27,6 +27,10 @@ pub enum Place {
     /// Its own files, and not what is mounted in it. It need not run.
     Container {
         id: String,
+    },
+    /// A Linux machine, whether it runs or not.
+    Machine {
+        name: String,
     },
 }
 

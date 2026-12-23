@@ -51,7 +51,7 @@ pub enum StreamTarget {
     /// agent says first, with [`AgentMessage::Done`] or an error, whether the
     /// container answers there.
     Container { id: String, port: u16 },
-    /// The files of a volume, an image or a container, in the frames of [`crate::files`].
+    /// The files of a volume, an image, a container or a machine, in the frames of [`crate::files`].
     Files { place: Place },
     /// A port a machine listens on, from inside its network. UDP is carried as
     /// for [`Self::UdpPort`].

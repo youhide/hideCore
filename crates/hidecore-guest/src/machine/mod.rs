@@ -20,6 +20,7 @@ use hidecore_core::machine::{
 use hidecore_core::subids;
 use hidecore_guest::ids::{self, Ids};
 use hidecore_guest::images::Images;
+use hidecore_guest::places::{self, Opened};
 use hidecore_guest::{archive, copy, owners, signed, users};
 use look::{Seen, Watched};
 use serde::{Deserialize, Serialize};
@@ -257,6 +258,11 @@ impl Default for Machines {
 
 fn folder() -> PathBuf {
     Path::new(DATA).join("machines")
+}
+
+/// Opens a machine's files for the app to look at, running or not (ADR 0020).
+pub fn files(name: &str) -> io::Result<Opened> {
+    places::machine(&folder(), name)
 }
 
 fn no_such(name: &str) -> io::Error {

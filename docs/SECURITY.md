@@ -104,7 +104,7 @@ hideCore, and `scripts/check-machine.sh` the two about machines.
 
 ## Files that the agent reads
 
-The app looks into volumes, images and containers through the agent, which has all of the VM.
+The app looks into volumes, images, containers and machines through the agent, which has all of the VM.
 
 - Each path is opened by the kernel inside its root (`openat2`), wherever links point, and never
   on another file system. FIFOs and devices are not opened. The same holds for the files of a
@@ -137,7 +137,7 @@ before the exchange. None is put in place unless the user says so.
 
 ## Proposed
 
-- **Mark what is copied to the Mac from a volume, an image or a container** as downloaded
+- **Mark what is copied to the Mac from a volume, an image, a container or a machine** as downloaded
   (`com.apple.quarantine`), so that macOS checks an app or a script from there before it runs, as
   for one from a browser. Today it is as with `docker cp`: nothing asks. It would ask for the
   user's own scripts too, which is why it is not simply done.

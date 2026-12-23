@@ -27,7 +27,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 use crate::door::{Listener, Stream};
-use crate::machine::{All, DOWN_WITH_THE_VM, Given, Machines};
+use crate::machine::{self, All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
 use crate::{binfmt, costs, environment, events, init, limits, network, ports, replaced};
 
@@ -487,9 +487,13 @@ async fn read_files(place: Place, stream: tokio::net::UnixStream) -> std::io::Re
     stream.set_nonblocking(false)?;
     // A copy may be what woke the VM: the environment is there once its engine
     // listens.
-    let opened = match engine().await {
-        Ok(engine) => engine.open(&place).await,
-        Err(error) => Err(error),
+    let opened = if let Place::Machine { name } = &place {
+        machine::files(name)
+    } else {
+        match engine().await {
+            Ok(engine) => engine.open(&place).await,
+            Err(error) => Err(error),
+        }
     };
     let opened = match opened {
         Ok(opened) => opened,

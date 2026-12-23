@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use hidecore_core::costs::{Cost, Costs, Inside};
 use hidecore_core::files::{FileReply, Place, write_message};
+use hidecore_core::machine::Machine;
 use hidecore_core::model::{EngineState, Status, VmUsage};
 use hidecore_core::protocol::{FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode};
 use hidecore_guest::places;
@@ -301,12 +302,37 @@ impl Fake {
         *self.state.lock().unwrap()
     }
 
+    /// Where a test may put the files of machines, each in `NAME/root`.
+    fn machines_folder(&self) -> PathBuf {
+        self.docker.with_file_name("machines")
+    }
+
+    /// They are off, all of them.
+    fn machines(&self) -> Vec<Machine> {
+        let folders = fs::read_dir(self.machines_folder()).into_iter().flatten();
+        let mut names: Vec<_> = folders
+            .filter_map(|folder| folder.ok()?.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        let machine = |name| {
+            let machine = serde_json::json!({
+                "name": name, "distro": "ubuntu", "release": "26.04", "running": false,
+            });
+            serde_json::from_value(machine).expect("the rest has defaults")
+        };
+        names.into_iter().map(machine).collect()
+    }
+
     fn files(&self, place: &Place, client: UnixStream) -> io::Result<()> {
         let engine = engine_at(&self.docker);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        match runtime.block_on(engine.open(place)) {
+        let opened = match place {
+            Place::Machine { name } => places::machine(&self.machines_folder(), name),
+            _ => runtime.block_on(engine.open(place)),
+        };
+        match opened {
             Ok(opened) => {
                 let result = hidecore_guest::files::serve(&opened.tree, &client);
                 runtime.block_on(opened.close());
@@ -370,7 +396,7 @@ impl Fake {
                             last = Some(*state);
                             drop(state);
                             send(&ServerMessage::Status(Status {
-                                machines: Vec::new(),
+                                machines: self.machines(),
                                 state: last.expect("just set"),
                                 environments: Vec::new(),
                                 domains: Some(80),
@@ -382,7 +408,7 @@ impl Fake {
                         }
                     }
                     "status" => send(&ServerMessage::Status(Status {
-                        machines: Vec::new(),
+                        machines: self.machines(),
                         state: self.state(),
                         environments: Vec::new(),
                         domains: Some(80),
