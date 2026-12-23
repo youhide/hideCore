@@ -7,23 +7,35 @@ use gpui::{
     AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, SharedString,
     Subscription, Window, div, prelude::*,
 };
+use hidecore_client::files::Place;
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::{machines, show, ssh};
 use hidecore_core::machine::{Choices, Machine};
 use hidecore_core::paths::Paths;
 
 use crate::choices::{Changed, ChoicesEditor};
+use crate::files::Browser;
 use crate::icons::Icon;
 use crate::list::{Kind, Verb};
 use crate::machines::{Machines, config};
-use crate::pane::{self, Pane, PaneEvent, group, pair};
+use crate::pane::{self, FILES, Pane, PaneEvent, group, pair};
 use crate::store::Store;
 use crate::theme::Colors;
 use crate::widgets::{Tone, button, icon_button, problem_bar, strip, toggle};
 
+const TABS: [(Tab, &str); 2] = [(Tab::Overview, "Overview"), (Tab::Files, FILES)];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Overview,
+    Files,
+}
+
 pub struct MachinePane {
     store: Entity<Store>,
     name: String,
+    tab: Tab,
+    files: Option<Entity<Browser>>,
     /// As the list last had it.
     machine: Option<Machine>,
     editor: Entity<ChoicesEditor>,
@@ -43,11 +55,19 @@ impl Pane for MachinePane {
         let editor = cx.new(|_| ChoicesEditor::new(Choices::default(), now));
         let mut pane = Self {
             _subscriptions: [
-                cx.observe(&store, |this: &mut Self, _, cx| this.refresh(cx)),
+                cx.observe(&store, |this: &mut Self, _, cx| {
+                    this.refresh(cx);
+                    // The line may have been added from the menu.
+                    if this.ssh == Some(false) {
+                        this.with_ssh(ssh::Config::is_set_up, cx);
+                    }
+                }),
                 cx.subscribe(&editor, |this, _, _: &Changed, cx| this.choose(cx)),
             ],
             store,
             name: String::new(),
+            tab: Tab::Overview,
+            files: None,
             machine: None,
             editor,
             waits: false,
@@ -61,14 +81,37 @@ impl Pane for MachinePane {
     fn show(&mut self, id: String, cx: &mut Context<Self>) {
         self.name = id;
         self.machine = None;
+        self.files = None;
+        self.select(self.tab, cx);
         self.waits = false;
         self.problem = None;
         self.refresh(cx);
         self.with_ssh(ssh::Config::is_set_up, cx);
     }
+
+    fn turn_to(&mut self, tab: &'static str, cx: &mut Context<Self>) {
+        if let Some((tab, _)) = TABS.iter().find(|(_, title)| *title == tab) {
+            self.select(*tab, cx);
+        }
+    }
 }
 
 impl MachinePane {
+    #[cfg(test)]
+    pub fn shows_files(&self) -> bool {
+        self.tab == Tab::Files && self.files.is_some()
+    }
+
+    fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        if tab == Tab::Files && self.files.is_none() {
+            let (store, name) = (self.store.clone(), self.name.clone());
+            let place = Place::Machine { name: name.clone() };
+            self.files = Some(cx.new(|cx| Browser::new(store, place, name, cx)));
+        }
+        cx.notify();
+    }
+
     /// Looks at the user's configuration of `ssh`, or changes it, and shows what
     /// it is then.
     fn with_ssh(
@@ -299,6 +342,10 @@ impl Render for MachinePane {
             ])
             .chain(self.render_ssh(colors, cx))
             .collect();
+        let content = match (self.tab, &self.files) {
+            (Tab::Files, Some(files)) => files.clone().into_any_element(),
+            _ => pane::scrolling("machine", &machine.name, groups).into_any_element(),
+        };
         div()
             .size_full()
             .flex()
@@ -322,11 +369,8 @@ impl Render for MachinePane {
                     )),
                 )
             }))
-            .child(div().flex_1().min_h_0().child(pane::scrolling(
-                "machine",
-                &machine.name,
-                groups,
-            )))
+            .child(pane::tabs(&TABS, self.tab, Self::select, cx))
+            .child(div().flex_1().min_h_0().child(content))
             .children(waits)
             .into_any_element()
     }

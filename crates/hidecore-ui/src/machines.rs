@@ -1,15 +1,23 @@
 //! The Machines section.
 
+use std::rc::Rc;
+
+use gpui::{App, ClipboardItem, Entity, PromptButton, PromptLevel, Window};
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::shell::Place;
 use hidecore_client::show::{self, MachineColumn as Column};
+use hidecore_client::{machines, ssh};
 use hidecore_core::config::Config;
 use hidecore_core::machine::Machine;
+use hidecore_core::paths::Paths;
 
+use crate::extra::{Does, Extra, Offer};
+use crate::icons::Icon;
 use crate::list::{Cell, Kind, Verb};
 use crate::machine::MachinePane;
 use crate::new_machine::NewMachine;
-use crate::store::Deed;
+use crate::pane::FILES;
+use crate::store::{Deed, Store};
 use crate::table::Width;
 
 pub struct Machines;
@@ -19,6 +27,73 @@ pub fn config(snapshot: &Snapshot) -> Config {
     let text = snapshot.config.as_deref();
     text.and_then(|text| Config::parse(text).ok())
         .unwrap_or_default()
+}
+
+/// This computer's folders that a machine sees: its own list, or that of the settings.
+fn folders(machine: &Machine, snapshot: &Snapshot) -> Vec<String> {
+    let own = machine.choices.shares.as_ref();
+    if let Some(own) = own {
+        return own.iter().map(|share| share.path.clone()).collect();
+    }
+    let home = std::env::home_dir().unwrap_or_default();
+    let shares = config(snapshot).machines.shares;
+    let shares = shares
+        .iter()
+        .filter_map(|text| machines::share(text, &home).ok());
+    shares.map(|share| share.path).collect()
+}
+
+/// The user's configuration of `ssh`, for who has a home folder.
+fn ssh_config() -> Option<ssh::Config> {
+    let (paths, home) = Paths::current().zip(std::env::home_dir())?;
+    Some(ssh::Config::new(&home, &paths.data_dir))
+}
+
+/// Puts the command in the clipboard. While `ssh` does not know the machines, which
+/// `missing` is the configuration for, it asks first whether to add the line for it.
+fn ssh_offer(machine: &Machine, missing: Option<ssh::Config>) -> Offer {
+    let command = show::ssh_command(&machine.name);
+    let Some(config) = missing else {
+        return Offer::copy("Copy ssh Command", command).icon(Icon::Link);
+    };
+    let config = Rc::new(config);
+    let ask = move |store: &Entity<Store>, window: &mut Window, cx: &mut App| {
+        let detail = format!(
+            "With one more line at the top of ~/.ssh/config, {command} reaches it, and so do \
+             scp, git and editors:\n{}",
+            config.line()
+        );
+        let answers = [
+            PromptButton::ok("Add the Line"),
+            PromptButton::cancel("Cancel"),
+        ];
+        let question = "Let ssh know the machines?";
+        let answer = window.prompt(PromptLevel::Info, question, Some(&detail), &answers, cx);
+        let (store, config, command) = (store.clone(), config.clone(), command.clone());
+        window
+            .spawn(cx, async move |cx| {
+                if answer.await != Ok(0) {
+                    return;
+                }
+                let done = config.set_up();
+                let _ = cx.update(|window, cx| match done {
+                    Ok(()) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(command));
+                        // The pane beside the list goes by it, too.
+                        store.update(cx, |_, cx| cx.notify());
+                    }
+                    Err(error) => {
+                        let ok = [PromptButton::cancel("OK")];
+                        let why = error.to_string();
+                        let what = "Could not change ~/.ssh/config";
+                        let read = window.prompt(PromptLevel::Critical, what, Some(&why), &ok, cx);
+                        cx.spawn(async move |_| read.await).detach();
+                    }
+                });
+            })
+            .detach();
+    };
+    Offer::new("Copy ssh Command…", Does::Call(Rc::new(ask))).icon(Icon::Link)
 }
 
 impl Kind for Machines {
@@ -77,6 +152,26 @@ impl Kind for Machines {
         }
     }
 
+    fn extras(item: &Machine, snapshot: &Snapshot) -> Vec<Extra> {
+        let folders = folders(item, snapshot).into_iter().map(|path| {
+            let folder = path.clone();
+            let open = Rc::new(move |_: &_, _: &mut _, cx: &mut App| {
+                cx.open_with_system(folder.as_ref());
+            });
+            Offer::new(path, Does::Call(open)).into()
+        });
+        let missing = ssh_config().filter(|config| !config.is_set_up().unwrap_or(false));
+        vec![
+            Offer::new("Show Files", Does::Show(FILES))
+                .icon(Icon::File)
+                .into(),
+            Offer::open("Open Shared Folder", folders.collect(), "it sees none")
+                .icon(Icon::Folder)
+                .into(),
+            ssh_offer(item, missing).into(),
+        ]
+    }
+
     fn action(verb: Verb, item: &Machine) -> Deed {
         let name = item.name.clone();
         let action = match verb {
@@ -122,3 +217,6 @@ impl Kind for Machines {
         snapshot.engine.is_some()
     }
 }
+
+#[cfg(test)]
+mod tests;
