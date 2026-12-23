@@ -242,7 +242,13 @@ impl Followed {
         }
         let below = |source: &str, rest: &Path| {
             let inside = Path::new(source).join(rest);
-            inside.to_string_lossy().into_owned()
+            let inside = inside.to_string_lossy();
+            // It is a path there, in Linux.
+            if cfg!(windows) {
+                inside.replace('\\', "/")
+            } else {
+                inside.into_owned()
+            }
         };
         if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
             && let Some(sources) = self.folders.get(parent)

@@ -12,41 +12,25 @@ macro_rules! log {
     ($($arg:tt)*) => { eprintln!("hidecored: {}", format_args!($($arg)*)) };
 }
 
-// The engine, the proxy and the control API are the same on both; each has a
-// backend of its own.
-#[cfg(unix)]
 mod agent;
-#[cfg(unix)]
 mod commands;
-#[cfg(unix)]
 mod control;
-#[cfg(unix)]
 mod docker;
-#[cfg(unix)]
 mod engine;
-#[cfg(unix)]
 mod files;
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
+// Where the engine runs: the one thing that each system has of its own.
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod host;
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
-mod host;
-#[cfg(unix)]
 mod https;
-#[cfg(unix)]
-mod limits;
 #[cfg(target_os = "linux")]
 mod login;
-#[cfg(unix)]
 mod machines;
-#[cfg(unix)]
+mod os;
 mod ports;
-#[cfg(unix)]
 mod returns;
-#[cfg(unix)]
 mod ssh;
-#[cfg(unix)]
 mod web;
 
 use std::path::PathBuf;
@@ -64,39 +48,27 @@ struct Args {
 }
 
 fn main() -> ExitCode {
-    // Started by the daemon itself, to become a command that a machine asked for.
-    #[cfg(unix)]
-    if let Err(error) = hidecore_session::own::enter() {
+    if let Err(error) = os::begin() {
         eprintln!("hidecored: {error}");
         return ExitCode::from(126);
     }
     let args = Args::parse();
-    #[cfg(unix)]
-    {
-        let runtime = match tokio::runtime::Runtime::new() {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                log!("{error}");
-                return ExitCode::FAILURE;
-            }
-        };
-        match runtime.block_on(run::run(args)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                log!("{error}");
-                ExitCode::FAILURE
-            }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            log!("{error}");
+            return ExitCode::FAILURE;
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = args;
-        log!("the daemon runs on macOS and Linux for now: Windows comes in M8");
-        ExitCode::FAILURE
+    };
+    match runtime.block_on(run::run(args)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            log!("{error}");
+            ExitCode::FAILURE
+        }
     }
 }
 
-#[cfg(unix)]
 mod run {
     use std::io;
     use std::path::{Path, PathBuf};
@@ -110,7 +82,6 @@ mod run {
     use hidecore_core::paths::Paths;
     use hidecore_platform::files::private_folder;
     use hidecore_platform::ipc::{self, Listener};
-    use tokio::signal::unix::{SignalKind, signal};
     use tokio::sync::Notify;
 
     use crate::commands::Commands;
@@ -119,7 +90,7 @@ mod run {
     use crate::machines::ForMachines;
     use crate::ssh::Ssh;
     use crate::{
-        Args, commands, control, docker, files, https, limits, machines, ports, returns, ssh, web,
+        Args, commands, control, docker, files, https, machines, os, ports, returns, ssh, web,
     };
 
     pub async fn run(args: Args) -> io::Result<()> {
@@ -145,11 +116,9 @@ mod run {
         login::ask(&paths.run_dir)?;
         // An older hideCore must not touch what a newer one changed (ADR 0022).
         data::claim(&paths.data_dir)?;
-        log_to_file(&paths.data_dir.join("logs").join("hidecored.log"))?;
+        os::log_to_file(&paths.data_dir.join("logs").join("hidecored.log"))?;
 
-        if let Err(error) = limits::raise() {
-            log!("the limit on open files: {error}");
-        }
+        os::prepare();
 
         let host = hidecore_platform::detect();
         let engine = Engine::new(Host::new(&config, &paths, &guest, host.memory)?);
@@ -235,11 +204,8 @@ mod run {
             config.machines.sleep,
         ));
 
-        let mut term = signal(SignalKind::terminate())?;
-        let mut interrupt = signal(SignalKind::interrupt())?;
         tokio::select! {
-            _ = term.recv() => {}
-            _ = interrupt.recv() => {}
+            told = os::told_to_end() => told?,
             () = quit.notified() => {}
         }
         log!("stopping");
@@ -316,20 +282,5 @@ mod run {
             Ok(status) => log!("the app did not open at login: {status}"),
             Err(error) => log!("the app did not open at login: {error}"),
         }
-    }
-
-    /// Under launchd there is no terminal: the log goes to a file, which
-    /// `hidecore logs` shows.
-    fn log_to_file(path: &Path) -> io::Result<()> {
-        if rustix::termios::isatty(std::io::stderr()) {
-            return Ok(());
-        }
-        std::fs::create_dir_all(path.parent().expect("the logs' folder"))?;
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
-        rustix::stdio::dup2_stderr(&file)?;
-        Ok(())
     }
 }

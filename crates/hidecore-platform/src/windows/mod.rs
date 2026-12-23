@@ -8,4 +8,7 @@
 
 mod handle;
 pub mod pipe;
+mod process;
 mod user;
+
+pub use process::{hold_alone, write_errors_to};
