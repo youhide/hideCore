@@ -9,7 +9,7 @@
 //! - [`docker`]: a Docker engine's API;
 //! - [`shell`]: a shell in a container, in the user's terminal;
 //! - [`terminal`]: hideCore's commands on the `PATH` of the user's terminals;
-//! - [`files`]: the files of volumes and images;
+//! - [`files`]: the files of volumes, images and machines;
 //! - [`machines`]: Linux machines, and a program in one;
 //! - [`networks`]: making a network, and who is in it;
 //! - [`work`]: what takes time, with its progress and its output, until it is stopped;

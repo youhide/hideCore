@@ -258,7 +258,7 @@ impl Live {
         Building { shared: building }
     }
 
-    /// Reads what is in a folder of a volume or an image, on a thread of its
+    /// Reads what is in a folder of a [`Place`], on a thread of its
     /// own. It does not wake the VM: while that sleeps, it is an error.
     pub fn folder(
         &self,

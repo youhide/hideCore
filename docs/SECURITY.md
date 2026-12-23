@@ -104,7 +104,7 @@ hideCore, and `scripts/check-machine.sh` the two about machines.
 
 ## Files that the agent reads
 
-The app looks into volumes and images through the agent, which has all of the VM.
+The app looks into volumes, images and machines through the agent, which has all of the VM.
 
 - Each path is opened by the kernel inside its root (`openat2`), wherever links point, and never
   on another file system. FIFOs and devices are not opened. The same holds for the files of a

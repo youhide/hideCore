@@ -1,6 +1,7 @@
 //! Finds the files of a volume or an image (ADR 0020): a volume where Docker
 //! says it is, and an image as a view of its layers that containerd, which
-//! Docker keeps them in, holds for as long as it is looked at.
+//! Docker keeps them in, holds for as long as it is looked at. And those of a Linux
+//! machine, in its folder.
 
 use std::io;
 use std::os::fd::OwnedFd;
@@ -9,7 +10,9 @@ use std::path::{Path, PathBuf};
 use bollard::Docker;
 use bollard::query_parameters::InspectImageOptions;
 use hidecore_core::files::Place;
-use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags, StatxFlags, openat, openat2, statx};
+use hidecore_core::machine::check_name;
+use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags, StatxFlags, open, openat, openat2, statx};
+use rustix::io::Errno;
 
 use crate::containerd::{Containerd, View, chain, root_of};
 use crate::files::Tree;
@@ -47,6 +50,8 @@ impl Engine {
                 Ok(Opened { tree, view: None })
             }
             Place::Image { name } => self.image(&docker, name).await,
+            // `machine` opens those: they are none of Docker's.
+            Place::Machine { .. } => Err(io::ErrorKind::Unsupported.into()),
         }
     }
 
@@ -122,6 +127,26 @@ impl Engine {
     }
 }
 
+/// Opens the files of a Linux machine, as its own `/` has them on the disk. `machines` is
+/// the folder with a folder for each. What the machine mounts, such as the host's folders,
+/// is not in it.
+pub fn machine(machines: &Path, name: &str) -> io::Result<Opened> {
+    check_name(name).map_err(io::Error::other)?;
+    let root = open(
+        machines.join(name).join("root"),
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| match error {
+        Errno::NOENT => io::Error::other(format!("there is no machine named {name}")),
+        error => error.into(),
+    })?;
+    Ok(Opened {
+        tree: Tree::whole(root),
+        view: None,
+    })
+}
+
 impl Opened {
     pub async fn close(self) {
         // The mount goes first: it uses what the view holds.
@@ -139,5 +164,28 @@ fn refused(error: bollard::errors::Error) -> io::Error {
             io::Error::other(message)
         }
         error => io::Error::other(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn only_the_files_of_a_machine_are_opened() {
+        let machines = tempfile::tempdir().unwrap();
+        fs::create_dir_all(machines.path().join("ubuntu/root/etc")).unwrap();
+        fs::create_dir(machines.path().join("odd")).unwrap();
+        symlink("/", machines.path().join("odd/root")).unwrap();
+        let open = |name: &str| machine(machines.path(), name).map(drop);
+        assert!(open("ubuntu").is_ok());
+        let gone = open("gone").unwrap_err().to_string();
+        assert_eq!(gone, "there is no machine named gone");
+        for name in ["", "..", "../ubuntu", "ubuntu/root", "odd"] {
+            assert!(open(name).is_err(), "{name}");
+        }
     }
 }

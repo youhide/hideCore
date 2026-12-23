@@ -72,3 +72,11 @@ the connection dies.
 - The agent's side is a library too, so that it is tested on Linux against a
   real Docker, without a VM.
 - Guest and daemon must speak the same requests: protocol 7.
+
+## Later: the files of Linux machines
+
+Since 2026-12-23 a machine ([ADR 0023](0023-linux-machines.md)) is a third place to look
+into, with the same requests. The agent opens the folder with its files on the data disk,
+whether the machine runs or not, and asks Docker for nothing. As in an image, an absolute
+symlink starts at the machine's root. What the machine mounts is not in that folder: the
+host's folders that it sees show empty, and the user has those already. Protocol 16.

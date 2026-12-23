@@ -1,4 +1,4 @@
-//! The files of a volume or an image (ADR 0020), read by the guest's agent on
+//! The files of a volume, an image or a machine (ADR 0020), read by the guest's agent on
 //! a connection that neither wakes the VM nor keeps it up, and copies of them
 //! on this machine.
 
@@ -16,7 +16,7 @@ use crate::control::Client;
 use crate::docker::Stopper;
 use crate::socket::Socket;
 
-/// A volume or an image that is open.
+/// A volume, an image or a machine that is open.
 pub struct Files {
     socket: Socket,
     input: BufReader<Socket>,
