@@ -7,7 +7,6 @@
 //! platform.
 
 use std::io;
-use std::os::unix::net::UnixStream as StdUnixStream;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
@@ -20,7 +19,7 @@ use hidecore_core::machine;
 use hidecore_core::model::{
     EngineState, Environment, EnvironmentKind, Https, LostPort, Status, VmUsage,
 };
-use tokio::net::UnixStream;
+use hidecore_platform::ipc::{self, BlockingStream, Stream};
 use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::agent::Agent;
@@ -39,7 +38,7 @@ pub trait Backend: Send + Sync + 'static {
 /// A running machine. Every call blocks.
 pub trait Machine: Send + Sync + 'static {
     /// Opens a vsock connection to `port` in the guest.
-    fn connect(&self, port: u32) -> io::Result<StdUnixStream>;
+    fn connect(&self, port: u32) -> io::Result<BlockingStream>;
     /// Whether it still runs: the guest may have powered itself off.
     fn running(&self) -> bool;
     /// Stops it at once, as pulling the plug.
@@ -281,7 +280,7 @@ impl<B: Backend> Engine<B> {
     /// A connection to `port` in the guest if the machine runs, without
     /// starting or resuming it, nor waiting while it starts or stops: for
     /// what only matters while it runs.
-    pub async fn connect_running(&self, port: u32) -> io::Result<Option<UnixStream>> {
+    pub async fn connect_running(&self, port: u32) -> io::Result<Option<Stream>> {
         if *self.state.borrow() != EngineState::Running {
             return Ok(None);
         }
@@ -297,7 +296,7 @@ impl<B: Backend> Engine<B> {
 
     /// A connection to `port` in the guest if the machine is up, resuming it
     /// if it is frozen, but never starting it.
-    pub async fn connect_up(&self, port: u32) -> io::Result<Option<UnixStream>> {
+    pub async fn connect_up(&self, port: u32) -> io::Result<Option<Stream>> {
         let machine = {
             let slot = self.machine.lock().await;
             let Some(machine) = slot.as_ref().cloned() else {
@@ -312,7 +311,7 @@ impl<B: Backend> Engine<B> {
     }
 
     /// A connection to `port` in the guest, starting the machine if needed.
-    pub async fn connect(&self, port: u32) -> io::Result<UnixStream> {
+    pub async fn connect(&self, port: u32) -> io::Result<Stream> {
         let machine = self.machine().await?;
         connect(&machine, port).await
     }
@@ -637,11 +636,10 @@ async fn set_clock<M: Machine>(machine: &Arc<M>) -> io::Result<()> {
     }
 }
 
-async fn connect<M: Machine>(machine: &Arc<M>, port: u32) -> io::Result<UnixStream> {
+async fn connect<M: Machine>(machine: &Arc<M>, port: u32) -> io::Result<Stream> {
     let machine = machine.clone();
     let stream = blocking(move || machine.connect(port)).await?;
-    stream.set_nonblocking(true)?;
-    UnixStream::from_std(stream)
+    ipc::adopt(stream)
 }
 
 async fn blocking<R: Send + 'static>(
@@ -690,8 +688,8 @@ pub(crate) mod tests {
     }
 
     impl Machine for FakeMachine {
-        fn connect(&self, port: u32) -> io::Result<StdUnixStream> {
-            let (ours, theirs) = StdUnixStream::pair()?;
+        fn connect(&self, port: u32) -> io::Result<BlockingStream> {
+            let (ours, theirs) = BlockingStream::pair()?;
             let running = self.running.clone();
             std::thread::spawn(move || match port {
                 AGENT_PORT => agent(theirs, &running),
@@ -728,7 +726,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn agent(mut stream: StdUnixStream, running: &AtomicBool) {
+    fn agent(mut stream: BlockingStream, running: &AtomicBool) {
         let mut decoder = FrameDecoder::new();
         let mut buffer = [0; 4096];
         while let Ok(read) = stream.read(&mut buffer) {
@@ -766,7 +764,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn echo(mut stream: StdUnixStream) {
+    fn echo(mut stream: BlockingStream) {
         let mut decoder = FrameDecoder::new();
         let mut buffer = [0; 4096];
         loop {

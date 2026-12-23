@@ -9,8 +9,8 @@ use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{
     ClientMessage, FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode,
 };
+use hidecore_platform::ipc::{Listener, Stream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Notify;
 
 use crate::engine::{Backend, Engine};
@@ -19,14 +19,14 @@ use crate::machines::{self, ForMachines};
 /// Tells `quit` when a client wants the daemon to end. `host` is what machines
 /// get as they start.
 pub async fn serve<B: Backend>(
-    listener: UnixListener,
+    mut listener: Listener,
     engine: Arc<Engine<B>>,
     quit: Arc<Notify>,
     host: Arc<ForMachines>,
 ) {
     loop {
         match listener.accept().await {
-            Ok((client, _)) => {
+            Ok(client) => {
                 let (engine, quit) = (engine.clone(), quit.clone());
                 let host = host.clone();
                 tokio::spawn(async move {
@@ -44,7 +44,7 @@ pub async fn serve<B: Backend>(
 }
 
 async fn session<B: Backend>(
-    mut client: UnixStream,
+    mut client: Stream,
     engine: &Arc<Engine<B>>,
     quit: &Notify,
     host: &ForMachines,
@@ -133,7 +133,7 @@ async fn session<B: Backend>(
 
 /// The engine's status now and after each change, until the client leaves. A
 /// client slow to read gets the latest state, not every one in between.
-async fn watch<B: Backend>(mut client: UnixStream, engine: &Arc<Engine<B>>) -> io::Result<()> {
+async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::Result<()> {
     let mut state = engine.state();
     let mut machines = engine.machines();
     let mut lost_ports = engine.lost_ports();
@@ -174,7 +174,7 @@ async fn watch<B: Backend>(mut client: UnixStream, engine: &Arc<Engine<B>>) -> i
 /// until either leaves or the VM stops. Like watching, it is not use, unless
 /// the client says so with `wake`.
 async fn files<B: Backend>(
-    mut client: UnixStream,
+    mut client: Stream,
     engine: &Arc<Engine<B>>,
     place: Place,
     wake: bool,
@@ -220,7 +220,7 @@ async fn files<B: Backend>(
     }
 }
 
-pub async fn send(client: &mut UnixStream, message: &ServerMessage) -> io::Result<()> {
+pub async fn send(client: &mut Stream, message: &ServerMessage) -> io::Result<()> {
     client
         .write_all(&encode(message).map_err(io::Error::other)?)
         .await
@@ -238,11 +238,12 @@ fn result(outcome: io::Result<()>) -> ServerMessage {
 #[cfg(test)]
 mod tests {
     use hidecore_core::machine::{Choices, NewMachine, Progress, Session};
+    use hidecore_platform::ipc;
 
     use super::*;
     use crate::engine::tests::FakeBackend;
 
-    async fn next(client: &mut UnixStream, decoder: &mut FrameDecoder) -> ServerMessage {
+    async fn next(client: &mut Stream, decoder: &mut FrameDecoder) -> ServerMessage {
         let mut buffer = [0; 1024];
         loop {
             if let Some(message) = decoder.next_message().expect("decodes") {
@@ -258,8 +259,8 @@ mod tests {
     async fn ask(
         engine: &Arc<Engine<Arc<FakeBackend>>>,
         message: &ClientMessage,
-    ) -> (UnixStream, FrameDecoder, ServerMessage) {
-        let (mut client, server) = UnixStream::pair().expect("a pair");
+    ) -> (Stream, FrameDecoder, ServerMessage) {
+        let (mut client, server) = ipc::pair().expect("a pair");
         let engine = engine.clone();
         tokio::spawn(async move {
             session(server, &engine, &Notify::new(), &ForMachines::default()).await
@@ -366,7 +367,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn quitting_is_answered_first_and_only_after_a_hello() {
         let engine = Engine::new(Arc::new(FakeBackend::default()));
-        let (mut client, server) = UnixStream::pair().expect("a pair");
+        let (mut client, server) = ipc::pair().expect("a pair");
         let quit = Arc::new(Notify::new());
         tokio::spawn({
             let quit = quit.clone();
@@ -392,7 +393,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_watcher_hears_each_change() {
         let engine = Engine::new(Arc::new(FakeBackend::default()));
-        let (mut client, server) = UnixStream::pair().expect("a pair");
+        let (mut client, server) = ipc::pair().expect("a pair");
         let session = tokio::spawn({
             let engine = engine.clone();
             async move { session(server, &engine, &Notify::new(), &ForMachines::default()).await }
@@ -435,7 +436,7 @@ mod tests {
     async fn the_status_says_what_the_vm_costs_and_the_settings_in_use() {
         let engine = Engine::new(Arc::new(FakeBackend::default()));
         engine.config.set("[vm]\ncpus = 2\n".into()).expect("once");
-        let (mut client, server) = UnixStream::pair().expect("a pair");
+        let (mut client, server) = ipc::pair().expect("a pair");
         tokio::spawn({
             let engine = engine.clone();
             async move { session(server, &engine, &Notify::new(), &ForMachines::default()).await }

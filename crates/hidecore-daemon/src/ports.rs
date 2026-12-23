@@ -589,7 +589,7 @@ async fn flow<B: Backend>(
     guest
         .write_all(&encode(&target).map_err(io::Error::other)?)
         .await?;
-    let (mut reader, mut writer) = guest.split();
+    let (mut reader, mut writer) = tokio::io::split(guest);
     let last_reply = Mutex::new(Instant::now());
     // Each loop runs to its end: neither is cancelled halfway through a
     // datagram.

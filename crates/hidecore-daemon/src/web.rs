@@ -670,7 +670,6 @@ async fn send(mut client: TcpStream, page: &Page, only_head: bool) -> io::Result
 #[cfg(test)]
 pub(crate) mod tests {
     use std::io::{Read, Write};
-    use std::os::unix::net::UnixStream as StdUnixStream;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -678,6 +677,7 @@ pub(crate) mod tests {
         AGENT_PORT, GUEST_PROTOCOL_VERSION, HostMessage, Protocol, PublishedPort,
     };
     use hidecore_core::machine;
+    use hidecore_platform::ipc::{self, BlockingStream};
 
     use super::*;
     use crate::engine::Machine;
@@ -718,7 +718,7 @@ pub(crate) mod tests {
         sites: Mutex<Vec<Site>>,
         ports: Mutex<Vec<PublishedPort>>,
         machines: Mutex<Vec<machine::Machine>>,
-        feeds: Mutex<Vec<StdUnixStream>>,
+        feeds: Mutex<Vec<BlockingStream>>,
     }
 
     impl Guest {
@@ -736,7 +736,7 @@ pub(crate) mod tests {
             feeds.retain_mut(|feed| feed.write_all(&frame).is_ok());
         }
 
-        fn agent(self: &Arc<Self>, mut stream: StdUnixStream, up: &Mutex<bool>) {
+        fn agent(self: &Arc<Self>, mut stream: BlockingStream, up: &Mutex<bool>) {
             let mut decoder = FrameDecoder::new();
             let mut buffer = [0; 4096];
             while let Ok(read) = stream.read(&mut buffer) {
@@ -770,9 +770,8 @@ pub(crate) mod tests {
             }
         }
 
-        async fn container(stream: StdUnixStream) -> io::Result<()> {
-            stream.set_nonblocking(true)?;
-            let mut stream = tokio::net::UnixStream::from_std(stream)?;
+        async fn container(stream: BlockingStream) -> io::Result<()> {
+            let mut stream = ipc::adopt(stream)?;
             let mut decoder = FrameDecoder::new();
             let target = loop {
                 if let Some(target) = decoder.next_message().map_err(io::Error::other)? {
@@ -851,8 +850,8 @@ pub(crate) mod tests {
             None
         }
 
-        fn connect(&self, port: u32) -> io::Result<StdUnixStream> {
-            let (ours, theirs) = StdUnixStream::pair()?;
+        fn connect(&self, port: u32) -> io::Result<BlockingStream> {
+            let (ours, theirs) = BlockingStream::pair()?;
             let (guest, up) = (self.guest.clone(), self.up.clone());
             match port {
                 AGENT_PORT => drop(std::thread::spawn(move || guest.agent(theirs, &up))),

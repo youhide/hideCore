@@ -11,15 +11,15 @@ use std::sync::Arc;
 use hidecore_core::guest::{STREAM_PORT, StreamTarget};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::encode;
+use hidecore_platform::ipc::{Listener, Stream};
 use tokio::io::AsyncWriteExt;
-use tokio::net::{UnixListener, UnixStream};
 
 use crate::engine::{Backend, Engine};
 
-pub async fn serve<B: Backend>(listener: UnixListener, engine: Arc<Engine<B>>) {
+pub async fn serve<B: Backend>(mut listener: Listener, engine: Arc<Engine<B>>) {
     loop {
         match listener.accept().await {
-            Ok((client, _)) => {
+            Ok(client) => {
                 let engine = engine.clone();
                 tokio::spawn(async move {
                     if let Err(error) = forward(client, &engine).await {
@@ -37,10 +37,10 @@ pub async fn serve<B: Backend>(listener: UnixListener, engine: Arc<Engine<B>>) {
 
 /// The socket of who only watches: the same API, for connections that must
 /// not decide whether the VM runs.
-pub async fn watch<B: Backend>(listener: UnixListener, engine: Arc<Engine<B>>) {
+pub async fn watch<B: Backend>(mut listener: Listener, engine: Arc<Engine<B>>) {
     loop {
         match listener.accept().await {
-            Ok((client, _)) => {
+            Ok(client) => {
                 let engine = engine.clone();
                 tokio::spawn(async move {
                     if let Err(error) = observe(client, &engine).await {
@@ -56,7 +56,7 @@ pub async fn watch<B: Backend>(listener: UnixListener, engine: Arc<Engine<B>>) {
     }
 }
 
-async fn forward<B: Backend>(client: UnixStream, engine: &Arc<Engine<B>>) -> io::Result<()> {
+async fn forward<B: Backend>(client: Stream, engine: &Arc<Engine<B>>) -> io::Result<()> {
     let _activity = engine.activity();
     let guest = engine.connect(STREAM_PORT).await?;
     carry(client, guest).await
@@ -64,7 +64,7 @@ async fn forward<B: Backend>(client: UnixStream, engine: &Arc<Engine<B>>) -> io:
 
 /// Closes at once unless the VM runs, and when it stops. A freeze leaves the
 /// connection as it is.
-async fn observe<B: Backend>(client: UnixStream, engine: &Arc<Engine<B>>) -> io::Result<()> {
+async fn observe<B: Backend>(client: Stream, engine: &Arc<Engine<B>>) -> io::Result<()> {
     let mut state = engine.state();
     let Some(guest) = engine.connect_running(STREAM_PORT).await? else {
         return Ok(());
@@ -79,7 +79,7 @@ async fn observe<B: Backend>(client: UnixStream, engine: &Arc<Engine<B>>) -> io:
     }
 }
 
-async fn carry(client: UnixStream, mut guest: UnixStream) -> io::Result<()> {
+async fn carry(client: Stream, mut guest: Stream) -> io::Result<()> {
     guest
         .write_all(&encode(&StreamTarget::Docker).map_err(io::Error::other)?)
         .await?;
@@ -100,6 +100,8 @@ async fn carry(client: UnixStream, mut guest: UnixStream) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use hidecore_core::paths::Paths;
+    use hidecore_platform::ipc;
     use tokio::io::AsyncReadExt;
 
     use super::*;
@@ -107,18 +109,17 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_client_wakes_the_engine_and_talks_to_docker() {
-        let dir = std::env::temp_dir().join(format!("hidecored-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("makes a folder");
-        let socket = dir.join("docker.sock");
-        let _ = std::fs::remove_file(&socket);
+        let home = tempfile::tempdir().expect("a folder");
+        let socket = Paths::for_home(home.path()).docker_socket;
+        std::fs::create_dir_all(home.path().join(".hidecore/run")).expect("makes a folder");
         let backend = Arc::new(FakeBackend::default());
         let engine = Engine::new(backend.clone());
         tokio::spawn(serve(
-            UnixListener::bind(&socket).expect("binds"),
+            Listener::bind(&socket).expect("binds"),
             engine.clone(),
         ));
 
-        let mut client = UnixStream::connect(&socket).await.expect("connects");
+        let mut client = ipc::connect(&socket).await.expect("connects");
         client
             .write_all(b"GET /_ping HTTP/1.1\r\n\r\n")
             .await
@@ -130,10 +131,9 @@ mod tests {
             engine.status().state,
             hidecore_core::model::EngineState::Running
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
-    async fn ping(stream: &mut UnixStream) {
+    async fn ping(stream: &mut Stream) {
         stream.write_all(b"ping").await.expect("writes");
         let mut echoed = [0; 4];
         stream.read_exact(&mut echoed).await.expect("reads");
@@ -144,7 +144,7 @@ mod tests {
     async fn a_watcher_neither_starts_nor_keeps_the_engine() {
         let engine = Engine::new(Arc::new(FakeBackend::default()));
         let connect = || {
-            let (client, server) = UnixStream::pair().expect("a pair");
+            let (client, server) = ipc::pair().expect("a pair");
             let engine = engine.clone();
             tokio::spawn(async move { observe(server, &engine).await });
             client
