@@ -9,6 +9,10 @@
 //!   Terminals that find none have that folder at the end of their `PATH`
 //!   ([`hidecore_client::terminal`]).
 //!
+//! - On a Mac so is what keeps registry passwords in the keychain. An engine that was
+//!   removed leaves its name in Docker's configuration, and without a program of that
+//!   name `docker pull` fails, for public images too.
+//!
 //! Links that point into a hideCore.app are hideCore's own: they follow the
 //! app when it moves, and go when hideCore's data is deleted.
 
@@ -19,6 +23,12 @@ use std::path::{Path, PathBuf};
 use hidecore_client::terminal;
 
 const PLUGINS: [&str; 2] = ["docker-compose", "docker-buildx"];
+
+const KEYCHAIN: &str = "docker-credential-osxkeychain";
+
+/// The names that Docker's configuration may ask for it by. Docker Desktop's own program
+/// keeps the passwords in the same place.
+const KEYCHAIN_NAMES: [&str; 2] = [KEYCHAIN, "docker-credential-desktop"];
 
 /// Where the systems have the disks that come and go.
 const DISKS: [&str; 4] = ["/Volumes", "/media", "/run/media", "/mnt"];
@@ -76,6 +86,16 @@ fn offer_commands(bundled: &Path, data_dir: &Path) -> io::Result<()> {
     {
         relink(&contents.join("MacOS/hidecore"), &bin.join("hidecore"))?;
     }
+    let keychain = bundled.join("bin").join(KEYCHAIN);
+    if keychain.exists() {
+        for name in KEYCHAIN_NAMES {
+            let link = bin.join(name);
+            // One that somebody put there does the same.
+            if is_ours(&link) || !link.exists() {
+                relink(&keychain, &link)?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -86,6 +106,7 @@ pub fn withdraw(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
         .iter()
         .map(|plugin| docker_config.join("cli-plugins").join(plugin))
         .chain([bin.join("docker")])
+        .chain(KEYCHAIN_NAMES.map(|name| bin.join(name)))
         .chain(cfg!(target_os = "macos").then(|| bin.join("hidecore")))
     {
         if is_ours(&link) {
@@ -223,6 +244,33 @@ mod tests {
             assert_eq!(fs::read_link(&link).unwrap(), target);
         }
         assert!(data.join("bin/docker").exists());
+    }
+
+    #[test]
+    fn passwords_stay_in_the_keychain_when_another_engine_goes() {
+        let root = tempfile::tempdir().unwrap();
+        let bundled = bundle(root.path());
+        let (docker_config, data) = (root.path().join(".docker"), root.path().join("data"));
+        // A bundle for Linux has none.
+        offer(&bundled, &docker_config, &data).unwrap();
+        for name in KEYCHAIN_NAMES {
+            assert!(!data.join("bin").join(name).is_symlink());
+        }
+
+        let program = bundled.join("bin").join(KEYCHAIN);
+        fs::write(&program, "").unwrap();
+        let own = data.join("bin/docker-credential-desktop");
+        fs::write(&own, "the user's").unwrap();
+        offer(&bundled, &docker_config, &data).unwrap();
+        let link = data.join("bin").join(KEYCHAIN);
+        assert_eq!(fs::read_link(&link).unwrap(), program);
+        assert_eq!(fs::read_to_string(&own).unwrap(), "the user's");
+        fs::remove_file(&own).unwrap();
+        offer(&bundled, &docker_config, &data).unwrap();
+        assert_eq!(fs::read_link(&own).unwrap(), program);
+
+        withdraw(&docker_config, &data).unwrap();
+        assert_eq!(fs::read_dir(data.join("bin")).unwrap().count(), 0);
     }
 
     #[test]
