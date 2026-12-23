@@ -9,7 +9,7 @@ It is there in every terminal opened after hideCore's first start. If yours does
 
 | Command | What it does |
 | --- | --- |
-| `hidecore start` | Starts hideCore, now and at every login |
+| `hidecore start` | Starts hideCore, now and [at every login](settings.md#the-app) |
 | `hidecore stop` | Stops it and everything in it, until the next `start` |
 | `hidecore status` | Whether it runs, what runs in it, and which engine Docker commands use |
 | `hidecore status --memory` | The same, and where the memory goes |
