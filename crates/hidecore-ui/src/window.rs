@@ -5,6 +5,9 @@
 #[cfg(feature = "pictures")]
 mod pictures;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     Action, AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
     IntoElement, KeyDownEvent, MouseMoveEvent, PlatformInput, Render, Role, ScrollHandle,
@@ -132,6 +135,9 @@ pub struct MainWindow {
     sidebar: Sidebar,
     /// The sidebar's button keeps the keyboard when it moves with it.
     sidebar_button: FocusHandle,
+    sections: ScrollHandle,
+    /// Has the sidebar scroll to the selected section, once.
+    show_section: Rc<Cell<bool>>,
     focus_handle: FocusHandle,
     store: Entity<Store>,
     search: Entity<TextField>,
@@ -238,6 +244,8 @@ impl MainWindow {
             section,
             sidebar,
             sidebar_button: cx.focus_handle(),
+            sections: ScrollHandle::new(),
+            show_section: Rc::new(Cell::new(true)),
             focus_handle,
             _subscriptions: vec![
                 shown::each(window, cx, |window, cx| {
@@ -375,6 +383,7 @@ impl MainWindow {
     }
 
     fn sidebar_changed(&mut self, cx: &mut Context<Self>) {
+        self.show_section.set(true);
         crate::set_menus(self.sidebar.shows(), cx);
         cx.notify();
     }
@@ -423,6 +432,7 @@ impl MainWindow {
             search.set_placeholder(section.search_hint());
         });
         self.section = section;
+        self.show_section.set(true);
         if self.sidebar.floats() {
             self.sidebar.dismiss();
             self.sidebar_changed(cx);
@@ -592,7 +602,11 @@ impl MainWindow {
                     .aria_label("Sections")
                     .flex_1()
                     .min_h_0()
-                    .child(scroll_bar::page("sections-page", "Sections", groups).without_keys()),
+                    .child(
+                        scroll_bar::page("sections-page", "Sections", groups)
+                            .with(&self.sections)
+                            .without_keys(),
+                    ),
             )
             .child(engine::footer(&self.store, cx))
     }
@@ -611,7 +625,10 @@ impl MainWindow {
             .rounded_md()
             .text_sm()
             .when(selected, |row| {
-                row.bg(colors.accent).text_color(colors.on_accent)
+                row.relative()
+                    .bg(colors.accent)
+                    .text_color(colors.on_accent)
+                    .child(scroll_bar::in_sight(&self.sections, &self.show_section))
             })
             .when(!selected, |row| row.hover(|row| row.bg(colors.hover)))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(section, cx)))

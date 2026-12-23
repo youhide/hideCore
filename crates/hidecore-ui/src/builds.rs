@@ -440,7 +440,7 @@ impl Render for StepsView {
         .track_scroll(&self.scroll)
         .size_full()
         .pt_2()
-        .pb_3();
+        .pb_2();
         let list = scroll_bar::list("steps", "Steps", &self.scroll, list);
         let about = match problem {
             Some(problem) => SharedString::from(problem),
