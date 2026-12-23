@@ -108,8 +108,11 @@ mod escape {
         }
         let folder = tempfile::tempdir()?;
         fs::set_permissions(folder.path(), Permissions::from_mode(0o755))?;
+        // Who runs it next may not enter the folder that it was built in.
+        let program = folder.path().join("escape");
+        fs::copy(std::env::current_exe()?, &program)?;
         let mut held = true;
-        let mut boxed = start(Command::new(std::env::current_exe()?).arg("box"))?;
+        let mut boxed = start(Command::new(program).arg("box"))?;
         let (containers, machines) = (FOR_CONTAINERS, FOR_MACHINES);
         let line = |inside, range: Range| format!("{inside} {} {}\n", range.first, range.count);
         let map = format!("0 {HOST} 1\n") + &line(1, containers) + &line(MACHINE, machines);
