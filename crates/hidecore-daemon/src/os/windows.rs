@@ -1,27 +1,28 @@
-//! Windows, where the engine is still to come (ADR 0033).
+//! Windows (ADR 0033).
 
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-use hidecore_core::machine::Terminal;
 use hidecore_core::paths::Paths;
-use hidecore_platform::ipc::BlockingStream;
 use hidecore_platform::windows::{hold_alone, write_errors_to};
+use hidecore_session::own;
 use socket2::Socket;
 use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
 
-use super::Folder;
-
 #[path = "folders.rs"]
 mod folders;
+#[path = "programs.rs"]
+mod programs;
 
 pub use folders::{Folders, path_here};
+pub use programs::run;
 
+/// Becomes what runs a command in a terminal that a machine asked for, if the daemon itself
+/// started this to.
 pub fn begin() -> io::Result<()> {
-    Ok(())
+    own::enter()
 }
 
 /// What no machine sees of this computer's folders: hideCore's own, and the one with the disk
@@ -80,20 +81,4 @@ pub fn browser() -> Vec<OsString> {
 /// port too, and get the connections. What `claim` asks for elsewhere would here let it.
 pub fn claim(socket: &Socket) -> io::Result<()> {
     hold_alone(socket)
-}
-
-/// No command runs here yet.
-pub enum Running {}
-
-impl Running {
-    pub fn carry(self, _: BlockingStream) -> io::Result<()> {
-        match self {}
-    }
-}
-
-pub fn run(_: Command, _: Vec<String>, _: &Folder, _: Option<&Terminal>) -> io::Result<Running> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "hideCore does not run commands for machines on Windows yet",
-    ))
 }

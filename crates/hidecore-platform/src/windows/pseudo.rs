@@ -12,7 +12,8 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 use windows_sys::Win32::System::Console::{
-    COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole,
+    COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, PSEUDOCONSOLE_INHERIT_CURSOR,
+    ResizePseudoConsole,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
@@ -91,14 +92,26 @@ impl Child {
     }
 }
 
+/// What a terminal answers that is asked where its cursor is, and has it at the top.
+pub const AT_THE_TOP: &[u8] = b"\x1b[1;1R";
+
 /// Starts `program` in a new console, with this process's environment and `more`.
+///
+/// With `goes_on` the console begins below what the terminal shows already, and does not clear
+/// it. It asks for the cursor first, and does nothing until somebody answered.
 pub fn start(
     program: &Path,
-    args: &[&str],
-    more: &[(&str, &OsStr)],
+    args: &[&OsStr],
+    more: Vec<(OsString, OsString)>,
     folder: &Path,
     size: (u16, u16),
+    goes_on: bool,
 ) -> io::Result<Started> {
+    let flags = if goes_on {
+        PSEUDOCONSOLE_INHERIT_CURSOR
+    } else {
+        0
+    };
     let ((from_us, input), (output, to_us)) = (io::pipe()?, io::pipe()?);
     let mut console: HPCON = 0;
     // SAFETY: the pipes are open until the call is over, and the console has its own handles
@@ -108,7 +121,7 @@ pub fn start(
             coord(size),
             from_us.as_raw_handle(),
             to_us.as_raw_handle(),
-            0,
+            flags,
             &mut console,
         )
     })?;
@@ -117,7 +130,7 @@ pub fn start(
     let job = Job::new()?;
 
     let mut line = Vec::new();
-    for word in std::iter::once(program.as_os_str()).chain(args.iter().map(OsStr::new)) {
+    for word in std::iter::once(program.as_os_str()).chain(args.iter().copied()) {
         if !line.is_empty() {
             line.push(u16::from(b' '));
         }
@@ -238,14 +251,10 @@ fn quote(word: &OsStr, line: &mut Vec<u16>) {
 }
 
 /// This process's variables with `more`, as one that is started takes them.
-fn environment(more: &[(&str, &OsStr)]) -> Vec<u16> {
+fn environment(more: Vec<(OsString, OsString)>) -> Vec<u16> {
     // Windows wants them in order, and knows no capitals in a name.
     let mut all: BTreeMap<OsString, (OsString, OsString)> = BTreeMap::new();
-    let ours = std::env::vars_os();
-    let more = more
-        .iter()
-        .map(|(name, value)| ((*name).into(), (*value).into()));
-    for (name, value) in ours.chain(more) {
+    for (name, value) in std::env::vars_os().chain(more) {
         all.insert(name.to_ascii_uppercase(), (name, value));
     }
     let mut block = Vec::new();
@@ -275,9 +284,17 @@ mod tests {
     /// Runs a test of this program again, in a console of its own.
     fn again(test: &str, role: &str) -> Started {
         let program = std::env::current_exe().unwrap();
-        let args = ["--exact", test, "--nocapture"];
-        let more = [(ROLE, OsStr::new(role))];
-        start(&program, &args, &more, &std::env::temp_dir(), (91, 17)).unwrap()
+        let args = ["--exact", test, "--nocapture"].map(OsStr::new);
+        let more = vec![(ROLE.into(), role.into())];
+        start(
+            &program,
+            &args,
+            more,
+            &std::env::temp_dir(),
+            (91, 17),
+            false,
+        )
+        .unwrap()
     }
 
     /// What is on the screen until `until` was said.

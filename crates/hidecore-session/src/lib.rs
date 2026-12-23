@@ -7,11 +7,17 @@
 //! host, where [`own`] starts it.
 
 mod attend;
-#[cfg(unix)]
+#[cfg_attr(windows, path = "own/windows.rs")]
 pub mod own;
-#[cfg(unix)]
 mod program;
 
 pub use attend::{attend, size, terminal};
+pub use program::Program;
 #[cfg(unix)]
-pub use program::{Program, resize};
+pub use program::resize;
+
+/// What the two ends have between them.
+#[cfg(windows)]
+type Stream = hidecore_platform::ipc::BlockingStream;
+#[cfg(unix)]
+type Stream = std::os::unix::net::UnixStream;
