@@ -1,6 +1,6 @@
 # 0037. A snapshot is a clone of the machine's files, on a disk that can clone
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
 
 ## Context

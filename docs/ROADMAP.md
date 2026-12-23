@@ -276,14 +276,43 @@ has to be tried first on a Windows computer.
       Removing it stops hideCore and keeps its data, as on macOS. The Release
       workflow builds it. It needs a signature, or SmartScreen warns.
 
+## M9: The app does, and not only shows
+
+Every page of the app can be worked in, without a terminal. What an item can do is in its
+buttons, in a menu under the right mouse button and by the keyboard; what a page can make is
+behind its **+**, and in the middle of the page while it is empty.
+
+- [ ] **What all pages share:** the context menu, as hideGit's; the **+** and its form, as
+      Machines has them; work that takes time shown while it goes, with its output, and
+      stopped by the user; *Copy name* and *Copy ID* everywhere; several items chosen at
+      once; *Delete unused…*, which first says what goes and how much space comes back.
+- [ ] **Projects.** + opens a Compose file or its folder and starts it. Menu: open each
+      service in the browser, logs of all services, the folder, the Compose file, pull and
+      recreate, delete with or without the volumes.
+- [ ] **Containers.** + runs an image: name, ports, folders and volumes, variables, network,
+      restart policy. Menu: open in the browser, shell, logs, files, pause, rename, make it
+      again with other settings, its image, its project.
+- [ ] **Images.** + pulls one, for a chosen processor. Menu: run, pull again, tag, push, save
+      to a file, load from one, what uses it.
+- [ ] **Volumes.** + makes one. Menu: its files, duplicate, export to a file, import from one,
+      what uses it.
+- [ ] **Networks.** + makes one: name, subnet, whether it reaches outside. Menu: connect and
+      disconnect containers.
+- [ ] **Builds.** + builds a folder: Dockerfile, tag, processors, arguments. Menu: build
+      again, the image it made, its folder, its output; the cache's size, and clearing it.
+- [ ] **Machines.** Menu: the `ssh` command, its files, its folder on the host, clone and
+      snapshots once ADR 0037 is there.
+
 ## Next, in this order
 
 Each starts with an ADR. What needs no Mac goes on beside the milestones above. Windows
 (M8) comes before Kubernetes and all that follows it here.
 
-- [ ] The OCI runtime: `runc`, `crun` and Youki measured side by side, in time, memory and
-      what breaks. The best one is the only one: no choice to make later.
-- [ ] Snapshots and clones, of machines first and then of volumes.
+- [x] The OCI runtime: `runc`, `crun` and Youki measured side by side, in time, memory and
+      what breaks. `runc` stays, and is the only one
+      ([ADR 0036](adr/0036-runc-stays-the-oci-runtime.md)).
+- [ ] Snapshots and clones, of machines first and then of volumes
+      ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)).
 - [ ] Kubernetes (k3s) as an environment, off until asked for.
 - [ ] Remote engines over SSH, in the app and through a context of their own.
 - [ ] Windows of graphical Linux programs, shown on the host.
