@@ -78,6 +78,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 tokio-vsock = "0.7"
 toml = "1"
 toml_edit = "0.25.22"
+unicode-segmentation = "1.14"
 # The system's own certificates: a company's network may add to them.
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 windows-registry = "0.101"

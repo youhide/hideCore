@@ -3165,6 +3165,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tray-icon",
+ "unicode-segmentation",
  "zbus 5.19.0",
 ]
 
