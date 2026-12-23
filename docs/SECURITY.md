@@ -97,6 +97,10 @@ holds there with the box in the VM's place, but for this:
 - **Unless it was given a folder.** Then its user is the user of the computer, and what breaks out
   has the user's files, those of a container's root, and those that the users of other machines
   with folders have. A machine for programs that you do not trust gets `--no-share`.
+- **A machine does not read the kernel's log,** also where the computer lets everybody
+  (`kernel.dmesg_restrict` is 0): it is of all that the computer does. A machine has no `/dev/kmsg` and
+  cannot make one, `/proc/kmsg` is not open to it, and a filter refuses it `syslog(2)`. On a Mac, where the log is
+  only the VM's, it is the same.
 - **Ports below 1024** are not a user's to listen on, so nothing of hideCore's is there.
 
 `scripts/check-box.sh` tries the first, the third in part, and the fifth of these on a running
