@@ -35,7 +35,8 @@ GROUPS = [
     ]),
     ("Use", [
         ("containers", "See, start, stop and look into containers and Compose projects."),
-        ("images-volumes", "See images and volumes, read their files, and get the space back."),
+        ("images-volumes", "Pull, push and save images, see volumes, read their files, and get the space back."),
+        ("builds", "Build a folder with a Dockerfile, follow its steps, and clear the build cache."),
         ("files", "Mount folders, reload on save, and keep generated folders fast."),
         ("ports", "Publish ports, and open containers by name without one."),
         ("https", "Open the names of containers over HTTPS with a certificate of your own."),

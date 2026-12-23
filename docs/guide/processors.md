@@ -32,7 +32,11 @@ services:
     platform: linux/arm64
 ```
 
+In the app, the **+** of **Images** asks for which processor to pull.
+
 ## Build one
+
+In the app, the **+** of **Builds** has the processors, and **Both** makes one image for the two. In a terminal:
 
 ```bash
 docker buildx build --platform linux/arm64 -t shop:arm64 .
