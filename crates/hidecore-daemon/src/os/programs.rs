@@ -40,7 +40,18 @@ pub fn run(
     folder: &Folder,
     terminal: Option<&Terminal>,
 ) -> io::Result<Running> {
-    if is_raised()? {
+    start(is_raised()?, ours, command, folder, terminal)
+}
+
+/// As [`run`], from a process that `is_raised` or not.
+fn start(
+    is_raised: bool,
+    ours: Command,
+    command: Vec<String>,
+    folder: &Folder,
+    terminal: Option<&Terminal>,
+) -> io::Result<Running> {
+    if is_raised {
         return Err(io::Error::other(
             "hideCore runs as administrator, and no command does",
         ));
@@ -174,6 +185,24 @@ mod tests {
             assert_eq!(here(Some(other)), home, "{other}");
         }
         assert_eq!(here(None), home);
+    }
+
+    #[test]
+    fn an_administrator_runs_none() {
+        let start = |is_raised| {
+            let folder = Folder {
+                there: None,
+                shares: &[],
+                hidden: &[],
+            };
+            // It gets as far as looking for this one, and nothing is started either way.
+            let command = vec!["hidecore-no-such-program".to_owned()];
+            start(is_raised, Command::new("none"), command, &folder, None).err()
+        };
+        let refused = start(true).expect("refused");
+        assert!(refused.to_string().contains("administrator"), "{refused}");
+        let missing = start(false).expect("there is none");
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound, "{missing}");
     }
 
     #[test]
