@@ -14,7 +14,7 @@ It is there in every terminal opened after hideCore's first start. If yours does
 | `hidecore status` | Whether it runs, what runs in it, and which engine Docker commands use |
 | `hidecore status --memory` | The same, and where the memory goes |
 | `hidecore logs` | What hideCore wrote down. `--follow` goes on printing |
-| `hidecore logs --vm` | What Linux and Docker wrote down |
+| `hidecore logs --vm` | What Linux and Docker wrote down. On Linux it is `--engine` |
 | `hidecore config` | Opens [config.toml](settings.md#the-configuration-file) and checks it |
 
 ## Bring images and volumes
@@ -34,7 +34,7 @@ It is there in every terminal opened after hideCore's first start. If yours does
 | `hidecore machine create NAME` | Makes one. `--distro`, `--share`, `--no-share`, `--no-ports` and `--keep-running` choose |
 | `hidecore machine allow` | On Linux, sets user IDs aside for machines, which asks for your password once |
 | `hidecore machine list` | Those there are, their ports, and who uses them |
-| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running` or `mac-commands` |
+| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running` or `commands` |
 | `hidecore machine start NAME` | Starts it |
 | `hidecore machine stop NAME` | Turns it off |
 | `hidecore machine delete NAME` | Deletes it and everything in it, after asking |
