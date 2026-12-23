@@ -23,8 +23,8 @@ hidecore machine create work --distro debian:12
 A name has small letters, digits and dashes. The first time, the system comes from the internet, which
 takes a while.
 
-On Linux, machines were tried on Ubuntu 26.04 and Fedora 45 in virtual machines, and on no real computer
-yet. If something is wrong there, [tell us](https://github.com/youhide/hideCore/issues).
+On Linux, machines were tried on Ubuntu 26.04 and 22.04, Debian 13 and 12, and Fedora 45 in virtual
+machines, and on no real computer yet. The oldest kernel among those was Linux 5.15. If something is wrong there, [tell us](https://github.com/youhide/hideCore/issues).
 
 ### The first one on Linux
 
