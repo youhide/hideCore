@@ -268,7 +268,7 @@ impl<K: Kind> EventEmitter<ListEvent> for List<K> {}
 impl<K: Kind> List<K> {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let news = cx.observe(&store, |this: &mut Self, _, cx| this.refresh(cx));
-        Self {
+        let mut this = Self {
             store,
             filter: String::new(),
             sort: K::order(),
@@ -285,7 +285,11 @@ impl<K: Kind> List<K> {
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
             _news: news,
-        }
+        };
+        // There may be no more news for long: the window of an app that came at login is
+        // made when everything is known.
+        this.refresh(cx);
+        this
     }
 
     /// What shows while there is no list to show.
