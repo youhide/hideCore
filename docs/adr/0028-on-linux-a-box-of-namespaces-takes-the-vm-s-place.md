@@ -134,8 +134,9 @@ second time for Linux.
 ### 4. The user's systemd starts it
 
 `hidecored` is a systemd user service with `Delegate=yes`, which is what gives
-the box its cgroups. `hidecore start`, or opening the app, writes and enables
-it, and `hidecore stop` takes it away, as on macOS
+the box its cgroups. `hidecore start`, or opening the app, writes and starts
+it, it starts at login unless the user says otherwise
+([ADR 0035](0035-hidecore-starts-at-login-unless-told-not-to.md)), and `hidecore stop` takes it away, as on macOS
 ([ADR 0013](0013-the-daemon-is-the-app-s-launch-agent.md)). It ends at logout,
 as launch agents do. Who wants it to stay runs `loginctl enable-linger`, which
 may ask for a password.

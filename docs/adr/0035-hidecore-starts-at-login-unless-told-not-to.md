@@ -35,7 +35,20 @@ start that somebody asked for:
 With the item in the menu bar turned off, the app does not open at login: nobody would see it.
 
 **On Linux** systemd and the desktop decide: the service is enabled or not, and the app has a file
-in the desktop's autostart folder.
+in the desktop's autostart folder. The daemon keeps both to the setting. It looks when it starts
+and whenever `config.toml` changes, whoever changes it, and nothing that runs is stopped.
+
+1. `hidecore start` starts the service and leaves it to it whether it is enabled. `hidecore stop`
+   disables it and takes the file away, or the app would come at login and start what was stopped.
+2. The file, `io.github.youhide.hidecore.desktop`, opens the app with `--at-login`. It names the
+   package's program, or the copy that an AppImage keeps in `~/.hidecore/app`, whose path stays the
+   same. Once the program is gone, desktops pass over it (`TryExec`).
+3. A file that the user changed, as their desktop does to turn it off, is theirs: it is neither
+   written nor deleted. One that they deleted stays away until the setting goes off and on again.
+4. At login the app waits for the daemon and for a tray, a minute at most, and then has its item
+   there and no window: on Wayland none can be hidden, so there is none before somebody asks for it.
+   Without a tray, as in GNOME without an extension, it ends. So it does if the tray goes before a
+   window was opened, if another hideCore is open, and if the setting or its item is off.
 
 ## Alternatives considered
 
@@ -46,11 +59,20 @@ in the desktop's autostart folder.
 - **Unregistering the agent** when the setting goes off: that stops the engine and all
   containers at that moment.
 
+- **On Linux, the daemon ends at login as on a Mac,** with the service always enabled: what
+  `systemctl` and the desktop list would not be what happens, and `systemctl --user start` would do
+  nothing with the setting off.
+- **On Linux, a file for all users in `/etc/xdg/autostart`:** the app would begin for each of them,
+  whether they use hideCore or not, and an AppImage has no such place.
+
 ## Consequences
 
 - With the setting off, containers that ran before a restart come back when the app opens, not
   before.
-- After a power cut the note is still there, and hideCore starts once at the next login even with
+- On a Mac, after a power cut the note is still there, and hideCore starts once at the next login even with
   the setting off.
 - hideCore stays in System Settings, Login Items, with the setting off: macOS lists what may
   start, not what does.
+- On Linux a change of `config.toml` counts while the engine runs, and otherwise from the next
+  start on.
+- On Linux an app that came at login looks for new versions once its window was opened.

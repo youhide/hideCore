@@ -15,6 +15,8 @@ mod system;
 #[path = "linux.rs"]
 mod system;
 
+#[cfg(target_os = "linux")]
+pub use system::close_app;
 pub use system::{
     COMPUTER, HOST, TOOLS, app, editor, is_due, is_ours, remove_data, start, stop, tidy,
 };

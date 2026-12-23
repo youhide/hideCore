@@ -23,6 +23,8 @@ use crate::settings::Settings;
 use crate::store::Store;
 use crate::{OpenSettings, engine, shown};
 
+#[cfg(target_os = "linux")]
+pub use system::{Early, without_a_window};
 pub use system::{put_away, show_window};
 
 /// What the system's item tells.
@@ -172,7 +174,7 @@ pub struct MenuBar {
 
 impl MenuBar {
     /// It shows once `settings` say so.
-    pub fn new(store: Entity<Store>, settings: &Entity<Settings>, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         // The system calls in the middle of anything: the click waits its turn.
         let (tell, mut told) = mpsc::unbounded();
         let told = cx.spawn(async move |this, cx| {
@@ -187,12 +189,6 @@ impl MenuBar {
             }
         });
         cx.observe(&store, |this, _, cx| this.refresh(cx)).detach();
-        cx.observe(settings, |this, settings, cx| {
-            if let Some(wanted) = settings.read(cx).menu_bar() {
-                this.set_wanted(wanted, cx);
-            }
-        })
-        .detach();
         Self {
             store,
             item: None,
@@ -200,6 +196,16 @@ impl MenuBar {
             tell,
             _told: told,
         }
+    }
+
+    /// Has the item come and go as the settings say.
+    pub fn follow(settings: &Entity<Settings>, cx: &mut Context<Self>) {
+        cx.observe(settings, |this, settings, cx| {
+            if let Some(wanted) = settings.read(cx).menu_bar() {
+                this.set_wanted(wanted, cx);
+            }
+        })
+        .detach();
     }
 
     /// Whether the app can be found again without its window.
@@ -230,6 +236,11 @@ impl MenuBar {
     fn now_shows(&mut self, shows: bool, cx: &mut Context<Self>) {
         // Word of one that the settings took away meanwhile.
         self.shows = shows && self.item.is_some();
+        #[cfg(target_os = "linux")]
+        if !self.shows && system::is_early(cx) {
+            // The user has not opened anything, so nothing opens by itself.
+            return cx.quit();
+        }
         if !self.shows && shown::window(cx).is_none() {
             // Nobody could find the app again.
             show_window(cx);

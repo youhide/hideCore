@@ -49,12 +49,13 @@ pub struct Instance {
 pub enum Found {
     /// None of this version.
     Nobody(Instance),
-    /// Another has shown its window.
+    /// Another, which has shown its window if somebody opened this one.
     Another,
 }
 
-/// Looks for one that runs. An error where nobody can say, as without a D-Bus.
-pub fn find() -> zbus::Result<Found> {
+/// Looks for one that runs. An error where nobody can say, as without a D-Bus. One that
+/// comes `at_login` leaves another as it is.
+pub fn find(at_login: bool) -> zbus::Result<Found> {
     let (tell, asked) = mpsc::unbounded();
     let connection = Connection::session()?;
     connection.object_server().at(PATH, Running(tell))?;
@@ -68,6 +69,7 @@ pub fn find() -> zbus::Result<Found> {
                     name: connection,
                 }));
             }
+            Err(zbus::Error::NameTaken) if at_login => return Ok(Found::Another),
             Err(zbus::Error::NameTaken) if begin.elapsed() < PATIENCE => {}
             Err(error) => return Err(error),
         }

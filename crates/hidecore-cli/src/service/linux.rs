@@ -6,6 +6,7 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use hidecore_core::autostart::Autostart;
 use hidecore_core::paths::Paths;
 use hidecore_core::subids;
 
@@ -58,7 +59,7 @@ pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
         fs::write(&file, unit(&app.join("bin/hidecored"))?)?;
     }
     systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--quiet", SERVICE])?;
+    // Whether it starts at login too, it sees to itself (ADR 0035).
     systemctl(&["restart", SERVICE])
 }
 
@@ -74,12 +75,37 @@ pub fn stop(paths: &Paths) -> io::Result<bool> {
     if file.exists() {
         fs::remove_file(file)?;
     }
+    // The app would come at login, and start what was stopped.
+    Autostart::current(paths).take()?;
     if !on {
         return quit_daemon(paths);
     }
     systemctl(&["daemon-reload"])?;
     wait_until_gone(paths)?;
     Ok(on)
+}
+
+/// Has the app quit, which may be in the tray, with its program about to go. It does so
+/// for one of another version that opens (`instance.rs` there), and this is none.
+pub fn close_app() {
+    const APP: [&str; 4] = [
+        "io.github.youhide.hidecore",
+        "/io/github/youhide/hidecore",
+        "io.github.youhide.hidecore.App",
+        "Open",
+    ];
+    // It fails where no app runs.
+    let _ = Command::new("busctl")
+        .args([
+            "--user",
+            "--quiet",
+            "--auto-start=no",
+            "--timeout=5",
+            "call",
+        ])
+        .args(APP)
+        .args(["s", "none"])
+        .output();
 }
 
 /// Whether a daemon that does not answer is to run.

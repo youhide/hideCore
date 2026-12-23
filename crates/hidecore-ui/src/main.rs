@@ -6,6 +6,8 @@
 mod about;
 mod acknowledgements;
 mod activity;
+#[cfg(target_os = "linux")]
+mod at_login;
 mod builds;
 mod choices;
 mod chrome;
@@ -118,9 +120,14 @@ fn main() {
         );
         std::process::exit(1);
     }
+    let at_login = std::env::args().any(|arg| arg == hidecore_core::autostart::AT_LOGIN);
+    #[cfg(target_os = "linux")]
+    if at_login && !at_login::is_wanted() {
+        return;
+    }
     // An app by itself is somebody's work on it, beside the one they use.
     #[cfg(target_os = "linux")]
-    let instance = match daemon::command().map(|_| instance::find()) {
+    let instance = match daemon::command().map(|_| instance::find(at_login)) {
         Some(Ok(instance::Found::Another)) => return,
         Some(Ok(instance::Found::Nobody(instance))) => Some(instance),
         Some(Err(error)) => {
@@ -136,7 +143,7 @@ fn main() {
     // Opened again, from the Finder or the Dock, while its window is away.
     #[cfg(target_os = "macos")]
     application.on_reopen(menu_bar::show_window);
-    application.run(|cx: &mut App| {
+    application.run(move |cx: &mut App| {
         cx.bind_keys([
             KeyBinding::new("tab", FocusNext, None),
             KeyBinding::new("shift-tab", FocusPrevious, None),
@@ -167,8 +174,15 @@ fn main() {
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
         prompt::init(cx);
         remembered::init(cx);
-        // The daemon opens it so when the user logs in (ADR 0035).
-        let at_login = cfg!(target_os = "macos") && std::env::args().any(|arg| arg == "--at-login");
+        // Opened so when the user logs in (ADR 0035). On Linux no window can be hidden:
+        // there is none until it is asked for.
+        #[cfg(target_os = "linux")]
+        if at_login {
+            menu_bar::without_a_window(cx);
+        } else {
+            window::open(None, true, cx);
+        }
+        #[cfg(not(target_os = "linux"))]
         window::open(None, !at_login, cx);
         #[cfg(target_os = "linux")]
         if let Some(instance) = instance {

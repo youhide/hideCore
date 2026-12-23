@@ -24,6 +24,8 @@ use crate::icons::{Icon, icon};
 use crate::images::Images;
 use crate::list::{List, ListEvent};
 use crate::machines::Machines;
+#[cfg(target_os = "linux")]
+use crate::menu_bar::Early;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
@@ -226,7 +228,13 @@ impl MainWindow {
         let section = Section::Projects;
         let focus_handle = cx.focus_handle();
         let sidebar = Sidebar::remembered(cx);
+        // What came at login goes on in the window.
+        #[cfg(target_os = "linux")]
+        let Early { store, menu_bar } = Early::take(cx);
+        #[cfg(not(target_os = "linux"))]
         let store = cx.new(Store::new);
+        #[cfg(target_os = "macos")]
+        let menu_bar = cx.new(|cx| MenuBar::new(store.clone(), cx));
         let search =
             cx.new(|cx| TextField::new("", section.search_hint(), window, cx).into_search());
         let projects = cx.new(|cx| List::new(store.clone(), cx));
@@ -242,7 +250,7 @@ impl MainWindow {
         let welcome = cx.new(|cx| Welcome::new(store.clone(), cx));
         let settings = cx.new(|cx| Settings::new(&store, updates.clone(), window, cx));
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        let menu_bar = cx.new(|cx| MenuBar::new(store.clone(), &settings, cx));
+        menu_bar.update(cx, |_, cx| MenuBar::follow(&settings, cx));
         let mut this = Self {
             section,
             sidebar,

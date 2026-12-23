@@ -36,6 +36,8 @@ mod host;
 mod https;
 #[cfg(unix)]
 mod limits;
+#[cfg(target_os = "linux")]
+mod login;
 #[cfg(unix)]
 mod machines;
 #[cfg(unix)]
@@ -192,6 +194,8 @@ mod run {
             engine.clone(),
             paths.data_dir.join("returns"),
         ));
+        #[cfg(target_os = "linux")]
+        crate::login::follow(paths.clone());
         #[cfg(target_os = "macos")]
         if at_login && config.app.menu_bar {
             std::thread::spawn(open_the_app);
@@ -298,7 +302,7 @@ mod run {
         let opened = Command::new("/usr/bin/open")
             .args(["-g", "-j"])
             .arg(app)
-            .args(["--args", "--at-login"])
+            .args(["--args", hidecore_core::autostart::AT_LOGIN])
             .stdin(Stdio::null())
             .status();
         match opened {

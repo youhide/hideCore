@@ -1,0 +1,61 @@
+//! An app that the desktop opens at login, on Linux (ADR 0035): it is there for its item
+//! in the tray, and no window opens. Where nobody would see the item, it ends.
+
+use std::time::{Duration, Instant};
+
+use hidecore_client::config;
+use hidecore_client::control::Client;
+use hidecore_core::paths::Paths;
+use zbus::blocking::{Connection, fdo::PropertiesProxy};
+use zbus::names::InterfaceName;
+
+/// How long the desktop may take to have a tray, and systemd to start the daemon: both
+/// begin with the session, as this does.
+const PATIENCE: Duration = Duration::from_secs(60);
+const LOOK: Duration = Duration::from_millis(500);
+
+/// Waits until the item can be there. `false` where it will not be.
+pub fn is_wanted() -> bool {
+    let Some(paths) = Paths::current() else {
+        return false;
+    };
+    // The desktop's file may be older than the choice, or the user's own by now.
+    let app = match config::read(&paths.config_file) {
+        Ok(config) => config.app,
+        Err(_) => return false,
+    };
+    if !app.login || !app.menu_bar {
+        return false;
+    }
+    let deadline = Instant::now() + PATIENCE;
+    // One that was stopped stays so: this is nobody's wish to start it.
+    wait(deadline, || Client::is_current(&paths.control_socket)) && wait(deadline, has_a_tray)
+}
+
+fn wait(deadline: Instant, is_there: impl Fn() -> bool) -> bool {
+    loop {
+        if is_there() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(LOOK);
+    }
+}
+
+/// Whether somebody shows items such as ours. GNOME does not by itself.
+fn has_a_tray() -> bool {
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    let ask = || -> zbus::Result<bool> {
+        let session = Connection::session()?;
+        let watcher = PropertiesProxy::builder(&session)
+            .destination(WATCHER)?
+            .path("/StatusNotifierWatcher")?
+            .build()?;
+        let interface = InterfaceName::try_from(WATCHER)?;
+        let there = watcher.get(interface, "IsStatusNotifierHostRegistered")?;
+        Ok(bool::try_from(there)?)
+    };
+    ask().unwrap_or(false)
+}

@@ -322,6 +322,8 @@ fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
         return Ok(());
     }
     service::stop(paths)?;
+    #[cfg(target_os = "linux")]
+    service::close_app();
     withdraw(paths, &context::docker_config(home))?;
     service::tidy(paths)
 }
