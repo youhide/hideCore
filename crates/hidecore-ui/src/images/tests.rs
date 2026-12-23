@@ -207,9 +207,9 @@ fn a_file_asks_only_for_what_is_lost(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_page_has_its_own(cx: &mut TestAppContext) {
     let (trial, cx) = show(cx);
-    assert!(cx.debug_bounds("page: Load from File…").is_some());
+    assert!(cx.debug_bounds("page: Load File…").is_some());
     press(point(px(60.), px(500.)), MouseButton::Right, cx);
-    assert!(cx.debug_bounds("menu: Load from File…").is_some());
+    assert!(cx.debug_bounds("menu: Load File…").is_some());
     choose("menu: Pull Image", cx);
     assert!(beside(&trial, cx));
 }

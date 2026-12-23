@@ -122,7 +122,7 @@ impl Render for NewImage {
         };
         let processors = segmented(PROCESSOR, &PROCESSORS, self.processor, choose, colors);
         let load = cx.listener(|this, _: &ClickEvent, _, cx| file::ask_and_load(&this.store, cx));
-        let load = button("load", "Load from File…", colors).on_click(load);
+        let load = button("load", "Load File…", colors).on_click(load);
         let groups = vec![
             form::field(
                 "Name",
