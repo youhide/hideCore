@@ -32,6 +32,7 @@ use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
 use crate::placement::Placement;
 use crate::projects::Projects;
+use crate::quit;
 use crate::remembered::Remembered;
 use crate::scroll_bar;
 use crate::settings::{Settings, SettingsEvent};
@@ -457,7 +458,7 @@ impl MainWindow {
             menu_bar::put_away(cx);
             return;
         }
-        cx.quit();
+        quit::quit(cx);
     }
 
     /// Shows the welcome over everything else, or puts it away.

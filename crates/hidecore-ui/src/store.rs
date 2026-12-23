@@ -14,6 +14,7 @@ use hidecore_client::live::{Action, Live, Snapshot, Sockets};
 use hidecore_core::paths::Paths;
 
 use crate::daemon::{self, Start};
+use crate::quit;
 use crate::work::{Job, Work};
 
 /// Work goes on, or is over.
@@ -102,6 +103,7 @@ impl Store {
             let _ = this.update(cx, begin);
         })
         .detach();
+        quit::follow(cx.weak_entity(), cx);
         Self {
             live,
             snapshot: Snapshot::default(),
@@ -216,10 +218,19 @@ impl Store {
         self.doing.get(&(kind, id.to_owned())).copied()
     }
 
-    /// Whether anything is being done: to an item, or as work that takes time.
+    /// Whether anything is being done: to an item, or as work that takes time. For the icon,
+    /// which Windows has yet to get.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn is_busy(&self, cx: &App) -> bool {
         let mut works = self.works.iter();
         !self.doing.is_empty() || works.any(|(_, work)| !work.read(cx).is_over())
+    }
+
+    /// The work that is not over, as the user knows it.
+    pub fn under_way(&self, cx: &App) -> Vec<String> {
+        let works = self.works.iter().map(|(_, work)| work.read(cx));
+        let going = works.filter(|work| !work.is_over());
+        going.map(|work| work.doing().to_string()).collect()
     }
 
     /// Begins work that takes time. It goes on while something else shows, and the page of

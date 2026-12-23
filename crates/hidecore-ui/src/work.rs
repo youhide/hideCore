@@ -180,6 +180,11 @@ impl Work {
         cx.notify();
     }
 
+    /// Such as `Pulling nginx`.
+    pub fn doing(&self) -> &SharedString {
+        &self.doing
+    }
+
     pub fn is_over(&self) -> bool {
         !matches!(self.state, State::Going | State::Stopping)
     }

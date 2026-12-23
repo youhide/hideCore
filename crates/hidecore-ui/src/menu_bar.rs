@@ -25,8 +25,8 @@ use hidecore_core::model::EngineState;
 
 use crate::daemon::{self, Start};
 use crate::settings::Settings;
-use crate::store::Store;
-use crate::{OpenSettings, engine, motion, shown};
+use crate::store::{Store, WorkNews};
+use crate::{OpenSettings, engine, motion, quit, shown};
 
 #[cfg(target_os = "linux")]
 pub use system::{Early, without_a_window};
@@ -201,6 +201,12 @@ impl MenuBar {
             }
         });
         cx.observe(&store, |this, _, cx| this.refresh(cx)).detach();
+        cx.subscribe(&store, |this, _, _: &WorkNews, cx| {
+            if this.item.is_some() {
+                this.follow_the_engine(cx);
+            }
+        })
+        .detach();
         Self {
             store,
             item: None,
@@ -353,7 +359,7 @@ impl MenuBar {
             Command::Start => self.store.update(cx, Store::start_daemon),
             Command::Wake => self.act(Action::StartEngine, cx),
             Command::Sleep => self.act(Action::StopEngine, cx),
-            Command::Quit => cx.quit(),
+            Command::Quit => quit::quit(cx),
         }
     }
 

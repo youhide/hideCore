@@ -23,6 +23,7 @@ use hidecore_core::paths::Paths;
 use hidecore_update::{Failure, RELEASES_PAGE, Ready, Release, Updater, Version};
 
 use crate::icons::Icon;
+use crate::quit;
 use crate::store::Store;
 use crate::theme::Colors;
 use crate::widgets::{Tone, accent_button, button, icon_button, strip};
@@ -245,9 +246,14 @@ impl Updates {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(stops) = show::what_stops(self.store.read(cx).snapshot()) else {
-            self.replace(release, ready, cx);
-            return;
+        let going = quit::under_way(cx).join(", ");
+        let going = Some(going).filter(|going| !going.is_empty());
+        let stops = show::what_stops(self.store.read(cx).snapshot());
+        let stops = match (stops, going) {
+            (Some(stops), Some(going)) => format!("{stops}, and what goes on: {going}"),
+            (Some(stops), None) => stops,
+            (None, Some(going)) => format!("what goes on: {going}"),
+            (None, None) => return self.replace(release, ready, cx),
         };
         let answer = window.prompt(
             PromptLevel::Warning,
