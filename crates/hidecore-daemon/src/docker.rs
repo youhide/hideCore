@@ -127,6 +127,9 @@ mod tests {
         let mut echoed = [0; 23];
         client.read_exact(&mut echoed).await.expect("reads");
         assert_eq!(&echoed, b"GET /_ping HTTP/1.1\r\n\r\n");
+        // One way ends through all of it, and the end comes back.
+        client.shutdown().await.expect("ends its way");
+        assert_eq!(client.read(&mut echoed).await.expect("reads"), 0);
         assert_eq!(
             engine.status().state,
             hidecore_core::model::EngineState::Running

@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use hidecore_core::paths::{docker_socket, is_pipe};
+
 use crate::context;
 use crate::docker::{Engine, Payload, end_input, text};
 use crate::model::array;
@@ -50,10 +52,6 @@ const TAR_FLAGS: &str = "--file=- --directory=/volume --numeric-owner --acls --x
 
 /// The writing side found files in a volume that should be new.
 const NOT_EMPTY: i64 = 90;
-
-/// Where Docker's own context `default` leads: on Linux to the Docker that a
-/// distribution's or Docker's own packages install.
-const DEFAULT: &str = "/var/run/docker.sock";
 
 /// One of the two engines, and what to call it.
 pub struct Side {
@@ -113,10 +111,15 @@ pub fn sources(docker_config: &Path, home: &Path, ours: &Path, used: Option<&str
         .chain(named)
         .filter_map(|from| find_source(&from, docker_config, home).ok())
         .collect();
-    let default = PathBuf::from(DEFAULT);
+    let default = PathBuf::from(context::DEFAULT);
     places.push(("Docker".to_owned(), default.clone()));
     // Several names may lead to one engine, hideCore's own too.
-    let real = |socket: &Path| socket.canonicalize().unwrap_or_else(|_| socket.to_owned());
+    let real = |socket: &Path| {
+        // To ask that of a pipe is to call who listens, and it has one name.
+        let real = (!is_pipe(socket)).then(|| socket.canonicalize());
+        real.and_then(Result::ok)
+            .unwrap_or_else(|| socket.to_owned())
+    };
     let used = match used {
         Some(name) => find_source(name, docker_config, home)
             .ok()
@@ -163,17 +166,14 @@ pub fn find_source(from: &str, docker_config: &Path, home: &Path) -> io::Result<
         None => (from, from, None),
     };
     let socket = match (context::host(docker_config, context)?, usual) {
-        (Some(host), _) => host
-            .strip_prefix("unix://")
-            .map(PathBuf::from)
-            .ok_or_else(|| {
-                io::Error::other(format!(
-                    "{name} listens on {host}: only engines on this machine can be copied from"
-                ))
-            })?,
+        (Some(host), _) => docker_socket(&host).ok_or_else(|| {
+            io::Error::other(format!(
+                "{name} listens on {host}: only engines on this machine can be copied from"
+            ))
+        })?,
         (None, Some(usual)) => home.join(usual),
         (None, None) if from == "default" => {
-            return Ok(("Docker".to_owned(), PathBuf::from(DEFAULT)));
+            return Ok(("Docker".to_owned(), PathBuf::from(context::DEFAULT)));
         }
         (None, None) => {
             return Err(io::Error::other(format!(

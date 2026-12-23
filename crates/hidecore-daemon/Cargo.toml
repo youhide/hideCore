@@ -39,6 +39,7 @@ tar.workspace = true
 nix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
+hidecore-client.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
