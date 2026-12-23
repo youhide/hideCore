@@ -42,8 +42,8 @@ port 3000.
 A `_` or a dot in a container's name is a `-` here.
 
 On Linux they are on port 7080, as in `http://shop.hidecore.localhost:7080`, unless the computer lets you
-have port 80. On a Mac they are there only if another program has port 80. The app always shows the
-address that works.
+have port 80. On a Mac and on Windows they are there only if another program has port 80. The app
+always shows the address that works.
 
 ### Say which port has the pages
 

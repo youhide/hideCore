@@ -15,11 +15,11 @@ hidecore stop && hidecore start
 
 ## Processors, memory and disk
 
-| | On a Mac | On Linux |
-| --- | --- | --- |
-| Processors | all | all |
-| Memory | at most half of the Mac's | no limit |
-| Disk | may grow to 64 GiB | your own disk |
+| | On a Mac | On Windows | On Linux |
+| --- | --- | --- | --- |
+| Processors | all | all that WSL has | all |
+| Memory | at most half of the Mac's | all that WSL has | no limit |
+| Disk | may grow to 64 GiB | may grow to 1 TB | your own disk |
 
 They are limits, not reservations: what is not used is not taken.
 
@@ -33,7 +33,10 @@ disk = "128 GiB"
 You can raise the disk's at any time, and keep what is in it. It does not shrink: one that is already larger
 stays as it is.
 
-On Linux `cpus` and `memory` limit everything in hideCore together, and `disk` means nothing.
+On Linux and Windows `cpus` and `memory` limit everything in hideCore together, and `disk` means nothing.
+
+What WSL itself may have is in Windows' own file, `%USERPROFILE%\.wslconfig`. It is for all your distributions, and
+hideCore does not change it.
 
 `rosetta = false` in the same group turns [Rosetta](processors.md#on-apple-silicon) off.
 
@@ -65,6 +68,21 @@ port = 7080
 Without `port`, it is 80, or 7080 if that cannot be had. See [names](ports.md#names) and
 [local HTTPS](https.md).
 
+## Certificates
+
+hideCore gets and builds images with the certificates that you or your company added to this computer, and
+with those that Docker has for single registries, in `~/.docker/certs.d`. It takes new ones when it starts:
+Settings and `hidecore status` say when there are some.
+
+```toml
+[certificates]
+from_computer = false
+```
+
+On Windows hideCore does not look at the certificates of the computer yet, only at those in `~/.docker/certs.d`.
+
+This turns both off. Programs in containers [have their own](troubleshooting.md#certificate-signed-by-unknown-authority).
+
 ## Shared folders
 
 The folders that containers may mount. Your list takes the place of the default:
@@ -73,6 +91,8 @@ The folders that containers may mount. Your list takes the place of the default:
 [shares]
 paths = ["~", "/Volumes/Work"]
 ```
+
+On Windows, write a path between single quotes: `paths = ["~", 'D:\work']`.
 
 See [which folders can be mounted](files.md#which-folders-can-be-mounted).
 
@@ -102,11 +122,15 @@ See [fast folders](files.md#fast-folders).
 ```toml
 [app]
 terminal = "iTerm"
+login = true
 menu_bar = true
 ```
 
 - `terminal` is where shells open: an app's name on a Mac, a program's on Linux. Without it, the system's
   choice.
+- `login` starts hideCore when you log in, with its item in the menu bar or the tray and no window.
+  With `false`, it starts when you open it, and containers that ran before come back then. On Linux your
+  desktop's own list of startup programs can keep the item away and leave Docker as it is.
 - `menu_bar` keeps the app in the menu bar, or in the tray, when its window is closed. With `false`,
   closing the window quits the app. Containers go on either way.
 

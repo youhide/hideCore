@@ -14,6 +14,9 @@ hidecore delete
 It says what goes, and asks you to type `delete`. Do it before you remove the program. Your settings stay in
 `~/.config/hidecore`.
 
+Windows does not have this command yet. There, remove the program first, and then
+[its distribution](#the-data-on-windows).
+
 ## Remove the program
 
 **On a Mac, with Homebrew:**
@@ -27,6 +30,9 @@ brew uninstall --cask hidecore
 ```bash
 /Applications/hideCore.app/Contents/MacOS/hidecore leave
 ```
+
+**On Windows:** in Settings, **Apps**, **Installed apps**, find hideCore and choose **Uninstall**. It stops what
+runs in it.
 
 **On Debian and Ubuntu:**
 
@@ -46,13 +52,24 @@ sudo dnf remove hidecore
 ~/.hidecore/bin/hidecore leave
 ```
 
+## The data on Windows
+
+Containers, images and volumes are in a WSL distribution of hideCore's own, which stays when the program goes. This
+deletes it with all that is in it, and cannot be undone. Look at the name before you press Enter: your other
+distributions are in the same list.
+
+```powershell
+wsl --unregister hidecore
+```
+
 ## What goes and what stays
 
 | | |
 | --- | --- |
 | hideCore's Docker context, and its links to Compose and buildx | Go. Docker commands use the engine they used before |
-| The line for hideCore's `docker` in your shell's startup file | Goes |
+| The line for hideCore's `docker` in your shell's startup file. On Windows, its folders in your `PATH` | Goes |
 | Containers, images, volumes and machines, in `~/.hidecore` | Stay, unless you ran `hidecore delete` |
+| On Windows, containers, images and volumes, in the distribution `hidecore` | Stay, unless you [unregistered it](#the-data-on-windows) |
 | On Linux, the user IDs set aside for machines | Stay: a line each in `/etc/subuid` and `/etc/subgid`. Take them out only after `hidecore delete` |
 | Settings, in `~/.config/hidecore` | Stay. Delete the folder if you like |
 | The line for `ssh` in `~/.ssh/config`, if you added it | Stays. It does no harm. You can delete it |
