@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use hidecore_core::machine::Terminal;
+use hidecore_core::paths::Paths;
 use hidecore_platform::ipc::BlockingStream;
 use hidecore_platform::windows::{hold_alone, write_errors_to};
 use socket2::Socket;
@@ -14,8 +15,21 @@ use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_s
 
 use super::Folder;
 
+#[path = "folders.rs"]
+mod folders;
+
+pub use folders::{Folders, path_here};
+
 pub fn begin() -> io::Result<()> {
     Ok(())
+}
+
+/// What no machine sees of this computer's folders: hideCore's own, and the one with the disk
+/// that has every machine's files.
+pub fn own_folders(paths: &Paths) -> io::Result<Vec<PathBuf>> {
+    let disk = paths.wsl_dir();
+    let around = disk.parent().map_or_else(|| disk.clone(), Path::to_owned);
+    Ok(vec![paths.data_dir.clone(), around])
 }
 
 /// Nothing here is as scarce as elsewhere.

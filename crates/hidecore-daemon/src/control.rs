@@ -95,7 +95,7 @@ async fn session<B: Backend>(
                     machines: engine.machines().borrow().clone(),
                 },
                 ClientMessage::NewMachine { machine } => {
-                    return machines::make(client, engine, machine).await;
+                    return machines::make(client, engine, machine, host).await;
                 }
                 ClientMessage::StartMachine { name } => {
                     result(machines::ask(engine, host.start(&name)).await)
@@ -108,6 +108,7 @@ async fn session<B: Backend>(
                     result(machines::ask(engine, stop).await)
                 }
                 ClientMessage::SetMachine { name, choices } => {
+                    let choices = host.choices(choices);
                     let set = HostMessage::SetMachine { name, choices };
                     result(machines::ask(engine, set).await)
                 }

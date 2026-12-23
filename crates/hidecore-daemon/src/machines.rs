@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, StreamTarget};
-use hidecore_core::machine::{Machine, NewMachine, Progress, Session, Share};
+use hidecore_core::machine::{Choices, Machine, NewMachine, Progress, Session, Share};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{FrameDecoder, ServerMessage, encode};
 use hidecore_platform::ipc::Stream;
@@ -19,6 +19,7 @@ use crate::agent::Agent;
 use crate::control::send;
 use crate::engine::{Backend, Engine};
 use crate::host::HOST;
+use crate::os::Folders;
 use crate::ssh::Ssh;
 
 /// What the host gives machines as they start.
@@ -30,9 +31,27 @@ pub struct ForMachines {
     /// has every machine's files.
     pub hidden: Vec<String>,
     pub ssh: Option<Ssh>,
+    /// Where the engine has this computer's folders.
+    pub folders: Option<Folders>,
 }
 
 impl ForMachines {
+    /// The path that the engine has for one here.
+    fn there(&self, path: &str) -> String {
+        match &self.folders {
+            Some(folders) => folders.there(path),
+            None => path.to_owned(),
+        }
+    }
+
+    /// What was chosen for a machine, as the engine takes it.
+    pub fn choices(&self, mut choices: Choices) -> Choices {
+        for share in choices.shares.iter_mut().flatten() {
+            share.path = self.there(&share.path);
+        }
+        choices
+    }
+
     /// What starts a machine.
     pub fn start(&self, name: &str) -> HostMessage {
         let key = self.ssh.as_ref().and_then(|ssh| match ssh.key() {
@@ -199,8 +218,10 @@ async fn answer(mut agent: Agent, message: HostMessage) -> io::Result<()> {
 pub async fn make<B: Backend>(
     mut client: Stream,
     engine: &Arc<Engine<B>>,
-    machine: NewMachine,
+    mut machine: NewMachine,
+    host: &ForMachines,
 ) -> io::Result<()> {
+    machine.choices = host.choices(machine.choices);
     if engine.has_name(&machine.name) {
         let name = &machine.name;
         let message = format!(
@@ -256,9 +277,10 @@ pub async fn make<B: Backend>(
 pub async fn session<B: Backend>(
     client: Stream,
     engine: &Arc<Engine<B>>,
-    session: Session,
+    mut session: Session,
     host: &ForMachines,
 ) -> io::Result<()> {
+    session.folder = session.folder.map(|folder| host.there(&folder));
     let machine = session.machine.clone();
     carry(
         client,
@@ -346,7 +368,7 @@ async fn open<B: Backend>(engine: &Arc<Engine<B>>, target: StreamTarget) -> io::
 #[cfg(test)]
 mod tests {
     use hidecore_core::guest::Protocol;
-    use hidecore_core::machine::{Choices, Port, Rest};
+    use hidecore_core::machine::{Port, Rest};
 
     use super::*;
 

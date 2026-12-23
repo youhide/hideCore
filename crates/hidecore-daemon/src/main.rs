@@ -144,20 +144,19 @@ mod run {
         tokio::spawn(docker::serve(docker_socket, engine.clone()));
         tokio::spawn(docker::watch(docker_watch_socket, engine.clone()));
         let quit = Arc::new(Notify::new());
+        let folders = os::Folders::new(&config, &paths);
         let shares = config.machines.shares.iter().map(|share| {
             let share = Share::parse(share);
             Share {
-                path: paths.expand(&share.path).to_string_lossy().into_owned(),
+                path: folders.there(&paths.expand(&share.path).to_string_lossy()),
                 ..share
             }
         });
         let for_machines = Arc::new(ForMachines {
             shares: shares.collect(),
-            // Under both names, where the user keeps it behind a link.
-            hidden: [paths.data_dir.clone(), paths.data_dir.canonicalize()?]
-                .map(|path| path.to_string_lossy().into_owned())
-                .into(),
+            hidden: folders.every(&os::own_folders(&paths)?),
             ssh: Some(Ssh::beside_this_program(paths.data_dir.join("ssh"))?),
+            folders: Some(folders),
         });
         tokio::spawn(control::serve(
             control_socket,

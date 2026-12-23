@@ -26,6 +26,7 @@ use crate::agent::Agent;
 use crate::commands::Commands;
 use crate::files::Mounts;
 use crate::host::HOST;
+use crate::os::path_here;
 use crate::trust::{self, Added, Found};
 
 /// Makes machines. Each boot gets a new one.
@@ -429,6 +430,10 @@ impl<B: Backend> Engine<B> {
                 .commands
                 .get()
                 .is_some_and(|commands| commands.allows(&machine.name));
+            // By their names here.
+            for share in machine.choices.shares.iter_mut().flatten() {
+                share.path = path_here(&share.path);
+            }
         }
         let mut used = false;
         self.machines.send_if_modified(|current| {

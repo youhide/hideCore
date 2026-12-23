@@ -6,7 +6,9 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use hidecore_core::config::Config;
 use hidecore_core::machine::{Share, Terminal};
+use hidecore_core::paths::Paths;
 use hidecore_platform::ipc::BlockingStream;
 use hidecore_session::own;
 use socket2::Socket;
@@ -20,6 +22,36 @@ mod limits;
 /// Becomes a command that a machine asked for, if the daemon itself started this to.
 pub fn begin() -> io::Result<()> {
     own::enter()
+}
+
+/// What no machine sees of this computer's folders: hideCore's own, with the disk that has
+/// every machine's files. Under both names, where the user keeps it behind a link.
+pub fn own_folders(paths: &Paths) -> io::Result<Vec<PathBuf>> {
+    Ok(vec![paths.data_dir.clone(), paths.data_dir.canonicalize()?])
+}
+
+/// This computer's folders as the engine has them: at the same paths.
+pub struct Folders;
+
+impl Folders {
+    pub fn new(_: &Config, _: &Paths) -> Self {
+        Self
+    }
+
+    pub fn there(&self, path: &str) -> String {
+        path.to_owned()
+    }
+
+    pub fn every(&self, folders: &[PathBuf]) -> Vec<String> {
+        let folders = folders.iter();
+        folders
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .collect()
+    }
+}
+
+pub fn path_here(path: &str) -> String {
+    path.to_owned()
 }
 
 /// What this process may use.

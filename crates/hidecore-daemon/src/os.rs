@@ -7,7 +7,9 @@ use hidecore_core::machine::Share;
 #[cfg_attr(windows, path = "os/windows.rs")]
 mod system;
 
-pub use system::{begin, browser, claim, log_to_file, prepare, run, told_to_end};
+pub use system::{
+    Folders, begin, browser, claim, log_to_file, own_folders, path_here, prepare, run, told_to_end,
+};
 
 /// Where a machine's command is to run.
 #[cfg_attr(windows, expect(dead_code, reason = "no command runs there yet"))]
