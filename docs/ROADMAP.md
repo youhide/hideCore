@@ -276,22 +276,30 @@ has to be tried first on a Windows computer.
       Removing it stops hideCore and keeps its data, as on macOS. The Release
       workflow builds it. It needs a signature, or SmartScreen warns.
 
+## Next, in this order
+
+Each starts with an ADR. What needs no Mac goes on beside the milestones above. Windows
+(M8) comes before Kubernetes and all that follows it here.
+
+- [ ] The OCI runtime: `runc`, `crun` and Youki measured side by side, in time, memory and
+      what breaks. The best one is the only one: no choice to make later.
+- [ ] Snapshots and clones, of machines first and then of volumes.
+- [ ] Kubernetes (k3s) as an environment, off until asked for.
+- [ ] Remote engines over SSH, in the app and through a context of their own.
+- [ ] Windows of graphical Linux programs, shown on the host.
+- [ ] `/dev/kvm` in containers and machines, on Macs with an M3 or newer: Android's emulator
+      and virtual machines at full speed.
+- [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in
+      the app's Devices section.
+
 ## Backlog
 
-Planned before any code, each with an ADR:
-
-- Kubernetes (k3s) as an environment.
-- Snapshots and cloning of environments and machines.
-- Remote engines over SSH.
 - MicroVM isolation for untrusted workloads.
-- USB devices attached to the guest (a keyboard, a serial adapter, a
-  camera), shown in the app's Devices section.
-- Youki as an alternative OCI runtime.
-- KVM virtual machines on Linux hosts.
-- Linux GUI apps from machines, shown on the host.
 
 ## Not planned
 
+- **Virtual machines with a desktop on Linux hosts.** Linux has good programs for that
+  already, and Linux machines (M7) cover the rest: hideCore's own would add little.
 - **Android and iOS as hosts.** Neither lets third-party apps create VMs
   (Android's Virtualization Framework needs a system permission), and
   emulating Linux there would be too slow to keep hideCore's promise. GPUI

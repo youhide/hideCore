@@ -334,8 +334,7 @@ The kernel is already Linux, so there is no VM. A box of the user's own
 namespaces takes its place ([ADR 0028](adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)):
 the guest's base image and agent run in it without root, with a Docker of
 hideCore's own beside any other, and the daemon reaches the agent on Unix
-sockets. Linux machines will run in the same box. Optional KVM VMs are in the
-backlog.
+sockets. Linux machines run in the same box.
 
 ## Windows host (M8, a design)
 
