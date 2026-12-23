@@ -5,9 +5,9 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ use crate::containers;
 use crate::docker::{Engine, Payload, text};
 use crate::model::{Image, array};
 use crate::show::Size;
+use crate::unfinished::Unfinished;
 use crate::work::{Part, Worker};
 
 /// Between two words about how much of a file is written.
@@ -255,51 +256,14 @@ impl Layers {
     }
 }
 
-/// A file under another name until it is whole. Dropped before, nothing of it stays.
-struct Partial {
-    file: File,
-    path: Option<PathBuf>,
-    to: PathBuf,
-}
-
-impl Partial {
-    fn new(to: &Path) -> io::Result<Self> {
-        let mut name = to.file_name().unwrap_or_default().to_owned();
-        name.push(format!(".{}.partial", std::process::id()));
-        let path = to.with_file_name(name);
-        Ok(Self {
-            file: File::create_new(&path)?,
-            path: Some(path),
-            to: to.to_path_buf(),
-        })
-    }
-
-    fn finish(mut self) -> io::Result<()> {
-        self.file.sync_all()?;
-        if let Some(path) = &self.path {
-            fs::rename(path, &self.to)?;
-        }
-        self.path = None;
-        Ok(())
-    }
-}
-
-impl Drop for Partial {
-    fn drop(&mut self) {
-        if let Some(path) = &self.path {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
-
 /// Saves an image to a file that [`load`] and other engines read, with these names, or
 /// by its ID alone. Until it is whole, nothing is at `to` that was not there before.
 pub fn save(engine: &Engine, names: &[String], to: &Path, worker: &Worker) -> io::Result<()> {
     worker.step("Writing");
+    let mut file = Unfinished::create(to)?;
     let query: Vec<_> = names.iter().map(|name| ("names", name.as_str())).collect();
     let mut image = engine.stream("GET", "/images/get", &query, Payload::Nothing)?;
     worker.hold(image.stopper()?)?;
-    let mut partial = Partial::new(to)?;
     let (mut buffer, mut written) = (vec![0; 256 * 1024], 0);
     let mut told = Instant::now();
     loop {
@@ -311,7 +275,7 @@ pub fn save(engine: &Engine, names: &[String], to: &Path, worker: &Worker) -> io
         if read == 0 {
             break;
         }
-        partial.file.write_all(&buffer[..read])?;
+        file.write(&buffer[..read])?;
         written += read as u64;
         // How much it will be, nobody knows.
         if told.elapsed() >= TELL {
@@ -323,7 +287,7 @@ pub fn save(engine: &Engine, names: &[String], to: &Path, worker: &Worker) -> io
     if worker.is_stopped() {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    partial.finish()?;
+    file.finish()?;
     worker.say(format!("Saved {}, {}", to.display(), Size(written)));
     Ok(())
 }
@@ -614,28 +578,5 @@ mod tests {
         assert_eq!(none(b"\x1f\x8bcompressed".repeat(100)), None);
         assert_eq!(none(tar(&[("a", "b")])), None);
         assert_eq!(none(Vec::new()), None);
-    }
-
-    #[test]
-    fn half_a_file_never_has_the_name_that_was_asked_for() {
-        let folder = tempfile::tempdir().unwrap();
-        let to = folder.path().join("shop.tar");
-        let names = || {
-            let entries = fs::read_dir(folder.path()).unwrap();
-            entries.count()
-        };
-        fs::write(&to, "the one before").unwrap();
-        let mut partial = Partial::new(&to).unwrap();
-        partial.file.write_all(b"half").unwrap();
-        assert_eq!(names(), 2);
-        drop(partial);
-        assert_eq!(names(), 1);
-        assert_eq!(fs::read_to_string(&to).unwrap(), "the one before");
-
-        let mut partial = Partial::new(&to).unwrap();
-        partial.file.write_all(b"whole").unwrap();
-        partial.finish().unwrap();
-        assert_eq!(names(), 1);
-        assert_eq!(fs::read_to_string(&to).unwrap(), "whole");
     }
 }

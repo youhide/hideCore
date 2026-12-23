@@ -4,9 +4,9 @@
 //! What is written is always new: no volume that is there is written to. One that is being
 //! filled is held by a container named `unfinished-` and its name until it is whole.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -15,6 +15,7 @@ use crate::carry::{self, CHANGED, Definition, Helper, NOT_EMPTY, remove_containe
 use crate::docker::{Engine, Payload, text};
 use crate::model::{Container, ContainerState, array};
 use crate::show::Size;
+use crate::unfinished::Unfinished;
 use crate::work::{Part, Worker};
 
 /// On the containers that copy; its value is the volume's name.
@@ -119,7 +120,8 @@ pub fn export(
 ) -> io::Result<()> {
     let source = definition(engine, name)?;
     let size = if gzip { None } else { size(engine, name)? };
-    let mut file = Unfinished::create(to)?;
+    // What is in a volume was for its containers only.
+    let mut file = Unfinished::private(to)?;
     with_helper(engine, worker, |helper| {
         let (copied, left) = quietly(engine, name, care, worker, || {
             worker.step(format!("Reading {name}"));
@@ -429,74 +431,6 @@ fn open_tar(path: &Path) -> io::Result<(File, u64, bool)> {
     Ok((file, kind.len(), start.starts_with(b"\x1f\x8b")))
 }
 
-/// A file that has another name until it is whole. Dropped before, it is gone.
-struct Unfinished {
-    file: File,
-    at: Option<PathBuf>,
-    to: PathBuf,
-}
-
-impl Unfinished {
-    fn create(to: &Path) -> io::Result<Self> {
-        let name = to.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        if to.is_dir() {
-            return Err(io::Error::other(format!("{} is a folder", to.display())));
-        }
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        // What is in a volume was for its containers only.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut number = 1;
-        loop {
-            let mut other = name.to_owned();
-            other.push(".unfinished");
-            if number > 1 {
-                other.push(format!("-{number}"));
-            }
-            let at = to.with_file_name(other);
-            match options.open(&at) {
-                Ok(file) => {
-                    return Ok(Self {
-                        file,
-                        at: Some(at),
-                        to: to.to_owned(),
-                    });
-                }
-                // Of an app that was killed, or another copy that goes on.
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && number < 100 => {
-                    number += 1;
-                }
-                Err(error) => {
-                    return Err(io::Error::other(format!("{}: {error}", at.display())));
-                }
-            }
-        }
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let written = self.file.write_all(bytes);
-        written.map_err(|error| io::Error::other(format!("{}: {error}", self.to.display())))
-    }
-
-    fn finish(&mut self) -> io::Result<()> {
-        self.file.sync_all()?;
-        if let Some(at) = &self.at {
-            fs::rename(at, &self.to)?;
-            self.at = None;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Unfinished {
-    fn drop(&mut self) {
-        if let Some(at) = &self.at {
-            let _ = fs::remove_file(at);
-        }
-    }
-}
-
 /// Counts the bytes of a copy, tells of them, and ends it once it was stopped.
 struct Progress<'a> {
     worker: &'a Worker,
@@ -576,38 +510,6 @@ mod tests {
         });
         assert_eq!(labels_of_copy(&labels), json!({ "owner": "me" }));
         assert_eq!(labels_of_copy(&Value::Null), Value::Null);
-    }
-
-    #[test]
-    fn a_file_has_its_name_once_it_is_whole() {
-        let folder = tempfile::tempdir().unwrap();
-        let to = folder.path().join("data.tar");
-        let there = || {
-            let mut names: Vec<_> = fs::read_dir(folder.path())
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-                .collect();
-            names.sort();
-            names
-        };
-        fs::write(&to, "the one before").unwrap();
-        let mut one = Unfinished::create(&to).unwrap();
-        one.write(b"half").unwrap();
-        let other = Unfinished::create(&to).unwrap();
-        assert_eq!(
-            there(),
-            ["data.tar", "data.tar.unfinished", "data.tar.unfinished-2"]
-        );
-        drop(other);
-        assert_eq!(fs::read(&to).unwrap(), b"the one before");
-        one.finish().unwrap();
-        drop(one);
-        assert_eq!(there(), ["data.tar"]);
-        assert_eq!(fs::read(&to).unwrap(), b"half");
-
-        assert!(Unfinished::create(folder.path()).is_err());
-        assert!(Unfinished::create(&folder.path().join("no/such.tar")).is_err());
-        assert_eq!(there(), ["data.tar"]);
     }
 
     #[test]

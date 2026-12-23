@@ -363,13 +363,35 @@ fn below(to: &Path, path: &[Name]) -> Option<PathBuf> {
         let name: &std::ffi::OsStr = std::os::unix::ffi::OsStrExt::from_bytes(name.bytes());
         #[cfg(not(unix))]
         let name = match name {
-            // A drive, another folder or a stream of the same file.
-            Name::Text(name) if !name.contains(['\\', ':']) => name,
+            Name::Text(name) if windows_has(name) => name,
             _ => return None,
         };
         place.push(name);
     }
     Some(place)
+}
+
+/// Whether a file can have this name on Windows, and keep it: a drive or a stream of another
+/// file is none, what is written to a device is gone, and a dot or a space at the end is
+/// taken off.
+#[cfg(any(windows, test))]
+fn windows_has(name: &str) -> bool {
+    let is_odd = |c: char| c < ' ' || r#"<>:"/\|?*"#.contains(c);
+    if name.is_empty() || name.contains(is_odd) || name.ends_with(['.', ' ']) {
+        return false;
+    }
+    // Also with an ending, on some versions.
+    let first = name.split('.').next().unwrap_or_default().trim_end();
+    let first = first.to_ascii_uppercase();
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&&*first) {
+        return false;
+    }
+    let port = first
+        .strip_prefix("COM")
+        .or_else(|| first.strip_prefix("LPT"));
+    let mut number = port.unwrap_or_default().chars();
+    let is_number = |c: char| c.is_ascii_digit() || "\u{b9}\u{b2}\u{b3}".contains(c);
+    !matches!((number.next(), number.next()), (Some(one), None) if is_number(one))
 }
 
 #[cfg(unix)]
@@ -409,6 +431,45 @@ fn finish(file: &File, entry: &Entry) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_that_windows_does_not_have() {
+        for name in [
+            "a.txt",
+            ".env",
+            "nul-1",
+            "console",
+            "com",
+            "COM10",
+            "lpt",
+            "a b",
+            "caf\u{e9}",
+        ] {
+            assert!(windows_has(name), "{name}");
+        }
+        for name in [
+            "",
+            ".",
+            "..",
+            "NUL",
+            "nul.txt",
+            "Con",
+            "aux.tar.gz",
+            "COM1",
+            "lpt9.log",
+            "COM\u{b2}",
+            "NUL .txt",
+            "dot.",
+            "space ",
+            "c:x",
+            r"a\b",
+            "what?",
+            "a|b",
+            "new\nline",
+        ] {
+            assert!(!windows_has(name), "{name}");
+        }
+    }
 
     fn entry(kind: FileKind) -> Entry {
         Entry {

@@ -52,6 +52,7 @@ pub mod terminal;
 #[cfg(all(target_os = "linux", feature = "testing"))]
 pub mod testing;
 pub mod time;
+mod unfinished;
 pub mod unused;
 pub mod volumes;
 pub mod welcome;

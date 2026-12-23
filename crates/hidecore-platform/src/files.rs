@@ -64,6 +64,41 @@ pub fn only_users(path: &Path) -> io::Result<bool> {
     crate::windows::only_users(path)
 }
 
+/// Whether a file can take the place of what is at `path`, for before the work of making
+/// it. On Windows it cannot while another program has that one open.
+pub fn can_replace(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        /// The right to delete it, or to put another in its place: `DELETE`.
+        const DELETE: u32 = 0x0001_0000;
+        match fs::OpenOptions::new().access_mode(DELETE).open(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(in_words(error, path)),
+            _ => Ok(()),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+/// Puts the file `from` in the place of `to`.
+pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to).map_err(|error| in_words(error, to))
+}
+
+fn in_words(error: io::Error, path: &Path) -> io::Error {
+    /// Another program has it open: `ERROR_SHARING_VIOLATION`.
+    const IN_USE: i32 = 32;
+    if cfg!(windows) && error.raw_os_error() == Some(IN_USE) {
+        let why = format!("{} is open in another program", path.display());
+        return io::Error::other(why);
+    }
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
 /// Gives a file or folder this mode, where there are modes.
 pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
@@ -125,6 +160,30 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::*;
+
+    #[test]
+    fn a_file_takes_the_place_of_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let [from, to] = ["from", "to"].map(|name| folder.path().join(name));
+        fs::write(&from, "new").unwrap();
+        can_replace(&to).unwrap();
+        fs::write(&to, "old").unwrap();
+        can_replace(&to).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // As most programs open a file: nobody may delete it meanwhile.
+            let open = fs::OpenOptions::new().read(true).share_mode(1).open(&to);
+            for refused in [can_replace(&to), replace(&from, &to)] {
+                let why = refused.unwrap_err().to_string();
+                assert!(why.ends_with("is open in another program"), "{why}");
+            }
+            drop(open);
+        }
+        replace(&from, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"new");
+        assert!(replace(&from, &to).is_err(), "it is gone");
+    }
 
     #[test]
     fn a_stamp_moves_with_what_is_done_to_a_file() {
