@@ -392,6 +392,15 @@ fn apparmor_refuses() -> bool {
 
 /// The way in.
 pub fn inside(spec: &Spec) -> io::Result<ExitCode> {
+    match enter(spec) {
+        // The launcher gave up, and says why itself. The first complaint is the one that the
+        // user reads.
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(ExitCode::FAILURE),
+        ended => ended,
+    }
+}
+
+fn enter(spec: &Spec) -> io::Result<ExitCode> {
     let (mut told, mut tell) = (io::stdin(), io::stdout());
     let mut wait = || told.read_exact(&mut [0]);
     let mut done = || tell.write_all(b".").and_then(|()| tell.flush());
