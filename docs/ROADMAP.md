@@ -257,6 +257,9 @@ How they work is decided in
 
 ## M8: Windows host
 
+Proposed in [ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md), with what
+has to be tried first on a Windows computer.
+
 - [ ] The WSL2 backend: a hideCore-owned distribution running the same guest
       agent and environments.
 - [ ] Docker on a named pipe; Docker context set up.

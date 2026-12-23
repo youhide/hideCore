@@ -340,7 +340,8 @@ backlog.
 WSL2 is the VM. hideCore imports and owns a `hidecore` WSL distribution, runs
 the same guest agent and environments inside it, and exposes Docker on a named
 pipe. Shares and ports follow WSL2's own mechanisms, measured before anything
-smarter is built.
+smarter is built. [ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)
+proposes how; nothing of it was tried yet.
 
 ## Security
 
