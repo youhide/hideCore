@@ -1,12 +1,17 @@
-//! The item in macOS's menu bar, and in the tray of a Linux desktop that has one. It
-//! stays while the window is away: closing the window only hides the app, so that what
-//! goes on in it, such as a copy, goes on.
+//! The item in macOS's menu bar, and in the tray of Windows and of a Linux desktop that
+//! has one. It stays while the window is away: closing the window only hides the app, so
+//! that what goes on in it, such as a copy, goes on.
 //!
 //! What its menu holds and what a click does is here. How a system shows it is in
 //! `system`: an `Item`, and how the app is put away there and comes back.
 
+#[cfg(not(target_os = "macos"))]
+mod away;
+#[cfg(not(target_os = "linux"))]
+mod menu;
 #[cfg_attr(target_os = "macos", path = "menu_bar/macos.rs")]
 #[cfg_attr(target_os = "linux", path = "menu_bar/linux.rs")]
+#[cfg_attr(windows, path = "menu_bar/windows.rs")]
 mod system;
 
 use futures::StreamExt;
@@ -23,15 +28,16 @@ use crate::settings::Settings;
 use crate::store::Store;
 use crate::{OpenSettings, engine, shown};
 
-#[cfg(target_os = "linux")]
-pub use system::{Early, without_a_window};
+#[cfg(not(target_os = "macos"))]
+pub use away::{Early, put_away, show_window, without_a_window};
+#[cfg(target_os = "macos")]
 pub use system::{put_away, show_window};
 
 /// What the system's item tells.
 enum Told {
     Clicked(Command),
     /// Whether anybody shows it: on Linux a tray comes and goes.
-    #[cfg_attr(target_os = "macos", expect(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     Shows(bool),
 }
 
@@ -221,8 +227,8 @@ impl MenuBar {
         if wanted {
             match system::Item::new(self.tell.clone(), cx) {
                 Ok(item) => {
-                    // Elsewhere it says so once somebody shows it.
-                    self.shows = cfg!(target_os = "macos");
+                    // On Linux it says so once somebody shows it.
+                    self.shows = !cfg!(target_os = "linux");
                     self.item = Some((item, Vec::new()));
                 }
                 Err(error) => log::error!("no item in the menu bar: {error}"),
@@ -236,8 +242,8 @@ impl MenuBar {
     fn now_shows(&mut self, shows: bool, cx: &mut Context<Self>) {
         // Word of one that the settings took away meanwhile.
         self.shows = shows && self.item.is_some();
-        #[cfg(target_os = "linux")]
-        if !self.shows && system::is_early(cx) {
+        #[cfg(not(target_os = "macos"))]
+        if !self.shows && away::is_early(cx) {
             // The user has not opened anything, so nothing opens by itself.
             return cx.quit();
         }

@@ -308,6 +308,9 @@ impl Welcome {
                 } else if cfg!(target_os = "linux") {
                     "It becomes a service of your login: that is how Docker works with this \
                      window closed."
+                } else if cfg!(windows) {
+                    "It goes on in the background: that is how Docker works with this window \
+                     closed."
                 } else {
                     "macOS may say that hideCore runs in the background: that is how Docker \
                      works with this window closed."
@@ -321,7 +324,7 @@ impl Welcome {
             ),
             (Some(EngineState::Starting), _) => (
                 "Starting Linux",
-                if cfg!(target_os = "linux") {
+                if cfg!(not(target_os = "macos")) {
                     "The first start also unpacks the system that Docker runs in."
                 } else {
                     "The first start also makes the disk that images and volumes are kept in."

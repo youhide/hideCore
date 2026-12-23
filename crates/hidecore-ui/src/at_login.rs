@@ -1,4 +1,4 @@
-//! An app that the desktop opens at login, on Linux (ADR 0035): it is there for its item
+//! An app that is opened at login, on Linux and Windows (ADR 0035): it is there for its item
 //! in the tray, and no window opens. Where nobody would see the item, it ends.
 
 use std::time::{Duration, Instant};
@@ -6,11 +6,13 @@ use std::time::{Duration, Instant};
 use hidecore_client::config;
 use hidecore_client::control::Client;
 use hidecore_core::paths::Paths;
+#[cfg(target_os = "linux")]
 use zbus::blocking::{Connection, fdo::PropertiesProxy};
+#[cfg(target_os = "linux")]
 use zbus::names::InterfaceName;
 
-/// How long the desktop may take to have a tray, and systemd to start the daemon: both
-/// begin with the session, as this does.
+/// How long the desktop may take to have a tray, and the daemon to start: both begin with
+/// the session, as this does.
 const PATIENCE: Duration = Duration::from_secs(60);
 const LOOK: Duration = Duration::from_millis(500);
 
@@ -19,7 +21,7 @@ pub fn is_wanted() -> bool {
     let Some(paths) = Paths::current() else {
         return false;
     };
-    // The desktop's file may be older than the choice, or the user's own by now.
+    // What opened this may be older than the choice, or the user's own by now.
     let app = match config::read(&paths.config_file) {
         Ok(config) => config.app,
         Err(_) => return false,
@@ -44,7 +46,14 @@ fn wait(deadline: Instant, is_there: impl Fn() -> bool) -> bool {
     }
 }
 
+/// Windows has one, and puts our item in it again if the taskbar comes later.
+#[cfg(windows)]
+fn has_a_tray() -> bool {
+    true
+}
+
 /// Whether somebody shows items such as ours. GNOME does not by itself.
+#[cfg(target_os = "linux")]
 fn has_a_tray() -> bool {
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
     let ask = || -> zbus::Result<bool> {

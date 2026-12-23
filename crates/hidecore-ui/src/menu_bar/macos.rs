@@ -8,10 +8,10 @@ use std::sync::Arc;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{ActivationPolicy, App, Task};
-use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::MenuEvent;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-use super::{Command, Entry, Told};
+use super::{Command, Entry, Told, menu};
 use crate::shown;
 
 pub struct Item {
@@ -47,49 +47,11 @@ impl Item {
     }
 
     pub fn set(&mut self, entries: &[Entry]) -> tray_icon::menu::Result<()> {
-        let mut commands = HashMap::new();
-        let menu = Menu::new();
-        for item in build(entries, &mut commands)? {
-            menu.append(&*item)?;
-        }
+        let (menu, commands) = menu::of(entries)?;
         self.tray.set_menu(Some(Box::new(menu)));
         self.commands.replace(commands);
         Ok(())
     }
-}
-
-/// The system's items for `entries`, and what each means, by its ID. An ID
-/// tells its command: a menu that is open while a newer one takes its place
-/// never means something else.
-fn build(
-    entries: &[Entry],
-    commands: &mut HashMap<String, Command>,
-) -> tray_icon::menu::Result<Vec<Box<dyn IsMenuItem>>> {
-    let mut items: Vec<Box<dyn IsMenuItem>> = Vec::new();
-    for entry in entries {
-        items.push(match entry {
-            Entry::Text(text) => Box::new(MenuItem::new(plain(text), false, None)),
-            Entry::Item(title, command) => {
-                let id = format!("{command:?}");
-                commands.insert(id.clone(), command.clone());
-                Box::new(MenuItem::with_id(id, plain(title), true, None))
-            }
-            Entry::Submenu(title, entries) => {
-                let submenu = Submenu::new(plain(title), true);
-                for item in build(entries, commands)? {
-                    submenu.append(&*item)?;
-                }
-                Box::new(submenu)
-            }
-            Entry::Separator => Box::new(PredefinedMenuItem::separator()),
-        });
-    }
-    Ok(items)
-}
-
-/// A title without a shortcut's mark, which `&` is.
-fn plain(title: &str) -> String {
-    title.replace('&', "&&")
 }
 
 fn tray() -> Result<TrayIcon, Box<dyn std::error::Error>> {

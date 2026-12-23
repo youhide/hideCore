@@ -3160,6 +3160,7 @@ dependencies = [
 name = "hidecore-ui"
 version = "0.3.0"
 dependencies = [
+ "embed-resource",
  "env_logger",
  "futures",
  "gpui",
@@ -3174,6 +3175,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "tray-icon",
  "unicode-segmentation",
  "zbus 5.19.0",

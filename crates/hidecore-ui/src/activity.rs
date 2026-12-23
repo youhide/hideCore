@@ -758,6 +758,8 @@ impl Render for Activity {
         let of = match memory {
             0 => String::new(),
             _ if cfg!(target_os = "linux") => format!("of {} on this computer", Size(memory)),
+            // Of which other distributions have their part.
+            _ if cfg!(windows) => format!("of {} in WSL", Size(memory)),
             _ => format!("of {} in the VM", Size(memory)),
         };
         div()

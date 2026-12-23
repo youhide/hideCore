@@ -10,14 +10,11 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::future::{Either, select};
-use gpui::{App, AppContext, Entity, Global, Task, WindowBounds};
+use gpui::{App, AppContext, Task};
 use ksni::menu::{StandardItem, SubMenu};
 use ksni::{Icon, MenuItem, OfflineReason, ToolTip, TrayMethods};
 
-use super::{Command, Entry, MenuBar, Told};
-use crate::store::Store;
-use crate::window::MainWindow;
-use crate::{shown, window};
+use super::{Command, Entry, Told};
 
 /// How long a tray may be gone before the app comes back by itself: a panel that
 /// starts again is there in less.
@@ -304,91 +301,6 @@ fn pixmap() -> image::ImageResult<Vec<Icon>> {
         height: height as i32,
         data,
     }])
-}
-
-/// What the window had when it went.
-struct Away(Entity<MainWindow>, WindowBounds);
-
-impl Global for Away {}
-
-/// An app that came at login: its item in the tray, before it has a window.
-pub struct Early {
-    pub store: Entity<Store>,
-    pub menu_bar: Entity<MenuBar>,
-}
-
-impl Global for Early {}
-
-impl Early {
-    fn new(cx: &mut App) -> Self {
-        let store = cx.new(Store::new);
-        let menu_bar = cx.new(|cx| MenuBar::new(store.clone(), cx));
-        Self { store, menu_bar }
-    }
-
-    /// For the first window: what there is, or a beginning.
-    pub fn take(cx: &mut App) -> Self {
-        if is_early(cx) {
-            cx.remove_global()
-        } else {
-            Self::new(cx)
-        }
-    }
-}
-
-/// How long the tray may take to have the item. Without it nobody could find the app.
-const PATIENCE: Duration = Duration::from_secs(60);
-
-/// Begins with the item only.
-pub fn without_a_window(cx: &mut App) {
-    let early = Early::new(cx);
-    let menu_bar = early.menu_bar.clone();
-    // Before the item, whose word on the tray goes by it.
-    cx.set_global(early);
-    menu_bar.update(cx, |menu_bar, cx| menu_bar.set_wanted(true, cx));
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(PATIENCE).await;
-        cx.update(|cx| {
-            let early = cx.try_global::<Early>();
-            if early.is_some_and(|early| !early.menu_bar.read(cx).shows()) {
-                cx.quit();
-            }
-        });
-    })
-    .detach();
-}
-
-/// Whether the app came at login and nobody has opened its window yet.
-pub fn is_early(cx: &App) -> bool {
-    cx.has_global::<Early>()
-}
-
-/// Closes the window and keeps what is in it: no window can be hidden on Wayland.
-pub fn put_away(cx: &mut App) {
-    // Not while it is at work, as with the click that asked for this.
-    cx.defer(|cx| {
-        let Some(shown) = shown::take(cx) else { return };
-        let kept = shown.update(cx, |root, window, _| {
-            let main = root.downcast::<MainWindow>().ok()?;
-            window.remove_window();
-            Some(Away(main, window.window_bounds()))
-        });
-        if let Ok(Some(away)) = kept {
-            cx.set_global(away);
-        }
-    });
-}
-
-/// Brings the window back, or to the front.
-pub fn show_window(cx: &mut App) {
-    if shown::window(cx).is_some() {
-        shown::in_window(cx, |window, _| window.activate_window());
-    } else if cx.has_global::<Away>() {
-        let Away(main, bounds) = cx.remove_global();
-        window::open(Some((main, bounds)), true, cx);
-    } else if is_early(cx) {
-        window::open(None, true, cx);
-    }
 }
 
 #[cfg(test)]
