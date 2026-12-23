@@ -6,7 +6,7 @@ use gpui::{
 };
 use hidecore_client::networks::{self, NewNetwork as Asked};
 
-use crate::form::{self, Form, FormEvent};
+use crate::form::{self, Content, Form, FormEvent};
 use crate::shown;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
@@ -147,11 +147,13 @@ impl Render for NewNetwork {
             let create = cx.listener(|this, _: &ClickEvent, _, cx| this.create(cx));
             div().child(main_button("create", "Create Network", colors).on_click(create))
         };
+        let content = Content::Groups(groups);
+        let problem = self.problem.clone();
         form::frame(
-            "New network",
-            self.problem.clone(),
-            groups,
-            foot,
+            "New network".into(),
+            problem,
+            content,
+            Some(foot),
             window,
             cx,
         )

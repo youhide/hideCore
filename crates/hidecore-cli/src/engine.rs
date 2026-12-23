@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{self, Read, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use hidecore_client::control::Client;
@@ -68,10 +68,6 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
         | Command::Ssh(_)
         | Command::SshProxy { .. } => unreachable!("run before"),
     }
-}
-
-fn daemon_log(paths: &Paths) -> PathBuf {
-    paths.data_dir.join("logs").join("hidecored.log")
 }
 
 fn start(paths: &Paths, home: &Path) -> io::Result<()> {
@@ -279,7 +275,7 @@ fn logs(paths: &Paths, follow: bool, console: bool) -> io::Result<()> {
     let path = if console {
         paths.data_dir.join("logs").join("console.log")
     } else {
-        daemon_log(paths)
+        paths.daemon_log()
     };
     let mut file = match fs::File::open(&path) {
         Ok(file) => file,

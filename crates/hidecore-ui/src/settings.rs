@@ -33,6 +33,18 @@ use crate::widgets::{
     Tone, button, caption, icon_button, problem_bar, segmented, stepper, strip, toggle,
 };
 
+mod docker;
+
+use docker::Known;
+
+const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
+} else {
+    "Show in Folder"
+};
+
 const GIB: u64 = 1 << 30;
 /// In GiB.
 const MEMORY: [u64; 14] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128];
@@ -96,6 +108,12 @@ pub struct Settings {
     problem: Option<SharedString>,
     /// The folders of each project, to be typed.
     projects: BTreeMap<String, (Entity<TextField>, Subscription)>,
+    /// `None` until it was looked at.
+    known: Option<Known>,
+    looking: Option<Task<()>>,
+    /// Whether the address was copied just now.
+    copied: bool,
+    copying: Option<Task<()>>,
     /// Reads and writes, one after the other.
     work: Option<Task<()>>,
     store: Entity<Store>,
@@ -137,6 +155,10 @@ impl Settings {
             filter: String::new(),
             problem: None,
             projects: BTreeMap::new(),
+            known: None,
+            looking: None,
+            copied: false,
+            copying: None,
             work: None,
             store: store.clone(),
             updates,
@@ -218,6 +240,7 @@ impl Settings {
             }
             this.show(result, cx);
         });
+        self.look(None, cx);
     }
 
     fn change(&mut self, change: Change, cx: &mut Context<Self>) {
@@ -582,6 +605,7 @@ impl Settings {
                 |after| Change::After(after.map(Duration::from_secs)),
                 cx,
             ),
+            self.sleep_row(cx),
         ]
         .into_iter()
         .flatten()
@@ -777,7 +801,7 @@ impl Settings {
             who,
             cx,
         );
-        [welcome, acknowledgements, who]
+        [welcome, self.logs_row(cx), acknowledgements, who]
             .into_iter()
             .flatten()
             .collect()
@@ -1056,20 +1080,13 @@ impl Settings {
         }
         let colors = Colors::get(cx);
         let path = written(file, std::env::home_dir().as_deref());
-        let reveal = if cfg!(target_os = "macos") {
-            "Show in Finder"
-        } else if cfg!(windows) {
-            "Show in Explorer"
-        } else {
-            "Show in Folder"
-        };
         vec![
             line().child(path_text(path)).child(
                 div()
                     .flex()
                     .flex_none()
                     .gap_2()
-                    .child(button("reveal-file", reveal, colors).on_click(
+                    .child(button("reveal-file", REVEAL, colors).on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.open_file(true, cx)),
                     ))
                     .child(button("open-file", "Open", colors).on_click(
@@ -1271,6 +1288,7 @@ impl Render for Settings {
                         if OWN_VM { "Linux VM" } else { "Engine" },
                         self.machine(&config, cx),
                     ),
+                    ("Docker", self.docker(cx)),
                     ("When idle", self.idle(&config, cx)),
                     ("Network", {
                         let mut rows = self.domains(&config, cx);

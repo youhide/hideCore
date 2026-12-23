@@ -4,12 +4,14 @@ use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::{Container, ContainerState};
 use hidecore_client::shell::Place;
 use hidecore_client::show::{self, ContainerColumn as Column};
+use hidecore_client::unused::What;
 
 use crate::container::ContainerPane;
 use crate::form::NoForm;
 use crate::list::{Cell, Kind, Verb};
 use crate::store::Deed;
 use crate::table::Width;
+use crate::unused::Leftovers;
 
 pub struct Containers;
 
@@ -27,6 +29,11 @@ impl Kind for Containers {
         (Column::Ports, "Ports", Width::Fixed(130.)),
         (Column::Created, "Created", Width::Fixed(120.)),
     ];
+    const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
+        what: What::Containers,
+        about: "These do not run.",
+        lost: "What they wrote outside their volumes is lost. The volumes and the images stay.",
+    });
     const VERBS: usize = 4;
     const SHELL: bool = true;
     const HINT: &'static str = "Try: docker run -d -p 8080:80 nginx";

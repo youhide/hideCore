@@ -8,12 +8,13 @@ use std::sync::Mutex;
 
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
-use gpui::{AppContext as _, Context, Task};
+use gpui::{App, AppContext as _, Context, Entity, Task};
 use hidecore_client::docker::Engine;
 use hidecore_client::live::{Action, Live, Snapshot, Sockets};
 use hidecore_core::paths::Paths;
 
 use crate::daemon::{self, Start};
+use crate::work::{Job, Work};
 
 type AskDocker = Box<dyn FnOnce(&Engine) -> io::Result<()> + Send>;
 
@@ -44,6 +45,9 @@ pub struct Store {
     unfinished: Option<String>,
     /// What is being done, such as `Stopping`, by the kind of item and its ID.
     doing: HashMap<(&'static str, String), &'static str>,
+    /// Work under way, or that failed and was not dismissed, by the kind whose page
+    /// shows it.
+    works: Vec<(&'static str, Entity<Work>)>,
     _news: Task<()>,
 }
 
@@ -98,6 +102,7 @@ impl Store {
             start: Start::NotAsked,
             unfinished: None,
             doing: HashMap::new(),
+            works: Vec::new(),
             _news: news,
         }
     }
@@ -111,6 +116,7 @@ impl Store {
             start: Start::NotAsked,
             unfinished: None,
             doing: HashMap::new(),
+            works: Vec::new(),
             _news: Task::ready(()),
         }
     }
@@ -204,9 +210,34 @@ impl Store {
         self.doing.get(&(kind, id.to_owned())).copied()
     }
 
-    /// Whether anything is being done to any item.
-    pub fn is_busy(&self) -> bool {
-        !self.doing.is_empty()
+    /// Whether anything is being done: to an item, or as work that takes time.
+    pub fn is_busy(&self, cx: &App) -> bool {
+        let mut works = self.works.iter();
+        !self.doing.is_empty() || works.any(|(_, work)| !work.read(cx).is_over())
+    }
+
+    /// Begins work that takes time. It goes on while something else shows, and the page of
+    /// `kind` can show it: [`List::show_work`](crate::list::List::show_work).
+    pub fn begin(&mut self, kind: &'static str, job: Job, cx: &mut Context<Self>) -> Entity<Work> {
+        let sockets = self.live.as_ref().map(|live| live.sockets().clone());
+        let work = cx.new(|cx| Work::begin(job, sockets, cx));
+        cx.observe(&work, |this, work, cx| {
+            // Whoever shows it keeps it for as long as that.
+            if work.read(cx).is_forgotten() {
+                this.works.retain(|(_, one)| *one != work);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.works.push((kind, work.clone()));
+        cx.notify();
+        work
+    }
+
+    /// The work of a page, the oldest first.
+    pub fn works(&self, kind: &'static str) -> impl Iterator<Item = &Entity<Work>> {
+        let of_kind = self.works.iter().filter(move |(of, _)| *of == kind);
+        of_kind.map(|(_, work)| work)
     }
 
     /// Does `deed` to an item, which is `doing` meanwhile; the task ends with it.

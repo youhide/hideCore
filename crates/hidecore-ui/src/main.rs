@@ -11,7 +11,6 @@ mod at_login;
 mod builds;
 mod choices;
 mod chrome;
-mod commands;
 mod container;
 mod containers;
 mod daemon;
@@ -46,11 +45,13 @@ mod store;
 mod table;
 mod text_field;
 mod theme;
+mod unused;
 mod updates;
 mod volumes;
 mod welcome;
 mod widgets;
 mod window;
+mod work;
 
 use std::sync::{Arc, OnceLock};
 

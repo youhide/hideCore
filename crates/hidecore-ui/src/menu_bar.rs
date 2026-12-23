@@ -273,7 +273,7 @@ impl MenuBar {
 
     fn mood(&self, cx: &App) -> Mood {
         let store = self.store.read(cx);
-        watch::mood(store.snapshot(), store.start(), store.is_busy())
+        watch::mood(store.snapshot(), store.start(), store.is_busy(cx))
     }
 
     /// Has the icon tell what there is to tell.

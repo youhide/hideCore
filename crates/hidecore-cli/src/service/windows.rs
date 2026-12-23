@@ -51,7 +51,7 @@ pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
         return Ok(());
     }
     quit_daemon(paths)?;
-    let log = paths.data_dir.join("logs").join("hidecored.log");
+    let log = paths.daemon_log();
     fs::create_dir_all(log.parent().expect("the logs' folder"))?;
     // It has a log of its own only once it has begun.
     let said = fs::OpenOptions::new()

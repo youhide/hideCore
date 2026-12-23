@@ -157,8 +157,7 @@ The sidebar, grouped:
 - **Kubernetes** (when k3s lands, see the backlog): Pods, Services.
 - **Linux:** Machines.
 - **General:** Activity (what each container and machine costs, live),
-  Commands (the CLI and Docker context, copyable), Devices (once USB
-  passthrough lands, see the backlog), Settings.
+  Devices (once USB passthrough lands, see the backlog), Settings.
 
 - [x] Projects first: a Compose project as one item, with its services,
       merged logs, domains and actions.
@@ -297,9 +296,13 @@ behind its **+**, and in the middle of the page while it is empty.
       *Copy ID* everywhere.
 - [x] **The icon in the menu bar or the tray** moves while hideCore starts or works, and tells
       when a container came up or failed. On Windows with the tray there (M8).
-- [ ] **What all pages share, the rest:** work that takes time shown while it goes, with its
-      output, and stopped by the user; several items chosen at once; *Delete unused…*, which
-      first says what goes and how much space comes back.
+- [x] **What all pages share, second part:** work that takes time shown while it goes, with its
+      output, and stopped by the user; *Delete Unused…*, which first says what goes and how much
+      space comes back.
+- [ ] **What all pages share, the rest:** several items chosen at once.
+- [x] **No page of commands.** What it had to copy is done by the app: *Settings* says where
+      `docker` goes and changes it, copies Docker's address for other tools, has hideCore sleep
+      or wake up, and shows the logs. The commands themselves are in the guide.
 - [ ] **Projects.** + opens a Compose file or its folder and starts it. Menu: open each
       service in the browser, logs of all services, the folder, the Compose file, pull and
       recreate, delete with or without the volumes.

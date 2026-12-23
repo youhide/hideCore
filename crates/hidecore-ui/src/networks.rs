@@ -4,6 +4,7 @@ use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::{Container, Network};
 use hidecore_client::networks;
 use hidecore_client::show::{self, NetworkColumn as Column, Used};
+use hidecore_client::unused::What;
 
 use crate::extra::{Does, Extra, Offer};
 use crate::icons::Icon;
@@ -12,6 +13,7 @@ use crate::new_network::NewNetwork;
 use crate::pane::{Facts, FactsPane, HasFacts};
 use crate::store::Deed;
 use crate::table::Width;
+use crate::unused::Leftovers;
 
 pub struct Networks;
 
@@ -36,6 +38,11 @@ impl Kind for Networks {
         (Column::Used, "Used by", Width::Fixed(130.)),
     ];
     const MAKES: Option<&'static str> = Some("New Network");
+    const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
+        what: What::Networks,
+        about: "No container is in these, running or not.",
+        lost: "A container made for one of them needs it to be created again.",
+    });
     const VERBS: usize = 1;
     const HINT: &'static str = "Try: docker network create shared";
 
