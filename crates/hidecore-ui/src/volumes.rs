@@ -6,9 +6,11 @@ use hidecore_client::model::Volume;
 use hidecore_client::show::{self, Size, Used, VolumeColumn as Column};
 use hidecore_client::unused::What;
 
-use crate::form::NoForm;
-use crate::list::{Cell, Kind, Verb};
-use crate::pane::{Facts, FactsPane, HasFacts, moment};
+use crate::extra::{Does, Extra, Offer};
+use crate::icons::Icon;
+use crate::list::{Cell, Kind, ListEvent, Verb};
+use crate::new_volume::{NewVolume, Purpose};
+use crate::pane::{FILES, Facts, FactsPane, HasFacts, moment};
 use crate::store::{Deed, Store};
 use crate::table::Width;
 use crate::unused::Leftovers;
@@ -27,7 +29,7 @@ impl Kind for Volumes {
     type Item = Used<Volume>;
     type Column = Column;
     type Pane = FactsPane<Self>;
-    type Form = NoForm;
+    type Form = NewVolume;
 
     const NAME: &'static str = "volumes";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[
@@ -40,6 +42,7 @@ impl Kind for Volumes {
         what: What::Volumes,
         about: "No container has these, running or not. A project that was taken down may still have its data here, so those with a name are only deleted if you choose them.",
     });
+    const MAKES: Option<&'static str> = Some("New Volume");
     const VERBS: usize = 1;
     const HINT: &'static str = "Try: docker volume create data";
 
@@ -72,6 +75,36 @@ impl Kind for Volumes {
 
     fn verbs(_: &Used<Volume>) -> Vec<Verb> {
         vec![Verb::Delete]
+    }
+
+    fn extras(used: &Used<Volume>, snapshot: &Snapshot) -> Vec<Extra> {
+        let name = &used.item.name;
+        let containers = snapshot.containers.iter();
+        let show = containers.filter(|one| one.volumes.contains(name));
+        let show = show.map(|one| {
+            let event = ListEvent::Container(one.id.clone());
+            Offer::new(one.name.clone(), Does::Tell(event)).into()
+        });
+        let duplicate = Purpose::Duplicate(name.clone());
+        let export = Purpose::Export(name.clone());
+        vec![
+            Offer::new("Show Files", Does::Show(FILES))
+                .icon(Icon::File)
+                .into(),
+            Offer::open("Show Container", show.collect(), "no containers")
+                .icon(Icon::Container)
+                .into(),
+            Extra::Rule,
+            duplicate.offer("Duplicate…").icon(Icon::Volume).into(),
+            export
+                .offer("Export to a File…")
+                .icon(Icon::ArrowDown)
+                .into(),
+            Purpose::Import
+                .offer("New Volume from a File…")
+                .icon(Icon::ArrowUp)
+                .into(),
+        ]
     }
 
     fn action(_: Verb, used: &Used<Volume>) -> Deed {

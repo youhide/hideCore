@@ -34,6 +34,7 @@ mod motion;
 mod networks;
 mod new_machine;
 mod new_network;
+mod new_volume;
 mod pane;
 mod placement;
 mod projects;

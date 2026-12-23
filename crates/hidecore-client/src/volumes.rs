@@ -108,17 +108,16 @@ pub fn duplicate(
     Ok(())
 }
 
-/// Writes all that is in a volume to a tar file, compressed if its name ends as those do.
-/// The file has its name only once it is whole.
+/// Writes all that is in a volume to a tar file, which `gzip` compresses. The file has its name only once it is whole.
 pub fn export(
     engine: &Engine,
     name: &str,
     to: &Path,
+    gzip: bool,
     care: Care,
     worker: &Worker,
 ) -> io::Result<()> {
     let source = definition(engine, name)?;
-    let gzip = is_gzip(to);
     let size = if gzip { None } else { size(engine, name)? };
     let mut file = Unfinished::create(to)?;
     with_helper(engine, worker, |helper| {
@@ -168,8 +167,12 @@ pub fn import(engine: &Engine, from: &Path, name: &str, worker: &Worker) -> io::
     Ok(())
 }
 
+/// What a name has to be, for one that is not.
+pub const NAMES: &str = "a name has two characters or more: letters without accents, digits, and \
+                         after the first also dots, dashes and underscores";
+
 /// Whether Docker takes it, so that it can be part of a request's path.
-fn is_name(name: &str) -> bool {
+pub fn is_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     name.len() > 1
         && bytes
@@ -180,10 +183,7 @@ fn is_name(name: &str) -> bool {
 
 fn check_new(engine: &Engine, name: &str) -> io::Result<()> {
     if !is_name(name) {
-        return Err(io::Error::other(
-            "a name has two characters or more: letters without accents, digits, and after \
-             the first also dots, dashes and underscores",
-        ));
+        return Err(io::Error::other(NAMES));
     }
     match engine.find(&format!("/volumes/{name}"))? {
         Some(_) => Err(already_there(name)),
@@ -397,13 +397,6 @@ fn make(
     // Half a volume must not pass for a whole one.
     engine.delete(&format!("/volumes/{}", new.name), &[])?;
     Err(error)
-}
-
-/// Whether a file of this name is compressed with gzip.
-fn is_gzip(path: &Path) -> bool {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let name = name.to_lowercase();
-    name.ends_with(".gz") || name.ends_with(".tgz")
 }
 
 /// Opens a file to make a volume from, with its size and whether it is compressed, which
@@ -631,7 +624,5 @@ mod tests {
         assert!(error.contains("packed with xz"), "{error}");
         assert!(file(b"").is_err());
         assert!(open_tar(folder.path()).is_err());
-        assert!(is_gzip(Path::new("a.tar.GZ")) && is_gzip(Path::new("a.tgz")));
-        assert!(!is_gzip(Path::new("gz.tar")));
     }
 }
