@@ -24,7 +24,7 @@ serde_json.workspace = true
 sha2.workspace = true
 ssh-key.workspace = true
 tar.workspace = true
-tokio = { workspace = true, features = ["rt", "io-util", "macros", "net", "process", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["rt", "io-std", "io-util", "macros", "net", "process", "signal", "sync", "time"] }
 tokio-vsock.workspace = true
 # Without TLS: what comes over it is signed.
 ureq = { version = "3.6", default-features = false }

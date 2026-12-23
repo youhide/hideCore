@@ -171,6 +171,162 @@ pub fn open_handle(mount: BorrowedFd, kind: i32, handle: &[u8]) -> io::Result<Ow
     Ok(unsafe { OwnedFd::from_raw_fd(file as i32) })
 }
 
+/// Has the kernel ask `filter` about each system call of this thread, and of all that it
+/// starts, for good. `alone` is for a program without rights in its user namespace: none that
+/// it starts can then get any by its file.
+pub fn filter_calls(filter: &[libc::sock_filter], alone: bool) -> io::Result<()> {
+    let program = libc::sock_fprog {
+        len: u16::try_from(filter.len()).map_err(io::Error::other)?,
+        filter: filter.as_ptr().cast_mut(),
+    };
+    if alone {
+        rustix::thread::set_no_new_privs(true)?;
+    }
+    // SAFETY: the program points to `len` instructions, and both outlive the call, which
+    // copies them and changes none.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_seccomp,
+            libc::SECCOMP_SET_MODE_FILTER,
+            0,
+            &raw const program,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Leaves none of what this process has open to those it starts, but for the three that every
+/// program has.
+pub fn leave_nothing_open() -> io::Result<()> {
+    // SAFETY: the call takes numbers, and closes nothing now.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            3,
+            libc::c_uint::MAX,
+            libc::CLOSE_RANGE_CLOEXEC,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Makes this process, all its threads, an ordinary user's for good.
+pub fn become_user(id: u32) -> io::Result<()> {
+    // SAFETY: the calls take numbers, and no groups through a pointer to none.
+    let worked = unsafe {
+        libc::setgroups(0, std::ptr::null()) == 0
+            && libc::setresgid(id, id, id) == 0
+            && libc::setresuid(id, id, id) == 0
+    };
+    if worked {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Tries each way to a socket of vsock that there is, for [`crate::seal`].
+pub fn vsock_ways() -> Vec<(&'static str, io::Result<()>)> {
+    /// Closes what a way made.
+    fn made(result: libc::c_long) -> io::Result<()> {
+        if result < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the kernel has just made it, and nobody else has it.
+        drop(unsafe { OwnedFd::from_raw_fd(result as i32) });
+        Ok(())
+    }
+    let (vsock, stream) = (
+        libc::c_long::from(libc::AF_VSOCK),
+        libc::c_long::from(libc::SOCK_STREAM),
+    );
+    let mut pair = [0i32; 2];
+    let mut parameters = [0u8; 120];
+    // SAFETY: each call takes numbers and at most a pointer to room of the size that it
+    // fills, which outlives it.
+    unsafe {
+        let mut ways = vec![
+            (
+                "socket",
+                made(libc::syscall(libc::SYS_socket, vsock, stream, 0)),
+            ),
+            (
+                "socket, with more in the upper half of its family",
+                made(libc::syscall(libc::SYS_socket, vsock | 1 << 32, stream, 0)),
+            ),
+            (
+                "socketpair",
+                // The kernel has none of vsock. It says so itself with another error.
+                match libc::syscall(libc::SYS_socketpair, vsock, stream, 0, pair.as_mut_ptr()) {
+                    0 => Ok(()),
+                    _ => Err(io::Error::last_os_error()),
+                },
+            ),
+            (
+                "io_uring",
+                made(libc::syscall(
+                    libc::SYS_io_uring_setup,
+                    2,
+                    parameters.as_mut_ptr(),
+                )),
+            ),
+        ];
+        #[cfg(target_arch = "x86_64")]
+        {
+            /// A system call of a 32-bit program, which a 64-bit one can make, too.
+            unsafe fn old(number: i32, first: i32, second: i32) -> io::Result<()> {
+                let mut result = number;
+                // SAFETY: `int 0x80` keeps all registers but the one with its result. The
+                // one that Rust does not lend out is put back.
+                unsafe {
+                    std::arch::asm!(
+                        "xchg rbx, {first:r}",
+                        "int 0x80",
+                        "xchg rbx, {first:r}",
+                        first = inout(reg) i64::from(first) => _,
+                        inout("eax") result,
+                        in("ecx") second,
+                        in("edx") 0,
+                    );
+                }
+                if result < 0 {
+                    return Err(io::Error::from_raw_os_error(-result));
+                }
+                made(libc::c_long::from(result))
+            }
+            ways.push(("32-bit socket", old(359, libc::AF_VSOCK, libc::SOCK_STREAM)));
+            // Its arguments are behind a pointer, which has to be a short one.
+            let page = libc::mmap(
+                std::ptr::null_mut(),
+                4096,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_32BIT,
+                -1,
+                0,
+            );
+            if page != libc::MAP_FAILED {
+                page.cast::<[i32; 3]>()
+                    .write([libc::AF_VSOCK, libc::SOCK_STREAM, 0]);
+                ways.push(("32-bit socketcall", old(102, 1, page as usize as i32)));
+                libc::munmap(page, 4096);
+            }
+            ways.push((
+                "x32 socket",
+                made(libc::syscall(0x4000_0000 | 41, vsock, stream, 0)),
+            ));
+        }
+        ways
+    }
+}
+
 /// The one that asks busybox's init.
 pub const POWER_OFF: Signal = Signal::USR2;
 

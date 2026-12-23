@@ -19,6 +19,7 @@ container where `dockerd` keeps its state on the data disk.
 | `check-docker.sh` | Checks a kernel configuration with Moby's own `check-config.sh`, pinned |
 | `build-base.sh` | Builds the agent statically and the base image: Alpine's userland, Docker's static binaries, the agent |
 | `build-pasta.sh` | Builds `pasta` statically for either processor: what carries the network on Linux, where there is no VM ([ADR 0028](../docs/adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)) |
+| `build-wsl.sh` | Makes what Windows gives WSL: the distribution, and the base system unpacked ([ADR 0033](../docs/adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)) |
 | `boot-test.sh` | Boots the kernel and base image in QEMU and waits for the Docker engine to answer |
 
 ## The kernel

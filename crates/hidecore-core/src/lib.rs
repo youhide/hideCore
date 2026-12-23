@@ -13,6 +13,7 @@
 pub mod asks;
 pub mod autostart;
 pub mod boxed;
+pub mod cgroups;
 pub mod config;
 pub mod costs;
 pub mod data;

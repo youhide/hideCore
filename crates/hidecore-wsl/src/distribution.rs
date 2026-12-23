@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
+use hidecore_core::boxed;
 use hidecore_core::model::VmUsage;
 use hidecore_core::wsl::{Answer, Ask, DISTRIBUTION, HOLD, INSTALL, LAUNCHER, Place};
 
@@ -225,26 +226,29 @@ impl Distribution {
             answers,
         };
         let answer = line.ask(start, START);
-        let held = |place, line| Held {
+        let mut held = Held {
             child: Mutex::new(child),
             line: Mutex::new(line),
-            place,
+            place: Place::Vsock {
+                vm: String::new(),
+                ports: Vec::new(),
+            },
+            deep: false,
         };
         match answer {
-            Ok(Answer::Ready { place }) => Ok(Some(held(place, line))),
+            Ok(Answer::Ready { place, deep }) => {
+                (held.place, held.deep) = (place, deep);
+                Ok(Some(held))
+            }
             other => {
-                held(
-                    Place::Vsock {
-                        vm: String::new(),
-                        ports: Vec::new(),
-                    },
-                    line,
-                )
-                .kill()?;
+                held.kill()?;
                 let words = words.lock().expect("never poisoned").trim().to_owned();
                 match other {
                     Ok(Answer::Missing) => Ok(None),
-                    Ok(Answer::Failed { why }) => Err(io::Error::other(why)),
+                    // The first complaint in there is the nearest to the cause.
+                    Ok(Answer::Failed { why }) => Err(io::Error::other(
+                        boxed::first_complaint(console).unwrap_or(why),
+                    )),
                     Ok(other) => Err(io::Error::other(format!("unexpected {other:?}"))),
                     Err(_) if !words.is_empty() => Err(io::Error::other(format!("WSL: {words}"))),
                     Err(error) => Err(error),
@@ -319,9 +323,15 @@ pub struct Held {
     child: Mutex<Child>,
     line: Mutex<Line>,
     place: Place,
+    deep: bool,
 }
 
 impl Held {
+    /// Whether programs in containers hear of changes below the folder they watch.
+    pub fn hears_deep_changes(&self) -> bool {
+        self.deep
+    }
+
     /// Where its agent answers.
     pub fn place(&self) -> &Place {
         &self.place

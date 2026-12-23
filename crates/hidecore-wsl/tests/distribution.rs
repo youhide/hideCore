@@ -134,7 +134,10 @@ fn launcher(state: &Path, args: &[&str], note: impl Fn(&str)) -> ExitCode {
             Ask::Start { .. } if state.join("no-box").exists() => Answer::Failed {
                 why: "no box today".into(),
             },
-            Ask::Start { .. } => Answer::Ready { place: place() },
+            Ask::Start { .. } => Answer::Ready {
+                place: place(),
+                deep: true,
+            },
             Ask::Pause | Ask::Resume => Answer::Done,
             Ask::Usage => Answer::Usage {
                 usage: Some(VmUsage { memory: 7, cpu: 9 }),
@@ -158,6 +161,7 @@ fn start() -> Ask {
             here: r"C:\Users\Ana Maria".into(),
             there: "/mnt/c/Users/Ana Maria".into(),
         }],
+        trial: None,
         memory: Some(1 << 30),
         cpus: None,
         boot: "hidecore.share=:/mnt/c/Users/Ana%20Maria".into(),
@@ -232,6 +236,7 @@ fn first_start(computer: &Computer) {
     let held = computer.start().unwrap();
     assert!(held.running());
     assert_eq!(*held.place(), place());
+    assert!(held.hears_deep_changes());
     assert_eq!(computer.done(), ["import", "hold", "install", "hold"]);
     let known = fs::read_to_string(computer.state("distributions")).unwrap();
     assert_eq!(known, "Ubuntu-24.04\r\nhidecore\r\n");
