@@ -139,6 +139,7 @@ async fn follow<B: Backend>(
                 engine.note_sites(sites);
                 listeners.update(engine, &ports, &mut machines).await;
                 engine.note_machines(machines.clone());
+                engine.note_busy();
             }
             Ok(other) => return Err(io::Error::other(format!("unexpected {other:?}"))),
             // The guest powered off.
