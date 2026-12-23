@@ -180,6 +180,10 @@ The macOS backend uses Virtualization.framework directly, through
   Freeing space inside the guest shrinks the file on the Mac: the data disk is
   mounted with `discard`, and Virtualization.framework passes it through. Once
   a day the agent trims all of it, for what a power off kept ext4 from saying.
+- **Certificates:** what was added to the computer the engine trusts too. The daemon reads it at
+  each start of the engine (`trust.rs`) and tells the agent, and Docker's environment waits for
+  that before `dockerd` begins
+  ([ADR 0032](adr/0032-the-engine-trusts-what-the-user-added.md)). On Linux it is the same.
 - **Architectures:** the guest matches the host (arm64 on Apple silicon,
   x86_64 on Intel). Images for the other architecture run through
   `binfmt_misc` ([ADR 0014](adr/0014-other-architectures-through-binfmt-misc.md)):

@@ -205,6 +205,10 @@ The sidebar, grouped:
       VM's memory goes to ([ADR 0026](adr/0026-memory-is-shown-by-who-holds-it.md)).
       *In Activity and in `hidecore status --memory`; compared with the VM's
       process on the Intel Mac.*
+- [x] Networks that replace certificates: the engine trusts what was added to the computer, and
+      has the files of `~/.docker/certs.d`
+      ([ADR 0032](adr/0032-the-engine-trusts-what-the-user-added.md)). *Tried on Linux; to be
+      tried on a Mac.*
 - [ ] VPN compatibility: measure the NAT attachment against common VPNs; build
       the userspace network stack if it fails.
 - [ ] Lazy copy of hybrid-storage folders back to the Mac, for editors.
