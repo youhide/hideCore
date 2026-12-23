@@ -361,7 +361,7 @@ pub fn pull(
 }
 
 /// Whether a registry refused somebody it does not know.
-fn wants_login(error: &str) -> bool {
+pub(crate) fn wants_login(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
     let signs = [
         "denied",
