@@ -266,14 +266,15 @@ fn allow(client: &mut Client, paths: &Paths, yes: bool) -> io::Result<bool> {
     if !set_aside {
         crate::service::set_ids_aside(paths)?;
     }
-    // What is asked of it next starts it.
-    match client.ask(&ClientMessage::Stop)? {
-        ServerMessage::Error { message } => Err(io::Error::other(message)),
-        _ => {
-            println!("Machines have user IDs of their own now.");
-            Ok(true)
+    // Started at once: containers with a restart policy wait for it, and nobody else may
+    // ask it for anything.
+    for message in [ClientMessage::Stop, ClientMessage::Start] {
+        if let ServerMessage::Error { message } = client.ask(&message)? {
+            return Err(io::Error::other(message));
         }
     }
+    println!("Machines have user IDs of their own now.");
+    Ok(true)
 }
 
 fn sure(name: &str) -> io::Result<bool> {

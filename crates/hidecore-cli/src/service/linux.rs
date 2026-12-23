@@ -186,6 +186,7 @@ fn add_profile(launcher: &Path) -> io::Result<()> {
     let asked = Command::new("pkexec")
         .args(["/bin/sh", "-c", INSTALL, "sh", &file])
         .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn();
     let mut asked = match asked {
         Ok(asked) => asked,
@@ -204,11 +205,14 @@ fn add_profile(launcher: &Path) -> io::Result<()> {
     // Who says no reads nothing.
     let _ = told.write_all(profile.as_bytes());
     drop(told);
-    if asked.wait()?.success() {
+    let asked = asked.wait_with_output()?;
+    if asked.status.success() {
         return Ok(());
     }
-    let refused =
-        "AppArmor does not know hideCore, so Docker cannot run. Start it again to be asked again";
+    let refused = format!(
+        "AppArmor does not know hideCore, so Docker cannot run{}. Start it again to be asked again",
+        why_not(asked.status.code(), &asked.stderr)
+    );
     // Over ssh there may be nobody who can ask.
     Err(io::Error::other(if io::stdout().is_terminal() {
         format!("{refused}, or do it yourself. {by_hand}")
@@ -241,20 +245,38 @@ pub fn set_ids_aside(paths: &Paths) -> io::Result<()> {
     };
     let command = usermod(&name, range);
     let by_hand = format!("sudo {}", command.join(" "));
-    let status = Command::new("pkexec")
+    let asked = Command::new("pkexec")
         .args(&command)
         .stdin(Stdio::null())
-        .status();
-    match status {
-        Ok(status) if status.success() => Ok(()),
+        .output();
+    match asked {
+        Ok(asked) if asked.status.success() => Ok(()),
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         asked => Err(io::Error::other(format!(
             "{}. Do it yourself, then try again:\n\n{by_hand}",
             match asked {
-                Ok(_) => "no user IDs were set aside",
-                Err(_) => "there is no pkexec here to ask with",
+                Ok(asked) => format!(
+                    "no user IDs were set aside{}",
+                    why_not(asked.status.code(), &asked.stderr)
+                ),
+                Err(_) => "there is no pkexec here to ask with".to_owned(),
             }
         ))),
+    }
+}
+
+/// What to say of a refused `pkexec`, after what did not happen. Nothing where the user
+/// closed the question: they know.
+fn why_not(code: Option<i32>, stderr: &[u8]) -> String {
+    const DISMISSED: i32 = 126;
+    let said = String::from_utf8_lossy(stderr);
+    let last = said.lines().map(str::trim).rfind(|line| !line.is_empty());
+    match last {
+        Some(last) if code != Some(DISMISSED) => {
+            let last = last.trim_start_matches("Error executing command as another user: ");
+            format!(" ({})", last.trim_end_matches('.'))
+        }
+        _ => String::new(),
     }
 }
 
@@ -354,6 +376,22 @@ fn systemctl(args: &[&str]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_the_question_needs_no_reason() {
+        let pkexec = "Error executing command as another user: ";
+        let said = format!("{pkexec}Request dismissed\n");
+        assert_eq!(why_not(Some(126), said.as_bytes()), "");
+        let said = format!("{pkexec}No authentication agent found.\n\n");
+        assert_eq!(
+            why_not(Some(127), said.as_bytes()),
+            " (No authentication agent found)"
+        );
+        let said = "usermod: cannot lock /etc/subuid; try again later.\n";
+        let why = " (usermod: cannot lock /etc/subuid; try again later)";
+        assert_eq!(why_not(Some(1), said.as_bytes()), why);
+        assert_eq!(why_not(None, b""), "");
+    }
 
     #[test]
     fn the_service() {
