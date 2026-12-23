@@ -29,6 +29,9 @@ use crate::scroll_bar;
 use crate::theme::Colors;
 use crate::widgets::{Tone, button, dot, icon_button, problem_bar, progress_bar};
 
+/// Between two looks at what is new: output may come faster than it can be drawn.
+const PAUSE: Duration = Duration::from_millis(50);
+
 /// The lines of output kept.
 const MOST_LINES: usize = 10_000;
 
@@ -126,7 +129,6 @@ impl Work {
         );
         let follow = cx.spawn(async move |this, cx| {
             while let Some(news) = told.next().await {
-                // All there is by now at once: output may come faster than it is drawn.
                 let mut all = vec![news];
                 while let Ok(news) = told.try_recv() {
                     all.push(news);
@@ -134,6 +136,7 @@ impl Work {
                 if this.update(cx, |this, cx| this.hear(all, cx)).is_err() {
                     return;
                 }
+                cx.background_executor().timer(PAUSE).await;
             }
         });
         Self {
@@ -363,7 +366,13 @@ impl Render for Work {
             _ => None,
         };
         let output = if self.lines.is_empty() {
-            engine::message("No output", "", colors).into_any_element()
+            let nothing = self.is_over();
+            div()
+                .size_full()
+                .when(nothing, |empty| {
+                    empty.child(engine::message("No output", "", colors))
+                })
+                .into_any_element()
         } else {
             self.render_lines(cx).into_any_element()
         };
@@ -432,6 +441,7 @@ mod tests {
         while !work.read_with(cx, |work, _| what(work)) {
             assert!(Instant::now() < deadline, "it never came");
             std::thread::sleep(Duration::from_millis(5));
+            cx.executor().advance_clock(PAUSE);
             cx.run_until_parked();
         }
     }

@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use gpui::{
     ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, IntoElement, PromptButton,
-    PromptLevel, Render, Role, SharedString, Task, Window, accesskit, div, prelude::*, px,
+    PromptLevel, Render, Role, SharedString, Task, UniformListScrollHandle, Window, accesskit, div,
+    prelude::*, px, uniform_list,
 };
 use hidecore_client::show::Size;
 use hidecore_client::unused::{self, Unused, What};
@@ -15,6 +16,7 @@ use crate::engine;
 use crate::form::{self, FormEvent};
 use crate::icons::{Icon, icon};
 use crate::list::{count, names};
+use crate::scroll_bar;
 use crate::store::Store;
 use crate::theme::Colors;
 use crate::widgets::{button, danger_button, pressable};
@@ -37,6 +39,7 @@ pub struct UnusedPane {
     found: Option<Result<Vec<Unused>, SharedString>>,
     /// Those to delete, by ID.
     chosen: BTreeSet<String>,
+    scroll: UniformListScrollHandle,
     _reading: Task<()>,
 }
 
@@ -64,6 +67,7 @@ impl UnusedPane {
             lost,
             found: None,
             chosen: BTreeSet::new(),
+            scroll: UniformListScrollHandle::new(),
             _reading: reading,
         }
     }
@@ -187,6 +191,7 @@ impl UnusedPane {
             .debug_selector(|| format!("unused: {}", one.name))
             .role(Role::CheckBox)
             .aria_toggled(toggled)
+            .w_full()
             .flex()
             .items_center()
             .gap_3()
@@ -207,41 +212,57 @@ impl UnusedPane {
             )
     }
 
-    fn render_found(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn render_found(&self, cx: &mut Context<Self>) -> Div {
         let colors = Colors::get(cx);
         let all = self.chosen.len() == self.all().len();
         let every = button("every", if all { "None" } else { "All" }, colors)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_all(cx)));
-        let head = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(space(&self.chosen())),
-            )
-            .child(every);
-        let rows: Vec<_> = self
-            .all()
-            .iter()
-            .map(|one| self.render_one(one, cx))
-            .collect();
         let word = |text: &str| {
             let text = text.to_owned();
             div().text_xs().text_color(colors.muted).child(text)
         };
-        vec![
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(word(self.of.about))
-                .child(word(&self.lost)),
-            head,
-            div().flex().flex_col().mx(px(-8.)).children(rows),
-        ]
+        let head = div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap_2()
+            .px_4()
+            .pt_4()
+            .pb_2()
+            .child(word(self.of.about))
+            .child(word(&self.lost))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pt_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(space(&self.chosen())),
+                    )
+                    .child(every),
+            );
+        let rows = uniform_list(
+            "unused-rows",
+            self.all().len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                let shown = range.filter_map(|at| this.all().get(at));
+                shown.map(|one| this.render_one(one, cx)).collect()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .size_full()
+        .px_2()
+        .pb_2();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(head)
+            .child(scroll_bar::list("unused", "Unused", &self.scroll, rows).without_keys())
     }
 }
 
@@ -279,7 +300,7 @@ impl Render for UnusedPane {
         };
         let content = match instead {
             Some(instead) => form::Content::Whole(instead),
-            None => form::Content::Groups(self.render_found(cx)),
+            None => form::Content::Whole(self.render_found(cx).into_any_element()),
         };
         let foot = (!self.chosen.is_empty()).then(|| {
             let label = format!("Delete {}", count(self.name, self.chosen.len()));

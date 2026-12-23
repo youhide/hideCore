@@ -364,6 +364,7 @@ fn what_nothing_uses_is_shown_before_it_goes(cx: &mut TestAppContext) {
     while !work.read_with(cx, |work, _| work.is_over()) {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(50));
         cx.run_until_parked();
     }
     // There is no engine here. In sight it needs no line; out of sight it has one, until
