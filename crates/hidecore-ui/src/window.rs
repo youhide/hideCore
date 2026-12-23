@@ -571,6 +571,16 @@ impl MainWindow {
                 self.machines
                     .update(cx, |machines, cx| machines.select(name.clone(), window, cx));
             }
+            ListEvent::Image(id) => {
+                self.select(Section::Images, cx);
+                self.images
+                    .update(cx, |images, cx| images.select(id.clone(), window, cx));
+            }
+            ListEvent::Project(name) => {
+                self.select(Section::Projects, cx);
+                self.projects
+                    .update(cx, |projects, cx| projects.select(name.clone(), window, cx));
+            }
         }
     }
 

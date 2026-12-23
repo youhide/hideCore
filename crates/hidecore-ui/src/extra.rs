@@ -4,9 +4,12 @@
 use std::io;
 use std::rc::Rc;
 
-use gpui::{App, ClipboardItem, Entity, SharedString, Window};
+use gpui::{
+    App, ClipboardItem, Context, Entity, EventEmitter, Render, SharedString, Window, prelude::*,
+};
 use hidecore_client::docker::Engine;
 
+use crate::form::{AnyForm, FormEvent};
 use crate::icons::Icon;
 use crate::list::{ListEvent, Verb};
 use crate::store::{Deed, Store};
@@ -52,6 +55,11 @@ pub enum Does {
         reason = "for the pages that pull, build and start projects"
     )]
     Work(Rc<dyn Fn() -> Job>),
+    /// Opens the item up close, at a [tab](crate::pane::Pane::turn_to) of its pane.
+    Show(&'static str),
+    /// Opens a form about the item beside the list, such as for another name. That of the
+    /// page's **+** keeps what was typed in it.
+    Edit(Edit),
     /// Tells the window, for what is in another section.
     Tell(ListEvent),
     /// Anything else: a form, a page in the browser, the clipboard.
@@ -61,6 +69,7 @@ pub enum Does {
 }
 
 type Call = Rc<dyn Fn(&Entity<Store>, &mut Window, &mut App)>;
+type Edit = Rc<dyn Fn(&Entity<Store>, &mut Window, &mut App) -> Entity<AnyForm>>;
 
 /// Something to ask the engine for that no verb stands for.
 #[derive(Clone)]
@@ -102,6 +111,21 @@ impl Offer {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         };
         Self::new(label, Does::Call(Rc::new(copy))).icon(Icon::Copy)
+    }
+
+    /// Opens a form about the item, which `make` makes. The form gives the keyboard to its
+    /// first field itself.
+    pub fn edit<F: Render + EventEmitter<FormEvent>>(
+        label: impl Into<SharedString>,
+        make: impl Fn(Entity<Store>, &mut Window, &mut Context<F>) -> F + 'static,
+    ) -> Self {
+        let make = Rc::new(make);
+        let edit = move |store: &Entity<Store>, window: &mut Window, cx: &mut App| {
+            let (store, make) = (store.clone(), make.clone());
+            let form = cx.new(|cx| make(store, window, cx));
+            cx.new(|cx| AnyForm::new(form, cx))
+        };
+        Self::new(label, Does::Edit(Rc::new(edit)))
     }
 
     /// Asks Docker. `doing` and `what` are as in [`Asked`].
