@@ -10,8 +10,8 @@ runs all of a user's distributions in one VM that Microsoft builds, starts and
 updates. This ADR says how our engine would live in it: how it gets there and is
 updated, how Docker reaches it, and what of ports, folders and memory is ours to do.
 
-**Nothing here was tried.** There is no Windows computer in this work yet. What
-follows is marked: **[R1]** was read in the source that the list at the end gives
+**Nothing here was tried but the pipes of section 4**, in CI on Windows Server. There is
+no Windows computer in this work yet. What follows is marked: **[R1]** was read in the source that the list at the end gives
 under that number, on 2026-12-23. **(assumed)** is what we expect and nobody has seen.
 The code of WSL was read on its main branch, so a released version may differ.
 
@@ -130,8 +130,13 @@ else than the user, and WSL's distributions belong to a user.
   folders where that is allowed.
 - **Messages, not bytes:** Docker's own pipes are in message mode, because a byte pipe
   cannot say "that was all my input" and stay open [R16]. `docker run -i` and copying into a
-  container depend on it. An empty message says it. `hidecore-stream` has to translate that
-  both ways.
+  container depend on it. An empty message says it. `hidecore_platform::ipc` makes of it the
+  end that a Unix socket has, so nothing else knows of messages.
+
+  *Tried, 2026-12-23:* `docker exec -i` of Docker's own command line at a pipe of ours, with
+  5 bytes and with 300,000. Such a pipe has to be read message by message: read as bytes, an
+  empty message that comes right behind others is taken with them and never seen, and the
+  reader waits for ever. Wine does not do that, and hid it.
 - **The context** `hidecore` is written as on the other systems, with the address
   `npipe:////./pipe/hidecore-docker-<user>` (ADR 0030). `docker.exe`, Compose and buildx come in the
   installer, and their folder goes into the user's `PATH`.
@@ -222,8 +227,8 @@ scripts, before any code of ours:
 5. **Memory:** what `vmmem` holds a minute after a build ended, with the box up and gone.
 6. Whether importing asks for anything, shows a window or leaves entries behind.
 7. Time from nothing to Docker's first answer: the VM off, the VM on, the box asleep.
-8. The end of input over a pipe: `docker run -i`, `docker cp`, `docker load`, Compose's
-   `watch`, from PowerShell and `cmd`.
+8. The end of input over a pipe with a real engine behind it: `docker run -i`, `docker cp`,
+   `docker load`, Compose's `watch`, from PowerShell and `cmd`.
 9. Files: `npm install` and `git status` in a Windows folder, with and without a hybrid folder;
    names that differ only in case; long paths; links.
 10. Hibernation, a changed network, a VPN, Windows on Arm, and Windows 10.
@@ -238,9 +243,9 @@ hibernation need the real thing.
 - The agent, its environments, machines, names, builds and files are the Linux ones. New are a
   `Backend` that starts `wsl.exe`, sockets of two more kinds, the translation of paths, the
   login entry and the installer.
-- The daemon and the control protocol are written for Unix sockets today
-  (`#[cfg(unix)]` in most of their modules). Taking that apart is the largest piece of work and can
-  begin before there is a Windows computer, since CI compiles and tests there.
+- The daemon and the control protocol were written for Unix sockets. They compile and pass
+  their tests on Windows now, with an engine that is not there
+  ([ARCHITECTURE.md](../ARCHITECTURE.md), Windows host, has what is left).
 - We depend on a VM that somebody else updates and that `wsl --shutdown` ends at any time. The daemon has
   to take that for what it is, a stop, and start again at the next use.
 - A hole in the kernel's user namespaces leads into the user's other distributions and drives.

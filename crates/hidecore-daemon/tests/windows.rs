@@ -152,6 +152,8 @@ async fn engine(mut listener: Listener) {
 #[tokio::test(flavor = "multi_thread")]
 async fn dockers_own_command_line_ends_its_input() {
     if Command::new("docker").arg("--version").output().is_err() {
+        // The runner has it, and a test that never runs says nothing.
+        assert!(std::env::var_os("CI").is_none(), "no docker here");
         eprintln!("no docker here: not tried");
         return;
     }
