@@ -1,0 +1,197 @@
+# Raw output of the scripts beside this file, 2026-12-23. See ../m6-snapshots.md.
+
+## kernel/build
+(name, bytes of the bzImage, then text, data and bss of vmlinux)
+base 6931456 12063761 3166048 2031004
+xfs 7431168 12832681 3267588 1818620
+btrfs 8078336 13890616 3430912 1665120
+thin 7087104 12294009 3212564 1951524
+all 8745984 14908344 3575472 1369372
+
+## copies-1
+ext4: 32407 files and folders, 1424 MiB
+xfs: 32407 files and folders, 1416 MiB
+btrfs: 32407 files and folders, 1428 MiB
+ext4   plain copy                       4.38 s   1423 MiB more, deleted in 0.30 s
+xfs    plain copy                       5.19 s   1432 MiB more, deleted in 1.23 s
+xfs    the agent's copy, cloning        1.26 s     19 MiB more, deleted in 0.84 s
+btrfs  plain copy                       5.31 s   1425 MiB more, deleted in 1.24 s
+btrfs  the agent's copy, cloning        1.28 s     51 MiB more, deleted in 0.91 s
+btrfs  snapshot of a subvolume          0.02 s      0 MiB more, deleted in 0.02 s
+ext4   plain copy                       5.29 s   1423 MiB more, deleted in 0.54 s
+xfs    plain copy                       5.56 s   1432 MiB more, deleted in 1.10 s
+xfs    the agent's copy, cloning        1.37 s     19 MiB more, deleted in 0.91 s
+btrfs  plain copy                       5.44 s   1425 MiB more, deleted in 0.98 s
+btrfs  the agent's copy, cloning        1.44 s     50 MiB more, deleted in 0.98 s
+btrfs  snapshot of a subvolume          0.02 s      0 MiB more, deleted in 0.02 s
+ext4   plain copy                       6.80 s   1423 MiB more, deleted in 0.67 s
+xfs    plain copy                       6.58 s   1432 MiB more, deleted in 1.20 s
+xfs    the agent's copy, cloning        1.61 s     19 MiB more, deleted in 0.88 s
+btrfs  plain copy                       5.68 s   1425 MiB more, deleted in 0.89 s
+btrfs  the agent's copy, cloning        1.32 s     51 MiB more, deleted in 0.93 s
+btrfs  snapshot of a subvolume          0.01 s      0 MiB more, deleted in 0.02 s
+
+## copies-5
+ext4: 116721 files and folders, 4802 MiB
+xfs: 116721 files and folders, 4749 MiB
+btrfs: 116721 files and folders, 4758 MiB
+ext4   plain copy                      20.99 s   4801 MiB more, deleted in 3.01 s
+xfs    the agent's copy, cloning        6.07 s     67 MiB more, deleted in 3.71 s
+btrfs  the agent's copy, cloning        5.25 s    209 MiB more, deleted in 4.32 s
+btrfs  snapshot of a subvolume          0.02 s      0 MiB more, deleted in 0.02 s
+ext4   plain copy                      20.10 s   4801 MiB more, deleted in 2.81 s
+xfs    the agent's copy, cloning        5.78 s     67 MiB more, deleted in 3.41 s
+btrfs  the agent's copy, cloning        4.77 s    204 MiB more, deleted in 3.46 s
+btrfs  snapshot of a subvolume          0.02 s      0 MiB more, deleted in 0.02 s
+ext4   plain copy                      17.90 s   4801 MiB more, deleted in 3.33 s
+xfs    the agent's copy, cloning        6.73 s     67 MiB more, deleted in 3.77 s
+btrfs  the agent's copy, cloning        5.04 s    204 MiB more, deleted in 4.85 s
+btrfs  snapshot of a subvolume          0.02 s      0 MiB more, deleted in 0.02 s
+
+## copies-20-ext4
+ext4: 116736 files and folders, 20162 MiB
+ext4   plain copy                      42.36 s  20161 MiB more, deleted in 3.87 s
+ext4   plain copy                      43.07 s  20161 MiB more, deleted in 4.77 s
+ext4   plain copy                      49.70 s  20161 MiB more, deleted in 4.30 s
+
+## copies-20-xfs
+xfs: 116736 files and folders, 20109 MiB
+xfs    the agent's copy, cloning        6.20 s     67 MiB more, deleted in 4.27 s
+xfs    the agent's copy, cloning        6.24 s     67 MiB more, deleted in 4.56 s
+xfs    the agent's copy, cloning        6.87 s     67 MiB more, deleted in 4.47 s
+
+## copies-20-btrfs
+btrfs: 116736 files and folders, 20118 MiB
+btrfs  the agent's copy, cloning        6.59 s    205 MiB more, deleted in 6.03 s
+btrfs  snapshot of a subvolume          0.03 s      0 MiB more, deleted in 0.02 s
+btrfs  the agent's copy, cloning        6.48 s    201 MiB more, deleted in 5.07 s
+btrfs  snapshot of a subvolume          0.03 s      0 MiB more, deleted in 0.02 s
+btrfs  the agent's copy, cloning        6.45 s    201 MiB more, deleted in 5.51 s
+btrfs  snapshot of a subvolume          0.02 s      0 MiB more, deleted in 0.02 s
+
+## database
+ext4, round 1: 5855.619175 transactions a second
+xfs, round 1: 5794.070574 transactions a second
+btrfs, round 1: 2596.219362 transactions a second
+ext4, round 2: 5899.749252 transactions a second
+xfs, round 2: 6110.206173 transactions a second
+btrfs, round 2: 2984.021892 transactions a second
+ext4, round 3: 6351.443123 transactions a second
+xfs, round 3: 5826.861153 transactions a second
+btrfs, round 3: 2652.848892 transactions a second
+ext4, after a snapshot, round 1: 5965.670186 transactions a second
+xfs, after a snapshot, round 1: 3408.225261 transactions a second
+btrfs, after a snapshot, round 1: 3024.864778 transactions a second
+ext4, after a snapshot, round 2: 6372.679994 transactions a second
+xfs, after a snapshot, round 2: 4205.165523 transactions a second
+btrfs, after a snapshot, round 2: 2630.583580 transactions a second
+ext4, after a snapshot, round 3: 6160.444620 transactions a second
+xfs, after a snapshot, round 3: 5081.359132 transactions a second
+btrfs, after a snapshot, round 3: 2433.795532 transactions a second
+
+## running-ext4
+ext4, as it runs: 6 of 6 good
+ext4, frozen: 6 of 6 good
+ext4, held frozen for 280 358 287 289 316 291 ms, with 897 MiB in 1029 files
+
+## running-xfs
+xfs, round 3, as it runs: does not start
+xfs, as it runs: 5 of 6 good
+xfs, frozen: 6 of 6 good
+xfs, held frozen for 1018 2467 2326 1966 2031 1752 ms, with 1176 MiB in 1028 files
+
+## running-btrfs
+btrfs, as it runs: 6 of 6 good
+btrfs, frozen: 6 of 6 good
+btrfs, snapshot, as it runs: 6 of 6 good
+btrfs, held frozen for 103 358 282 314 396 461 ms, with 896 MiB in 1029 files
+
+## strict-ext4
+ext4, as it runs: the database is right in 4 of 4, of one moment 0 of 4
+ext4, frozen: the database is right in 4 of 4, of one moment 4 of 4
+ext4, held frozen for 287 303 309 297 ms, with 891 MiB in 1032 files
+
+## strict-xfs
+xfs, round 3, as it runs: does not start
+xfs, round 4, as it runs: does not start
+xfs, as it runs: the database is right in 2 of 4, of one moment 0 of 4
+xfs, frozen: the database is right in 4 of 4, of one moment 4 of 4
+xfs, held frozen for 832 1966 2063 2336 ms, with 1229 MiB in 1033 files
+
+## guest
+== a release with an XFS disk as its data disk
+hidecore-guest [1.290]: data disk: the data disk has errors e2fsck cannot repair on its own (exit code 8): /sbin/e2fsck: Bad magic number in super-block while trying to open /dev/vdb
+the disk is as it was
+== the guest's kernel with the candidates: MiB on the host
+/x: 200 MiB written: 264
+/x: a snapshot, and 50 MiB of it changed: 314
+/x: the machine deleted: 314
+/x: the snapshot too: 64
+/t: 200 MiB written: 287
+/t: a snapshot, and 50 MiB of it changed: 347
+/t: the machine's files deleted, the snapshot kept: 314
+/t: both volumes deleted: 314
+SAID /x: cloned
+SAID /t: cloned
+SAID end
+
+## overlay
+== options: none
+rename(2) of a folder from below: no (OSError: [Errno 18] Invalid cross-device link: 'all/dir' -> 'all/moved')
+a file with two names, one written: the other has old, 2 links
+a file that was open while another program wrote to it: new
+a watch set before the first write hears: 1 events
+name_to_handle_at: no (Operation not supported)
+overlayfs in it, for Docker in the machine: no (       dmesg(1) may have more information after failed mount system call.)
+the mount with other owners that a machine has: no (mount: /mnt/spike-ext4/mapped: filesystem was mounted, but failed to attach idmapping.)
+== options: ,redirect_dir=on,index=on
+rename(2) of a folder from below: yes
+a file with two names, one written: the other has new, 2 links
+a file that was open while another program wrote to it: new
+a watch set before the first write hears: 1 events
+name_to_handle_at: no (Operation not supported)
+overlayfs in it, for Docker in the machine: no (       dmesg(1) may have more information after failed mount system call.)
+the mount with other owners that a machine has: no (mount: /mnt/spike-ext4/mapped: filesystem was mounted, but failed to attach idmapping.)
+the first 8 KiB written into a file of 2 GiB: 2.264579419 s, and 2049 MiB more
+the first 8 KiB written into a file of 2 GiB: 2.343291422 s, and 2049 MiB more
+the first 8 KiB written into a file of 2 GiB: 2.186060611 s, and 2049 MiB more
+1 layers above: find 0.336363699 0.121984808 0.136119606 s; 10,000 names that are not there 0.05 s
+10 layers above: find 0.157404236 0.131528548 0.154567918 s; 10,000 names that are not there 0.13 s
+50 layers above: find 0.172061749 0.186087892 0.140103801 s; 10,000 names that are not there 0.63 s
+100 layers above: find 0.198045462 0.148780411 0.169743739 s; 10,000 names that are not there 1.51 s
+
+## trees
+== ext4, new: 1 MiB on the host
+a mount with other owners: yes
+overlayfs in that mount, by its root: yes
+cp --reflink=always: no (cp: failed to clone 'm/clone' from 'm/file': Operation not supported)
+the agent's copy of 200 MiB with 924 MiB of holes: 1124 MiB more; the copy of the file with holes takes 1024 MiB
+its content is the same
+host after the copy is deleted: 1326 to 202 MiB
+and the original too: 2 MiB, at look 2, one a second
+== xfs, new: 64 MiB on the host
+a mount with other owners: yes
+overlayfs in that mount, by its root: yes
+cp --reflink=always: yes
+the agent's copy of 200 MiB with 924 MiB of holes: 0 MiB more; the copy of the file with holes takes 100 MiB
+its content is the same
+host after the copy is deleted: 264 to 264 MiB
+and the original too: 64 MiB, at look 3, one a second
+== btrfs, new: 4 MiB on the host
+a mount with other owners: yes
+overlayfs in that mount, by its root: yes
+cp --reflink=always: yes
+the agent's copy of 200 MiB with 924 MiB of holes: 0 MiB more; the copy of the file with holes takes 100 MiB
+its content is the same
+host after the copy is deleted: 205 to 205 MiB
+and the original too: 6 MiB, at look 12, one a second
+== btrfs, snapshots of subvolumes
+a subvolume in the machine, in its snapshot: 0 files of 1
+a folder that systemd-tmpfiles makes with v in a machine that is a subvolume: inode 256 (256 is a subvolume)
+as an ordinary user, in a user namespace:
+  created
+  snapshot
+  read-only snapshot
+  not deleted by the ioctl
+  deleted by rm -rf
+  read-only one not deleted by rm -rf
