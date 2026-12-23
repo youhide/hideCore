@@ -29,7 +29,9 @@ use tokio::sync::watch;
 use crate::door::{Listener, Stream};
 use crate::machine::{All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
-use crate::{binfmt, costs, environment, events, init, limits, network, ports, replaced, trust};
+use crate::{
+    binfmt, costs, environment, events, hold, init, limits, network, ports, replaced, trust,
+};
 
 /// What the agent keeps between requests.
 #[derive(Default)]
@@ -89,6 +91,9 @@ fn start_system(agent: &Agent) {
     if let Err(error) = environment::prepare() {
         log!("environments: {error}");
     } else if data {
+        if let Err(error) = hold::start() {
+            log!("holding folders: {error}");
+        }
         services.push(supervise("docker environment", || {
             let mut command = Command::new(init::AGENT);
             command.args(["environment", "docker"]);
@@ -155,6 +160,18 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
     log!("listening on ports {AGENT_PORT} and {STREAM_PORT}");
     tokio::spawn(agent.machines.clone().look());
     let running = ports::watch();
+    tokio::spawn({
+        let mut running = running.clone();
+        async move {
+            while running.changed().await.is_ok() {
+                let mounted = running.borrow_and_update().mounted.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    hold::keep(mounted.iter().map(|mount| mount.source.as_str()));
+                })
+                .await;
+            }
+        }
+    });
     let machines = agent.machines.clone();
     tokio::spawn(async move {
         loop {
@@ -729,6 +746,7 @@ fn handle(
             let mounted = running.borrow().mounted.clone();
             // First: who hears of a change reads the file at once.
             replaced::follow(&paths, &mounted);
+            hold::follow(&paths);
             events::raise(&paths)?;
             AgentMessage::Done
         }

@@ -36,6 +36,9 @@ pub const NETWORK: &str = "/run/network";
 /// The certificates that the host gave the engine to trust.
 pub const TRUST: &str = "/run/trust";
 
+/// Where who holds folders is asked to (`hold.rs`).
+pub const HOLD: &str = "/run/held";
+
 /// Where the host's shared folders are mounted in the guest system.
 pub const HOST: &str = "/mnt/host";
 
