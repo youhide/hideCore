@@ -185,6 +185,11 @@ impl ChoicesEditor {
                 })),
             )
         });
+        const PLACE: &str = if cfg!(windows) {
+            r"C:\src is /mnt/c/src in it."
+        } else {
+            "It has them at the same paths."
+        };
         let empty = shares.is_empty().then(|| {
             div()
                 .text_xs()
@@ -197,10 +202,7 @@ impl ChoicesEditor {
             )
         });
         group("Folders", colors)
-            .child(about(
-                format!("It has them at the same paths. {}", machines::FOLDERS),
-                colors,
-            ))
+            .child(about(format!("{PLACE} {}", machines::FOLDERS), colors))
             .child(
                 div()
                     .flex()

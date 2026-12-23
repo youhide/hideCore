@@ -277,8 +277,9 @@ items here.*
 - [x] Docker on a named pipe; Docker context set up.
 - [x] Ports, shares and file events measured and fixed where WSL2 falls short.
 - [ ] Certificates that were added to Windows reach the engine, as on the others.
-- [ ] Linux machines on Windows, with `machine`, `shell` and `ssh`; until then the app does not
-      show their page there.
+- [x] Linux machines on Windows, in the app and with `machine`, `shell` and `ssh`, `host-exec`,
+      and `migrate`. *Tried with Alpine, Arch, Fedora and Ubuntu, with Docker in three of them;
+      not with a computer that slept.*
 - [ ] `hidecore delete` on Windows, for all that hideCore keeps there.
 - [x] An installer, `hideCore-<version>-windows-x86_64-setup.exe`, as
       hideTerm's: Inno Setup, for the current user, with no administrator

@@ -259,7 +259,27 @@ else than the user, and WSL's distributions belong to a user.
 - Browsers find `*.localhost` by themselves; for other programs ADR 0021 already says what is
   missing on Windows.
 
-### 7. Memory and disk go back
+### 7. Machines
+
+They are those of Linux ([ADR 0023](0023-linux-machines.md)), in the same box. What is of Windows, all of it
+**[seen]** on the owner's computer with Alpine 3.25, Ubuntu 26.04 and Fedora 45:
+
+- **The terminal** is Windows' console, in raw mode, whose size and keys go through the same session as elsewhere. The app
+  opens a shell in a console of its own, which the user's default terminal takes over. No `cmd` is between, which
+  would read signs in a path.
+- **Folders** are where the box has them, `/mnt/c/Users/ana`, for the machine's own user. Of the drive only they are
+  there, and hideCore's own folder in them is empty.
+- **`host-exec`** starts a program of Windows as the user, with the variables that a new terminal would have, and with a
+  console of its own (ConPTY) if the caller has a terminal. That one goes on below what is shown. A name is looked for
+  on the `PATH` with its ending, never in the folder it comes from: a machine may write there. Nothing is started while
+  the daemon has an administrator's rights. All that was started ends with the caller, through a job object.
+- **`ping`** of the internet gets no answer. The network that carries it out is the one that all distributions share, and
+  its `ping_group_range` lets nobody send echoes without being root. To change it would change the user's other
+  distributions, so it stays.
+- **The kernel's log** is that of all distributions. `syslog` is refused in machines, on every system
+  ([SECURITY.md](../SECURITY.md)).
+
+### 8. Memory and disk go back
 
 - **Memory:** WSL gives back what programs free, and with its default, `dropCache`, what
   Linux keeps of files too [R3, R18]. Our work is to end the box when nobody uses it
@@ -273,7 +293,7 @@ else than the user, and WSL's distributions belong to a user.
   stopped [R22]. We would offer the second, as an action in the app with the size it gave back, and
   not turn on the first.
 
-### 8. The installer
+### 9. The installer
 
 As the roadmap has it and the owner decided: Inno Setup for the current user, like hideTerm's.
 What this design adds:
@@ -308,7 +328,7 @@ computer without WSL: only the page that tells of it.
 
 ## What nobody has seen yet
 
-1. A sleeping and a hibernated computer, a changed network, a VPN, Windows on Arm, and Windows 10.
+1. A sleeping and a hibernated computer, also what a machine and its clock make of it, a changed network, a VPN, Windows on Arm, and Windows 10.
 2. An update from one version to the next, and removal, with the installer on a clean Windows.
 3. Memory: what `vmmem` holds a minute after a build ended, with the box up and gone.
 4. The end of input with a real engine: `docker run -i`, `docker cp`, `docker load`, Compose's `watch`, from PowerShell

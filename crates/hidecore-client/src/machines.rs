@@ -12,10 +12,6 @@ use hidecore_platform::ipc::BlockingStream as Socket;
 
 use crate::control::Client;
 
-/// Whether the app shows machines on this system. On Windows only the command line has
-/// them yet (ADR 0033).
-pub const ARE_THERE: bool = cfg!(not(windows));
-
 /// The machines there are. It does not start the VM.
 pub fn list(client: &mut Client) -> io::Result<Vec<Machine>> {
     match client.ask(&ClientMessage::Machines)? {

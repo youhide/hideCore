@@ -83,14 +83,7 @@ impl Section {
                 Self::Builds,
             ],
         ),
-        (
-            "Linux",
-            if hidecore_client::machines::ARE_THERE {
-                &[Self::Machines]
-            } else {
-                &[]
-            },
-        ),
+        ("Linux", &[Self::Machines]),
         ("General", &[Self::Activity, Self::Settings]),
     ];
 
@@ -611,23 +604,18 @@ impl MainWindow {
         let colors = Colors::get(cx);
         let width = window.viewport_size().width.as_f32();
         let width = self.layout.sidebar_in(width);
-        let groups = Section::GROUPS
-            .iter()
-            .filter(|(_, sections)| !sections.is_empty());
-        let groups: Vec<_> = groups
-            .map(|(title, sections)| {
-                let rows: Vec<_> = sections
-                    .iter()
-                    .map(|&section| self.sidebar_row(section, cx))
-                    .collect();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .child(caption(title, colors).px_2p5().pb_1())
-                    .children(rows)
-            })
-            .collect();
+        let groups = Section::GROUPS.map(|(title, sections)| {
+            let rows: Vec<_> = sections
+                .iter()
+                .map(|&section| self.sidebar_row(section, cx))
+                .collect();
+            div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(caption(title, colors).px_2p5().pb_1())
+                .children(rows)
+        });
         let groups = div()
             .flex()
             .flex_col()
