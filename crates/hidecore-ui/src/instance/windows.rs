@@ -2,11 +2,11 @@
 
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc;
-use hidecore_core::paths::Paths;
+use hidecore_core::paths::{Paths, app_pipe};
 use hidecore_platform::ipc::{BlockingStream, Listener, Stream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -24,13 +24,7 @@ pub struct Name;
 /// another as it is.
 pub fn find(at_login: bool) -> io::Result<Found> {
     let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
-    find_at(&pipe(&paths.control_socket), at_login)
-}
-
-/// Beside the daemon's own pipe, `\\.\pipe\hidecore-ana`: `\\.\pipe\hidecore-app-ana`.
-fn pipe(control: &Path) -> PathBuf {
-    let control = control.to_string_lossy();
-    control.replacen("hidecore-", "hidecore-app-", 1).into()
+    find_at(&app_pipe(&paths.control_socket), at_login)
 }
 
 fn find_at(pipe: &Path, at_login: bool) -> io::Result<Found> {
@@ -127,11 +121,13 @@ async fn answer(stream: Stream, tell: &mpsc::UnboundedSender<Asked>) -> io::Resu
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn a_pipe(name: &str) -> PathBuf {
         let id = std::process::id();
-        pipe(Path::new(&format!(r"\\.\pipe\hidecore-test-{name}-{id}")))
+        app_pipe(Path::new(&format!(r"\\.\pipe\hidecore-test-{name}-{id}")))
     }
 
     fn first(pipe: &Path) -> Instance {
@@ -139,14 +135,6 @@ mod tests {
             Found::Nobody(instance) => instance,
             Found::Another => panic!("somebody is there"),
         }
-    }
-
-    #[test]
-    fn the_pipe_is_not_the_daemons() {
-        assert_eq!(
-            pipe(Path::new(r"\\.\pipe\hidecore-ana")),
-            Path::new(r"\\.\pipe\hidecore-app-ana")
-        );
     }
 
     #[test]

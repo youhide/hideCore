@@ -3,16 +3,58 @@
 use std::fs::File;
 use std::io;
 use std::os::windows::io::{AsRawSocket, AsSocket, IntoRawHandle};
+use std::os::windows::process::CommandExt;
+use std::process::{Child, Command};
+use std::ptr::null_mut;
 
+use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows_sys::Win32::Networking::WinSock::{SO_EXCLUSIVEADDRUSE, SOL_SOCKET, setsockopt};
-use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
+use windows_sys::Win32::System::Console::{
+    GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+};
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+};
 
-use super::handle::worked;
+use super::handle::{wide, worked};
 
 /// Has everything that this process says of errors go to a file, until it ends.
 pub fn write_errors_to(file: File) -> io::Result<()> {
     // SAFETY: the handle is open, and stays so: nobody has it any more that would close it.
     worked(unsafe { SetStdHandle(STD_ERROR_HANDLE, file.into_raw_handle()) })
+}
+
+/// Starts a program that outlives this one and its terminal, without a window.
+///
+/// Whoever reads what this process says waits for the end of everybody who could still
+/// say something there, so the new one does not get to know of it.
+pub fn start_apart(command: &mut Command) -> io::Result<Child> {
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: the handle is this process's own, or none, which the call refuses.
+        // Programs that are started later still get a copy of it as theirs.
+        unsafe { SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0) };
+    }
+    command.creation_flags(CREATE_NO_WINDOW).spawn()
+}
+
+/// Has the programs that run hear that the user's environment changed: the desktop hands it
+/// to those that it opens from then on.
+pub fn tell_of_environment() {
+    let what = wide("Environment");
+    // SAFETY: the text is there until the call is over, which waits a second at most for
+    // each program. What they make of it is theirs.
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            what.as_ptr() as isize,
+            SMTO_ABORTIFHUNG,
+            1000,
+            null_mut(),
+        )
+    };
 }
 
 /// Lets nobody else have the port that a socket gets, not even who asks to share it. To

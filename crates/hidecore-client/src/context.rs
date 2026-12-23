@@ -137,6 +137,19 @@ pub fn current(docker_config: &Path) -> Option<String> {
 /// Does what `docker context use` does, also where there is no `docker`:
 /// `None` is the default context. The rest of the configuration stays.
 pub fn switch_to(docker_config: &Path, name: Option<&str>) -> io::Result<()> {
+    change(docker_config, |config| {
+        match name {
+            Some(name) => config.insert("currentContext".to_owned(), name.into()),
+            None => config.remove("currentContext"),
+        };
+    })
+}
+
+/// Changes something in Docker's configuration. The rest of it stays.
+pub fn change(
+    docker_config: &Path,
+    change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+) -> io::Result<()> {
     let file = docker_config.join("config.json");
     let mut config: serde_json::Map<String, serde_json::Value> = match fs::read_to_string(&file) {
         // Docker takes an empty file, too.
@@ -148,10 +161,7 @@ pub fn switch_to(docker_config: &Path, name: Option<&str>) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => serde_json::Map::new(),
         Err(error) => return Err(error),
     };
-    match name {
-        Some(name) => config.insert("currentContext".to_owned(), name.into()),
-        None => config.remove("currentContext"),
-    };
+    change(&mut config);
     // Indented with tabs, as Docker writes it.
     let mut text = Vec::new();
     let tabs = serde_json::ser::PrettyFormatter::with_indent(b"\t");

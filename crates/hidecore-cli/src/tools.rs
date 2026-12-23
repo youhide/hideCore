@@ -16,7 +16,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hidecore_client::terminal;
+use hidecore_client::terminal::{self, Found};
 
 const PLUGINS: [&str; 2] = ["docker-compose", "docker-buildx"];
 
@@ -64,6 +64,16 @@ pub fn offer(
     }
 
     Ok(offered)
+}
+
+/// Where the user's terminals are to find the commands.
+pub fn folder(_: &Path, data_dir: &Path) -> PathBuf {
+    terminal::folder(data_dir)
+}
+
+/// Sees to it that they do.
+pub fn offer_to_terminals(_: &Path, data_dir: &Path, home: &Path) -> io::Result<Found> {
+    terminal::offer(data_dir, home, &terminal::commands(data_dir))
 }
 
 fn offer_commands(bundled: &Path, data_dir: &Path) -> io::Result<()> {

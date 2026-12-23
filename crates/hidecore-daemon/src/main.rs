@@ -27,7 +27,7 @@ mod files;
 #[cfg_attr(windows, path = "windows.rs")]
 mod host;
 mod https;
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 mod login;
 mod machines;
 mod os;
@@ -173,7 +173,7 @@ mod run {
             engine.clone(),
             paths.data_dir.join("returns"),
         ));
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         crate::login::follow(paths.clone());
         #[cfg(target_os = "macos")]
         if at_login && config.app.menu_bar {

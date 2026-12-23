@@ -141,6 +141,13 @@ pub fn pipe_name(pipe: Pipe, user: &str) -> String {
     }
 }
 
+/// Where one app of the user's finds another on Windows, beside the daemon's own pipe
+/// `control`: `\\.\pipe\hidecore-app-ana`. One of another version, or of none, has it quit.
+pub fn app_pipe(control: &Path) -> PathBuf {
+    let control = control.to_string_lossy();
+    control.replacen("hidecore-", "hidecore-app-", 1).into()
+}
+
 /// Whether a socket is a named pipe, which is no file and in no folder.
 pub fn is_pipe(socket: &Path) -> bool {
     socket.to_string_lossy().starts_with(PIPES)
@@ -222,6 +229,10 @@ mod tests {
         assert_eq!(
             pipe_name(Pipe::Docker, r"CORP\ana.s"),
             r"\\.\pipe\hidecore-docker-CORP_ana.s"
+        );
+        assert_eq!(
+            app_pipe(Path::new(r"\\.\pipe\hidecore-ana")),
+            Path::new(r"\\.\pipe\hidecore-app-ana")
         );
     }
 

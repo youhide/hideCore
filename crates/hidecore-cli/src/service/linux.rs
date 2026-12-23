@@ -87,7 +87,7 @@ pub fn stop(paths: &Paths) -> io::Result<bool> {
 
 /// Has the app quit, which may be in the tray, with its program about to go. It does so
 /// for one of another version that opens (`instance.rs` there), and this is none.
-pub fn close_app() {
+pub fn close_app(_: &Paths) {
     const APP: [&str; 4] = [
         "io.github.youhide.hidecore",
         "/io/github/youhide/hidecore",

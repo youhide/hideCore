@@ -12,4 +12,4 @@ mod process;
 mod user;
 pub mod vsock;
 
-pub use process::{hold_alone, write_errors_to};
+pub use process::{hold_alone, start_apart, tell_of_environment, write_errors_to};

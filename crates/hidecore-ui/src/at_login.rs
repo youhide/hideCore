@@ -26,7 +26,17 @@ pub fn is_wanted() -> bool {
         Ok(config) => config.app,
         Err(_) => return false,
     };
-    if !app.login || !app.menu_bar {
+    if !app.login {
+        return false;
+    }
+    // Nothing else starts the daemon on Windows, whether the item shows or not.
+    #[cfg(windows)]
+    if let Some(command) = crate::daemon::command()
+        && let Err(error) = crate::daemon::start_at_login(&command)
+    {
+        log::error!("hideCore did not start at login: {error}");
+    }
+    if !app.menu_bar {
         return false;
     }
     let deadline = Instant::now() + PATIENCE;

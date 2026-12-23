@@ -1,11 +1,14 @@
-//! Whether hideCore is there at login, on Linux (ADR 0035): systemd starts the daemon if
-//! its service is enabled, and the desktop opens the app for its item in the tray. Both go
-//! by `[app]` in `config.toml`, and follow it while the daemon runs, whoever changes the
-//! file. What runs is not touched.
+//! Whether hideCore is there at login, on Linux and Windows (ADR 0035). On Linux systemd
+//! starts the daemon if its service is enabled, and the desktop opens the app for its item in
+//! the tray. Windows opens only the app, which starts the daemon. All of it goes by `[app]` in
+//! `config.toml`, and follows it while the daemon runs, whoever changes the file. What runs is
+//! not touched.
 
+#[cfg(any(target_os = "linux", test))]
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -15,15 +18,16 @@ use hidecore_core::config::{AppConfig, Config};
 use hidecore_core::paths::Paths;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 
+#[cfg(target_os = "linux")]
 const SERVICE: &str = "hidecore.service";
 
 /// How long an editor may take to be done with the file.
 const SETTLED: Duration = Duration::from_millis(200);
 
-/// Keeps to the file from now on. Only as the user's service: a daemon that somebody runs
-/// by hand is not what starts at login.
+/// Keeps to the file from now on. Only as the user's service, and on Windows in a whole
+/// hideCore: a daemon that somebody runs by hand is not what starts at login.
 pub fn follow(paths: Paths) {
-    if !is_the_service() {
+    if !is_the_users(&paths) {
         return;
     }
     std::thread::spawn(move || {
@@ -33,7 +37,13 @@ pub fn follow(paths: Paths) {
     });
 }
 
-fn is_the_service() -> bool {
+#[cfg(windows)]
+fn is_the_users(paths: &Paths) -> bool {
+    program(paths).is_some()
+}
+
+#[cfg(target_os = "linux")]
+fn is_the_users(_: &Paths) -> bool {
     let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
     cgroup
         .lines()
@@ -96,11 +106,14 @@ fn folders(file: &Path) -> Vec<PathBuf> {
 }
 
 fn apply(paths: &Paths, app: &AppConfig) {
+    #[cfg(target_os = "linux")]
     if let Err(error) = enable(app.login) {
         log!("the start at login: {error}");
     }
     let autostart = Autostart::current(paths);
-    let program = program(paths).filter(|_| app.login && app.menu_bar);
+    // On Windows also without its item: it is what starts the daemon.
+    let opens = app.login && (cfg!(windows) || app.menu_bar);
+    let program = program(paths).filter(|_| opens);
     let done = match program {
         Some(program) => autostart.put(&program),
         None => autostart.turn_off(),
@@ -111,6 +124,7 @@ fn apply(paths: &Paths, app: &AppConfig) {
 }
 
 /// Has systemd start the service at login, or not. One that runs does so on.
+#[cfg(target_os = "linux")]
 fn enable(on: bool) -> io::Result<()> {
     let systemctl = |verb| {
         Command::new("systemctl")
@@ -128,7 +142,18 @@ fn enable(on: bool) -> io::Result<()> {
     Err(io::Error::other(format!("systemctl: {}", said.trim())))
 }
 
+/// The app beside this daemon, as the installer puts them. What Cargo builds is in no
+/// folder of this name.
+#[cfg(windows)]
+fn program(_: &Paths) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let programs = exe.parent().filter(|folder| folder.ends_with("bin"))?;
+    let program = programs.join("hidecore-ui.exe");
+    program.is_file().then_some(program)
+}
+
 /// The app beside this daemon, by a path that stays when an AppImage is updated.
+#[cfg(target_os = "linux")]
 fn program(paths: &Paths) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let app = exe.parent()?.parent()?;
@@ -175,20 +200,32 @@ mod tests {
         fs::write(&new, "[app]\nmenu_bar = false\n").unwrap();
         fs::rename(&new, &file).unwrap();
         assert_eq!(next(), (true, false));
-        // A link into a folder of the user's.
-        let kept = home.path().join("dotfiles");
-        fs::create_dir(&kept).unwrap();
-        fs::write(kept.join("hidecore.toml"), "[app]\nlogin = false\n").unwrap();
-        std::os::unix::fs::symlink(kept.join("hidecore.toml"), &new).unwrap();
-        fs::rename(&new, &file).unwrap();
-        assert_eq!(next(), (false, true));
-        fs::write(kept.join("hidecore.toml"), "").unwrap();
-        assert_eq!(next(), (true, true));
+        // Making a link takes an administrator on Windows.
+        #[cfg(unix)]
+        follows_links(home.path(), &file, &new, &next);
+        #[cfg(windows)]
+        {
+            fs::write(&file, "").unwrap();
+            assert_eq!(next(), (true, true));
+        }
         // Gone, with its folder, and there again.
         fs::remove_dir_all(file.parent().unwrap()).unwrap();
         nothing();
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "[app]\nlogin = false\n").unwrap();
         assert_eq!(next(), (false, true));
+    }
+
+    /// A link into a folder of the user's.
+    #[cfg(unix)]
+    fn follows_links(home: &Path, file: &Path, new: &Path, next: &dyn Fn() -> (bool, bool)) {
+        let kept = home.join("dotfiles");
+        fs::create_dir(&kept).unwrap();
+        fs::write(kept.join("hidecore.toml"), "[app]\nlogin = false\n").unwrap();
+        std::os::unix::fs::symlink(kept.join("hidecore.toml"), new).unwrap();
+        fs::rename(new, file).unwrap();
+        assert_eq!(next(), (false, true));
+        fs::write(kept.join("hidecore.toml"), "").unwrap();
+        assert_eq!(next(), (true, true));
     }
 }
