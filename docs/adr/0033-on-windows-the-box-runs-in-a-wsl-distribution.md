@@ -10,9 +10,9 @@ runs all of a user's distributions in one VM that Microsoft builds, starts and
 updates. This ADR says how our engine would live in it: how it gets there and is
 updated, how Docker reaches it, and what of ports, folders and memory is ours to do.
 
-**Nothing here was tried but the pipes of section 4**, in CI on Windows Server. There is
-no Windows computer in this work yet. What follows is marked: **[R1]** was read in the source that the list at the end gives
-under that number, on 2026-12-23. **(assumed)** is what we expect and nobody has seen.
+It was written before there was a Windows computer in this work, and then built and tried on one. What
+follows is marked: **[R1]** was read in the source that the list at the end gives
+under that number, on 2026-12-23. **[seen]** was seen on that computer. **(assumed)** is what we expect and nobody has seen.
 The code of WSL was read on its main branch, so a released version may differ.
 
 **Seen since,** once, on 2026-12-23, on Windows Server 2025 (build 26100, a hosted runner whose
@@ -29,7 +29,8 @@ was imported with `--version 2` in 4 s, and its first command answered 3.6 s aft
 
 **And then on the owner's computer,** the same day: Windows 11 Pro 26H2 (build 26300), WSL 3.0.5.0,
 kernel 6.18.58.1, `networkingMode=mirrored`, an ordinary user, and beside an Ubuntu with a Docker that ran all the
-while. What was seen there is marked **[seen]** below.
+while. There the engine answers 2.6 s after a start, its first use included, and these work **[seen]**: `hello-world`,
+builds, Compose, `--restart always` after a stop, folders both ways, and ports on `127.0.0.1` and `::1` that the computer's own address refuses.
 
 What was read, and matters most:
 
@@ -62,12 +63,32 @@ network. Our agent takes for granted that the world is its own. On Linux that wa
 solved by the box, and here the same launcher makes the same namespaces, the network
 among them, with `pasta` to the outside.
 
-It keeps the user namespace too, though our launcher is root in the distribution and
-could do without. A container started with `--privileged` would otherwise be root in the
-VM, where it can mount every drive of the user, whatever hideCore shares, and touch the
-other distributions (assumed: that mounting drives is refused in a user namespace is
-the rule for 9p in Linux, not seen here). Being root, the launcher takes as many IDs as
-machines need, and nobody is asked for a password (ADR 0031).
+**Nothing in the box is root outside of it.** Root of the distribution is root of the VM, which
+the user's other distributions share. A box started by it, as first planned, had two holes,
+both found on the owner's computer from a container with `--privileged` **[seen]**:
+
+1. **Settings of the VM's kernel** could be written: `core_pattern` and `modprobe`, which name a program that
+   the kernel runs as root, and `sysrq-trigger` and `power/state`, which stop the VM.
+2. **WSL's server of the drives** answers on vsock, at CID 2, and namespaces do not separate vsock. A container
+   could connect to it, and we take it that this leads to every drive of the user, whatever is shared.
+
+So the launcher does as root only what takes root: it makes the cgroup, hands it on and mounts the shared
+folders. Then it starts the box for an ordinary user, 2000000000, and becomes that user itself. From
+there it is ADR 0028 as it stands, but for the `newuidmap` that root does not need: the launcher writes the IDs, 65,536 and as many
+as 64 machines take, all of them nobody's in another distribution. Nobody is asked for a password (ADR 0031). And
+before the agent starts, a seccomp filter refuses it and all that it starts every socket of vsock:
+
+| The way | What the filter does |
+|---|---|
+| `socket`, `socketpair` | refuses the family, by the 32 bits of it that the kernel looks at |
+| 32-bit `socketcall` | refuses its calls that make sockets, since a filter cannot see their arguments. C libraries have used `socket` for years |
+| `io_uring`, which makes sockets without a call | cannot be set up. Programs take their other way, as Docker's own filter has them do. Only a container without that filter could notice, or a machine |
+| the numbers of x32 | refused |
+| a socket that was open before | there is none: the box gets a pipe for its errors and nothing else of the launcher's |
+
+The launcher, outside, carries the agent's traffic. `hidecore-guest vsock-ways` tries each way: all are refused
+**[seen]**, and so are the settings, a disk's mount, and Ubuntu's processes, mounts and sockets. `binfmt_misc` is
+registered in the box's own namespace, and the VM's list does not change.
 
 *Considered:*
 
@@ -87,8 +108,10 @@ machines need, and nobody is asked for a password (ADR 0031).
 ### 2. Importing and updating
 
 - **What we ship:** the base image and agent of the Linux packages, and a distribution of
-  a few MB with nothing but the launcher and `/etc/wsl.conf`: no drives mounted by
-  themselves, no Windows programs started from it, no systemd [R3].
+  3 MB with nothing but the launcher and `/etc/wsl.conf`: no drives mounted by
+  themselves, no Windows programs started from it, no systemd [R3]. There is no shell in it, and WSL needs none **[seen]**.
+  It needs `/bin/mount`: WSL's `mount.drvfs` connects to the server of the drives and leaves the rest to that program
+  [R25]. The launcher is it, too, for the one call that WSL makes, and puts itself there at each start.
 - **Importing:** `wsl --import hidecore FOLDER FILE --version 2` [R9], with the folder in
   `%LOCALAPPDATA%\hideCore\wsl`. It needs no administrator (assumed). Imported this way
   it gets no entry in the Start menu and none in Windows Terminal (assumed; the files
@@ -97,7 +120,7 @@ machines need, and nobody is asked for a password (ADR 0031).
   volumes and machines live there, as in `~/.hidecore/data` on Linux.
 - **Updating** never imports again, since removing a distribution deletes its disk. As on
   Linux, the packed base system lies beside the program on Windows; the launcher unpacks
-  it into a folder named by its contents and deletes the old one. What is in the
+  it into a folder named by its size and time and deletes the old one. What is in the
   distribution itself only does this and hands over to the launcher in that folder, so
   that it hardly ever changes.
   The daemon compares versions at each start and refuses what a newer one wrote (ADR 0022).
@@ -197,35 +220,30 @@ else than the user, and WSL's distributions belong to a user.
 - **File events** do not come through [R19]. The daemon watches the folders that containers mount, as
   on the Mac (ADR 0015); on Windows the `notify` crate uses `ReadDirectoryChangesW`, which
   drops events when many come at once and says so [R20]. The agent then raises the event by
-  setting a file's mode to the one it has: a *nudge*. **It works, on a mount with `cache=0x7` [seen]:**
+  setting a file's mode to the one it has: a *nudge*. How much Linux keeps of the drives decides what that is
+  worth. On the owner's computer, right after a change on Windows and without any nudge **[seen]**:
 
-  | Mount | A nudge in a folder below the watched one | The rest |
-  |---|---|---|
-  | As WSL makes it, `cache=0x5` | never heard; only files directly in the mounted folder are | Sizes and contents always right |
-  | **`cache=0x7`** | heard, 40 of 40, by a watcher in namespaces of its own | Contents right. **Until its nudge a changed file has its old size,** for as long as was waited |
-  | `loose` (`0xf`) | not looked at further | The size stays the old one for good |
+  | Mount | A changed file | Shared `mmap` for writing, SQLite's WAL | Speed, WSL's own against `0x7` |
+  |---|---|---|---|
+  | **`cache=0x5`, as WSL makes it** (`mmap`) | right in every case: grown, shrunk, renamed over, deleted, new | work | 20,000 names 8.2 s against 4.4 s, 4,000 files read 7.5 s against 2.6 s |
+  | `0x7`, `0x3` | **keeps its old size until its own nudge:** one that grew is cut off, one that shrank cannot be read | | |
+  | `0x1`, none | right | do not work | |
 
-  chokidar 6.0.1 on such a mount heard 20 of 20 changes below its folder, 3 ms (median) after the write on
-  Windows, without the daemon's own part of the way. 500 new files took 558 ms, and a file that an
-  editor replaces 12 ms. `metadata` changes nothing about it, and with it Windows hears of the first nudge of
-  each file; without it, of none. A nudge through another mount of the same folder is not heard.
+  **Contents have to be right without events,** so the launcher leaves the mount as WSL makes it. Machines have the same.
+  On it a nudge is heard only directly in the mounted folder, and not below: once nobody holds a folder, Linux makes it anew for
+  whoever looks next, and an event on the one is not heard on the other. **A folder that is held from before the
+  watcher came stays one and the same,** and then every depth hears it. So the box holds folders, where they are on 9p (`hold.rs`):
 
-  So, for the folders that containers mount:
+  - When a container starts, `runc`'s wrapper has the folders that it mounts held, with all below them, breadth first,
+    and waits for that 5 s at most. 392 folders took 0.6 s one after the other **[seen]**; it reads eight at a time now.
+  - A new folder is held before anybody hears of it. Deleted ones are let go, and all of them when no container mounts them any more.
+  - Not `node_modules` and `.git`, and no more than 10,000 in all, which the log says when it happens.
+  - **A folder that a container makes itself is not heard** until its watcher starts again: it is watched before it can be held.
+  - **In machines only the top of a watched folder is heard.** A machine has the whole home, and its watches are seen
+    once they are there. Who needs more has the files in the machine, where they are faster, too.
 
-  - **The launcher mounts them with `cache=0x7` and without `metadata`,** and the agent nudges on that very
-    mount. The number is in no documentation of `drvfs`: at each start the launcher tries it on a folder of
-    ours, and falls back to WSL's own mount. hideCore then says that containers hear of changes only in the
-    folder they mount, and not below.
-  - **A nudge that is lost now does harm:** a program that goes by the size, as `tar` does, gets the wrong one. After
-    an overflow of `ReadDirectoryChangesW`, and when a container starts on a folder that nobody watched until
-    then, the daemon reads the folder on Windows, with sizes and times, and the agent nudges what it sees
-    otherwise. Asking every file for a nudge instead would take the longer the larger `node_modules` is.
-  - **Machines get WSL's own mount,** not this one. They see the user's whole home, which nobody can watch, and a
-    wrong size in it would be hideCore's doing. Programs in a machine then hear of changes only at the top
-    of the folder they watch. Who needs more has the files in the machine, where they are faster, too.
-
-  Not known yet: whether a wrong size heals without its own nudge, and what `0x7` does to the speed of a
-  large folder. The answers may change the last two points.
+  chokidar 6.0.1 in a container heard 24 of 24 changes at four depths that way, 37 ms (median) after the write, and 500
+  new files in 1.0 s **[seen]**, with the folders held by hand. The code that holds them was tried over 9p in a Linux VM.
 
 ### 6. Ports and names
 
@@ -269,31 +287,17 @@ What this design adds:
 - Closing the daemon before its files are replaced goes through `hidecore stop`, which ends the
   distribution as well.
 
-## What only a real Windows computer can tell
+## What nobody has seen yet
 
-In this order, because each can change the design. The first five are a day's work with
-scripts, before any code of ours:
-
-1. **The box starts** in an imported distribution: its namespaces, cgroups that it may
-   hand on, `pasta`, `dockerd`, `docker run`, and beside a Docker in the user's Ubuntu.
-2. **`AF_HYPERV` from an ordinary user's program**, without the registry, to a vsock port in the
-   distribution. Also: how fast, how many at once, and what a sleeping computer does to it.
-3. **A mode set anew on a `drvfs` mount** wakes `inotify` in a container, over 9p and
-   over virtio-fs.
-4. **A privileged container** cannot mount a drive or see other distributions.
-5. **Memory:** what `vmmem` holds a minute after a build ended, with the box up and gone.
-6. Whether importing asks for anything, shows a window or leaves entries behind.
-7. Time from nothing to Docker's first answer: the VM off, the VM on, the box asleep.
-8. The end of input over a pipe with a real engine behind it: `docker run -i`, `docker cp`,
-   `docker load`, Compose's `watch`, from PowerShell and `cmd`.
-9. Files: `npm install` and `git status` in a Windows folder, with and without a hybrid folder;
-   names that differ only in case; long paths; links.
-10. Hibernation, a changed network, a VPN, Windows on Arm, and Windows 10.
-11. What antivirus and SmartScreen make of the installer and of a program that starts
-    `wsl.exe` at login.
-
-Virtual machines in a cloud can answer most of it if they allow a VM within a VM. Times and
-hibernation need the real thing.
+1. A sleeping and a hibernated computer, a changed network, a VPN, Windows on Arm, and Windows 10.
+2. An update from one version to the next, and removal, with the installer on a clean Windows.
+3. Memory: what `vmmem` holds a minute after a build ended, with the box up and gone.
+4. The end of input with a real engine: `docker run -i`, `docker cp`, `docker load`, Compose's `watch`, from PowerShell
+   and `cmd`.
+5. Files: `npm install` in a Windows folder, with and without a hybrid folder; names that differ only in case; long
+   paths; links.
+6. WSL's setting for virtio-fs, over which it mounts by itself.
+7. What antivirus and SmartScreen make of the installer and of a program that starts `wsl.exe` at login.
 
 ## Consequences
 
@@ -306,9 +310,11 @@ hibernation need the real thing.
 - We depend on a VM that somebody else updates and that `wsl --shutdown` ends at any time. The daemon has
   to take that for what it is, a stop, and start again at the next use.
 - A hole in the kernel's user namespaces leads into the user's other distributions and drives.
-  SECURITY.md has to say so.
-- What the Mac does through our kernel's patches will be worse here: owners on shared folders, and
-  perhaps file events. The guide has to advise keeping projects on Linux' side or in a machine.
+  [SECURITY.md](../SECURITY.md) says so.
+- What the Mac does through our kernel's patches is worse here: owners on shared folders, and
+  file events in folders that a container makes. The guide has to advise keeping projects on Linux' side or in a machine.
+- That VM's wall clock was seen to jump 15 s ahead and back, every few seconds, on a computer whose own clock was
+  off. Timeouts go by the monotonic clock, and file times of Windows are compared with others of Windows.
 
 ## What was read
 
@@ -338,3 +344,4 @@ hibernation need the real thing.
 | R22 | WSL's messages, `MessageSparseVhdUnsafe` and `MessageCompactionStart`: <https://github.com/microsoft/WSL/blob/master/localization/strings/en-US/Resources.resw> |
 | R23 | "How to install Linux on Windows with WSL": <https://learn.microsoft.com/windows/wsl/install> |
 | R24 | "Mount a Linux disk in WSL 2": <https://learn.microsoft.com/windows/wsl/wsl2-mount-disk> |
+| R25 | WSL's `src/linux/init/drvfs.cpp`, `MountFilesystem` and `MountPlan9Share`: <https://github.com/microsoft/WSL/blob/master/src/linux/init/drvfs.cpp> |
