@@ -159,7 +159,7 @@ fn an_image_is_pulled_and_run() {
 #[ignore = "starts a Docker engine"]
 fn another_takes_its_place_with_what_was_not_changed() {
     let docker = Docker::start();
-    docker.daemon.docker(&["pull", "-q", BUSYBOX]);
+    docker.daemon.have(BUSYBOX);
     docker.image(
         "web:1",
         "ENV VERSION=1\nVOLUME /cache\nCMD [\"sleep\", \"1000\"]",
@@ -246,7 +246,7 @@ fn another_takes_its_place_with_what_was_not_changed() {
 #[ignore = "starts a Docker engine"]
 fn what_cannot_be_made_again_is_there_as_before() {
     let docker = Docker::start();
-    docker.daemon.docker(&["pull", "-q", BUSYBOX]);
+    docker.daemon.have(BUSYBOX);
     docker.image(
         "web:1",
         "VOLUME /cache\nSTOPSIGNAL KILL\nCMD [\"sleep\", \"1000\"]",

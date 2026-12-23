@@ -40,6 +40,7 @@ fn work(
 #[ignore = "starts a Docker engine"]
 fn a_project_from_its_file_to_its_end() {
     let docker = Daemon::start(&[]);
+    docker.have(BUSYBOX);
     let socket = docker.socket();
     let folder = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(folder.path().join(name), text).unwrap();
