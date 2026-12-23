@@ -26,7 +26,7 @@ use crate::agent::Agent;
 use crate::commands::Commands;
 use crate::files::Mounts;
 use crate::host::HOST;
-use crate::trust::{self, Added};
+use crate::trust::{self, Added, Found};
 
 /// Makes machines. Each boot gets a new one.
 pub trait Backend: Send + Sync + 'static {
@@ -104,7 +104,7 @@ pub struct Engine<B: Backend> {
     /// Without it, none.
     pub trust: OnceLock<trust::Look>,
     /// Those that it was given when it last started.
-    trusted: std::sync::Mutex<Vec<Added>>,
+    trusted: std::sync::Mutex<Found>,
     /// The text of `config.toml` the daemon started with.
     pub config: OnceLock<String>,
     /// Which machines may run commands here. Without it, none.
@@ -185,37 +185,54 @@ impl<B: Backend> Engine<B> {
         let changed = up && given != now;
         let has = if up { given } else { now };
         Some(Certificates {
-            names: has.into_iter().map(|added| added.name).collect(),
+            registries: has.registries(),
+            names: has.added.into_iter().map(|added| added.name).collect(),
             changed,
         })
     }
 
     /// `None` where the engine is not to have any. What cannot be found out is none:
     /// Docker is not to wait for it.
-    async fn look_for_certificates(&self) -> Option<Vec<Added>> {
+    async fn look_for_certificates(&self) -> Option<Found> {
         let look = self.trust.get()?.clone();
         let found = tokio::time::timeout(TRUST_TIMEOUT, blocking(move || look())).await;
         let found = found.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
         Some(found.unwrap_or_else(|error| {
             log!("this computer's certificates: {error}");
-            Vec::new()
+            Found::default()
         }))
     }
 
     /// Gives the engine the certificates that Docker waits for.
-    async fn give_certificates(&self, agent: &mut Agent, found: Option<Vec<Added>>) {
+    async fn give_certificates(&self, agent: &mut Agent, found: Option<Found>) {
         let Some(found) = found else { return };
-        let certificates = found.iter().map(Added::pem).collect();
-        let given = agent.ask(&HostMessage::Trust { certificates }).await;
-        if let Err(error) = &given {
-            log!("the engine and this computer's certificates: {error}");
-        } else if !found.is_empty() {
+        let message = HostMessage::Trust {
+            certificates: found.added.iter().map(Added::pem).collect(),
+            registries: found.files.clone(),
+        };
+        // Not through `ask`, whose errors repeat the message.
+        let answer = async {
+            agent.send(&message).await?;
+            match agent.next().await? {
+                AgentMessage::Error { message } => Err(io::Error::other(message)),
+                _ => Ok(()),
+            }
+        };
+        let given = match answer.await {
+            Ok(()) => found,
+            Err(error) => {
+                log!("the engine and this computer's certificates: {error}");
+                Found::default()
+            }
+        };
+        if given != Found::default() {
             log!(
-                "the engine trusts {} of this computer's certificates",
-                found.len()
+                "the engine has {} of this computer's certificates, and those of {} registries",
+                given.added.len(),
+                given.registries().len()
             );
         }
-        *self.trusted.lock().expect("never poisoned") = given.map(|_| found).unwrap_or_default();
+        *self.trusted.lock().expect("never poisoned") = given;
     }
 
     async fn usage(&self) -> Option<VmUsage> {
@@ -885,7 +902,10 @@ pub(crate) mod tests {
         // Turned off.
         assert_eq!(engine.full_status().await.certificates, None);
 
-        let here = Arc::new(std::sync::Mutex::new(vec![certificate("A")]));
+        let here = Arc::new(std::sync::Mutex::new(Found {
+            added: vec![certificate("A")],
+            ..Found::default()
+        }));
         let look: trust::Look = Arc::new({
             let here = here.clone();
             move || Ok(here.lock().unwrap().clone())
@@ -901,7 +921,7 @@ pub(crate) mod tests {
         says(&["A"], false).await;
         engine.machine().await.expect("boots");
         says(&["A"], false).await;
-        here.lock().unwrap().push(certificate("B"));
+        here.lock().unwrap().added.push(certificate("B"));
         says(&["A"], true).await;
         engine.stop().await.expect("stops");
         says(&["A", "B"], false).await;

@@ -4,8 +4,11 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use hidecore_core::guest::RegistryFile;
 
 use crate::init::TRUST;
 
@@ -16,13 +19,32 @@ const LIST: &str = "/etc/ssl/certs/ca-certificates.crt";
 /// starting.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// Where Docker looks for what a single registry needs, and where the agent keeps it.
+const REGISTRIES: &str = "/etc/docker/certs.d";
+const GIVEN: &str = "certs.d";
+
 const LONGEST: usize = 8 << 20;
 
 /// Keeps what the host gave, for the environment to find.
-pub fn give(certificates: &[String]) -> io::Result<()> {
+pub fn give(certificates: &[String], registries: &[RegistryFile]) -> io::Result<()> {
+    give_in(Path::new(TRUST), certificates, registries)
+}
+
+fn give_in(folder: &Path, certificates: &[String], registries: &[RegistryFile]) -> io::Result<()> {
     let text = joined(certificates)?;
-    // Whole or not at all: somebody waits for it.
-    let folder = Path::new(TRUST);
+    if !registries.iter().all(RegistryFile::is_sound) {
+        return Err(io::Error::other("a registry's file that is none"));
+    }
+    for file in registries {
+        let folder = folder.join(GIVEN).join(&file.registry);
+        fs::create_dir_all(&folder)?;
+        let path = folder.join(&file.name);
+        fs::write(&path, "")?;
+        // It may be a key.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        fs::write(path, &file.text)?;
+    }
+    // Whole or not at all, and last: somebody waits for it.
     let new = folder.join("new");
     fs::write(&new, text)?;
     fs::rename(new, folder.join("given.pem"))
@@ -46,6 +68,11 @@ fn joined(certificates: &[String]) -> io::Result<String> {
 /// Waits for what the host gives, and adds it to the environment's list.
 pub fn take() -> io::Result<()> {
     let given = wait(&Path::new(TRUST).join("given.pem"), PATIENCE)?;
+    let registries = Path::new(TRUST).join(GIVEN);
+    if registries.is_dir() {
+        fs::create_dir_all(Path::new(REGISTRIES).parent().expect("in /etc"))?;
+        symlink(registries, REGISTRIES)?;
+    }
     if given.is_empty() {
         return Ok(());
     }
@@ -83,6 +110,27 @@ mod tests {
             assert!(joined(&[ONE.into(), wrong.into()]).is_err(), "{wrong:?}");
         }
         assert!(joined(&vec![ONE.into(); LONGEST / ONE.len() + 1]).is_err());
+    }
+
+    #[test]
+    fn registries_files_go_into_their_folders() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |registry: &str| RegistryFile {
+            registry: registry.into(),
+            name: "client.key".into(),
+            text: "k".into(),
+        };
+        give_in(folder.path(), &[ONE.into()], &[file("shop.test:5000")]).unwrap();
+        let key = folder.path().join("certs.d/shop.test:5000/client.key");
+        assert_eq!(fs::read_to_string(&key).unwrap(), "k");
+        let mode = fs::metadata(key).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(give_in(folder.path(), &[], &[file("..")]).is_err());
+        // What came before is still there.
+        assert_eq!(
+            fs::read_to_string(folder.path().join("given.pem")).unwrap(),
+            ONE
+        );
     }
 
     #[test]

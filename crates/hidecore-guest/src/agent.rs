@@ -796,8 +796,11 @@ fn handle(
             held.shrink_to_fit();
             AgentMessage::Done
         }
-        HostMessage::Trust { certificates } => {
-            trust::give(&certificates)?;
+        HostMessage::Trust {
+            certificates,
+            registries,
+        } => {
+            trust::give(&certificates, &registries)?;
             AgentMessage::Done
         }
         HostMessage::DropCaches => {

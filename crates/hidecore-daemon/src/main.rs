@@ -126,7 +126,7 @@ mod run {
         let engine = Engine::new(Host::new(&config, &paths, &guest, host.memory)?);
         let _ = engine.config.set(text);
         if config.certificates.from_computer {
-            let _ = engine.trust.set(Arc::new(trust::added));
+            let _ = engine.trust.set(trust::look(paths.expand("~")));
         }
         let commands = Commands::load(paths.data_dir.join("commands.json"));
         let _ = engine.commands.set(commands);

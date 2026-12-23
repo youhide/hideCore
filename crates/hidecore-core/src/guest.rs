@@ -16,6 +16,8 @@
 //! the benchmarks and the M1 spike drive them, and they stay useful for
 //! testing how the guest behaves under load.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::asks::Ask;
@@ -113,6 +115,8 @@ pub enum HostMessage {
     /// Docker waits for it where [`BootConfig::trust`] said that it comes.
     Trust {
         certificates: Vec<String>,
+        /// What the user has for single registries.
+        registries: Vec<RegistryFile>,
     },
     /// Drops the page cache, so the memory it held is free.
     DropCaches,
@@ -352,6 +356,38 @@ pub struct BootConfig {
     pub trust: bool,
 }
 
+/// A file that Docker reads for one registry, of `certs.d/REGISTRY/NAME`: a CA to trust
+/// there (`.crt`), or a certificate to show it (`.cert`) with its key (`.key`).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct RegistryFile {
+    /// Its host, and port if it has one.
+    pub registry: String,
+    pub name: String,
+    pub text: String,
+}
+
+impl RegistryFile {
+    /// Whether it goes where it says and nowhere else.
+    pub fn is_sound(&self) -> bool {
+        let host = |byte: u8| byte.is_ascii_alphanumeric() || b".:-_[]".contains(&byte);
+        let plain = |name: &str| !name.starts_with('.') && !name.contains(['/', '\0']);
+        !self.registry.is_empty()
+            && self.registry.bytes().all(host)
+            && plain(&self.registry)
+            && plain(&self.name)
+            && [".crt", ".cert", ".key"]
+                .iter()
+                .any(|end| self.name.ends_with(end))
+    }
+}
+
+/// Never the text, which may be a key: messages are shown in errors.
+impl fmt::Debug for RegistryFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.registry, self.name)
+    }
+}
+
 /// The virtio-fs tag of Rosetta's share.
 pub const ROSETTA_TAG: &str = "rosetta";
 
@@ -547,6 +583,36 @@ mod tests {
         );
         let cmdline = format!("console=hvc0 root=/dev/vda ro {args} quiet");
         assert_eq!(BootConfig::from_kernel_args(&cmdline), config);
+    }
+
+    #[test]
+    fn a_registry_s_files_stay_in_their_folder() {
+        let file = |registry: &str, name: &str| RegistryFile {
+            registry: registry.into(),
+            name: name.into(),
+            text: "secret".into(),
+        };
+        for (registry, name) in [
+            ("shop.test:5000", "ca.crt"),
+            ("[::1]:5000", "client.key"),
+            ("_default", "a b.cert"),
+        ] {
+            assert!(file(registry, name).is_sound(), "{registry} {name}");
+        }
+        for (registry, name) in [
+            ("", "ca.crt"),
+            ("..", "ca.crt"),
+            ("a/b", "ca.crt"),
+            ("shop.test", "../ca.crt"),
+            ("shop.test", ".crt"),
+            ("shop.test", "hosts.toml"),
+        ] {
+            assert!(!file(registry, name).is_sound(), "{registry} {name}");
+        }
+        assert_eq!(
+            format!("{:?}", file("shop.test", "a.key")),
+            "shop.test/a.key"
+        );
     }
 
     #[test]
