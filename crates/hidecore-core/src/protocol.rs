@@ -45,7 +45,7 @@ pub enum ClientMessage {
     /// nothing else from then on. Watching is not use: it neither starts the
     /// engine nor keeps it from stopping.
     Watch,
-    /// Looks into a volume or an image while the engine runs. Answered with
+    /// Looks into a volume, an image or a container while the engine runs. Answered with
     /// [`ServerMessage::Done`]; from then on the connection leads to the
     /// guest's agent, in the frames of [`crate::files`].
     Files {

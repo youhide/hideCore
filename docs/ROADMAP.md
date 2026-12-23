@@ -302,7 +302,7 @@ behind its **+**, and in the middle of the page while it is empty.
 - [ ] **Projects.** + opens a Compose file or its folder and starts it. Menu: open each
       service in the browser, logs of all services, the folder, the Compose file, pull and
       recreate, delete with or without the volumes.
-- [ ] **Containers.** + runs an image: name, ports, folders and volumes, variables, network,
+- [x] **Containers.** + runs an image: name, ports, folders and volumes, variables, network,
       restart policy. Menu: open in the browser, shell, logs, files, pause, rename, make it
       again with other settings, its image, its project.
 - [ ] **Images.** + pulls one, for a chosen processor. Menu: run, pull again, tag, push, save

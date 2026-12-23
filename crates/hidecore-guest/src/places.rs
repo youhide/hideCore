@@ -1,17 +1,19 @@
-//! Finds the files of a volume or an image (ADR 0020): a volume where Docker
-//! says it is, and an image as a view of its layers that containerd, which
-//! Docker keeps them in, holds for as long as it is looked at.
+//! Finds the files of a volume, an image or a container (ADR 0020): a volume where
+//! Docker says it is, an image as a view of its layers that containerd, which Docker
+//! keeps them in, holds for as long as it is looked at, and a container as its own
+//! processes see it, or as its layers have it while none runs.
 
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use bollard::Docker;
-use bollard::query_parameters::InspectImageOptions;
+use bollard::models::ContainerInspectResponse;
+use bollard::query_parameters::{InspectContainerOptions, InspectImageOptions};
 use hidecore_core::files::Place;
 use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags, StatxFlags, openat, openat2, statx};
 
-use crate::containerd::{Containerd, View, chain, root_of};
+use crate::containerd::{Containerd, View, chain, mounts_of, root_of};
 use crate::files::Tree;
 
 /// containerd's namespace for what is Docker's.
@@ -47,6 +49,10 @@ impl Engine {
                 Ok(Opened { tree, view: None })
             }
             Place::Image { name } => self.image(&docker, name).await,
+            Place::Container { id } => {
+                let tree = self.container(&docker, id).await?;
+                Ok(Opened { tree, view: None })
+            }
         }
     }
 
@@ -82,6 +88,35 @@ impl Engine {
         Ok(Tree::closed(root))
     }
 
+    fn store(&self) -> Containerd {
+        Containerd {
+            socket: self.containerd.clone(),
+            namespace: NAMESPACE,
+        }
+    }
+
+    async fn container(&self, docker: &Docker, id: &str) -> io::Result<Tree> {
+        let look = || docker.inspect_container(id, None::<InspectContainerOptions>);
+        let container = look().await.map_err(refused)?;
+        if let Some(process) = running(&container) {
+            // What Docker's engine calls the process is its name in the engine's `/proc`.
+            let path = format!("proc/{process}/root");
+            let folder = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+            let root = openat(&self.root, path, folder, Mode::empty());
+            // It may have ended, and another process have its number.
+            if running(&look().await.map_err(refused)?) == Some(process) {
+                return Ok(Tree::whole(root?));
+            }
+        }
+        let id = container.id.unwrap_or_default();
+        let mounts = mounts_of(&self.store(), snapshotter(docker).await?, &id).await;
+        let mounts = mounts.map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => io::Error::other("Docker keeps its files somewhere else"),
+            _ => error,
+        })?;
+        Ok(Tree::whole(root_of(&mounts, self.here)?))
+    }
+
     async fn image(&self, docker: &Docker, name: &str) -> io::Result<Opened> {
         let image = docker
             .inspect_image(name, None::<InspectImageOptions>)
@@ -96,12 +131,7 @@ impl Engine {
                 "it has no files: it was made from nothing",
             ));
         };
-        let snapshotter = docker.info().await.map_err(refused)?.driver;
-        let store = Containerd {
-            socket: self.containerd.clone(),
-            namespace: NAMESPACE,
-        };
-        let view = View::new(store, snapshotter.unwrap_or_default());
+        let view = View::new(self.store(), snapshotter(docker).await?);
         let root = match view.mounts(&last).await {
             Ok(mounts) => root_of(&mounts, self.here),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Err(io::Error::other(
@@ -130,6 +160,20 @@ impl Opened {
             view.remove().await;
         }
     }
+}
+
+/// What keeps the layers of Docker's images and containers.
+async fn snapshotter(docker: &Docker) -> io::Result<String> {
+    let info = docker.info().await.map_err(refused)?;
+    Ok(info.driver.unwrap_or_default())
+}
+
+/// The first process of a container that runs, paused or not.
+fn running(container: &ContainerInspectResponse) -> Option<i64> {
+    let state = container.state.as_ref()?;
+    state
+        .pid
+        .filter(|pid| state.running == Some(true) && *pid > 0)
 }
 
 /// What Docker said, without what bollard says around it.
