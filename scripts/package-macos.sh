@@ -95,7 +95,10 @@ if $signed && [[ -n ${NOTARY_KEY:-} && -n ${NOTARY_KEY_ID:-} && -n ${NOTARY_ISSU
 fi
 
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname hideCore -srcfolder "$stage" -ov -format ULFO "$dmg"
+# hdiutil's own guess of the size can be too small for what goes in ("No space left on
+# device"). What is left empty takes nothing in the compressed image.
+megabytes=$(($(du -sk "$stage" | cut -f1) / 1024 * 5 / 4 + 64))
+hdiutil create -volname hideCore -srcfolder "$stage" -size "${megabytes}m" -ov -format ULFO "$dmg"
 
 if $signed; then
     codesign --force --timestamp --sign "$identity" "$dmg"
