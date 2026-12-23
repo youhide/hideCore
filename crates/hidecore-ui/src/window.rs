@@ -872,10 +872,7 @@ impl Render for MainWindow {
                     return;
                 }
                 this.search
-                    .read(cx)
-                    .focus_handle()
-                    .clone()
-                    .focus(window, cx);
+                    .update(cx, |search, cx| search.focus(window, cx));
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 if this.welcoming {

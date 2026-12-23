@@ -46,7 +46,7 @@ mod window;
 
 use std::sync::{Arc, OnceLock};
 
-use gpui::{App, KeyBinding, Menu, MenuItem, actions};
+use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
 use gpui_platform::application;
 use image::RgbaImage;
 
@@ -68,16 +68,22 @@ actions!(
         About,
         CheckForUpdates,
         CloseWindow,
+        Copy,
+        Cut,
         FocusNext,
         FocusPrevious,
         Hide,
         HideOthers,
         Quit,
         OpenSettings,
+        Paste,
+        Redo,
         Search,
+        SelectAll,
         ShowAll,
         ShowWelcome,
         ToggleSidebar,
+        Undo,
     ]
 );
 
@@ -147,6 +153,7 @@ fn main() {
         ]);
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([KeyBinding::new("ctrl-b", ToggleSidebar, None)]);
+        text_field::bind_keys(cx);
         cx.on_action(|_: &About, cx| about::open(cx));
         // While another window is in front.
         cx.on_action(|action: &CheckForUpdates, cx| window::hand_over(action, cx));
@@ -193,7 +200,17 @@ fn set_menus(sidebar_shows: bool, cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Quit hideCore", Quit),
         ]),
-        Menu::new("Edit").items([MenuItem::action("Search", Search)]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            MenuItem::separator(),
+            MenuItem::action("Search", Search),
+        ]),
         Menu::new("View").items([MenuItem::action(sidebar, ToggleSidebar)]),
         Menu::new("Window").items([MenuItem::action("Close", CloseWindow)]),
         Menu::new("Help").items([MenuItem::action("Welcome to hideCore", ShowWelcome)]),
