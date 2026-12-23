@@ -2,6 +2,9 @@
 //! fit. It can be dragged, a click beside its thumb goes on by a page, and the keys
 //! scroll too. GPUI scrolls by itself only with the wheel.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, Bounds, CursorStyle, DispatchPhase, Div, ElementId, Entity, FocusHandle,
     Hitbox, HitboxBehavior, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -95,6 +98,9 @@ struct State {
     drag: Option<(Axis, f32)>,
     /// The bar under the pointer.
     over: Option<Axis>,
+    /// Whether there is one across, which a list ends above: its last line would be
+    /// under it.
+    across: bool,
 }
 
 impl RenderOnce for Scrolling {
@@ -105,6 +111,7 @@ impl RenderOnce for Scrolling {
             focus: cx.focus_handle().tab_stop(true),
             drag: None,
             over: None,
+            across: false,
         });
         let handle = self.handle.unwrap_or_else(|| state.read(cx).handle.clone());
         let content = match self.content {
@@ -115,7 +122,11 @@ impl RenderOnce for Scrolling {
                 .track_scroll(&handle)
                 .child(content)
                 .into_any_element(),
-            Content::List(list) => list,
+            Content::List(list) => div()
+                .size_full()
+                .when(state.read(cx).across, |list| list.pb(px(GUTTER)))
+                .child(list)
+                .into_any_element(),
         };
         let area = div()
             .id(self.id)
@@ -144,6 +155,43 @@ impl RenderOnce for Scrolling {
                     cx.stop_propagation();
                 }
             })
+    }
+}
+
+/// Goes in a part of the page that `handle` scrolls, which has to be `relative`: once
+/// `wanted` is set, all of that part comes into sight.
+pub fn in_sight(handle: &ScrollHandle, wanted: &Rc<Cell<bool>>) -> impl IntoElement {
+    let (handle, wanted) = (handle.clone(), wanted.clone());
+    canvas(
+        move |part, window, cx| {
+            if !wanted.take() {
+                return;
+            }
+            let view = handle.bounds();
+            let ends = |area: Bounds<Pixels>| (f32::from(area.top()), f32::from(area.bottom()));
+            let by = out_of_sight(ends(view), ends(part));
+            if by != 0. {
+                let along = Along::of(&handle, Axis::Down);
+                along.scroll(&handle, along.offset + by);
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+/// How far to scroll for the part to show, with a little of what is beside it.
+fn out_of_sight(view: (f32, f32), part: (f32, f32)) -> f32 {
+    const BESIDE: f32 = 8.;
+    if part.0 < view.0 {
+        part.0 - view.0 - BESIDE
+    } else if part.1 > view.1 {
+        part.1 - view.1 + BESIDE
+    } else {
+        0.
     }
 }
 
@@ -336,8 +384,10 @@ impl Bar {
 /// Draws the bars over the content, which is laid out by then.
 fn bars(state: Entity<State>, handle: ScrollHandle, colors: Colors) -> impl IntoElement {
     let from = handle.clone();
+    let seen = state.clone();
     canvas(
-        move |area, window, _| {
+        move |area, window, cx| {
+            make_room(&seen, &from, cx);
             [Axis::Down, Axis::Across]
                 .into_iter()
                 .filter_map(|axis| Bar::new(axis, area, &from, window))
@@ -353,6 +403,26 @@ fn bars(state: Entity<State>, handle: ScrollHandle, colors: Colors) -> impl Into
     .absolute()
     .inset_0()
     .size_full()
+}
+
+/// Notes whether there is a bar across, for the next frame.
+fn make_room(state: &Entity<State>, handle: &ScrollHandle, cx: &mut App) {
+    let across = Along::of(handle, Axis::Across).scrolls();
+    if across == state.read(cx).across {
+        return;
+    }
+    let (state, handle) = (state.clone(), handle.clone());
+    cx.defer(move |cx| {
+        let down = Along::of(&handle, Axis::Down);
+        if across && down.scrolls() && down.offset >= down.most {
+            // Who is at the end stays there: a log goes by that to follow it.
+            down.scroll(&handle, down.offset + GUTTER);
+        }
+        state.update(cx, |state, cx| {
+            state.across = across;
+            cx.notify();
+        });
+    });
 }
 
 fn draw(bar: &Bar, state: &Entity<State>, colors: Colors, window: &mut Window, cx: &App) {
@@ -637,6 +707,111 @@ mod tests {
         cx.simulate_keystrokes("end");
         assert_eq!(scroll.is_scrolled_to_end(), Some(true));
         assert_eq!(Along::of(&handle, Axis::Across).offset, across.most);
+    }
+
+    /// A log whose lines come while it shows.
+    struct Growing {
+        scroll: UniformListScrollHandle,
+        lines: Vec<SharedString>,
+    }
+
+    impl gpui::Render for Growing {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let text = crate::pane::lines(std::sync::Arc::new(self.lines.clone()), &self.scroll);
+            div().w(px(400.)).h(px(300.)).child(text)
+        }
+    }
+
+    #[gpui::test]
+    fn no_line_is_under_the_bar_across(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| cx.set_global(Colors::of(gpui::WindowAppearance::Dark)));
+        let scroll = UniformListScrollHandle::new();
+        let (view, cx) = cx.add_window_view(|_, _| Growing {
+            scroll: scroll.clone(),
+            lines: vec!["short".into(); 200],
+        });
+        cx.run_until_parked();
+        let handle = base(&scroll);
+        let whole = handle.bounds().size.height;
+        cx.simulate_click(point(px(50.), px(50.)), gpui::Modifiers::default());
+        cx.simulate_keystrokes("end");
+        view.update(cx, |view, cx| {
+            view.lines.push("a long line ".repeat(60).into());
+            cx.notify();
+        });
+        scroll.scroll_to_bottom();
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+        }
+        assert!(Along::of(&handle, Axis::Across).scrolls());
+        assert_eq!(handle.bounds().size.height, whole - px(GUTTER));
+        // It still is where a log follows its end.
+        assert_eq!(scroll.is_scrolled_to_end(), Some(true));
+    }
+
+    #[test]
+    fn as_little_as_shows_the_whole_part() {
+        let view = (100., 300.);
+        assert_eq!(out_of_sight(view, (100., 132.)), 0.);
+        assert_eq!(out_of_sight(view, (268., 300.)), 0.);
+        assert_eq!(out_of_sight(view, (280., 312.)), 20.);
+        assert_eq!(out_of_sight(view, (90., 122.)), -18.);
+    }
+
+    /// A page of rows, one of which has to show.
+    struct Rows {
+        handle: ScrollHandle,
+        wanted: Rc<Cell<bool>>,
+        chosen: usize,
+    }
+
+    impl gpui::Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let rows = (0..20).map(|at| {
+                let chosen = at == self.chosen;
+                let row = div().relative().h(px(32.));
+                row.when(chosen, |row| {
+                    row.debug_selector(|| "chosen".into())
+                        .child(in_sight(&self.handle, &self.wanted))
+                })
+            });
+            let page = page("rows", "Rows", div().children(rows)).with(&self.handle);
+            div().w(px(200.)).h(px(300.)).child(page)
+        }
+    }
+
+    #[gpui::test]
+    fn the_chosen_row_comes_into_sight(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| cx.set_global(Colors::of(gpui::WindowAppearance::Dark)));
+        let handle = ScrollHandle::new();
+        let wanted = Rc::new(Cell::new(true));
+        let rows = Rows {
+            handle: handle.clone(),
+            wanted: wanted.clone(),
+            chosen: 19,
+        };
+        let (view, cx) = cx.add_window_view(|_, _| rows);
+        let shows = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|window, _| window.refresh());
+            }
+            let (row, view) = (cx.debug_bounds("chosen").unwrap(), handle.bounds());
+            row.top() >= view.top() && row.bottom() <= view.bottom()
+        };
+        assert!(shows(cx));
+        // Only when it is asked for: the user may scroll on.
+        to_top(&handle);
+        assert!(!shows(cx));
+        wanted.set(true);
+        assert!(shows(cx));
+        view.update(cx, |view, cx| {
+            view.chosen = 0;
+            cx.notify();
+        });
+        wanted.set(true);
+        assert!(shows(cx));
     }
 
     #[gpui::test]

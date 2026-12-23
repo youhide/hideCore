@@ -367,7 +367,7 @@ impl Render for LogView {
         .track_scroll(&self.scroll)
         .size_full()
         .pt_2()
-        .pb_3();
+        .pb_2();
         let list = scroll_bar::list("logs", "Logs", &self.scroll, list);
         div()
             .size_full()
@@ -406,7 +406,7 @@ pub fn lines(lines: Arc<Vec<SharedString>>, scroll: &UniformListScrollHandle) ->
     .track_scroll(scroll)
     .size_full()
     .pt_2()
-    .pb_3();
+    .pb_2();
     scroll_bar::list("code", "Text", scroll, list)
 }
 
