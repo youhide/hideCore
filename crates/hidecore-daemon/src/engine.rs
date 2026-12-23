@@ -436,11 +436,16 @@ impl<B: Backend> Engine<B> {
         machines + self.containers.load(Ordering::SeqCst) as usize
     }
 
-    /// After the feed said what runs. What ends because the engine stops is still to
-    /// return.
-    pub fn note_busy(&self) {
-        if *self.state.borrow() == EngineState::Running {
-            self.busy.send_replace(self.running() > 0);
+    /// After the feed said what runs, and whether Docker answers. What ends because the
+    /// engine stops is still to return, and so is what has not started yet.
+    pub fn note_busy(&self, docker: bool) {
+        if *self.state.borrow() != EngineState::Running {
+            return;
+        }
+        let kept = self.machines.borrow().iter().any(machine::Machine::returns);
+        let busy = kept || self.running() > 0;
+        if busy || docker {
+            self.busy.send_replace(busy);
         }
     }
 
@@ -852,30 +857,65 @@ pub(crate) mod tests {
         let file = folder.path().join("returns");
         let pause = || tokio::time::sleep(Duration::from_millis(300));
         // A daemon's life: how often it boots by itself, and what it leaves.
-        let live = async |containers: Option<u32>| {
+        let live = async |feed: Option<(bool, u32)>| {
             let backend = Arc::new(FakeBackend::default());
             let engine = Engine::new(backend.clone());
             let keeping = tokio::spawn(crate::returns::keep(engine.clone(), file.clone()));
             pause().await;
             let boots = backend.boots.load(Ordering::SeqCst);
-            if let Some(containers) = containers {
+            if let Some((docker, containers)) = feed {
                 engine.machine().await.expect("boots");
                 engine.note_containers(containers, Mounts::default());
-                engine.note_busy();
+                engine.note_busy(docker);
             }
             engine.stop().await.expect("stops");
             // The feed's last words.
             engine.note_containers(0, Mounts::default());
-            engine.note_busy();
+            engine.note_busy(true);
             pause().await;
             keeping.abort();
             (boots, file.exists())
         };
         assert_eq!(live(None).await, (0, false));
-        assert_eq!(live(Some(1)).await, (0, true));
+        assert_eq!(live(Some((true, 1))).await, (0, true));
         assert_eq!(live(None).await, (1, true));
-        assert_eq!(live(Some(0)).await, (1, false));
+        // It ended before Docker had started them again.
+        assert_eq!(live(Some((false, 0))).await, (1, true));
+        assert_eq!(live(Some((true, 0))).await, (1, false));
         assert_eq!(live(None).await, (0, false));
+    }
+
+    fn a_machine(running: bool) -> machine::Machine {
+        machine::Machine {
+            name: "ubuntu".into(),
+            distro: "ubuntu".into(),
+            release: "26.04".into(),
+            running,
+            ports: Vec::new(),
+            shells: 0,
+            left: Vec::new(),
+            rest: machine::Rest::default(),
+            choices: machine::Choices::default(),
+            ssh: Default::default(),
+            commands: false,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_machine_that_is_kept_returns_though_it_did_not_start_yet() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        engine.machine().await.expect("boots");
+        let mut one = a_machine(false);
+        for (keep, rest, returns) in [
+            (Some(true), machine::Rest::WithTheVm, true),
+            (Some(true), machine::Rest::Off, false),
+            (None, machine::Rest::WithTheVm, false),
+        ] {
+            (one.choices.keep_running, one.rest) = (keep, rest);
+            engine.note_machines(vec![one.clone()]);
+            engine.note_busy(true);
+            assert_eq!(*engine.busy().borrow(), returns);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -888,25 +928,12 @@ pub(crate) mod tests {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Running);
         // And so does a Linux machine.
-        let machine = |running| machine::Machine {
-            name: "ubuntu".into(),
-            distro: "ubuntu".into(),
-            release: "26.04".into(),
-            running,
-            ports: Vec::new(),
-            shells: 0,
-            left: Vec::new(),
-            rest: machine::Rest::default(),
-            choices: machine::Choices::default(),
-            ssh: Default::default(),
-            commands: false,
-        };
-        engine.note_machines(vec![machine(true)]);
+        engine.note_machines(vec![a_machine(true)]);
         engine.note_containers(0, Mounts::default());
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Running);
         engine.stop().await.expect("stops");
-        assert_eq!(*engine.machines().borrow(), [machine(false)]);
+        assert_eq!(*engine.machines().borrow(), [a_machine(false)]);
         assert_eq!(engine.status().environments[1].name, "ubuntu");
 
         let engine = Engine::new(backend.clone());

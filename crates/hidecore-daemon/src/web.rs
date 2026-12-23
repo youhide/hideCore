@@ -725,6 +725,7 @@ pub(crate) mod tests {
         fn feed(&self) {
             let message = AgentMessage::Containers {
                 folders: Vec::new(),
+                docker: true,
                 running: 1,
                 ports: self.ports.lock().unwrap().clone(),
                 mounts: Vec::new(),

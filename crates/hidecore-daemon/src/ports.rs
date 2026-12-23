@@ -115,6 +115,7 @@ async fn follow<B: Backend>(
         };
         match message {
             Ok(AgentMessage::Containers {
+                docker,
                 running,
                 ports: published,
                 mounts: mounted,
@@ -139,7 +140,7 @@ async fn follow<B: Backend>(
                 engine.note_sites(sites);
                 listeners.update(engine, &ports, &mut machines).await;
                 engine.note_machines(machines.clone());
-                engine.note_busy();
+                engine.note_busy(docker);
             }
             Ok(other) => return Err(io::Error::other(format!("unexpected {other:?}"))),
             // The guest powered off.

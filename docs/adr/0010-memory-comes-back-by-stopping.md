@@ -58,7 +58,8 @@ start of the engine.
 - After a login or a restart of the daemon nobody may use hideCore for a while, and
   what ran would stay away until then. So the daemon keeps a note,
   `~/.hidecore/returns`, while something runs, and boots the VM by itself if it finds
-  one. Without a note nothing boots before it is used.
+  one. Without a note nothing boots before it is used. The note goes only once Docker
+  answers and nothing runs: before that, what is to return has not started yet.
 - On Intel Macs, a VM with containers running holds the most memory its guest
   has ever used, until it stops. The app says so, and offers a restart that
   keeps the containers. This is documented, not hidden.

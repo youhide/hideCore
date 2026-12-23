@@ -25,6 +25,8 @@ use crate::{environment, init};
 /// What runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Running {
+    /// Whether Docker answers.
+    pub docker: bool,
     pub containers: u32,
     pub ports: Vec<PublishedPort>,
     /// The host folders and files the containers bind-mount, within the
@@ -165,6 +167,7 @@ async fn refresh(
     }
     sites.sort_by(|one, other| one.id.cmp(&other.id));
     let found = Running {
+        docker: true,
         containers: count,
         ports: found.into_iter().collect(),
         mounts: mounts.into_iter().collect(),

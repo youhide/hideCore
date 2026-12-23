@@ -206,6 +206,9 @@ pub enum AgentMessage {
     /// every port they publish, every host folder or file they mount (within
     /// the shares) or a machine watches, sorted, and the containers.
     Containers {
+        /// Whether Docker answers. Until it does, that nothing runs says nothing.
+        #[serde(default)]
+        docker: bool,
         running: u32,
         ports: Vec<PublishedPort>,
         mounts: Vec<String>,
@@ -560,6 +563,7 @@ mod tests {
     #[test]
     fn ports_on_the_wire() {
         let ports = AgentMessage::Containers {
+            docker: true,
             running: 1,
             mounts: vec!["/Users/someone/project".into()],
             sites: Vec::new(),
@@ -574,7 +578,7 @@ mod tests {
         let json = serde_json::to_string(&ports).expect("serializes");
         assert_eq!(
             json,
-            r#"{"type":"containers","running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"folders":[],"machines":[]}"#
+            r#"{"type":"containers","docker":true,"running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"folders":[],"machines":[]}"#
         );
         assert_eq!(
             serde_json::from_str::<AgentMessage>(&json).expect("parses"),

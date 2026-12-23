@@ -665,6 +665,7 @@ async fn feed(
         let current = running.borrow_and_update().clone();
         let all = machines.borrow_and_update().clone();
         let message = AgentMessage::Containers {
+            docker: current.docker,
             running: current.containers,
             ports: current.ports,
             mounts: (current.mounts.into_iter().chain(all.watched.files)).collect(),
