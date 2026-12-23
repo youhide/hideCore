@@ -233,11 +233,10 @@ impl Distribution {
                 vm: String::new(),
                 ports: Vec::new(),
             },
-            deep: false,
         };
         match answer {
-            Ok(Answer::Ready { place, deep }) => {
-                (held.place, held.deep) = (place, deep);
+            Ok(Answer::Ready { place }) => {
+                held.place = place;
                 Ok(Some(held))
             }
             other => {
@@ -323,15 +322,9 @@ pub struct Held {
     child: Mutex<Child>,
     line: Mutex<Line>,
     place: Place,
-    deep: bool,
 }
 
 impl Held {
-    /// Whether programs in containers hear of changes below the folder they watch.
-    pub fn hears_deep_changes(&self) -> bool {
-        self.deep
-    }
-
     /// Where its agent answers.
     pub fn place(&self) -> &Place {
         &self.place

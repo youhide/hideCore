@@ -25,15 +25,13 @@ use hidecore_core::cgroups;
 use hidecore_core::guest::{AGENT_PORT, STREAM_PORT};
 use hidecore_core::subids::{self, Both, Given, Range};
 use hidecore_core::wsl::{Answer, Ask, Folder, HOLD, INSTALL, LAUNCHER, OWNER, Place};
-use rustix::fs::inotify;
-use rustix::fs::{Mode, OFlags};
 use rustix::mount::{UnmountFlags, unmount};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixStream;
 use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener};
 
 use crate::boxed::{self, Started};
-use crate::{events, sys};
+use crate::sys;
 
 /// What the program is called, by which it knows that it is the launcher.
 pub const NAME: &str = "hidecore-launch";
@@ -49,13 +47,6 @@ const CGROUP: &str = "hidecore";
 
 /// How long the box may take to have its agent listen.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long an event may take, where one took milliseconds.
-const HEARS: Duration = Duration::from_millis(500);
-
-/// What a mount of `drvfs` has besides, in place of the `cache=mmap` that WSL gives it: for a nudge
-/// program watches. In no documentation: tried at each start.
-const DEEP: &str = ",cache=0x7";
-
 fn failed(what: impl std::fmt::Display, error: impl std::fmt::Display) -> io::Error {
     io::Error::other(format!("{what}: {error}"))
 }
@@ -210,14 +201,12 @@ struct Held {
     vm: String,
     cgroup: PathBuf,
     door: PathBuf,
-    deep: bool,
 }
 
 /// All that takes root, and the box. Whoever comes back from here with one is root no more.
 fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
     let Ask::Start {
         shares,
-        trial,
         memory,
         cpus,
         boot,
@@ -229,23 +218,9 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
     let cgroup = make_cgroup(memory, cpus)?;
     leave_drives()?;
     be_mount(guest)?;
-    let deep = trial.is_some_and(|trial| match hears_deep_changes(&trial) {
-        Ok(hears) => hears,
-        Err(error) => {
-            log!("trying whether changes are heard of: {error}");
-            false
-        }
-    });
     let room = Path::new(ROOM);
-    let machines = room.join("machines-host");
     for share in &shares {
-        mount_drive(share, Path::new(&share.there), if deep { DEEP } else { "" })?;
-        if deep {
-            // A file nobody watches keeps a wrong size on such a mount, and nobody can watch
-            // all that a machine sees.
-            let apart = machines.join(share.there.trim_start_matches('/'));
-            mount_drive(share, &apart, "")?;
-        }
+        mount_drive(share, Path::new(&share.there))?;
     }
     let (data, run) = (room.join("data"), room.join("run"));
     remove(&run)?;
@@ -265,7 +240,6 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
         ports: None,
         boot,
         sealed: true,
-        machines: deep.then_some(machines),
     };
     let mut child = boxed::start(&spec, ids(), Some(OWNER))?;
     sys::become_user(OWNER)?;
@@ -283,12 +257,7 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    let held = Held {
-        vm,
-        cgroup,
-        door,
-        deep,
-    };
+    let held = Held { vm, cgroup, door };
     Ok((held, child))
 }
 
@@ -403,9 +372,13 @@ fn be_mount(guest: &Path) -> io::Result<()> {
 }
 
 /// Mounts a folder of Windows'. Its files are the owner's, so they are root's in the box.
-fn mount_drive(folder: &Folder, target: &Path, more: &str) -> io::Result<()> {
+///
+/// How much Linux keeps of them is left as WSL has it, `cache=mmap`. With more, also what a
+/// file is like, a file that changes on Windows keeps its old size here, and is cut off or
+/// cannot be read. With less there is no writable shared `mmap`, which databases need.
+fn mount_drive(folder: &Folder, target: &Path) -> io::Result<()> {
     fs::create_dir_all(target)?;
-    let options = format!("uid={OWNER},gid={OWNER}{more}");
+    let options = format!("uid={OWNER},gid={OWNER}");
     // WSL's own program for it, which goes by the name it is called.
     let helper = ["/sbin/mount.drvfs", "/usr/sbin/mount.drvfs"]
         .into_iter()
@@ -428,38 +401,6 @@ fn mount_drive(folder: &Folder, target: &Path, more: &str) -> io::Result<()> {
         format_args!("the folder {}", folder.here),
         said.trim(),
     ))
-}
-
-/// Whether a nudge is heard below the folder that is watched, on a mount that is made for it.
-fn hears_deep_changes(trial: &Folder) -> io::Result<bool> {
-    let target = Path::new(ROOM).join("trial");
-    mount_drive(trial, &target, DEEP)?;
-    let heard = hears_nudges(&target);
-    let _ = unmount(&target, UnmountFlags::DETACH);
-    heard
-}
-
-/// Nudges a file two folders below `root`, as the agent does, and listens in its folder.
-fn hears_nudges(root: &Path) -> io::Result<bool> {
-    let name = "listen/here";
-    fs::create_dir_all(root.join(name))?;
-    fs::write(root.join(name).join("file"), "")?;
-    let listener = inotify::init(inotify::CreateFlags::CLOEXEC | inotify::CreateFlags::NONBLOCK)?;
-    inotify::add_watch(&listener, root.join(name), inotify::WatchFlags::ATTRIB)?;
-    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    events::touch(
-        &rustix::fs::open(root, flags, Mode::empty())?,
-        &format!("/{name}/file"),
-    )?;
-    let deadline = Instant::now() + HEARS;
-    loop {
-        match rustix::io::read(&listener, &mut [0u8; 1024]) {
-            Ok(_) => return Ok(true),
-            Err(rustix::io::Errno::AGAIN) if Instant::now() >= deadline => return Ok(false),
-            Err(rustix::io::Errno::AGAIN) => std::thread::sleep(Duration::from_millis(5)),
-            Err(error) => return Err(error.into()),
-        }
-    }
 }
 
 /// What Windows calls the VM.
@@ -489,7 +430,6 @@ impl Held {
                 vm: self.vm.clone(),
                 ports,
             },
-            deep: self.deep,
         });
         match ready {
             Ok(ready) => answer(&ready)?,
@@ -593,8 +533,6 @@ mod tests {
         let ours = |line| drive_of(line);
         let drive = r"C:\134 /mnt/c/Users/Ana\040Maria 9p rw,aname=drvfs 0 0";
         assert_eq!(ours(drive).as_deref(), Some("/mnt/c/Users/Ana Maria"));
-        let apart = r"C:\134 /hidecore/machines-host/mnt/c/x 9p rw 0 0";
-        assert!(ours(apart).is_some());
         for others in [
             "drivers /usr/lib/wsl/drivers 9p ro 0 0",
             "none /mnt/wsl tmpfs rw 0 0",
@@ -621,11 +559,5 @@ mod tests {
         assert_eq!(ids.containers.first + ids.containers.count, machines.first);
         // The last that Linux has is 2^32 - 2, and some programs stop at 2^31.
         assert!(machines.first + machines.count < 1 << 31);
-    }
-
-    #[test]
-    fn a_nudge_is_heard_on_linux_own_disks() {
-        let folder = tempfile::tempdir().expect("temporary folder");
-        assert!(hears_nudges(folder.path()).expect("listens"));
     }
 }

@@ -153,8 +153,8 @@ fn split(options: &str) -> (MountFlags, String) {
 mod tests {
     use super::*;
 
-    /// What WSL makes of `mount.drvfs C:\Users\Ana TARGET -o uid=…,gid=…,cache=0x7`.
-    const DRIVE: &str = r"msize=65536,trans=fd,rfdno=5,wfdno=5,cache=mmap,cache=0x7,aname=drvfs;path=C:\Users\Ana Maria;uid=2000000000;gid=2000000000;symlinkroot=/mnt/";
+    /// What WSL makes of `mount.drvfs C:\Users\Ana TARGET -o uid=…,gid=…`.
+    const DRIVE: &str = r"msize=65536,trans=fd,rfdno=5,wfdno=5,cache=mmap,aname=drvfs;path=C:\Users\Ana Maria;uid=2000000000;gid=2000000000;symlinkroot=/mnt/";
 
     #[test]
     fn a_drive_as_wsl_mounts_it() {

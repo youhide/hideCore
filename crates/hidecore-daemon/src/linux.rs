@@ -89,7 +89,6 @@ impl Host {
                     .and_then(|range| beside(&range)),
                 boot: boot.to_kernel_args(),
                 sealed: false,
-                machines: None,
             },
             launcher,
             packed,
