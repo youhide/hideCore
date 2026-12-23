@@ -26,7 +26,7 @@ start, light when idle, free and open source. Written in Rust, as a sibling of
 > [!NOTE]
 > hideCore is young: it is made and tried on an Intel Mac, and on Linux in
 > virtual machines. It runs on Apple silicon too, where `amd64` images through
-> Rosetta are still to be checked. On Linux there are no Linux machines yet.
+> Rosetta are still to be checked.
 > The [roadmap](docs/ROADMAP.md) says what is done and what is next.
 
 ## Install
@@ -119,7 +119,7 @@ has the order.
 | Platform | How | When |
 |---|---|---|
 | macOS 13+ (Apple silicon and Intel) | Virtualization.framework | Now |
-| Linux | Native kernel, no VM | Containers now, Linux machines next |
+| Linux | Native kernel, no VM | Containers and Linux machines |
 | Windows 10/11 | WSL2 | Later |
 
 ## Building

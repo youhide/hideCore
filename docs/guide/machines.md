@@ -1,9 +1,7 @@
 # Linux machines
 
 A Linux machine is a whole system with its own services, packages and users, for when a container is not
-enough. It shares hideCore's virtual machine with Docker, so a second one costs little.
-
-Machines are for macOS in this version. On Linux there are none yet.
+enough. All of them share hideCore's one engine with Docker, so a second one costs little.
 
 ![Two machines, and the choices for one of them](../../site/assets/machines.webp)
 
@@ -25,6 +23,24 @@ hidecore machine create work --distro debian:12
 A name has small letters, digits and dashes. The first time, the system comes from the internet, which
 takes a while.
 
+On Linux, machines were tried on Ubuntu 26.04 and Fedora 45 in virtual machines, and on no real computer
+yet. If something is wrong there, [tell us](https://github.com/youhide/hideCore/issues).
+
+### The first one on Linux
+
+It asks for your password, once. Machines have user IDs of their own, and only root can set some aside for
+you, in `/etc/subuid` and `/etc/subgid`. Then hideCore starts again, **which stops the containers that
+run**. No later machine asks for this, nor does an update.
+
+Leave both lines in those files as long as you have containers or machines in hideCore: the files in them
+belong to these IDs. hideCore does not start without them, and says how to put them back.
+
+If hideCore cannot ask, as over `ssh` to a server, it shows the command to run as root. After it:
+
+```bash
+hidecore machine allow
+```
+
 ## Open a shell
 
 ```bash
@@ -39,7 +55,7 @@ hidecore shell ubuntu make test
 ```
 
 You have the same user name as on your computer, a home of your own in the machine, and `sudo` without a
-password.
+password. On Linux that home is `/home/NAME.machine`, since your computer's `/home/NAME` may be there too.
 
 ## Use ssh, scp and git
 
@@ -60,10 +76,11 @@ same name. It starts the machine if it sleeps.
 
 ## Choose which folders it sees
 
-A machine sees your home and `/Volumes`, at the same paths, and may write there.
+A machine sees your home, and on a Mac `/Volumes`, at the same paths, and may write there.
 
-**A program in it can then change what runs on your Mac**, such as your shell's settings. For code you do
-not trust, give it nothing:
+**A program in it can then change what runs on your computer**, such as your shell's settings. On Linux the
+user of such a machine is you: what breaks out of it can do what you can. For code you do not trust, give
+it nothing:
 
 ```bash
 hidecore machine create lab --distro alpine --no-share --no-ports
@@ -109,11 +126,11 @@ For what works without any of that, such as `cron`:
 hidecore machine set ubuntu keep-running on
 ```
 
-It then starts with hideCore and keeps the virtual machine up.
+It then starts with hideCore and keeps the engine up.
 
 `hidecore machine stop ubuntu` turns it off. `hidecore machine list` says how each one is and who uses it.
 
-## Run a command on your Mac from a machine
+## Run a command on your computer from a machine
 
 Off, until you allow it for one machine:
 
@@ -121,16 +138,18 @@ Off, until you allow it for one machine:
 hidecore machine set ubuntu mac-commands on
 ```
 
-Then, in the machine:
+Then, in the machine, on a Mac:
 
 ```bash
 mac open report.pdf
 ```
 
-A program in it that can run commands on your Mac can do all that you can. So can a container started with
+On Linux the word before the command is `mac` too, as in `mac xdg-open report.pdf`.
+
+A program in it that can run commands on your computer can do all that you can. So can a container started with
 `--privileged`, while one machine is allowed.
 
-Web addresses open in your Mac's browser from any machine, with `xdg-open`. That is how command-line tools
+Web addresses open in your computer's browser from any machine, with `xdg-open`. That is how command-line tools
 sign in.
 
 ## Delete it
