@@ -23,6 +23,9 @@ links, while sockets and devices are left out.
 
 What comes from an image you do not trust is as good as that image: look before you open it.
 
+On Windows, a volume that you export straight to an external disk opens only for you, on this computer: to take
+it to another, export it to your own folder and copy the file to the disk.
+
 ## Delete them
 
 The bin at the end of a line deletes, after asking. Docker keeps an image or a volume while a container
