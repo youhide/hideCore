@@ -1,0 +1,278 @@
+# 0033. On Windows the box runs in a WSL distribution of our own
+
+- **Status:** Proposed
+- **Date:** 2026-12-23
+
+## Context
+
+M8 brings hideCore to Windows. A Linux kernel is there for whoever has WSL2, which
+runs all of a user's distributions in one VM that Microsoft builds, starts and
+updates. This ADR says how our engine would live in it: how it gets there and is
+updated, how Docker reaches it, and what of ports, folders and memory is ours to do.
+
+**Nothing here was tried.** There is no Windows computer in this work yet. What
+follows is marked: **[R1]** was read in the source that the list at the end gives
+under that number, on 2026-12-23. **(assumed)** is what we expect and nobody has seen.
+The code of WSL was read on its main branch, so a released version may differ.
+
+What was read, and matters most:
+
+- Distributions have mount, PID and host name namespaces of their own, and no other:
+  **the network is one for all** [R1, R2]. A second `dockerd` in it would meet the
+  first one's `docker0`, `iptables` rules and ports, if the user has Docker in Ubuntu.
+- A distribution ends 15 s after the last program that Windows started in it, and the
+  VM 60 s after the last distribution. Both times are the user's settings [R3, R4].
+- Those settings, the VM's memory and processors, and how its network works are in one
+  file for all distributions, `.wslconfig` in the user's folder [R3].
+- Only the system and the user who runs the VM may connect to a socket in it from
+  Windows (`AF_HYPERV`, vsock on the Linux side) [R5]. A program in the VM can say what
+  the VM's ID is, `wslinfo --vm-id` [R6].
+- Microsoft's kernel, 6.18 now, has what Docker needs: overlayfs, the old `iptables`,
+  cgroups with their freezer, user namespaces, `tun`, `binfmt_misc` [R7]. It does not
+  have our patches (ADR 0015, ADR 0024).
+
+## Decision
+
+**hideCore imports a small distribution of its own, called `hidecore`, and runs in it
+the box that it runs on Linux ([ADR 0028](0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)).
+The daemon, the app and the command line are Windows programs.**
+
+### 1. The box, not the agent as the first process
+
+WSL starts its own `init` in every distribution, mounts what it wants and shares the
+network. Our agent takes for granted that the world is its own. On Linux that was
+solved by the box, and here the same launcher makes the same namespaces, the network
+among them, with `pasta` to the outside.
+
+It keeps the user namespace too, though our launcher is root in the distribution and
+could do without. A container started with `--privileged` would otherwise be root in the
+VM, where it can mount every drive of the user, whatever hideCore shares, and touch the
+other distributions (assumed: that mounting drives is refused in a user namespace is
+the rule for 9p in Linux, not seen here). Being root, the launcher takes as many IDs as
+machines need, and nobody is asked for a password (ADR 0031).
+
+*Considered:*
+
+- **`dockerd` straight in the distribution.** Fewer layers and a faster network. It
+  meets the user's own Docker in the shared network, and a third way to start the agent
+  would have to be written.
+- **The agent as the VM's kernel starts it, in a VM of our own** (Hyper-V's host compute
+  API). It would be the Mac's design: our kernel, our patches, our memory. Making such a
+  VM is for administrators and the Hyper-V group (assumed), Windows Home may lack parts
+  of it (assumed), and we would maintain a kernel for a third platform.
+- **WSL's containers** (`wslc.exe` and its API, from WSL 2.9.3) [R8]. Microsoft's own
+  engine, in a VM apart from the distributions. Its API runs containers and is not
+  Docker's, so Compose and all other tools would not find what they need, and an API in
+  preview for C++ and one for C# are what there is. Worth reading again: a session of it
+  that could run our image as one container would have a VM of its own.
+
+### 2. Importing and updating
+
+- **What we ship:** the base image and agent of the Linux packages, and a distribution of
+  a few MB with nothing but the launcher and `/etc/wsl.conf`: no drives mounted by
+  themselves, no Windows programs started from it, no systemd [R3].
+- **Importing:** `wsl --import hidecore FOLDER FILE --version 2` [R9], with the folder in
+  `%LOCALAPPDATA%\hideCore\wsl`. It needs no administrator (assumed). Imported this way
+  it gets no entry in the Start menu and none in Windows Terminal (assumed; the files
+  that would ask for them are left out [R10]). It is never made the default.
+- **It is the data disk.** Importing makes an ext4 disk that grows, up to 1 TB [R11]. Images,
+  volumes and machines live there, as in `~/.hidecore/data` on Linux.
+- **Updating** never imports again, since removing a distribution deletes its disk. As on
+  Linux, the packed base system lies beside the program on Windows; the launcher unpacks
+  it into a folder named by its contents and deletes the old one. What is in the
+  distribution itself only does this and hands over to the launcher in that folder, so
+  that it hardly ever changes.
+  The daemon compares versions at each start and refuses what a newer one wrote (ADR 0022).
+- **Name taken:** a distribution called `hidecore` that is not ours (its folder is
+  another) is left alone, and hideCore says so.
+- **Removing hideCore** stops it and keeps the distribution. `hidecore delete` is what
+  unregisters it, with its disk.
+
+*Considered:* a read-only system disk and a second one for data, as on the Mac. Attaching
+a disk to WSL by hand (`wsl --mount`) is for administrators [R24].
+
+### 3. How the daemon keeps and reaches it
+
+- **Starting and keeping it up:** `hidecored.exe` runs
+  `wsl.exe -d hidecore -u root --exec /hidecore-launch …` without a window and holds it.
+  While that program runs, the distribution does. Going to sleep (ADR 0010) is letting it end, and
+  the distribution follows on its own.
+- **Talking to the agent:** over vsock, as in the VM on the Mac, which is `AF_HYPERV` on
+  Windows' side. In the box the agent listens on Unix sockets; the launcher, which is
+  outside, passes one to the other, and accepts only connections from the host's address.
+  All distributions share the VM's vsock ports, so the launcher takes free ones and prints
+  them first, with the VM's ID: a program in another distribution cannot wait for us on a
+  known one. Hyper-V's documentation asks for
+  each such port to be written into the registry by an administrator [R12]. WSL opens its
+  own on ports that it does not register (assumed from its code), and we count on the
+  same.
+- **If that does not hold:** the same bytes over the standard input and output of
+  `wsl.exe`, many streams in one, which needs `hidecore-stream` to carry more than one.
+  Slower, and it works wherever WSL does. **Not** TCP on `localhost`: any program of any
+  user of the computer could connect, and Docker is all that the user can do.
+- **At login:** an entry of the user's in the registry's `Run` key [R13], written by
+  `hidecore start` and removed by `hidecore stop`, as the launch agent and the systemd
+  service are. Nothing starts the daemon again if it crashes: the app and the command
+  line do when they find it gone.
+
+*Considered:* a Windows service. It is installed by an administrator, runs as somebody
+else than the user, and WSL's distributions belong to a user.
+
+### 4. Docker's named pipe and context
+
+- **Our own pipe**, `\\.\pipe\hidecore-docker-<user>`, and one for the control protocol,
+  as [ARCHITECTURE.md](../ARCHITECTURE.md) has them. The name `docker_engine`, where
+  Docker's tools look without a context [R14], is left to whoever has it.
+- **Who may open it:** without being told, Windows lets everybody read from a new pipe
+  [R15]. Ours name the user alone, refuse other computers, and must be the first of their name,
+  so that no other program can take the name before and listen in. Tokio needs an `unsafe`
+  call for the first: it goes to `crates/hidecore-platform/src/windows/`, which joins the
+  folders where that is allowed.
+- **Messages, not bytes:** Docker's own pipes are in message mode, because a byte pipe
+  cannot say "that was all my input" and stay open [R16]. `docker run -i` and copying into a
+  container depend on it. An empty message says it. `hidecore-stream` has to translate that
+  both ways.
+- **The context** `hidecore` is written as on the other systems, with the address
+  `npipe:////./pipe/hidecore-docker-<user>` (ADR 0030). `docker.exe`, Compose and buildx come in the
+  installer, and their folder goes into the user's `PATH`.
+- **From other distributions:** `docker` typed in the user's Ubuntu does not reach us at
+  first. A socket under `/mnt/wsl`, which all distributions see [R2], would do it, and would open
+  our Docker to every program in all of them. It is to be a choice, later.
+
+### 5. Paths, folders and file events
+
+- **Windows paths.** `docker run -v C:\src:/src` sends the path as it is typed, and the engine
+  takes it apart at the colons [R17]: it is an error. So the daemon translates the
+  sources of bind mounts in the requests that create containers, and back in the answers.
+  This is the first time that it changes what passes through ([ADR 0003](0003-moby-in-the-guest.md)).
+  Nothing in the guest can do it, as the engine refuses the request first. It is one function with tests, for
+  `Binds`, `Mounts` and a local volume's `device`, and leaves everything else as it came.
+- **What the box sees:** the folders in `shares.paths`, the user's own by default, mounted by the
+  launcher through WSL's `drvfs`, and nothing else of the drives. In the box a folder is where
+  WSL's users look for it: `C:\Users\ana` is `/mnt/c/Users/ana`.
+- **Owners:** without the option `metadata`, `drvfs` says that all files are of one user, who is
+  named when it is mounted [R3]. We name the one who is root in the box. Programs that are
+  another user in their container get by with the permissions; `git` and databases on a
+  share will complain (assumed), and our kernel patch that solves it on the Mac cannot be had.
+- **Speed:** Microsoft [R18] and Docker [R19] both say that files on Windows' side are slow
+  from Linux, and to keep them on Linux' side. Hybrid folders
+  ([ADR 0017](0017-hybrid-folders-through-an-oci-runtime.md)) help here most of all. WSL has a
+  setting for virtio-fs, experimental and off [R3]: it is the user's to change.
+- **File events** do not come through [R19]. The daemon watches the folders that containers mount, as
+  on the Mac (ADR 0015); on Windows the `notify` crate uses `ReadDirectoryChangesW`, which
+  drops events when many come at once and says so [R20]. The agent then raises the event by
+  setting a file's mode to the one it has. Whether Linux raises it on a `drvfs` mount, and
+  on the same file that the container watches, is the first thing to try: if it does not,
+  there is no hot reload from Windows folders without another idea.
+
+### 6. Ports and names
+
+- WSL's own forwarding to `localhost` looks at what listens in the network that the
+  distributions share [R2, R21]. The box has a network of its own, so WSL sees nothing of it and
+  the daemon opens the ports, as on the Mac: the same address, the same messages when one is
+  taken, the same waking of what sleeps. Both ways WSL's network can be set up, `nat` and
+  `mirrored`, are then the same to us (assumed).
+- Windows lets a user listen on ports below 1024 (assumed), so names answer on port 80 where
+  nothing has it. IIS and others often do.
+- The firewall asks once when a program listens for other computers (assumed). Ports on
+  `127.0.0.1`, our default for names, do not make it ask.
+- Browsers find `*.localhost` by themselves; for other programs ADR 0021 already says what is
+  missing on Windows.
+
+### 7. Memory and disk go back
+
+- **Memory:** WSL gives back what programs free, and with its default, `dropCache`, what
+  Linux keeps of files too [R3, R18]. Our work is to end the box when nobody uses it
+  (ADR 0010). If the user has other distributions, the VM stays with theirs.
+- **Limits:** `[vm]` in our `config.toml` limits the box's cgroup, as on Linux. We never write
+  `.wslconfig`: it is the user's, and changes all distributions.
+- **What Activity shows** is the box's own count. The VM's process, `vmmem`, holds all
+  distributions: naming it would blame hideCore for Ubuntu.
+- **Disk:** the disk grows and does not shrink by itself. WSL can make it sparse, which it
+  calls experimental and warns about [R22], and its main branch can compact it while the distribution is
+  stopped [R22]. We would offer the second, as an action in the app with the size it gave back, and
+  not turn on the first.
+
+### 8. The installer
+
+As the roadmap has it and the owner decided: Inno Setup for the current user, like hideTerm's.
+What this design adds:
+
+- WSL missing or too old is said in the app, not in the installer, with the one command that
+  helps: `wsl --install --no-distribution` or `wsl --update`. The first needs an administrator and a
+  restart [R23].
+- The oldest WSL that will do is the first with a kernel of 6.7 or newer, for programs of other
+  processors in a user namespace, and with `wslinfo --vm-id`. Which release that is has to be
+  looked up on a computer.
+- Closing the daemon before its files are replaced goes through `hidecore stop`, which ends the
+  distribution as well.
+
+## What only a real Windows computer can tell
+
+In this order, because each can change the design. The first five are a day's work with
+scripts, before any code of ours:
+
+1. **The box starts** in an imported distribution: its namespaces, cgroups that it may
+   hand on, `pasta`, `dockerd`, `docker run`, and beside a Docker in the user's Ubuntu.
+2. **`AF_HYPERV` from an ordinary user's program**, without the registry, to a vsock port in the
+   distribution. Also: how fast, how many at once, and what a sleeping computer does to it.
+3. **A mode set anew on a `drvfs` mount** wakes `inotify` in a container, over 9p and
+   over virtio-fs.
+4. **A privileged container** cannot mount a drive or see other distributions.
+5. **Memory:** what `vmmem` holds a minute after a build ended, with the box up and gone.
+6. Whether importing asks for anything, shows a window or leaves entries behind.
+7. Time from nothing to Docker's first answer: the VM off, the VM on, the box asleep.
+8. The end of input over a pipe: `docker run -i`, `docker cp`, `docker load`, Compose's
+   `watch`, from PowerShell and `cmd`.
+9. Files: `npm install` and `git status` in a Windows folder, with and without a hybrid folder;
+   names that differ only in case; long paths; links.
+10. Hibernation, a changed network, a VPN, Windows on Arm, and Windows 10.
+11. What antivirus and SmartScreen make of the installer and of a program that starts
+    `wsl.exe` at login.
+
+Virtual machines in a cloud can answer most of it if they allow a VM within a VM. Times and
+hibernation need the real thing.
+
+## Consequences
+
+- The agent, its environments, machines, names, builds and files are the Linux ones. New are a
+  `Backend` that starts `wsl.exe`, sockets of two more kinds, the translation of paths, the
+  login entry and the installer.
+- The daemon and the control protocol are written for Unix sockets today
+  (`#[cfg(unix)]` in most of their modules). Taking that apart is the largest piece of work and can
+  begin before there is a Windows computer, since CI compiles and tests there.
+- We depend on a VM that somebody else updates and that `wsl --shutdown` ends at any time. The daemon has
+  to take that for what it is, a stop, and start again at the next use.
+- A hole in the kernel's user namespaces leads into the user's other distributions and drives.
+  SECURITY.md has to say so.
+- What the Mac does through our kernel's patches will be worse here: owners on shared folders, and
+  perhaps file events. The guide has to advise keeping projects on Linux' side or in a machine.
+
+## What was read
+
+| | Where |
+|---|---|
+| R1 | WSL's `src/linux/init/main.cpp`, the `CLONE` that starts a distribution: <https://github.com/microsoft/WSL/blob/master/src/linux/init/main.cpp> |
+| R2 | WSL's technical documentation, "Init": <https://github.com/microsoft/WSL/blob/master/doc/docs/technical-documentation/init.md> |
+| R3 | "Advanced settings configuration in WSL": <https://learn.microsoft.com/windows/wsl/wsl-config> |
+| R4 | WSL's `src/windows/service/exe/LxssUserSession.cpp`, the lifetime callback and `_VmCheckIdle`: <https://github.com/microsoft/WSL/blob/master/src/windows/service/exe/LxssUserSession.cpp> |
+| R5 | WSL's `src/windows/common/HcsVirtualMachineBackend.cpp`, `DefaultConnectSecurityDescriptor`: <https://github.com/microsoft/WSL/blob/master/src/windows/common/HcsVirtualMachineBackend.cpp> |
+| R6 | WSL's `src/linux/init/wslinfo.cpp`: <https://github.com/microsoft/WSL/blob/master/src/linux/init/wslinfo.cpp> |
+| R7 | The kernel's settings, branch `linux-msft-wsl-6.18.y`: <https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.y/arch/x86/configs/config-wsl> |
+| R8 | "WSL container": <https://learn.microsoft.com/windows/wsl/wsl-container> |
+| R9 | "Basic commands for WSL": <https://learn.microsoft.com/windows/wsl/basic-commands> |
+| R10 | "Build a custom Linux distribution for WSL": <https://learn.microsoft.com/windows/wsl/build-custom-distro> |
+| R11 | "How to manage WSL disk space": <https://learn.microsoft.com/windows/wsl/disk-space> |
+| R12 | "Make your own integration services": <https://learn.microsoft.com/windows-server/virtualization/hyper-v/make-integration-service> |
+| R13 | "Run and RunOnce registry keys": <https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys> |
+| R14 | Moby's `client/client_windows.go`: <https://github.com/moby/moby/blob/master/client/client_windows.go> |
+| R15 | `CreateNamedPipe`: <https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-createnamedpipea> |
+| R16 | Moby's `daemon/listeners/listeners_windows.go`, and go-winio's `pipe.go`: <https://github.com/moby/moby/blob/master/daemon/listeners/listeners_windows.go>, <https://github.com/microsoft/go-winio/blob/main/pipe.go> |
+| R17 | Moby's `daemon/volume/mounts/linux_parser.go`: <https://github.com/moby/moby/blob/master/daemon/volume/mounts/linux_parser.go> |
+| R18 | "Comparing WSL versions": <https://learn.microsoft.com/windows/wsl/compare-versions> |
+| R19 | Docker's "WSL 2 best practices": <https://docs.docker.com/desktop/features/wsl/best-practices/> |
+| R20 | `ReadDirectoryChangesW`: <https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-readdirectorychangesw> |
+| R21 | WSL's technical documentation, "Localhost", and `src/linux/init/localhost.cpp`: <https://github.com/microsoft/WSL/blob/master/doc/docs/technical-documentation/localhost.md> |
+| R22 | WSL's messages, `MessageSparseVhdUnsafe` and `MessageCompactionStart`: <https://github.com/microsoft/WSL/blob/master/localization/strings/en-US/Resources.resw> |
+| R23 | "How to install Linux on Windows with WSL": <https://learn.microsoft.com/windows/wsl/install> |
+| R24 | "Mount a Linux disk in WSL 2": <https://learn.microsoft.com/windows/wsl/wsl2-mount-disk> |

@@ -43,6 +43,7 @@ moving the boundary between crates, or defining a protocol.
 | [0029](0029-linux-packages-carry-one-folder.md) | Linux packages carry one folder, and the AppImage puts it in the user's | Accepted |
 | [0030](0030-docker-commands-go-to-hidecore.md) | Docker commands go to hideCore from its first start | Accepted |
 | [0031](0031-on-linux-a-machine-has-ids-of-its-own.md) | On Linux a machine has IDs of its own, and the user's only with a folder | Accepted |
+| [0033](0033-on-windows-the-box-runs-in-a-wsl-distribution.md) | On Windows the box runs in a WSL distribution of our own | Proposed |
 
 ## Template
 
