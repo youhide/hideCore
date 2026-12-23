@@ -3192,6 +3192,7 @@ dependencies = [
  "hidecore-appimage",
  "hidecore-client",
  "hidecore-core",
+ "hidecore-platform",
  "hidecore-update",
  "rustix",
  "rustls",

@@ -287,7 +287,8 @@ What this design adds:
   looked up on a computer.
 - Closing the daemon before its files are replaced goes through `hidecore stop --for-update`, which
   ends the distribution as well, and the app. The entry at login stays, and what ran runs again
-  after an update without questions.
+  after an update without questions. The app starts the installer of a newer version itself, when
+  the user says so ([ADR 0022](0022-the-app-replaces-itself-whole.md), 12 to 15).
 - Removing hideCore runs `hidecore leave`: it stops, and takes back the entry at login, its
   folders in the `PATH`, the context and what Docker was told of Compose and buildx. The data
   stays: the distribution, `~/.hidecore` and `config.toml`.

@@ -150,7 +150,9 @@ The engine trusts the CAs that were added to this computer, besides its own list
 
 Over HTTPS only, for a version that is newer, with the size and the checksum that GitHub
 gives, and signed by the same developer with the same identifier, which is checked again right
-before the exchange. None is put in place unless the user says so.
+before the exchange. None is put in place unless the user says so. An AppImage and the installer for
+Windows have no signature yet, so there the checksum is all: see
+[ADR 0022](adr/0022-the-app-replaces-itself-whole.md), 11 and 14.
 
 ## Found and fixed
 

@@ -95,7 +95,7 @@ Filename: "{app}\bin\hidecore.exe"; Parameters: "leave"; Flags: runhidden waitun
 
 [Code]
 var
-  Ran: Boolean;
+  Ran, Stopped, Done: Boolean;
 
 function ItRan: Boolean;
 begin
@@ -115,8 +115,24 @@ begin
     Code := 1;
   { 3: neither the engine nor the app ran. }
   Ran := Code = 0;
+  Stopped := Code <> 3;
   if (Code <> 0) and (Code <> 3) then
     Result := CustomMessage('StillRuns');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    Done := True;
+end;
+
+{ An update that nobody watches and that failed: the old app was closed for it, and comes back. }
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+begin
+  if WizardSilent and Stopped and not Done then
+    Exec(ExpandConstant('{app}\bin\hidecore-ui.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 { Windows has the command also without WSL, and it ends with 50 there. }

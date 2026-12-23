@@ -12,6 +12,8 @@ mod release;
 mod reopen;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+#[cfg(windows)]
+mod windows;
 
 use std::fs;
 use std::io;
@@ -38,6 +40,28 @@ pub trait Platform: Send + Sync {
     fn start(&self, app: &Path) -> io::Result<()>;
     /// Opens the app, which starts its engine. It may wait for this one to be gone.
     fn open(&self, app: &Path) -> io::Result<()>;
+
+    /// Where the new app waits: beside the old one, on the same disk, and not
+    /// under an app's name, or macOS would take it for another hideCore.
+    fn waiting(&self, app: &Path) -> PathBuf {
+        let name = app.file_name().unwrap_or_default().to_string_lossy();
+        app.with_file_name(format!(".{name}.update"))
+    }
+
+    /// Stops the engine, puts `new` in the place of `app` and opens it.
+    fn replace(&self, app: &Path, new: &Path) -> Result<(), Failure> {
+        if let Err(error) = self.stop(app).and_then(|()| exchange(app, new)) {
+            // As it was: what cannot start again says so by itself.
+            let _ = self.start(app);
+            return Err(Failure::Kept(error));
+        }
+        self.open(app).map_err(Failure::Replaced)
+    }
+
+    /// Removes what waits: a folder or, for an AppImage, a file.
+    fn remove(&self, waiting: &Path) {
+        let _ = fs::remove_file(waiting).or_else(|_| fs::remove_dir_all(waiting));
+    }
 }
 
 /// Updates one installed app.
@@ -99,9 +123,9 @@ impl Updater {
         linux::updater()
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
     pub fn of_this_app() -> Option<Self> {
-        None
+        windows::updater()
     }
 
     pub fn current(&self) -> &Version {
@@ -119,11 +143,8 @@ impl Updater {
         release::latest(&self.feed, &self.current, self.platform.package())
     }
 
-    /// Where the new app waits: beside the old one, on the same disk, and not
-    /// under an app's name, or macOS would take it for another hideCore.
     fn waiting(&self) -> PathBuf {
-        let name = self.app.file_name().unwrap_or_default().to_string_lossy();
-        self.app.with_file_name(format!(".{name}.update"))
+        self.platform.waiting(&self.app)
     }
 
     /// Removes what an update left behind: the old app, or a new one that
@@ -138,10 +159,8 @@ impl Updater {
         let _ = fs::remove_dir_all(&self.folder);
     }
 
-    /// A folder or, for an AppImage, a file.
     fn remove_waiting(&self) {
-        let waiting = self.waiting();
-        let _ = fs::remove_file(&waiting).or_else(|_| fs::remove_dir_all(&waiting));
+        self.platform.remove(&self.waiting());
     }
 
     /// Downloads a release, checks it and leaves it ready beside the app.
@@ -202,16 +221,7 @@ impl Updater {
         self.platform
             .check(&self.app, &new, &ready.version)
             .map_err(Failure::Kept)?;
-        let replaced = self
-            .platform
-            .stop(&self.app)
-            .and_then(|()| exchange(&self.app, &new));
-        if let Err(error) = replaced {
-            // As it was: what cannot start again says so by itself.
-            let _ = self.platform.start(&self.app);
-            return Err(Failure::Kept(error));
-        }
-        self.platform.open(&self.app).map_err(Failure::Replaced)
+        self.platform.replace(&self.app, &new)
     }
 }
 

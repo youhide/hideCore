@@ -69,7 +69,7 @@ fn hex(hash: Sha256) -> String {
 }
 
 /// The SHA-256 of a file, as a release has it.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn checksum(file: &Path) -> io::Result<String> {
     let mut hash = Sha256::new();
     let mut file = File::open(file)?;
@@ -86,7 +86,12 @@ pub(crate) fn checksum(file: &Path) -> io::Result<String> {
 /// app is, and not only the system's memory.
 pub(crate) fn flush(folder: &Path) -> io::Result<()> {
     if folder.is_file() {
-        return File::open(folder)?.sync_all();
+        // Windows does it only for who may write.
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(cfg!(windows))
+            .open(folder)?;
+        return file.sync_all();
     }
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
