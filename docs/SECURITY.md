@@ -27,6 +27,10 @@ folder is the user's alone (0700), and each socket too (0600).
 - `~/.hidecore` is covered in the machines. A container that is given the whole home folder
   has it. The keys in it are for the machines' `ssh`, which answers only through the control
   socket, so they open nothing from there.
+- **A container that may write the whole home folder can do what the user can,** on every system. It can
+  change the settings of the user's shell, and `~/.hidecore/commands.json`, the list of the machines that may run
+  commands on the computer, which counts from the daemon's next start. Give a container the project's
+  folder, not the home.
 
 ## From a container
 
@@ -159,8 +163,8 @@ passes it on to a Unix socket. It opens its ports only once the box runs, so tha
 - **Nothing, until the user turns commands on for that machine** (`hidecore machine set NAME commands on`).
   Which machines may is looked up on Windows at each command, and the engine cannot add one. A new machine does not
   inherit it from a deleted one of its name.
-- **The list is a file in `~/.hidecore`,** `commands.json`, which no machine sees. A container that is given the whole
-  home folder can write it, for the next start of the daemon, as it can the settings of the user's shell.
+- **The list is a file in `~/.hidecore`,** `commands.json`, which no machine sees. A container that may write the
+  whole home folder can change it, as on [the other systems](#the-sockets-on-the-mac).
 - **Then all that the user can do.** The command is a program of Windows with the user's rights and variables, not kept to
   the shared folders. Turn it on only for a machine whose every program you trust.
 - **Never as administrator.** If the daemon itself was started as one, it refuses.
