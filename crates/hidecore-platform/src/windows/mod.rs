@@ -16,6 +16,7 @@ mod trust;
 mod user;
 mod version;
 pub mod vsock;
+mod zone;
 
 pub use desktop::{Changes, Taskbar, reduces_motion};
 pub use job::Job;
@@ -23,3 +24,4 @@ pub use process::{hold_alone, start_apart, tell_of_environment, write_errors_to}
 pub use rights::{new_file, only_users};
 pub use trust::trusted;
 pub use version::version_of;
+pub use zone::zone;
