@@ -314,10 +314,10 @@ impl<K: Kind> List<K> {
             Does::Work(job) => MenuItem::new(label, move |_, cx| {
                 let _ = this.update(cx, |this, cx| this.begin_work(job(), cx));
             }),
-            Does::Show(tab) => MenuItem::new(label, move |window, cx| {
+            Does::Look(tab) => MenuItem::new(label, move |window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(id) = ids.first() {
-                        this.show_tab(id.clone(), tab, window, cx);
+                        this.look(id, tab, window, cx);
                     }
                 });
             }),
