@@ -55,6 +55,10 @@ struct Args {
 enum Command {
     /// Starts hideCore, and again at every login.
     Start,
+    /// Sees to it that terminals and Docker know the hideCore that runs: the end of
+    /// a start that did not come to it. The app runs it each time it opens.
+    #[command(hide = true)]
+    SetUp,
     /// Stops the VM and the daemon, until `hidecore start`.
     Stop,
     /// Whether hideCore runs, and what runs in it.

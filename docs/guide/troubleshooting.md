@@ -9,8 +9,16 @@ hidecore status
 
 ## command not found: docker
 
-Open a new terminal: those that were open before hideCore's first start do not know the command yet. If a new
-one does not either, add `~/.hidecore/bin` to your `PATH`.
+Open a new terminal: those that were open before hideCore's first start do not know the command yet. In tmux
+that is a new server: `tmux kill-server` ends the old one, with all that runs in it.
+
+If a new terminal does not know it either, open hideCore: it looks again at each opening. It adds its line to your
+shell's startup file only once, though. If something took the line out, as when that file comes back from
+a repository of your own, add it there:
+
+```bash
+export PATH="$PATH:$HOME/.hidecore/bin"
+```
 
 ## Docker says it cannot connect
 

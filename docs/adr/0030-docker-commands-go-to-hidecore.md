@@ -34,6 +34,11 @@ at the end of the `PATH`, so a `docker` that the user installs comes first. It i
 once: who takes it out does not get it back. `leave` and `delete` take it out, and the file
 is then what it was, byte for byte.
 
+A first start can end before its daemon answers: it was slow, or macOS waited for the user
+to allow it in Login Items. So the line and Docker's tools come before the daemon, and the
+app finishes the rest (`hidecore set-up`) each time it opens on a daemon that runs, and
+when one answers after its start was given up. That starts and wakes nothing.
+
 ## Alternatives considered
 
 - **Links in `/usr/local/bin`:** they need a password, and on Apple silicon the folder is

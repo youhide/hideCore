@@ -118,12 +118,13 @@ permissions in hideCore's name ([ADR 0013](adr/0013-the-daemon-is-the-app-s-laun
 `hidecore start` registers it and `hidecore stop` unregisters it. An app built
 here has no signature that lasts, and so no agent: its `hidecore start` runs
 the daemon itself. Opening the app runs its `hidecore start` when no daemon
-answers. Closing its window leaves the app in the menu bar, or in the tray of a
-Linux desktop that has one, unless the user turned that off; quitting the app
-leaves the daemon running. On Linux the window is then closed for good, since
-Wayland hides none, and what it showed waits for the next one (`shown.rs`). There
-the app has a name on the session's D-Bus: opened again, it shows the window of
-the one that runs (`instance.rs`).
+answers, and otherwise finishes what an earlier start left undone (ADR 0030).
+Closing its window leaves the app in the menu bar, or in the tray of a Linux
+desktop that has one, unless the user turned that off; quitting the app leaves
+the daemon running. On Linux the window is then closed for good, since Wayland
+hides none, and what it showed waits for the next one (`shown.rs`). There the
+app has a name on the session's D-Bus: opened again, it shows the window of the
+one that runs (`instance.rs`).
 
 It owns everything with state: the VM, the forwarded ports, the shares, the
 environments. Clients never talk to the guest directly.

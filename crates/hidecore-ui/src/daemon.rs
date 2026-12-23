@@ -60,6 +60,12 @@ pub fn start(command: &Path) -> io::Result<()> {
     run(command, "start")
 }
 
+/// Runs `hidecore set-up`, for a daemon that runs already: a start that failed may
+/// have left terminals and Docker without it.
+pub fn set_up(command: &Path) -> io::Result<()> {
+    run(command, "set-up")
+}
+
 /// Stops the daemon and starts it again, with what `config.toml` holds now.
 pub fn restart(command: &Path) -> io::Result<()> {
     run(command, "stop")?;

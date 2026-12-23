@@ -38,7 +38,17 @@ impl Store {
             while told.next().await.is_some() {
                 let updated = this.update(cx, |this: &mut Self, cx| {
                     if let Some(live) = &this.live {
-                        this.snapshot = live.snapshot();
+                        let before = std::mem::replace(&mut this.snapshot, live.snapshot());
+                        let answers = this.snapshot.engine.is_some();
+                        // A daemon may answer after its start was given up: it was
+                        // slow, or the user allowed it only then.
+                        if before.engine.is_none()
+                            && answers
+                            && matches!(this.start, Start::Failed(_))
+                        {
+                            this.start = Start::NotAsked;
+                            this.set_up(cx);
+                        }
                     }
                     cx.notify();
                 });
@@ -50,9 +60,13 @@ impl Store {
         // Opening the app starts hideCore. What stops later stays stopped
         // until it is asked for: `hidecore stop` is not undone by a window.
         cx.spawn(async move |this, cx| {
-            if cx.background_spawn(async { daemon::is_missing() }).await {
-                let _ = this.update(cx, Self::start_daemon);
-            }
+            let missing = cx.background_spawn(async { daemon::is_missing() }).await;
+            let begin = if missing {
+                Self::start_daemon
+            } else {
+                Self::set_up
+            };
+            let _ = this.update(cx, begin);
         })
         .detach();
         Self {
@@ -72,6 +86,20 @@ impl Store {
     /// Starts the daemon, where the app can: only in its bundle.
     pub fn start_daemon(&mut self, cx: &mut Context<Self>) {
         self.run_daemon(daemon::start, cx);
+    }
+
+    /// Finishes what an earlier start may have left undone. Nothing of it shows: the
+    /// daemon runs.
+    fn set_up(&mut self, cx: &mut Context<Self>) {
+        let Some(command) = daemon::command() else {
+            return;
+        };
+        cx.background_spawn(async move {
+            if let Err(error) = daemon::set_up(&command) {
+                log::error!("could not finish setting up hideCore: {error}");
+            }
+        })
+        .detach();
     }
 
     /// Stops the daemon and starts it again, which applies the settings.

@@ -24,6 +24,7 @@ use crate::{Command, migrate, service, tools};
 pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
     match command {
         Command::Start => start(paths, home),
+        Command::SetUp => set_up(paths, home),
         Command::Stop => stop(paths),
         Command::Status { memory } => status(paths, home, memory),
         Command::Logs { follow, vm } => logs(paths, follow, vm),
@@ -56,6 +57,9 @@ fn start(paths: &Paths, home: &Path) -> io::Result<()> {
     let app = service::app()?;
     // The daemon would say so only in its log.
     data::check(&paths.data_dir)?;
+    // These need no engine, and it does not need them: a start that fails leaves
+    // them done, and they do not hold one back.
+    let commands = offer_commands(&app, paths, home);
     // A daemon that answers as this version is left running.
     if !Client::is_current(&paths.control_socket) {
         service::start(paths, &app)?;
@@ -64,14 +68,7 @@ fn start(paths: &Paths, home: &Path) -> io::Result<()> {
     client.ask(&ClientMessage::Start)?;
     let docker_config = context::docker_config(home);
     context::install(&docker_config, &paths.docker_socket)?;
-    let bundled = app.join(service::TOOLS);
-    // A build for development may have none.
-    let (plugins, found) = if bundled.is_dir() {
-        let plugins = tools::offer(&bundled, &docker_config, &paths.data_dir)?;
-        (plugins, on_the_path(paths, home))
-    } else {
-        (Vec::new(), Found::Already)
-    };
+    let (plugins, found) = commands?;
     println!(
         "hideCore is running ({:.1} s).",
         begun.elapsed().as_secs_f64()
@@ -82,7 +79,8 @@ fn start(paths: &Paths, home: &Path) -> io::Result<()> {
             &plugin["docker-".len()..]
         );
     }
-    match found {
+    // hideCore runs all the same where the shell's file cannot be changed.
+    match found.unwrap_or(Found::No) {
         Found::Ours { new: true } => {
             println!("Terminals you open from now on have the docker command.");
         }
@@ -111,13 +109,46 @@ fn start(paths: &Paths, home: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Sees to it that the user's terminals find the commands in hideCore's folder.
-fn on_the_path(paths: &Paths, home: &Path) -> Found {
+/// Puts Docker's tools where they are missing, and sees to it that the user's
+/// terminals find the commands in hideCore's folder. Returns the plugins that Docker
+/// did not have, and how the terminals do.
+fn offer_commands(
+    app: &Path,
+    paths: &Paths,
+    home: &Path,
+) -> io::Result<(Vec<&'static str>, io::Result<Found>)> {
+    let bundled = app.join(service::TOOLS);
+    // A build for development may have none.
+    if !bundled.is_dir() {
+        return Ok((Vec::new(), Ok(Found::Already)));
+    }
+    let docker_config = context::docker_config(home);
+    let plugins = tools::offer(&bundled, &docker_config, &paths.data_dir)?;
     let bin = terminal::folder(&paths.data_dir);
     let mut commands = vec!["docker", "hidecore"];
     commands.retain(|command| bin.join(command).exists());
-    // hideCore runs all the same where the shell's file cannot be changed.
-    terminal::offer(&paths.data_dir, home, &commands).unwrap_or(Found::No)
+    Ok((plugins, terminal::offer(&paths.data_dir, home, &commands)))
+}
+
+/// What is left of a start whose daemon answered too late, or that macOS held back
+/// until the user allowed it. Nothing starts or wakes up, and what is done already, or
+/// was undone by the user, stays as it is.
+fn set_up(paths: &Paths, home: &Path) -> io::Result<()> {
+    let commands = offer_commands(&service::app()?, paths, home);
+    // Docker is not sent to where nobody answers.
+    let docker = if Client::is_current(&paths.control_socket) {
+        take_docker(paths, &context::docker_config(home))
+    } else {
+        Ok(())
+    };
+    commands?.1?;
+    docker
+}
+
+/// Has the context of hideCore, and makes it the current one if it never was.
+fn take_docker(paths: &Paths, docker_config: &Path) -> io::Result<()> {
+    context::install(docker_config, &paths.docker_socket)?;
+    context::take_once(docker_config, &paths.data_dir).map(drop)
 }
 
 fn stop(paths: &Paths) -> io::Result<()> {
@@ -324,6 +355,21 @@ mod tests {
         withdraw(&paths, &home.path().join(".docker")).unwrap();
         service::tidy(&paths).unwrap();
         assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+    }
+
+    /// Each opening of the app does it again.
+    #[test]
+    fn docker_is_taken_after_a_start_that_failed_and_only_once() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::for_home(home.path());
+        let docker = home.path().join(".docker");
+        take_docker(&paths, &docker).unwrap();
+        assert_eq!(context::current(&docker).as_deref(), Some(context::NAME));
+        // The user goes elsewhere, and stays there.
+        context::switch_to(&docker, None).unwrap();
+        take_docker(&paths, &docker).unwrap();
+        assert_eq!(context::current(&docker), None);
+        assert!(context::host(&docker, context::NAME).unwrap().is_some());
     }
 
     #[test]
