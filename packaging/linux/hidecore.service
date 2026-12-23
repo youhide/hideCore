@@ -4,6 +4,7 @@ Description=hideCore, containers without root
 [Service]
 ExecStart="/usr/lib/hidecore/bin/hidecored"
 Delegate=yes
+DelegateSubgroup=daemon
 KillMode=mixed
 TimeoutStopSec=30
 Restart=on-failure

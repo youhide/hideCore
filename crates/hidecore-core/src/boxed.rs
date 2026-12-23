@@ -1,9 +1,14 @@
 //! What the daemon tells the launcher of a box: on Linux the user's own
 //! namespaces take the VM's place (ADR 0028).
 
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
+
+use crate::cgroups;
 
 /// A box, as `hidecore-guest box` is asked for one: this, as JSON, is its only
 /// argument.
@@ -39,7 +44,7 @@ pub struct Spec {
 /// The first of what a box that did not start complained of in `console`, which is the
 /// nearest to the cause.
 pub fn first_complaint(console: &Path) -> Option<String> {
-    let console = std::fs::read_to_string(console).ok()?;
+    let console = fs::read_to_string(console).ok()?;
     let mut said = console
         .lines()
         .filter_map(|line| Some(line.split_once(": box: ")?.1.to_owned()));
@@ -61,6 +66,51 @@ pub fn socket(door: &Path, port: u32) -> PathBuf {
     door.join(format!("{port}.sock"))
 }
 
+/// What the box's cgroup is called, in the one of the daemon's service.
+pub const CGROUP: &str = "box";
+
+/// Removes what a box that has ended left at `cgroup`, and nothing in which a process is.
+/// A machine's own system makes cgroups that belong to its users. Only for those `launcher`
+/// takes the box's IDs, by what the data folder says.
+pub fn clear(launcher: &Path, data_dir: &Path, cgroup: &Path) -> io::Result<()> {
+    match remove_cgroups(cgroup) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+        result => return result,
+    }
+    let output = Command::new(launcher)
+        .arg("box-clear")
+        .args([data_dir, cgroup])
+        .stdin(Stdio::null())
+        .output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    let why = said.lines().find_map(|line| line.split_once(": box: "));
+    Err(io::Error::other(format!(
+        "clearing the cgroups of the last run: {}",
+        why.map_or(said.trim(), |(_, why)| why)
+    )))
+}
+
+/// Removes the cgroup of a box and those below it, if it is one and nobody is in there.
+/// Folders alone: the kernel's files go with them.
+pub fn remove_cgroups(cgroup: &Path) -> io::Result<()> {
+    if cgroup.file_name() != Some(CGROUP.as_ref()) || cgroup.is_symlink() {
+        return Err(io::Error::other(format!(
+            "{} is no box's",
+            cgroup.display()
+        )));
+    }
+    match cgroups::is_empty(cgroup) {
+        Ok(true) => cgroups::remove(cgroup),
+        Ok(false) => Err(io::Error::other("something runs in the box still")),
+        // Somebody else was faster.
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !cgroup.exists() => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,7 +121,39 @@ mod tests {
         assert!(why(console.path()).contains("hidecore logs"));
         let said = "hidecore-guest [1.2]: box: no newuidmap on this computer\n\
                     hidecore-guest [1.3]: box: failed to fill whole buffer\n";
-        std::fs::write(console.path(), said).unwrap();
+        fs::write(console.path(), said).unwrap();
         assert_eq!(why(console.path()), "no newuidmap on this computer");
+    }
+
+    #[test]
+    fn only_a_box_goes_and_only_when_nobody_is_there() {
+        let service = tempfile::tempdir().unwrap();
+        let cgroup = service.path().join(CGROUP);
+        let machine = cgroup.join("machines/one/user.slice");
+        let events = cgroup.join("cgroup.events");
+        let others = service.path().join("others");
+        fs::create_dir_all(&machine).unwrap();
+        fs::create_dir_all(others.join("deep")).unwrap();
+
+        fs::write(&events, "populated 1\n").unwrap();
+        let why = remove_cgroups(&cgroup).unwrap_err().to_string();
+        assert!(why.contains("runs") && machine.exists(), "{why}");
+
+        fs::write(&events, "populated 0\n").unwrap();
+        for other in [service.path(), &others, &cgroup.join("machines")] {
+            let why = remove_cgroups(other).unwrap_err().to_string();
+            assert!(why.ends_with("is no box's"), "{why}");
+        }
+        assert!(machine.exists());
+
+        // The kernel's files go with their folder. Here they stay, and it for them.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&others, cgroup.join("link")).unwrap();
+        assert!(remove_cgroups(&cgroup).is_err());
+        assert!(events.exists() && !cgroup.join("machines").exists());
+        assert!(others.join("deep").exists(), "behind a link");
+
+        fs::remove_dir_all(&cgroup).unwrap();
+        remove_cgroups(&cgroup).unwrap();
     }
 }

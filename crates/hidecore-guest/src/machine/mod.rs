@@ -792,6 +792,11 @@ fn keep(kept: &mut BTreeMap<String, Arc<Kept>>, File { settings, later }: File) 
     kept.insert(machine.settings.name.clone(), Arc::new(machine));
 }
 
+/// The kernel's own words do not say what they are about.
+fn doing(what: &str) -> impl Fn(io::Error) -> io::Error + '_ {
+    move |error| io::Error::new(error.kind(), format!("{what}: {error}"))
+}
+
 fn step(tell: &mut dyn FnMut(Progress), index: usize) {
     tell(Progress::Step {
         text: STEPS[index].to_owned(),
@@ -824,7 +829,7 @@ fn files_in(
     let opened = fs::File::open(&file)?;
     // Its space comes back as soon as it is unpacked.
     fs::remove_file(&file)?;
-    archive::unpack(opened, root, &stop)?;
+    archive::unpack(opened, root, &stop).map_err(doing("unpacking the archive"))?;
     if !ids.are_translated() {
         // Those of the box, until here.
         let theirs = |id| {
@@ -834,7 +839,7 @@ fn files_in(
                 id
             }
         };
-        owners::change(root, &theirs)?;
+        owners::change(root, &theirs).map_err(doing("giving its files to its users"))?;
     }
     Ok(format!("{} signed at {}", archive.url, signed.at))
 }
@@ -882,12 +887,13 @@ fn files_of(
             io::Error::other(format!("its image could not be had: {}", errors.join("; ")))
         })?;
         step(tell, 1);
-        let files = images.open(&reference).await?;
+        let files = images.open(&reference).await;
+        let files = files.map_err(doing("reading its image"))?;
         let copied = copy::tree(files.root.as_fd(), root, &|id| ids.of_a_file(id), &|| {
             gone.load(Ordering::SeqCst)
         });
         files.close().await;
-        copied?;
+        copied.map_err(doing("copying its files"))?;
         if let Err(error) = images.forget_old().await {
             log!("old images: {error}");
         }

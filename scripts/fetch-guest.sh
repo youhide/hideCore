@@ -44,7 +44,16 @@ mkdir -p "$dest"
 work=$(mktemp -d "$(cd "$dest" && pwd)/.work.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export TMPDIR=$work
-gh run download "$run" --dir "$work"
+# One by one: a connection that breaks costs only the one it was at.
+for name in guest-x86_64 guest-arm64 sources-x86_64 sources-arm64; do
+    for try in 1 2 3 4 5; do
+        rm -rf "${work:?}/$name"
+        gh run download "$run" --name "$name" --dir "$work/$name" && continue 2
+        echo "$name did not come whole (try $try)" >&2
+        sleep $((try * 5))
+    done
+    exit 1
+done
 rm -rf "$dest/sources"
 mkdir -p "$dest/sources"
 for pair in x86_64:x86_64 arm64:aarch64; do
