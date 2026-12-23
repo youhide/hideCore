@@ -112,22 +112,64 @@ Docker runs in the same box as on Linux, in a WSL distribution of hideCore's own
 ([ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)). WSL runs all of the user's
 distributions in one VM with one kernel, so what "On Linux" says of the computer's kernel holds for that VM's.
 
-- **Root in the box is an ordinary user of the VM,** whose number nobody else has. A container with `--privileged` and
-  everything of the host's writes no setting of the kernel, and sees no disk, process or mount of another distribution.
-  Started by root instead, as the first trial did, the box let such a container set what the kernel runs as root.
-- **No program in the box makes a socket of vsock.** WSL serves all of the user's drives there, and namespaces do not keep a
-  container from it. A filter refuses every way to such a socket, for all in the box and for good. `io_uring` is
-  one of those ways, so there is none in the box.
-- **Of the drives the box has the shared folders** and nothing else. What gets out of a container into the box has those.
-- **A hole in the kernel** leads into the user's other distributions, and from their root to all drives. Keep WSL up to
-  date (`wsl --update`), and run what you believe to be hostile elsewhere.
+### Who can open the pipes
+
+- **Only the user,** also not another account that may use the computer, and nobody from another computer. That holds for
+  all four: Docker's, the one that only watches, the control pipe and the app's.
+- **Nobody can stand in for hideCore's daemon.** A pipe's name is free to whoever takes it first. The daemon does not start
+  where one of its names is taken, and hideCore's own programs talk to no pipe of such a name that is not
+  the user's. Docker's own tools do not look.
+- **A pipe is in no folder,** so no share leads a container or a machine to one. `-v /var/run/docker.sock:…` still gives a
+  container the engine, and with it all shared folders.
+- **The launcher's two ports** on vsock take connections from Windows alone, and there WSL lets only the user and the
+  system make them.
 - **The key for the machines,** its folder and the `ssh` files beside it are the user's alone, which is looked at
   each time the daemon starts. The rest of `~/.hidecore` has the rights of the folder it is in: who moves it to a
   drive where others may write lets them change hideCore's files.
-- **The launcher's two ports** on vsock take connections from Windows alone, and there only the user and the system may make them.
-- **A pipe of hideCore's** is the user's alone, and refuses other computers.
 
-`hidecore-guest vsock-ways`, in the box, tries the second.
+### What a container and a machine can reach
+
+- **Of the drives, the shared folders,** by default the user's own. Nothing else is mounted in the distribution, and
+  WSL starts no Windows program from it. What gets out of a container into the box has all the shared folders. A machine
+  has those of its settings, and never hideCore's own two folders in them: `~/.hidecore`, and the one with
+  the distribution's disk.
+- **Root in the box is an ordinary user of the VM,** whose number nobody else has. A container with `--privileged` and
+  everything of the host's writes no setting of the kernel, and sees no disk, process or mount of another distribution.
+  Started by root instead, as the first trial did, the box let such a container set what the kernel runs as root.
+- **What listens only on a loopback stays out of reach,** as on Linux: the box has a network of its own, and `pasta`
+  is told to lead to none.
+- **A port of hideCore's is hideCore's alone.** Windows lets two programs have one port if both say so, and gives the second the
+  connections. hideCore's cannot be shared.
+- **A hole in the kernel** leads into the user's other distributions, and from their root to all drives. Keep WSL up to
+  date (`wsl --update`), and run what you believe to be hostile elsewhere.
+
+### What the seal is for
+
+WSL serves all of the user's drives to its VM over vsock, and namespaces do not keep a container from
+vsock. Without more, `--privileged` would be a way around what is shared. So before the agent starts, a filter
+refuses every way to a socket of vsock, for all that ever runs in the box and for good. `io_uring` is one of
+those ways, so there is none in the box.
+
+The daemon reaches the agent over vsock all the same: the launcher, outside of the box, takes the connection and
+passes it on to a Unix socket. It opens its ports only once the box runs, so that the box inherits none.
+`hidecore-guest vsock-ways`, in the box, tries every way.
+
+### What `host-exec` allows
+
+- **Nothing, until the user turns commands on for that machine** (`hidecore machine set NAME commands on`).
+  Which machines may is looked up on Windows at each command, and the engine cannot add one. A new machine does not
+  inherit it from a deleted one of its name.
+- **The list is a file in `~/.hidecore`,** `commands.json`, which no machine sees. A container that is given the whole
+  home folder can write it, for the next start of the daemon, as it can the settings of the user's shell.
+- **Then all that the user can do.** The command is a program of Windows with the user's rights and variables, not kept to
+  the shared folders. Turn it on only for a machine whose every program you trust.
+- **Never as administrator.** If the daemon itself was started as one, it refuses.
+- **A name is looked for on the `PATH`,** never in the folder that the command comes from, where the machine
+  may have put a program: that takes `./name`. What is passed to a `.cmd` or `.bat` stays words, or it does not start.
+- **It ends when the caller leaves,** when the user turns commands off and when the engine stops, with all that it
+  started. What a command leaves running after its own end goes on.
+- **`xdg-open` works for every machine:** `http` and `https` addresses only, five a minute, which Windows opens in the
+  user's browser.
 
 ## Files that the agent reads
 
