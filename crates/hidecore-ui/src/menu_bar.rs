@@ -33,6 +33,8 @@ use crate::settings::Settings;
 use crate::store::{Store, WorkNews};
 use crate::{OpenSettings, engine, motion, quit, shown};
 
+#[cfg(windows)]
+pub use away::wake;
 #[cfg(not(target_os = "macos"))]
 pub use away::{Early, put_away, show_window, without_a_window};
 #[cfg(target_os = "macos")]

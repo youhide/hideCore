@@ -189,6 +189,8 @@ pub fn hand_over(action: &impl Action, cx: &mut App) {
 /// before it. `show` is false where the app opens only for its item in the menu bar or
 /// the tray.
 pub fn open(main: Option<Entity<MainWindow>>, show: bool, cx: &mut App) {
+    #[cfg(windows)]
+    menu_bar::wake(cx);
     let place = Remembered::get(cx).window.as_ref();
     let (bounds, display_id) = place
         .and_then(|place| place.to_window(cx))
