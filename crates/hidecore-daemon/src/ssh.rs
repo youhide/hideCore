@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hidecore_core::machine::{self, Machine};
-use hidecore_platform::files::{make_private_folder, new_private_file};
+use hidecore_platform::files::{make_private_folder, new_private_file, only_users};
 use ssh_key::getrandom::SysRng;
 use ssh_key::rand_core::UnwrapErr;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
@@ -51,6 +51,7 @@ impl Ssh {
     /// The public key for the machines. The pair is made the first time.
     pub fn key(&self) -> io::Result<String> {
         let _alone = self.making.lock().expect("never poisoned");
+        self.guard()?;
         let file = self.folder.join(KEY);
         let key = match fs::read(&file) {
             Ok(text) => PrivateKey::from_openssh(text).map_err(io::Error::other)?,
@@ -67,9 +68,24 @@ impl Ssh {
         key.public_key().to_openssh().map_err(io::Error::other)
     }
 
+    /// Sees to it that nobody but the user opens what is in the folder: `ssh` takes no key
+    /// that others can read, and one of them may have been put here in another way.
+    fn guard(&self) -> io::Result<()> {
+        let files = [KEY, KNOWN_HOSTS, CONFIG].map(|name| self.folder.join(name));
+        for path in std::iter::once(&self.folder).chain(&files) {
+            match only_users(path) {
+                Ok(true) => log!("{}: is the user's alone now", path.display()),
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Writes a file of the folder, whole or not at all, for the user alone.
     fn write(&self, name: &str, text: &str) -> io::Result<()> {
         make_private_folder(&self.folder)?;
+        only_users(&self.folder)?;
         let new = self.folder.join(format!("{name}.new"));
         match fs::remove_file(&new) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -176,6 +192,9 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, host: Arc<ForMachines>) {
     let Some(ssh) = &host.ssh else {
         return;
     };
+    if let Err(error) = ssh.guard() {
+        log!("{}: {error}", ssh.folder.display());
+    }
     let mut machines = engine.machines();
     if machines.borrow_and_update().is_empty() {
         // Those of the last time may not be read yet, and without any there is
@@ -269,6 +288,10 @@ mod tests {
         assert!(key.starts_with("ssh-ed25519 AAAA") && key.ends_with(" hideCore"));
         assert_eq!(ssh.key().unwrap(), key);
         ssh.tell(&[machine("ubuntu", "ana", HOST_KEY)]).unwrap();
+        // The folder and all in it.
+        for name in ["", KEY, KNOWN_HOSTS, CONFIG] {
+            assert!(!only_users(&folder.join(name)).unwrap(), "{name}");
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

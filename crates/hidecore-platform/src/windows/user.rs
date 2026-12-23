@@ -1,14 +1,15 @@
 //! Who runs this process, and what is only theirs.
 
+use std::fs::File;
 use std::io;
-use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null_mut, read_unaligned};
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
-    SDDL_REVISION_1, SE_KERNEL_OBJECT,
+    SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SE_OBJECT_TYPE,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, OWNER_SECURITY_INFORMATION, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY,
@@ -121,12 +122,21 @@ impl Private {
 
 /// Whether what a handle leads to belongs to the user.
 pub fn owns(handle: BorrowedHandle) -> io::Result<bool> {
+    owns_one(handle, SE_KERNEL_OBJECT)
+}
+
+/// As [`owns`], of a file or a folder.
+pub fn owns_file(file: &File) -> io::Result<bool> {
+    owns_one(file.as_handle(), SE_FILE_OBJECT)
+}
+
+fn owns_one(handle: BorrowedHandle, kind: SE_OBJECT_TYPE) -> io::Result<bool> {
     let (mut owner, mut descriptor) = (null_mut(), null_mut());
     // SAFETY: `owner` leads into the descriptor, which is freed after its use.
     unsafe {
         let result = GetSecurityInfo(
             handle.as_raw_handle(),
-            SE_KERNEL_OBJECT,
+            kind,
             OWNER_SECURITY_INFORMATION,
             &mut owner,
             null_mut(),

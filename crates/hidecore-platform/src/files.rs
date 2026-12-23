@@ -2,10 +2,11 @@
 //! like. The only place that knows of modes and of Windows' attributes.
 //!
 //! On Windows what is made in a folder has that folder's rights, and in the user's own
-//! only they, the system and its administrators have any. hideCore's folder and its
-//! configuration are there, so nothing is asked for besides.
+//! only they, the system and its administrators have any. hideCore's folder is there, so
+//! nothing is asked for it besides. A private file and what [`only_users`] gets are the
+//! user's alone wherever they are.
 
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File};
 use std::io;
 use std::path::Path;
 
@@ -36,10 +37,31 @@ pub fn private_folder(path: &Path) -> io::Result<()> {
 
 /// Makes a new file, to write to, that only the user opens.
 pub fn new_private_file(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.write(true).create_new(true).open(path)
+    {
+        let mut options = fs::OpenOptions::new();
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.write(true).create_new(true).open(path)
+    }
+    #[cfg(windows)]
+    crate::windows::new_file(path)
+}
+
+/// Makes a file or a folder that is there one that only the user opens, if it is not so.
+/// Says whether that had to be done.
+pub fn only_users(path: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = fs::metadata(path)?;
+        if metadata.permissions().mode() & 0o077 == 0 {
+            return Ok(false);
+        }
+        let mode = if metadata.is_dir() { 0o700 } else { 0o600 };
+        set_mode(path, mode).map(|()| true)
+    }
+    #[cfg(windows)]
+    crate::windows::only_users(path)
 }
 
 /// Gives a file or folder this mode, where there are modes.
@@ -147,5 +169,11 @@ mod tests {
         let file = folder.join("file");
         new_private_file(&file).unwrap();
         assert_eq!(mode(&file), 0o600);
+        assert!(!only_users(&file).unwrap());
+        for (path, open, private) in [(&file, 0o644, 0o600), (&folder, 0o755, 0o700)] {
+            set_mode(path, open).unwrap();
+            assert!(only_users(path).unwrap());
+            assert_eq!(mode(path), private);
+        }
     }
 }
