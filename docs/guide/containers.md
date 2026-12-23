@@ -86,6 +86,16 @@ Only builds of Docker's own builder are there, and not those of one you made wit
 hideCore's icon stays there with the window closed. Its menu opens pages in the browser and shells in
 containers, and puts hideCore to sleep. If something runs, it says what will stop.
 
+The icon tells what goes on:
+
+- **Its core runs from cell to cell** while something is built, or while the app does something for you.
+- **The cells come one by one** while hideCore starts or wakes up.
+- **They hop once** when a container or a machine has come up.
+- **The lowest one blinks three times** when a container ended with an error.
+- **All of it is faint** while hideCore sleeps.
+
+It moves only then. If your system is set to less motion, it does not move at all.
+
 ## Tools that do not know Docker contexts
 
 Some tools want the address of Docker's socket:
