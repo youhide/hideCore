@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 pub use hidecore_core::files::{Entry, FileKind, FilePath, Link, Name, Place};
 use hidecore_core::files::{FileFrame, FileReply, FileRequest, read_frame, write_message};
 use hidecore_core::protocol::ClientMessage;
-use hidecore_platform::files::new_private_folder;
+use hidecore_platform::files::{self, new_private_folder};
 use hidecore_platform::ipc::BlockingStream as Socket;
 
 use crate::control::Client;
@@ -294,6 +294,7 @@ impl Writing {
                 self.folders.push((self.to.clone(), entry.clone()));
             }
             FileKind::File => {
+                files::can_replace(&self.to)?;
                 let mut name = self.to.file_name().unwrap_or_default().to_owned();
                 name.push(".partial");
                 let partial = self.to.with_file_name(name);
@@ -325,7 +326,7 @@ impl Writing {
     fn end(&mut self) -> io::Result<()> {
         self.close()?;
         if let Some(partial) = &self.partial {
-            fs::rename(partial, &self.to)?;
+            files::replace(partial, &self.to)?;
             self.partial = None;
             return Ok(());
         }

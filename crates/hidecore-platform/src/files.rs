@@ -65,7 +65,8 @@ pub fn only_users(path: &Path) -> io::Result<bool> {
 }
 
 /// Whether a file can take the place of what is at `path`, for before the work of making
-/// it. On Windows it cannot while another program has that one open.
+/// it. On Windows it cannot while another program has that one open, nor if it is
+/// read-only.
 pub fn can_replace(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
@@ -73,9 +74,14 @@ pub fn can_replace(path: &Path) -> io::Result<()> {
         /// The right to delete it, or to put another in its place: `DELETE`.
         const DELETE: u32 = 0x0001_0000;
         match fs::OpenOptions::new().access_mode(DELETE).open(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(in_words(error, path)),
-            _ => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(in_words(error, path)),
+            Ok(_) => {}
         }
+        if fs::metadata(path).is_ok_and(|file| file.permissions().readonly()) {
+            return Err(io::Error::other(format!("{} is read-only", path.display())));
+        }
+        Ok(())
     }
     #[cfg(not(windows))]
     {
@@ -86,7 +92,14 @@ pub fn can_replace(path: &Path) -> io::Result<()> {
 
 /// Puts the file `from` in the place of `to`.
 pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
-    fs::rename(from, to).map_err(|error| in_words(error, to))
+    let Err(error) = fs::rename(from, to) else {
+        return Ok(());
+    };
+    // Windows only says that access is denied, whatever the reason is.
+    if error.kind() == io::ErrorKind::PermissionDenied {
+        can_replace(to)?;
+    }
+    Err(in_words(error, to))
 }
 
 fn in_words(error: io::Error, path: &Path) -> io::Error {
@@ -179,6 +192,18 @@ mod tests {
                 assert!(why.ends_with("is open in another program"), "{why}");
             }
             drop(open);
+            let read_only = |is: bool| {
+                let mut permissions = fs::metadata(&to).unwrap().permissions();
+                permissions.set_readonly(is);
+                fs::set_permissions(&to, permissions).unwrap();
+            };
+            read_only(true);
+            for refused in [can_replace(&to), replace(&from, &to)] {
+                let why = refused.unwrap_err().to_string();
+                assert!(why.ends_with("is read-only"), "{why}");
+            }
+            read_only(false);
+            assert_eq!(fs::read(&to).unwrap(), b"old");
         }
         replace(&from, &to).unwrap();
         assert_eq!(fs::read(&to).unwrap(), b"new");
