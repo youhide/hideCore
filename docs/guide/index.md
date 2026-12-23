@@ -22,7 +22,7 @@ set. A terminal that was open before does not know that yet: open a new one. If 
 You need not install Docker. Where there is no `docker` command, hideCore brings one, with Compose and
 buildx: it is in `~/.hidecore/bin`, and one line at the end of your shell's startup file (`~/.zprofile` on
 most Macs) puts that folder on the `PATH`. For a shell other than zsh, bash and fish, add the folder
-yourself.
+yourself. On Windows the first start puts hideCore's `docker` on the `PATH`, after any that you have.
 
 ## Run a container
 

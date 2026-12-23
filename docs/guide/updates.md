@@ -17,6 +17,15 @@ cannot replace itself, it says why and opens the page of the release.
 
 This is the same if you installed it with Homebrew.
 
+## On Windows
+
+hideCore for Windows does not look for new versions yet. See the
+[releases](https://github.com/youhide/hideCore/releases) now and then, and open the new installer as you did
+[the first](install.md#on-windows). It takes the place of the old version.
+
+It stops hideCore and everything in it for that time, which is some seconds, and starts it again if it ran. Docker
+then starts the containers that have a restart policy. Images, volumes and settings stay as they are.
+
 ## With a .deb or an .rpm
 
 The app tells you, and **Get It** opens the page of the release. [Download the package](install.md) and

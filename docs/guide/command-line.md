@@ -3,7 +3,9 @@
 Containers are for `docker`. `hidecore` is for hideCore itself.
 
 It is there in every terminal opened after hideCore's first start. If yours does not find it, it is
-`~/.hidecore/bin/hidecore`.
+`~/.hidecore/bin/hidecore`, and on Windows `%LOCALAPPDATA%\Programs\hideCore\bin\hidecore.exe`.
+
+On Windows, `migrate`, `machine`, `shell`, `ssh` and `delete` are not there yet.
 
 ## Start, stop and look
 
@@ -14,8 +16,16 @@ It is there in every terminal opened after hideCore's first start. If yours does
 | `hidecore status` | Whether it runs, what runs in it, and which engine Docker commands use |
 | `hidecore status --memory` | The same, and where the memory goes |
 | `hidecore logs` | What hideCore wrote down. `--follow` goes on printing |
-| `hidecore logs --vm` | What Linux and Docker wrote down. On Linux it is `--engine` |
+| `hidecore logs --vm` | What Linux and Docker wrote down. On Linux and Windows it is `--engine` |
 | `hidecore config` | Opens [config.toml](settings.md#the-configuration-file) and checks it |
+
+**What a stop does.** `hidecore stop` ends all containers, and hideCore does not start at your next login. Closing the
+window or quitting the app stops no container. On Windows, `wsl --shutdown` ends hideCore's containers too, with
+all your distributions: the next `docker` command starts hideCore's engine again.
+
+If you stop a `docker compose` that the app runs for you, it is asked to end, and tidies up after itself. On Windows
+it ends at once, and containers that it had begun may stay. `docker compose down`, in the project's folder, removes
+them.
 
 ## Bring images and volumes
 

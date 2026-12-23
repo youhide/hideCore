@@ -5,6 +5,8 @@ enough. All of them share hideCore's one engine with Docker, so a second one cos
 
 ![Two machines, and the choices for one of them](../../site/assets/machines.webp)
 
+They are for macOS and Linux. hideCore for Windows does not have them yet.
+
 ## Make one
 
 In the app, under **Machines**, press **+**. Or:
