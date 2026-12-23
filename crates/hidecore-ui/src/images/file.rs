@@ -55,7 +55,7 @@ pub fn save(image: &Image) -> Offer {
 
 pub fn load() -> Offer {
     let call = |store: &Entity<Store>, _: &mut Window, cx: &mut App| ask_and_load(store, cx);
-    Offer::new("Load from File…", Does::Call(Rc::new(call)))
+    Offer::new("Load File…", Does::Call(Rc::new(call)))
 }
 
 pub fn ask_and_load(store: &Entity<Store>, cx: &mut App) {
