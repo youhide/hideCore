@@ -643,6 +643,21 @@ pub enum ImageColumn {
     Created,
 }
 
+/// Whether the container was made of the image.
+fn is_of(container: &Container, image: &Image) -> bool {
+    container.image_id == image.id || image.tags.contains(&container.image)
+}
+
+/// The containers that were made of an image.
+pub fn containers_of<'a>(
+    image: &'a Image,
+    containers: &'a [Container],
+) -> impl Iterator<Item = &'a Container> {
+    containers
+        .iter()
+        .filter(|container| is_of(container, image))
+}
+
 /// What an image is called: its first tag, or the start of its ID.
 pub fn image_name(image: &Image) -> &str {
     image.tags.first().unwrap_or(&image.id)
@@ -661,11 +676,7 @@ pub fn images(
             let id = std::slice::from_ref(&image.id);
             finds(filter, &[&image.tags[..], id].concat())
         })
-        .map(|image| {
-            Used::new(image.clone(), &snapshot.containers, |container, image| {
-                container.image_id == image.id || image.tags.contains(&container.image)
-            })
-        })
+        .map(|image| Used::new(image.clone(), &snapshot.containers, is_of))
         .collect();
     sort(
         &mut shown,

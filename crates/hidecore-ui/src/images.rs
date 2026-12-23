@@ -1,25 +1,104 @@
 //! The Images section.
 
+mod file;
+mod name;
+mod new;
+#[cfg(test)]
+mod tests;
+
+use std::rc::Rc;
+
+use gpui::{App, Entity, PromptButton, PromptLevel, Window};
+use hidecore_client::containers;
+use hidecore_client::docker::Engine;
 use hidecore_client::files::Place;
+use hidecore_client::images::{self, Name};
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::Image;
 use hidecore_client::show::{self, ImageColumn as Column, Size, Used};
 use hidecore_client::unused::What;
 
-use crate::form::NoForm;
-use crate::list::{Cell, Kind, Verb};
+use self::name::{For, NameForm};
+use self::new::NewImage;
+use crate::extra::{Does, Extra, Offer};
+use crate::icons::Icon;
+use crate::list::{Cell, Kind, ListEvent, Verb};
 use crate::pane::{Facts, FactsPane, HasFacts, now};
-use crate::store::Deed;
+use crate::store::{Deed, Store};
 use crate::table::Width;
 use crate::unused::Leftovers;
+use crate::work::Job;
 
 pub struct Images;
+
+/// What an image is called where its registry matters: whole, unlike in the list.
+fn whole_name(image: &Image) -> &str {
+    match image.tags.first() {
+        Some(tag) => tag,
+        None => show::image(&image.id),
+    }
+}
+
+const NO_NAME: &str = "it has no name";
+
+/// Pulls an image of this name, for another processor than this computer's if there is
+/// one to say.
+fn pull(name: &Name, platform: Option<&'static str>) -> Job {
+    let name = name.to_string();
+    Job::new(
+        format!("Pulling {name}"),
+        format!("pull {name}"),
+        move |sockets, worker| {
+            let engine = Engine::connect(&sockets.docker)?;
+            containers::pull(&engine, &sockets.docker, &name, platform, worker)
+        },
+    )
+}
+
+/// The question before a pull that may take a name from an image here.
+fn pull_over(name: &str, window: &mut Window, cx: &mut App) -> impl Future<Output = bool> + use<> {
+    let question = format!("Pull {name} again?");
+    let lost = "An image here has this name. If the registry has another one by now, the name \
+                goes to that, and the one here stays without it.";
+    let answer = window.prompt(
+        PromptLevel::Info,
+        &question,
+        Some(lost),
+        &[PromptButton::ok("Pull"), PromptButton::cancel("Cancel")],
+        cx,
+    );
+    async move { answer.await == Ok(0) }
+}
+
+fn pull_again(label: &str, id: &str, name: &str) -> Offer {
+    let (id, name) = (id.to_owned(), name.to_owned());
+    let call = move |store: &Entity<Store>, window: &mut Window, cx: &mut App| {
+        let yes = pull_over(&name, window, cx);
+        let (store, id, name) = (store.clone(), id.clone(), name.clone());
+        cx.spawn(async move |cx| {
+            if !yes.await {
+                return;
+            }
+            let job = Job::new(
+                format!("Pulling {name}"),
+                format!("pull {name}"),
+                move |sockets, worker| {
+                    let engine = Engine::connect(&sockets.docker)?;
+                    images::pull_again(&engine, &sockets.docker, &id, &name, worker)
+                },
+            );
+            store.update(cx, |store, cx| store.begin_in_sight(Images::NAME, job, cx));
+        })
+        .detach();
+    };
+    Offer::new(label.to_owned(), Does::Call(Rc::new(call)))
+}
 
 impl Kind for Images {
     type Item = Used<Image>;
     type Column = Column;
     type Pane = FactsPane<Self>;
-    type Form = NoForm;
+    type Form = NewImage;
 
     const NAME: &'static str = "images";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[
@@ -28,12 +107,13 @@ impl Kind for Images {
         (Column::Used, "Used by", Width::Fixed(130.)),
         (Column::Created, "Created", Width::Fixed(130.)),
     ];
+    const MAKES: Option<&'static str> = Some("Pull Image");
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Images,
         about: "No container is made of these, running or not.",
     });
     const VERBS: usize = 1;
-    const HINT: &'static str = "Try: docker pull alpine";
+    const HINT: &'static str = "Containers are made of images. Pull one, or build your own.";
 
     fn find(
         snapshot: &Snapshot,
@@ -74,6 +154,46 @@ impl Kind for Images {
 
     fn verbs(_: &Used<Image>) -> Vec<Verb> {
         vec![Verb::Delete]
+    }
+
+    fn extras(used: &Used<Image>, snapshot: &Snapshot) -> Vec<Extra> {
+        let image = &used.item;
+        let name = show::image_name(image).to_owned();
+        let run = Does::Tell(ListEvent::Run(name.clone()));
+        let again = match &image.tags[..] {
+            [tag] => pull_again("Pull Again…", &image.id, tag),
+            tags => {
+                let each = tags
+                    .iter()
+                    .map(|tag| pull_again(tag, &image.id, tag).into());
+                Offer::open("Pull Again", each.collect(), NO_NAME)
+            }
+        };
+        let edit = |label: &'static str, what: For| {
+            let image = image.clone();
+            Offer::edit(label, move |store, window, cx| {
+                NameForm::new(store, &image, what, window, cx)
+            })
+        };
+        let of_it = show::containers_of(image, &snapshot.containers).map(|one| {
+            let event = ListEvent::Container(one.id.clone());
+            Offer::new(one.name.clone(), Does::Tell(event)).into()
+        });
+        let of_it = Offer::open("Show Container", of_it.collect(), "no containers");
+        vec![
+            Offer::new("Run…", run).icon(Icon::Play).into(),
+            again.icon(Icon::Restart).into(),
+            Extra::Rule,
+            edit("Tag…", For::Tag).icon(Icon::Edit).into(),
+            edit("Push…", For::Push).icon(Icon::ArrowUp).into(),
+            file::save(image).icon(Icon::File).into(),
+            Extra::Rule,
+            of_it.icon(Icon::Container).into(),
+        ]
+    }
+
+    fn of_page() -> Vec<Offer> {
+        vec![file::load()]
     }
 
     fn action(_: Verb, used: &Used<Image>) -> Deed {

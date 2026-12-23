@@ -305,7 +305,7 @@ behind its **+**, and in the middle of the page while it is empty.
 - [x] **Containers.** + runs an image: name, ports, folders and volumes, variables, network,
       restart policy. Menu: open in the browser, shell, logs, files, pause, rename, make it
       again with other settings, its image, its project.
-- [ ] **Images.** + pulls one, for a chosen processor. Menu: run, pull again, tag, push, save
+- [x] **Images.** + pulls one, for a chosen processor. Menu: run, pull again, tag, push, save
       to a file, load from one, what uses it.
 - [ ] **Volumes.** + makes one. Menu: its files, duplicate, export to a file, import from one,
       what uses it.

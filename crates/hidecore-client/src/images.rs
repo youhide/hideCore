@@ -248,7 +248,7 @@ impl Layers {
     }
 
     fn part(&self) -> Option<Part> {
-        (!self.all.is_empty()).then(|| Part::Items {
+        (!self.all.is_empty()).then_some(Part::Items {
             done: self.there.len() as u64,
             total: self.all.len() as u64,
         })
