@@ -46,6 +46,10 @@ const RETRY: (Duration, Duration) = (Duration::from_millis(200), Duration::from_
 /// until this much quiet, but never for longer than the second.
 const GATHER: (Duration, Duration) = (Duration::from_millis(40), Duration::from_millis(400));
 
+/// Docker tells of a pause before its own list has it, and writes to the disk in between.
+/// So the containers are read once more when no event came for this long.
+const SETTLE: Duration = Duration::from_secs(1);
+
 /// The lines of a container kept, and asked for at first.
 const MOST_LINES: usize = 10_000;
 
@@ -722,8 +726,17 @@ impl Shared {
         let mut touched = BTreeSet::from(Kind::ALL);
         loop {
             self.read_lists(&engine, &touched)?;
-            touched.clear();
-            let Ok(first) = told.recv() else {
+            // The containers are still to be read once more, now or with what comes first.
+            touched.retain(|kind| *kind == Kind::Container);
+            let mut next = told.recv_timeout(SETTLE);
+            if next == Err(RecvTimeoutError::Timeout) {
+                if !touched.is_empty() {
+                    self.read_lists(&engine, &touched)?;
+                    touched.clear();
+                }
+                next = told.recv().map_err(RecvTimeoutError::from);
+            }
+            let Ok(first) = next else {
                 return Ok(());
             };
             touched.insert(first);

@@ -50,7 +50,10 @@ pub fn icon_button(
     label: impl Into<SharedString>,
     colors: Colors,
 ) -> Stateful<Div> {
+    let id = id.into();
+    let group = SharedString::from(format!("icon-button-{id}"));
     pressable(id, label, colors)
+        .group(group.clone())
         .flex()
         .flex_none()
         .items_center()
@@ -58,7 +61,10 @@ pub fn icon_button(
         .size(px(28.))
         .rounded_md()
         .hover(move |button| button.bg(colors.hover))
-        .child(icon(glyph, px(14.), colors.muted))
+        .child(
+            icon(glyph, px(14.), colors.muted)
+                .group_hover(group, move |icon| icon.text_color(colors.text)),
+        )
 }
 
 /// A button with a word on it.
@@ -78,11 +84,26 @@ pub fn main_button(id: &'static str, label: &'static str, colors: Colors) -> Sta
     worded(id, label, colors)
         .px_4()
         .h(px(32.))
+        .text_sm()
+        .map(|button| accented(button, colors))
+}
+
+/// As [`button`], for what the news it is in asks for.
+pub fn accent_button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    colors: Colors,
+) -> Stateful<Div> {
+    button(id, label, colors).map(|button| accented(button, colors))
+}
+
+fn accented(button: Stateful<Div>, colors: Colors) -> Stateful<Div> {
+    button
         .border_color(colors.accent)
         .bg(colors.accent)
-        .text_sm()
         .text_color(colors.on_accent)
-        .hover(move |button| button.bg(colors.accent.opacity(0.85)))
+        .font_weight(FontWeight::MEDIUM)
+        .hover(move |button| button.bg(colors.accent.opacity(0.88)))
         // The accent does not show around itself.
         .focus_visible(move |style| style.border_color(colors.text))
 }

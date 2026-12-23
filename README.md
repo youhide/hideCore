@@ -111,16 +111,17 @@ No account, no cloud, no telemetry.
 - **A shell in one click.** The app opens a shell in any container or machine, in
   your terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-Planned: containers reachable by IP, and Kubernetes. The [roadmap](docs/ROADMAP.md)
-has the order.
+In the works: Windows, and an app in which everything can be done without a terminal.
+Planned: containers reachable by IP, snapshots of machines, Kubernetes and Docker on other
+computers. The [roadmap](docs/ROADMAP.md) has the order.
 
 ## Platforms
 
 | Platform | How | When |
 |---|---|---|
 | macOS 13+ (Apple silicon and Intel) | Virtualization.framework | Now |
-| Linux | Native kernel, no VM | Containers and Linux machines |
-| Windows 10/11 | WSL2 | Later |
+| Linux | Native kernel, no VM | Now |
+| Windows 10/11 | WSL2 | In the works |
 
 ## Building
 

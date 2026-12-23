@@ -7,20 +7,22 @@ commit. Major decisions, and the reasons for them, live in the
 
 ## What is built
 
-| Built, on macOS | Still a design |
+| Built | Still a design |
 |---|---|
-| The VM, its guest and the docker environment | Linux machines (M6) |
+| The VM on macOS, its guest and the docker environment | Saving the VM's state on Apple silicon, to give memory back while containers wait |
+| On Linux a box of namespaces in the VM's place, without root (M7) | On Windows the same box in a WSL2 distribution (M8): in trials, and in no release |
 | The daemon: the Docker socket, published ports, idle stop and freeze, file events | |
-| The control API's `status`, `start`, `stop` and `watch`, and the CLI on top; the desktop app and its menu-bar item | |
+| The control API, the CLI, and the desktop app with its item in the menu bar or the tray | An app in which everything can be done (M9) |
 | Shares at the same paths, and hybrid folders | Copying hybrid folders back to the Mac |
-| Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | Domains and local HTTPS; container IPs, and the privileged helper they need (M5) |
-| | What each container costs, and memory given back while the VM runs |
-| | The daemon's own check of the guest image before it boots |
-| | Linux (M7) and Windows (M8) as hosts |
+| Linux machines, `ssh` into them, and their commands on the host | Snapshots and clones of them ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)) |
+| Names under `localhost`, and HTTPS with a certificate of the user's | HTTPS with a CA of hideCore's own; container IPs, and the privileged helper they need |
+| What each container and machine costs | |
+| Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | |
+| Signed releases, packages for Linux, and updates from the app | A check of the daemon's own of the guest image before it boots |
 
-Everything built so far was run on an Intel Mac; the first run on Apple
-silicon comes with the desktop app. Below, a section or an item that is still
-a design says so.
+What is built was tried on an Intel Mac and, for Linux, in virtual machines. Releases run on
+Apple silicon too, where it is not measured yet. Below, a section or an item that is still a
+design says so.
 
 ## What hideCore is
 
@@ -102,7 +104,7 @@ graph TD
 | `hidecore-guest` | The agent inside the VM, built for Linux (musl, static): the guest's init ([ADR 0011](adr/0011-the-guest-system-image.md)). Brings the guest up, runs the environments, watches Docker events, answers the daemon, reads the files of volumes and images ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)). That last part is a library, tested on Linux without a VM. | `hidecore-core`, `hidecore-grpc`, `hidecore-session`, `hidecore-stream`, `bollard`, `rustix`, `tokio`, `tokio-vsock`. Allowed `unsafe` only in `src/sys.rs`, to enter namespaces. |
 | `hidecore-client` | What clients share: the control API, changes to `config.toml` that keep the user's comments, a small Docker API client, the copy from another engine ([ADR 0016](adr/0016-migrating-between-docker-engines.md)), and the live picture of what runs ([ADR 0018](adr/0018-the-app-looks-without-touching.md)). Blocking, on threads of its own; no GPUI. | `hidecore-core`, `hidecore-platform`, `serde_json`, `toml_edit`; `hidecore-grpc`, `prost` and `tokio` to speak to BuildKit. |
 | `hidecore-cli` | `hidecore`: a thin client of the control API; on macOS it also registers the daemon's launch agent. | `hidecore-client`, `hidecore-core`, `hidecore-session`, `hidecore-platform` (macOS), `clap`. |
-| `hidecore-update` | Finds a newer release on GitHub, checks it and puts the whole app in the place of this one ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). What differs by system is behind one interface; only macOS has it. | `hidecore-client`, `hidecore-core` (macOS); `ureq`, `sha2`, `rustix`. |
+| `hidecore-update` | Finds a newer release on GitHub, checks it and puts the whole app in the place of this one ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). What differs by system is behind one interface: a Mac's app and an AppImage replace themselves, a package tells of the new version. | `hidecore-client`, `hidecore-core` (macOS); `ureq`, `sha2`, `rustix`. |
 | `hidecore-ui` | The desktop app and the menu-bar or tray item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-client`, `hidecore-core`, `hidecore-platform` (the machine's facts), `hidecore-update`, `gpui`; `tray-icon` (macOS), `ksni` and `zbus` (Linux). |
 | `hidecore-bench` | The benchmark runner: drives hideCore and the other engines through the same scenarios and records the results. | `hidecore-core`. |
 
@@ -120,6 +122,11 @@ permissions in hideCore's name ([ADR 0013](adr/0013-the-daemon-is-the-app-s-laun
 here has no signature that lasts, and so no agent: its `hidecore start` runs
 the daemon itself. Opening the app runs its `hidecore start` when no daemon
 answers, and otherwise finishes what an earlier start left undone (ADR 0030).
+The window opens where it was, with the section, the widths and the sidebar it had:
+`app.json` in `~/.hidecore` has them. If its display is gone, it comes wholly onto the
+main one. In these habits, its menus and its buttons the app is as hideTerm and hideGit
+are.
+
 Closing its window leaves the app in the menu bar, or in the tray of a Linux
 desktop that has one, unless the user turned that off; quitting the app leaves
 the daemon running. On Linux the window is then closed for good, since Wayland
@@ -294,7 +301,7 @@ seconds and megabytes, not a new VM.
 - **Linux machines** are on a bridge of their own in the VM, `hidecore0`, on a
   network that nothing else there uses, behind the VM's address. They reach each
   other and the ports that containers publish.
-- **Domains** (M5): `<project>.hidecore.localhost`,
+- **Domains**: `<project>.hidecore.localhost`,
   `<service>.<project>.hidecore.localhost` and
   `<container>.hidecore.localhost` always are the loopback, so there is no DNS
   server and nothing privileged. The daemon listens on port 80 there and leads
@@ -303,7 +310,7 @@ seconds and megabytes, not a new VM.
   certificate of the user's the names answer over HTTPS too, on 443, through a proxy in the
   daemon that reads HTTP
   ([ADR 0027](adr/0027-local-https-is-asked-for-and-limited-to-our-names.md)).
-- **Container IPs** (M5): containers reachable by IP from the Mac. This needs a
+- **Container IPs** (a design): containers reachable by IP from the Mac. This needs a
   route, which only the privileged helper may install
   ([ADR 0006](adr/0006-per-user-daemon-and-helper.md)).
 
@@ -329,26 +336,26 @@ seconds and megabytes, not a new VM.
   pauses where it cannot (Intel). The
   balloon returns nothing to macOS on Intel; on Apple silicon it is measured
   before it is relied on.
-- **Per-container cost** (M5): the agent attributes guest memory and CPU to
+- **Per-container cost** ([ADR 0026](adr/0026-memory-is-shown-by-who-holds-it.md)): the agent attributes guest memory and CPU to
   containers and environments, so hideCore can say what each one costs the Mac,
   not what its cgroup reports.
 
-## Linux host (M7, a design)
+## Linux host
 
 The kernel is already Linux, so there is no VM. A box of the user's own
 namespaces takes its place ([ADR 0028](adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)):
 the guest's base image and agent run in it without root, with a Docker of
 hideCore's own beside any other, and the daemon reaches the agent on Unix
-sockets. Linux machines will run in the same box. Optional KVM VMs are in the
-backlog.
+sockets. Linux machines run in the same box.
 
-## Windows host (M8, a design)
+## Windows host (a design, in trials)
 
 WSL2 is the VM. hideCore imports and owns a `hidecore` WSL distribution, runs
 the same guest agent and environments inside it, and exposes Docker on a named
 pipe. Shares and ports follow WSL2's own mechanisms, measured before anything
 smarter is built. [ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)
-proposes how; nothing of it was tried yet but the pipes.
+proposes how. Its engine ran containers on a first Windows
+computer in trials; no release has it.
 
 What the daemon and the control protocol need of the system is in few places, so that the
 rest is the same code everywhere:
@@ -380,12 +387,13 @@ What each part can reach, what was tried and what is proposed is in
 
 - No unauthenticated Docker API on TCP, ever. Sockets and pipes are reachable by
   the user only.
-- The daemon runs unprivileged. The helper, still a design, does a fixed list
-  of privileged tasks (the `/var/run/docker.sock` link when the user asks for
-  it, routes) and takes no free-form commands.
+- The daemon runs unprivileged. There is no privileged helper: the first one brought a
+  Mac down and was withdrawn
+  ([ADR 0034](adr/0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md)).
 - The guest sees only the paths the user shared.
-- Still a design, with the first release: releases are signed, and downloads
-  are checked against published checksums. The app's signature covers the
+- Releases are signed on macOS, notarized, and published with their checksums, which the
+  app checks before it replaces itself
+  ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). The app's signature covers the
   guest image in its bundle.
 - Linux machines and containers share the guest kernel: they are isolated from
   each other like containers, not like VMs. A machine's root is nobody in the VM,

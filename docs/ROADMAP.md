@@ -2,6 +2,7 @@
 
 Every milestone ends with something that works and can be used or measured.
 Order matters more than dates.
+Releases have numbers of their own: each takes what is ready.
 
 What gets in is decided by one question: **does it get hideCore closer to
 being the only engine the owner needs on their Mac, and then on Linux and
@@ -87,7 +88,7 @@ Prove the hard parts before building on them.
 - [x] `hidecore` CLI: `start`, `stop`, `status`, `logs`, `config`, `delete`.
 - [x] Bundled `docker` CLI, Compose and buildx plugins, for Macs without them.
 
-## M3: v0.1, Docker on the Mac, ready for daily use
+## M3: Docker on the Mac, ready for daily use
 
 - [x] Idle: the VM stops when unused with no container running, and, when
       asked (`idle.freeze = "no-traffic"`), pauses with containers that get
@@ -133,7 +134,7 @@ Prove the hard parts before building on them.
 - [x] [Website](https://youhide.github.io/hideCore/), in hideTerm's style, published
       whenever `site/` changes.
 
-## M4: v0.2, the desktop app, and the first build on the M5
+## M4: the desktop app, and the first build on the M5
 
 The M5 runs hideCore only once it is a complete app: menus, the dashboard,
 updates on its own. So the app comes before the rest, and with it the first
@@ -191,7 +192,7 @@ The sidebar, grouped:
       and the balloon and saving the VM's state measured.
 - [ ] Acceptance suite passes on the M5; benchmarks published, losses included.
 
-## M5: v0.3, networking and visibility
+## M5: networking and visibility
 
 - [x] `<project>.hidecore.localhost`, `<service>.<project>.hidecore.localhost`
       and `<container>.hidecore.localhost`, without `-p`
@@ -213,7 +214,7 @@ The sidebar, grouped:
       the userspace network stack if it fails.
 - [ ] Lazy copy of hybrid-storage folders back to the Mac, for editors.
 
-## M6: v0.4, Linux machines
+## M6: Linux machines
 
 How they work is decided in
 [ADR 0023](adr/0023-linux-machines.md).
@@ -268,6 +269,10 @@ How they work is decided in
 Proposed in [ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md), with what
 has to be tried first on a Windows computer.
 
+*First trial on 2026-12-23, on a Windows computer with WSL 3: containers, builds, Compose,
+shared folders and published ports work, and hideCore stops and comes back cleanly. Open:
+file events, how current shared files are, and all that the app needs there.*
+
 - [ ] The WSL2 backend: a hideCore-owned distribution running the same guest
       agent and environments.
 - [ ] Docker on a named pipe; Docker context set up.
@@ -280,22 +285,59 @@ has to be tried first on a Windows computer.
       Removing it stops hideCore and keeps its data, as on macOS. The Release
       workflow builds it. It needs a signature, or SmartScreen warns.
 
+## M9: The app does, and not only shows
+
+Every page of the app can be worked in, without a terminal. What an item can do is in its
+buttons, in a menu under the right mouse button and by the keyboard; what a page can make is
+behind its **+**, and in the middle of the page while it is empty.
+
+- [ ] **What all pages share:** the context menu, as hideGit's; the **+** and its form, as
+      Machines has them; work that takes time shown while it goes, with its output, and
+      stopped by the user; *Copy name* and *Copy ID* everywhere; several items chosen at
+      once; *Delete unused…*, which first says what goes and how much space comes back.
+- [ ] **Projects.** + opens a Compose file or its folder and starts it. Menu: open each
+      service in the browser, logs of all services, the folder, the Compose file, pull and
+      recreate, delete with or without the volumes.
+- [ ] **Containers.** + runs an image: name, ports, folders and volumes, variables, network,
+      restart policy. Menu: open in the browser, shell, logs, files, pause, rename, make it
+      again with other settings, its image, its project.
+- [ ] **Images.** + pulls one, for a chosen processor. Menu: run, pull again, tag, push, save
+      to a file, load from one, what uses it.
+- [ ] **Volumes.** + makes one. Menu: its files, duplicate, export to a file, import from one,
+      what uses it.
+- [ ] **Networks.** + makes one: name, subnet, whether it reaches outside. Menu: connect and
+      disconnect containers.
+- [ ] **Builds.** + builds a folder: Dockerfile, tag, processors, arguments. Menu: build
+      again, the image it made, its folder, its output; the cache's size, and clearing it.
+- [ ] **Machines.** Menu: the `ssh` command, its files, its folder on the host, clone and
+      snapshots once ADR 0037 is there.
+
+## Next, in this order
+
+Each starts with an ADR. What needs no Mac goes on beside the milestones above. Windows
+(M8) comes before Kubernetes and all that follows it here.
+
+- [x] The OCI runtime: `runc`, `crun` and Youki measured side by side, in time, memory and
+      what breaks. `runc` stays, and is the only one
+      ([ADR 0036](adr/0036-runc-stays-the-oci-runtime.md)).
+- [ ] Snapshots and clones, of machines first and then of volumes
+      ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)).
+- [ ] Kubernetes (k3s) as an environment, off until asked for.
+- [ ] Remote engines over SSH, in the app and through a context of their own.
+- [ ] Windows of graphical Linux programs, shown on the host.
+- [ ] `/dev/kvm` in containers and machines, on Macs with an M3 or newer: Android's emulator
+      and virtual machines at full speed.
+- [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in
+      the app's Devices section.
+
 ## Backlog
 
-Planned before any code, each with an ADR:
-
-- Kubernetes (k3s) as an environment.
-- Snapshots and cloning of environments and machines.
-- Remote engines over SSH.
 - MicroVM isolation for untrusted workloads.
-- USB devices attached to the guest (a keyboard, a serial adapter, a
-  camera), shown in the app's Devices section.
-- Youki as an alternative OCI runtime.
-- KVM virtual machines on Linux hosts.
-- Linux GUI apps from machines, shown on the host.
 
 ## Not planned
 
+- **Virtual machines with a desktop on Linux hosts.** Linux has good programs for that
+  already, and Linux machines (M7) cover the rest: hideCore's own would add little.
 - **Android and iOS as hosts.** Neither lets third-party apps create VMs
   (Android's Virtualization Framework needs a system permission), and
   emulating Linux there would be too slow to keep hideCore's promise. GPUI

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts the pinned docker CLI, Compose and buildx for one architecture, of macOS
 # unless Linux is asked for, in DEST: DEST/bin/docker and DEST/cli-plugins/docker-{compose,buildx}, each
-# checked against its pinned checksum. Downloads are kept in
+# checked against its pinned checksum. On macOS also DEST/bin/docker-credential-osxkeychain. Downloads are kept in
 # target/docker-cli/ between runs.
 # Usage: scripts/fetch-docker-cli.sh x86_64|aarch64 DEST [linux]
 set -euo pipefail
@@ -54,3 +54,11 @@ sum=BUILDX_${prefix}SHA256_$arch
 fetch "https://github.com/docker/buildx/releases/download/v$BUILDX/buildx-v$BUILDX.$system-$go_arch" \
     "buildx-$BUILDX-$system-$arch" "${!sum}"
 install -m 755 "$cache/buildx-$BUILDX-$system-$arch" "$dest/cli-plugins/docker-buildx"
+
+if [[ $system == darwin ]]; then
+    sum=CREDENTIALS_SHA256_$arch
+    name=docker-credential-osxkeychain
+    fetch "https://github.com/docker/docker-credential-helpers/releases/download/v$CREDENTIALS/$name-v$CREDENTIALS.darwin-$go_arch" \
+        "$name-$CREDENTIALS-$arch" "${!sum}"
+    install -m 755 "$cache/$name-$CREDENTIALS-$arch" "$dest/bin/$name"
+fi

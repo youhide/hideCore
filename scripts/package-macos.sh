@@ -37,7 +37,8 @@ for arch in x86_64 aarch64; do
     "$here/fetch-docker-cli.sh" "$arch" "$work/docker-$arch"
 done
 mkdir -p "$app/Contents/Resources/docker/bin" "$app/Contents/Resources/docker/cli-plugins"
-for tool in bin/docker cli-plugins/docker-compose cli-plugins/docker-buildx; do
+for tool in bin/docker bin/docker-credential-osxkeychain cli-plugins/docker-compose \
+    cli-plugins/docker-buildx; do
     lipo -create -output "$app/Contents/Resources/docker/$tool" \
         "$work/docker-x86_64/$tool" "$work/docker-aarch64/$tool"
 done

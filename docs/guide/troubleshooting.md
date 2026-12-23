@@ -12,9 +12,10 @@ hidecore status
 Open a new terminal: those that were open before hideCore's first start do not know the command yet. In tmux
 that is a new server: `tmux kill-server` ends the old one, with all that runs in it.
 
-If a new terminal does not know it either, open hideCore: it looks again at each opening. It adds its line to your
-shell's startup file only once, though. If something took the line out, as when that file comes back from
-a repository of your own, add it there:
+If a new terminal does not know it either, open hideCore's Welcome page. It says so when terminals find no
+docker command, and **Add It to Terminals** writes the line that is missing in your shell's startup file. hideCore
+writes it by itself only once: something may have taken it out since, as when that file comes back from a repository
+of your own. For a shell other than zsh, bash and fish, add it yourself:
 
 ```bash
 export PATH="$PATH:$HOME/.hidecore/bin"
@@ -27,6 +28,19 @@ export PATH="$PATH:$HOME/.hidecore/bin"
 - **Is `DOCKER_HOST` set?** Then Docker ignores the context. `unset DOCKER_HOST`, and take it out of your
   shell's settings.
 - **Does hideCore run?** `hidecore start` starts it, or says why it cannot.
+
+## docker pull says "error getting credentials"
+
+Another engine that was on your Mac kept registry passwords with a program of its own. It took the program
+along when it was removed, and left its name in Docker's settings. hideCore 0.3.0 and earlier bring none, and
+even public images fail. With [Homebrew](https://brew.sh):
+
+```bash
+brew install docker-credential-helper
+```
+
+If the message names `docker-credential-desktop`, open `~/.docker/config.json` as well, and change
+`"credsStore": "desktop"` to `"credsStore": "osxkeychain"`.
 
 ## My containers or images are gone
 

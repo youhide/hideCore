@@ -2,15 +2,15 @@
 
 use std::time::Duration;
 
-use gpui::{App, AppContext, Entity, Global, WindowBounds};
+use gpui::{App, AppContext, Entity, Global};
 
 use super::MenuBar;
 use crate::store::Store;
 use crate::window::MainWindow;
 use crate::{shown, window};
 
-/// What the window had when it went.
-struct Away(Entity<MainWindow>, WindowBounds);
+/// What the window showed when it went.
+struct Away(Entity<MainWindow>);
 
 impl Global for Away {}
 
@@ -72,10 +72,11 @@ pub fn put_away(cx: &mut App) {
     // Not while it is at work, as with the click that asked for this.
     cx.defer(|cx| {
         let Some(shown) = shown::take(cx) else { return };
-        let kept = shown.update(cx, |root, window, _| {
+        let kept = shown.update(cx, |root, window, cx| {
             let main = root.downcast::<MainWindow>().ok()?;
+            main.update(cx, |main, cx| main.keep_place(cx));
             window.remove_window();
-            Some(Away(main, window.window_bounds()))
+            Some(Away(main))
         });
         if let Ok(Some(away)) = kept {
             cx.set_global(away);
@@ -88,8 +89,8 @@ pub fn show_window(cx: &mut App) {
     if shown::window(cx).is_some() {
         shown::in_window(cx, |window, _| window.activate_window());
     } else if cx.has_global::<Away>() {
-        let Away(main, bounds) = cx.remove_global();
-        window::open(Some((main, bounds)), true, cx);
+        let Away(main) = cx.remove_global();
+        window::open(Some(main), true, cx);
     } else if is_early(cx) {
         window::open(None, true, cx);
     }

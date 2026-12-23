@@ -43,7 +43,7 @@
   <main id="top">
     <section class="hero">
       <a class="pill" data-release-pill href="https://github.com/youhide/hideCore/releases">
-        <span class="dot"></span><span data-release-label>The first release is out</span><span class="arrow">→</span>
+        <span class="dot"></span><span data-release-label>See what is new in the latest release</span><span class="arrow">→</span>
       </a>
       <h1>Run everything.<br><span class="grad">Natively.</span></h1>
       <p class="lede">Docker containers and Linux machines, in one small VM that sleeps when nobody uses it, with an app to see and run them all. Written in Rust, free and open source.</p>
@@ -51,7 +51,7 @@
         <a class="btn primary" href="#download" data-primary-download><span data-primary-label>Download hideCore</span></a>
         <a class="btn ghost" href="guide/">Read the guide</a>
       </div>
-      <p class="fine">Free · MIT or Apache-2.0 · macOS and Linux, and Windows later</p>
+      <p class="fine">Free · MIT or Apache-2.0 · macOS and Linux, with Windows in the works</p>
 
       <div class="showcase" data-tilt>
         <img class="window shot" src="assets/projects.webp" width="2160" height="1402" fetchpriority="high" alt="The hideCore window: the Compose projects shop and blog in a list, and shop open beside it, with its services, their addresses and actions">
@@ -158,11 +158,15 @@
         <p class="sub">None of this can be used today.</p>
       </div>
       <ol class="next">
-        <li class="reveal"><span class="tag now">Next</span><h3>Apple silicon</h3><p>Measured on an M5, with amd64 images through Rosetta. It is the machine that decides when hideCore is ready.</p></li>
-        <li class="reveal"><span class="tag">Next</span><h3>Published benchmarks</h3><p>The scenarios of the method, on both Macs, with their raw results in the repository.</p></li>
-        <li class="reveal"><span class="tag">v0.3</span><h3>Containers by IP</h3><p>Every port and protocol of a container from the Mac, without publishing it, and a network that gets along with company VPNs.</p></li>
-        <li class="reveal"><span class="tag">v0.4</span><h3>Editors in a machine</h3><p>VS Code, Zed and JetBrains' IDEs working in a Linux machine over <code>ssh</code>, checked one by one.</p></li>
-        <li class="reveal"><span class="tag">Later</span><h3>Windows</h3><p>The same app and the same commands, on WSL2.</p></li>
+        <li class="reveal"><span class="tag now">In the works</span><h3>Windows</h3><p>The same app and the same commands, on WSL2. Containers already run on a first computer; what is left is hot reload, the app and an installer.</p></li>
+        <li class="reveal"><span class="tag now">In the works</span><h3>An app you can do everything in</h3><p>Run, make and change things from every page, with a menu under the right mouse button and no terminal.</p></li>
+        <li class="reveal"><span class="tag">Next</span><h3>Published benchmarks</h3><p>On Intel and on an M5, with amd64 images through Rosetta there, and the raw results in the repository. hideCore runs on Apple silicon today, but is not measured on it.</p></li>
+        <li class="reveal"><span class="tag">Next</span><h3>Containers by IP</h3><p>Every port and protocol of a container from the Mac, without publishing it, and a network that gets along with company VPNs.</p></li>
+        <li class="reveal"><span class="tag">Next</span><h3>Editors in a machine</h3><p>VS Code, Zed and JetBrains' IDEs working in a Linux machine over <code>ssh</code>, checked one by one.</p></li>
+        <li class="reveal"><span class="tag">Later</span><h3>Snapshots and clones</h3><p>A machine as it was before you broke it, or a second one just like it. Volumes after that.</p></li>
+        <li class="reveal"><span class="tag">Later</span><h3>Kubernetes</h3><p>A small cluster next to your containers, off until you ask for it.</p></li>
+        <li class="reveal"><span class="tag">Later</span><h3>Docker on another computer</h3><p>Its containers in the same app, over SSH.</p></li>
+        <li class="reveal"><span class="tag">Later</span><h3>More of the hardware</h3><p>USB devices, windows of graphical Linux programs, and virtual machines at full speed on an M3 or newer.</p></li>
       </ol>
     </section>
 
@@ -205,7 +209,7 @@
           <p><code>.deb</code> for Debian and Ubuntu, x64. Your own kernel, with no VM in between.</p>
           <span class="go">Download</span>
         </a>
-        <article class="platform reveal"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.1l7.4-1v7.1H3V5.1zm8.3-1.1L21 2.6v8.6h-9.7V4zM3 12.1h7.4v7.1L3 18.2v-6.1zm8.3 0H21v8.6l-9.7-1.4v-7.2z"/></svg><h3>Windows</h3><p>WSL2, on Windows 10 and 11.</p><span class="tag">Later</span></article>
+        <article class="platform reveal"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.1l7.4-1v7.1H3V5.1zm8.3-1.1L21 2.6v8.6h-9.7V4zM3 12.1h7.4v7.1L3 18.2v-6.1zm8.3 0H21v8.6l-9.7-1.4v-7.2z"/></svg><h3>Windows</h3><p>WSL2, on Windows 10 and 11.</p><span class="tag now">In the works</span></article>
       </div>
       <p class="fine center">macOS with Homebrew: <code>brew install --cask youhide/tap/hidecore</code> · Other Linux: an <a href="https://github.com/youhide/hideCore/releases/latest/download/hidecore.x86_64.rpm">.rpm</a> for Fedora, or the <a href="https://github.com/youhide/hideCore/releases/latest/download/hideCore-x86_64.AppImage">AppImage</a> · <a href="guide/install.html#what-linux-needs">What Linux needs</a> · <a href="https://github.com/youhide/hideCore/releases">ARM packages, checksums and all releases</a></p>
     </section>

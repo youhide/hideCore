@@ -31,6 +31,9 @@ Copy it:
 hidecore migrate --from NAME
 ```
 
+On Linux, `default` is the Docker that your distribution's packages install. It lets in only root and the
+group `docker`: `hidecore migrate` says how to get in.
+
 ## What is copied
 
 - **Images** that have a tag.

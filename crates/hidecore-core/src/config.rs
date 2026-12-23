@@ -243,6 +243,8 @@ pub struct AppConfig {
     /// as `"iTerm"`, and a program's elsewhere. `None`: the system's own
     /// choice.
     pub terminal: Option<String>,
+    /// The colors: `"system"`, `"dark"` or `"light"`.
+    pub theme: Appearance,
     /// Start hideCore when the user logs in, with its item in the menu bar or the tray
     /// and no window. Without it, hideCore starts when the app opens (ADR 0035).
     pub login: bool,
@@ -256,10 +258,21 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             terminal: None,
+            theme: Appearance::System,
             login: true,
             menu_bar: true,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    /// As the system is, and changing with it.
+    #[default]
+    System,
+    Dark,
+    Light,
 }
 
 #[derive(Debug, thiserror::Error)]

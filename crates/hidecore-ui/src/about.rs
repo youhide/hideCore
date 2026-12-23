@@ -18,7 +18,6 @@ const TITLE: &str = "About hideCore";
 const VERSION: &str = concat!("Version ", env!("CARGO_PKG_VERSION"));
 const AUTHOR: &str = "Youri Theodora Kopoulos Kirchner Mattar";
 const AUTHOR_PAGE: &str = "https://github.com/youhide";
-const WEBSITE: &str = "https://youhide.github.io/hideCore/";
 const REPOSITORY: &str = "https://github.com/youhide/hideCore";
 const SPONSOR: &str = "https://github.com/sponsors/youhide";
 
@@ -115,11 +114,17 @@ impl Render for About {
             .child(AUTHOR);
         let link = |id: &'static str, label: &'static str, url: &'static str| {
             button(id, label, colors)
+                .w(px(96.))
                 .h(px(32.))
+                .justify_center()
+                .font_weight(FontWeight::MEDIUM)
                 .text_sm()
                 .on_click(move |_, _, cx| cx.open_url(url))
         };
         let sponsor = main_button("sponsor", "Sponsor", colors)
+            .w(px(96.))
+            .px_0()
+            .justify_center()
             .gap_1p5()
             .child(icon(Icon::Heart, px(13.), colors.on_accent))
             .on_click(|_, _, cx| cx.open_url(SPONSOR));
@@ -173,7 +178,7 @@ impl Render for About {
                     .mt(px(22.))
                     .flex()
                     .gap_2()
-                    .child(link("website", "Website", WEBSITE))
+                    .child(link("docs", "Docs", crate::GUIDE))
                     .child(link("repository", "GitHub", REPOSITORY))
                     .child(sponsor),
             )

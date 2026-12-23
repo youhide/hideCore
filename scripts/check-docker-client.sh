@@ -41,6 +41,8 @@ docker run --rm --init --privileged -v hidecore-guest-build:/build -v "$PWD:/src
   sed "s/^/+/; s/ / +/g" /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control
   cd /src
   export CARGO_TARGET_DIR=/build/target-linux TMPDIR=/var/lib/docker
+  # As in check-linux.sh, with which it shares the folder.
+  export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
   export RUST_BACKTRACE=1
   exec timeout 1500 cargo test --locked -p hidecore-client -- --ignored "$@"
 ' sh "$@"

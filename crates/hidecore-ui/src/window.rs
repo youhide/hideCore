@@ -7,11 +7,12 @@ mod pictures;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     Action, AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
     IntoElement, KeyDownEvent, MouseMoveEvent, PlatformInput, Render, Role, ScrollHandle,
-    SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations,
+    SharedString, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations,
     WindowOptions, div, point, prelude::*, px, size,
 };
 
@@ -22,6 +23,7 @@ use crate::containers::Containers;
 use crate::engine;
 use crate::icons::{Icon, icon};
 use crate::images::Images;
+use crate::layout::{Layout, Split, Splits};
 use crate::list::{List, ListEvent};
 use crate::machines::Machines;
 #[cfg(not(target_os = "macos"))]
@@ -29,6 +31,7 @@ use crate::menu_bar::Early;
 use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
 use crate::new_machine::{NewMachine, NewMachineEvent};
+use crate::placement::Placement;
 use crate::projects::Projects;
 use crate::remembered::Remembered;
 use crate::scroll_bar;
@@ -43,14 +46,15 @@ use crate::volumes::Volumes;
 use crate::welcome::{Welcome, WelcomeEvent};
 use crate::widgets::{button, caption, icon_button, pressable, strip};
 use crate::{
-    CheckForUpdates, CloseWindow, FocusNext, FocusPrevious, OpenSettings, Search, ShowWelcome,
-    ToggleSidebar, chrome,
+    CheckForUpdates, CloseWindow, FocusNext, FocusPrevious, OpenSettings, Search, ShowSection,
+    ShowWelcome, ToggleSidebar, chrome,
 };
 
-const SIDEBAR_WIDTH: f32 = 210.;
 const TITLE: &str = "hideCore";
-/// The window's, when the app opens.
+/// The window's, when the app opens for the first time.
 const SIZE: (f32, f32) = (1080., 700.);
+/// How long the window has to stay somewhere for that to be written down.
+const SETTLED: Duration = Duration::from_millis(400);
 
 /// What the sidebar offers. A section is added here once it works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +89,17 @@ impl Section {
         ("General", &[Self::Activity, Self::Commands, Self::Settings]),
     ];
 
-    fn title(self) -> &'static str {
+    /// The sidebar's, with their places in it. The settings have a shortcut of their
+    /// own, as everywhere.
+    pub fn numbered() -> impl Iterator<Item = (usize, Self)> {
+        let sections = Self::GROUPS.iter().flat_map(|(_, sections)| *sections);
+        sections
+            .copied()
+            .filter(|section| *section != Self::Settings)
+            .enumerate()
+    }
+
+    pub fn title(self) -> &'static str {
         match self {
             Self::Projects => "Projects",
             Self::Containers => "Containers",
@@ -134,6 +148,7 @@ impl Section {
 pub struct MainWindow {
     section: Section,
     sidebar: Sidebar,
+    layout: Layout,
     /// The sidebar's button keeps the keyboard when it moves with it.
     sidebar_button: FocusHandle,
     sections: ScrollHandle,
@@ -163,6 +178,9 @@ pub struct MainWindow {
     /// In a window that took another's place: GPUI has the pointer where it was in
     /// that one, on what closed it, until it moves over this one.
     pointer_is_old: bool,
+    /// Where the window went, until that is written down.
+    moved: Option<Placement>,
+    settling: Option<Task<()>>,
     menu_bar: Entity<MenuBar>,
     _subscriptions: Vec<Subscription>,
 }
@@ -177,17 +195,22 @@ pub fn hand_over(action: &impl Action, cx: &mut App) {
     });
 }
 
-/// Opens the app's window. `main` is what one showed before it, and `bounds` where.
-/// `show` is false where the app opens only for its item in the menu bar or the tray.
-pub fn open(before: Option<(Entity<MainWindow>, WindowBounds)>, show: bool, cx: &mut App) {
-    let (main, bounds) = before.unzip();
-    let bounds = bounds.unwrap_or_else(|| {
-        let size = size(px(SIZE.0), px(SIZE.1));
-        WindowBounds::Windowed(Bounds::centered(None, size, cx))
-    });
+/// Opens the app's window, where it was the last time. `main` is what one showed
+/// before it. `show` is false where the app opens only for its item in the menu bar or
+/// the tray.
+pub fn open(main: Option<Entity<MainWindow>>, show: bool, cx: &mut App) {
+    let place = Remembered::get(cx).window.as_ref();
+    let (bounds, display_id) = place
+        .and_then(|place| place.to_window(cx))
+        .unwrap_or_else(|| {
+            let size = size(px(SIZE.0), px(SIZE.1));
+            let bounds = Bounds::centered(None, size, cx);
+            (WindowBounds::Windowed(bounds), None)
+        });
     cx.open_window(
         WindowOptions {
             window_bounds: Some(bounds),
+            display_id,
             titlebar: Some(TitlebarOptions {
                 title: Some(TITLE.into()),
                 appears_transparent: true,
@@ -220,6 +243,22 @@ pub fn open(before: Option<(Entity<MainWindow>, WindowBounds)>, show: bool, cx: 
     .detach_and_log_err(cx);
 }
 
+impl Splits for MainWindow {
+    fn layout(&mut self) -> &mut Layout {
+        &mut self.layout
+    }
+
+    fn room(&self, window: &Window) -> f32 {
+        let width = window.viewport_size().width.as_f32();
+        let sidebar = if self.sidebar.shows() && !self.sidebar.floats() {
+            self.layout.sidebar_in(width) + 1.
+        } else {
+            0.
+        };
+        width - chrome::SURROUNDINGS - sidebar
+    }
+}
+
 impl MainWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let section = Section::Projects;
@@ -250,6 +289,7 @@ impl MainWindow {
         let mut this = Self {
             section,
             sidebar,
+            layout: Layout::remembered(cx),
             sidebar_button: cx.focus_handle(),
             sections: ScrollHandle::new(),
             show_section: Rc::new(Cell::new(true)),
@@ -260,6 +300,7 @@ impl MainWindow {
                 }),
                 shown::each(window, cx, |window, cx| {
                     cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
+                        this.moved(window, cx);
                         if this.pointer_is_old {
                             // It asks for the pointer again with every size.
                             let nowhere = MouseMoveEvent {
@@ -297,6 +338,10 @@ impl MainWindow {
                         search.set_placeholder(hint);
                     });
                 }),
+                cx.on_app_quit(|this, cx| {
+                    this.keep_place(cx);
+                    Remembered::saved(cx)
+                }),
                 // Its line shows how a copy goes while it is closed.
                 cx.observe(&welcome, |_, _, cx| cx.notify()),
                 // The foot of the sidebar tells the engine's state.
@@ -320,8 +365,16 @@ impl MainWindow {
             welcome,
             welcoming: false,
             pointer_is_old: false,
+            moved: None,
+            settling: None,
             menu_bar,
         };
+        // Where the user was the last time.
+        let last = Remembered::get(cx).section.as_deref();
+        let last = Section::numbered().find(|(_, section)| Some(section.title()) == last);
+        if let Some((_, section)) = last {
+            this.select(section, cx);
+        }
         this.show_in(window, cx);
         #[cfg(feature = "pictures")]
         pictures::take(window, cx);
@@ -335,7 +388,8 @@ impl MainWindow {
     /// Makes `window` its own: the first, and each that comes after it on Linux and Windows.
     fn show_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         shown::set(window, cx);
-        cx.set_global(Colors::of(window.appearance()));
+        cx.set_global(Colors::chosen(window, cx));
+        window.set_window_title(self.section.title());
         self.sidebar.fit(window.viewport_size().width.as_f32());
         crate::set_menus(self.sidebar.shows(), cx);
         window.focus(&self.focus_handle, cx);
@@ -352,6 +406,24 @@ impl MainWindow {
             false
         });
         cx.notify();
+    }
+
+    /// Notes where the window is, and writes it down once it has stayed there a moment.
+    fn moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.moved = Some(Placement::of(window, cx));
+        self.settling = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLED).await;
+            let _ = this.update(cx, |this, cx| this.keep_place(cx));
+        }));
+    }
+
+    /// Writes down where the window went, if it did.
+    pub fn keep_place(&mut self, cx: &mut Context<Self>) {
+        if let Some(place) = self.moved.take()
+            && Remembered::get(cx).window.as_ref() != Some(&place)
+        {
+            Remembered::change(cx, |remembered| remembered.window = Some(place));
+        }
     }
 
     /// Closing the window quits, unless the app can be found in the menu bar or the
@@ -378,7 +450,7 @@ impl MainWindow {
     }
 
     fn appearance_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.set_global(Colors::of(window.appearance()));
+        cx.set_global(Colors::chosen(window, cx));
         cx.refresh_windows();
     }
 
@@ -437,6 +509,11 @@ impl MainWindow {
             search.set_placeholder(section.search_hint());
         });
         self.section = section;
+        let title = section.title();
+        if section != Section::Settings && Remembered::get(cx).section.as_deref() != Some(title) {
+            Remembered::change(cx, |remembered| remembered.section = Some(title.into()));
+        }
+        shown::in_window(cx, move |window, _| window.set_window_title(title));
         self.show_section.set(true);
         if self.sidebar.floats() {
             self.sidebar.dismiss();
@@ -566,6 +643,8 @@ impl MainWindow {
 
     fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = Colors::get(cx);
+        let width = window.viewport_size().width.as_f32();
+        let width = self.layout.sidebar_in(width);
         let groups = Section::GROUPS.map(|(title, sections)| {
             let rows: Vec<_> = sections
                 .iter()
@@ -590,11 +669,12 @@ impl MainWindow {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(width))
             .h_full()
             .bg(colors.sidebar)
-            .border_r_1()
-            .border_color(colors.border)
+            .when(self.sidebar.floats(), |sidebar| {
+                sidebar.border_r_1().border_color(colors.border)
+            })
             .child(
                 chrome::bar("sidebar-bar", colors)
                     .border_color(gpui::transparent_black())
@@ -795,17 +875,17 @@ impl Render for MainWindow {
                     .child(self.render_bar(pane.is_none(), window, cx))
                     .child(div().flex_1().min_h_0().child(section)),
             )
+            .children(
+                pane.is_some()
+                    .then(|| self.layout.divider(Split::Pane, cx).into_any_element()),
+            )
             .children(pane.map(|pane| {
-                div()
-                    .flex_none()
-                    .w(gpui::relative(0.56))
-                    .h_full()
-                    .border_l_1()
-                    .border_color(colors.border)
-                    .child(pane)
+                let width = self.layout.pane_in(self.room(window));
+                div().flex_none().w(px(width)).h_full().child(pane)
             }));
         let copying = self.welcome.update(cx, |welcome, cx| welcome.line(cx));
         let making = self.render_making(cx);
+        let beside = self.sidebar.shows() && !self.sidebar.floats();
         let content = div()
             .size_full()
             .relative()
@@ -817,10 +897,8 @@ impl Render for MainWindow {
             content.child(self.welcome.clone())
         } else {
             content
-                .children(
-                    (self.sidebar.shows() && !self.sidebar.floats())
-                        .then(|| self.render_sidebar(window, cx)),
-                )
+                .children(beside.then(|| self.render_sidebar(window, cx)))
+                .children(beside.then(|| self.layout.divider(Split::Sidebar, cx)))
                 .child(
                     div()
                         .flex()
@@ -847,7 +925,8 @@ impl Render for MainWindow {
                         .child(self.render_sidebar(window, cx).shadow_lg())
                 }))
         }
-        .children(captions);
+        .children(captions)
+        .children(self.layout.dragging(cx));
         div()
             .id("main")
             .role(Role::Application)
@@ -884,6 +963,15 @@ impl Render for MainWindow {
                     this.welcome(false, window, cx);
                 }
                 this.select(Section::Settings, cx);
+            }))
+            .on_action(cx.listener(|this, asked: &ShowSection, window, cx| {
+                let section = Section::numbered().nth(asked.0);
+                if let Some((_, section)) = section {
+                    if this.welcoming {
+                        this.welcome(false, window, cx);
+                    }
+                    this.select(section, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {
                 this.updates.update(cx, Updates::look_now);

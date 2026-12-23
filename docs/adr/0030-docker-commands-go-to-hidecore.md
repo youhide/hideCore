@@ -36,6 +36,12 @@ from a repository of the user's, so the first page says when terminals find no `
 has a button that writes the line again. `leave` and `delete` take it out, and the file
 is then what it was, byte for byte.
 
+On a Mac that folder also has `docker-credential-osxkeychain`, from Docker's own
+releases. Docker's configuration names the program that keeps registry passwords, and an
+engine that is removed takes the program along and leaves the name. From then on
+`docker pull` fails, for public images too. It is there under the name that Docker Desktop
+leaves as well, and at the end of the `PATH`: any other of these names comes first.
+
 A first start can end before its daemon answers: it was slow, or macOS waited for the user
 to allow it in Login Items. So the line and Docker's tools come before the daemon, and the
 app finishes the rest (`hidecore set-up`) each time it opens on a daemon that runs, and
