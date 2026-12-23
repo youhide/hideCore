@@ -40,7 +40,13 @@ On a Mac that folder also has `docker-credential-osxkeychain`, from Docker's own
 releases. Docker's configuration names the program that keeps registry passwords, and an
 engine that is removed takes the program along and leaves the name. From then on
 `docker pull` fails, for public images too. It is there under the name that Docker Desktop
-leaves as well, and at the end of the `PATH`: any other of these names comes first.
+leaves as well, and at the end of the `PATH`: any other of these names comes first. On Windows it is
+`docker-credential-wincred`, with Windows' own store, under both names too.
+
+On Windows nothing is linked, which takes an administrator there. hideCore's folders with
+`hidecore` and `docker` go to the end of the user's own `PATH`, once and with a note of what was
+put there, and Docker's `config.json` is told of the folders with Compose and buildx where it has
+none (`cliPluginsExtraDirs`).
 
 A first start can end before its daemon answers: it was slow, or macOS waited for the user
 to allow it in Login Items. So the line and Docker's tools come before the daemon, and the

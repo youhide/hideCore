@@ -87,7 +87,7 @@ pub fn stop(paths: &Paths) -> io::Result<bool> {
 
 /// Has the app quit, which may be in the tray, with its program about to go. It does so
 /// for one of another version that opens (`instance.rs` there), and this is none.
-pub fn close_app() {
+pub fn close_app(_: &Paths) {
     const APP: [&str; 4] = [
         "io.github.youhide.hidecore",
         "/io/github/youhide/hidecore",
@@ -130,23 +130,39 @@ pub fn editor() -> Command {
     Command::new(found.unwrap_or("vi"))
 }
 
-/// Deletes the data folder. Files in it belong to the users of containers,
-/// which only the box's launcher may touch.
-pub fn remove_data(folder: &Path) -> io::Result<()> {
-    if !folder.exists() {
-        return Ok(());
+/// What `hidecore delete` deletes.
+pub struct Data(PathBuf);
+
+impl Data {
+    #[expect(clippy::unnecessary_wraps, reason = "as on Windows")]
+    pub fn of(paths: &Paths) -> io::Result<Self> {
+        Ok(Self(paths.data_dir.clone()))
     }
-    let status = Command::new(app()?.join("guest/hidecore-guest"))
-        .arg("box-delete")
-        .arg(folder)
-        .status()?;
-    if status.success() {
-        return Ok(());
+
+    /// Where it is, for who is asked.
+    pub fn place(&self) -> String {
+        self.0.display().to_string()
     }
-    Err(io::Error::other(format!(
-        "{} could not be deleted",
-        folder.display()
-    )))
+
+    /// Deletes the data folder. Files in it belong to the users of containers,
+    /// which only the box's launcher may touch.
+    pub fn remove(&self) -> io::Result<()> {
+        let folder = &self.0;
+        if !folder.exists() {
+            return Ok(());
+        }
+        let status = Command::new(app()?.join("guest/hidecore-guest"))
+            .arg("box-delete")
+            .arg(folder)
+            .status()?;
+        if status.success() {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "{} could not be deleted",
+            folder.display()
+        )))
+    }
 }
 
 /// Deletes what is in the data folder and not the user's: the unpacked system, the

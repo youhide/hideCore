@@ -8,9 +8,9 @@ use hidecore_core::machine::{
     Choices, DISTROS, Machine, NewMachine, Progress, Session, Share, check_name, find,
 };
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
+use hidecore_platform::ipc::BlockingStream as Socket;
 
 use crate::control::Client;
-use crate::socket::Socket;
 
 /// The machines there are. It does not start the VM.
 pub fn list(client: &mut Client) -> io::Result<Vec<Machine>> {
@@ -43,9 +43,7 @@ pub fn new(
         distro: distro.id.to_owned(),
         release: release.to_owned(),
         user: user.into_owned(),
-        zone: std::fs::read_link("/etc/localtime")
-            .ok()
-            .and_then(|file| zone_of(&file)),
+        zone: zone(),
         choices,
     })
 }
@@ -59,7 +57,16 @@ pub fn free_name(distro: &str, machines: &[Machine]) -> String {
         .expect("there is always one more number")
 }
 
+/// This computer's time zone.
+fn zone() -> Option<String> {
+    #[cfg(windows)]
+    return hidecore_platform::windows::zone();
+    #[cfg(not(windows))]
+    zone_of(&std::fs::read_link("/etc/localtime").ok()?)
+}
+
 /// `America/Sao_Paulo`, from the file that `/etc/localtime` is a link to.
+#[cfg(any(not(windows), test))]
 fn zone_of(file: &Path) -> Option<String> {
     let (_, zone) = file.to_str()?.split_once("/zoneinfo/")?;
     Some(zone.to_owned())
@@ -72,7 +79,9 @@ pub fn share(text: &str, home: &Path) -> io::Result<Share> {
     let path = match share.path.strip_prefix('~') {
         // Joined with nothing, a path gets a slash at its end.
         Some("" | "/") => home.to_owned(),
-        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        Some(rest) if rest.starts_with(std::path::is_separator) => {
+            home.join(rest.trim_start_matches(std::path::is_separator))
+        }
         _ => PathBuf::from(&share.path),
     };
     let path = std::path::absolute(path)?;

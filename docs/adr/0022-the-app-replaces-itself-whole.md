@@ -1,7 +1,7 @@
 # 0022. The app updates by replacing itself, whole, when the user says so
 
-- **Status:** Accepted, and tried on both: see the trial below. Linux: see its own
-  section.
+- **Status:** Accepted, and tried on both: see the trial below. Linux and Windows: see
+  their own sections.
 - **Date:** 2026-12-22
 
 ## Context
@@ -112,15 +112,37 @@ release, and hideCore is to do the same. Three things are different here:
     theft. A signature of our own would close that, with a key to keep and a way to
     replace it: a decision of its own.
 
+### On Windows
+
+12. **The installer replaces the app.** Windows lets nobody replace a program that runs, and what
+    is installed is also in the registry, for Windows to remove. So what is downloaded is the release's
+    installer ([ADR 0033](0033-on-windows-the-box-runs-in-a-wsl-distribution.md), 9). It waits as
+    `hideCore-update.exe` beside hideCore's folder. **Restart Now** starts it, without a window and
+    without questions, after the same question of ours.
+13. The installer then does what steps 4b to 4d do elsewhere: it has the installed `hidecore stop
+    --for-update` end the app, the engine and the daemon, puts the files in place, and opens the new
+    app. **There is no exchange in one step.** An installer that fails after the stop takes back what it
+    did, and opens the old app again. One that is ended by force, or a computer that loses its power
+    in those seconds, may leave a hideCore with files of both: the installer, opened by hand, puts it right.
+    The data is not touched by any of it. What the installer did is in `~/.hidecore/logs/update.log`.
+14. **It is checked by GitHub's SHA-256,** after the download and again before it starts, and by the
+    version in its file. What point 11 says of that holds here too, as long as the installer has no
+    signature. With one, the update is to compare it with that of the app, as on a Mac.
+15. Only a hideCore that the installer put there updates itself: `unins000.exe` is beside it.
+
+*Considered:* unpacking a new folder beside the old one and exchanging them once hideCore has stopped, as
+elsewhere. What Windows knows of the installed hideCore would stay the old one's, and the removal would
+work from a list of files that are not there.
+
 ### Data, and going back
 
-12. The data folder says which version last used it and the number of its format
+16. The data folder says which version last used it and the number of its format
    (`~/.hidecore/data.json`). The number changes only when an older hideCore
    could not use the data any more, as when Docker changes its own. **A hideCore
    that finds a larger number does not start**, and says which version it takes:
    an old engine on newer data may damage it. With the same number, going back
    works.
-13. A `config.toml` with a setting that an older version does not know stops
+17. A `config.toml` with a setting that an older version does not know stops
    that one too, with the setting's name. It is not changed.
 
 ## The trial on a Mac
@@ -140,6 +162,20 @@ place of GitHub:
 
 launchd took the new version, signed with the same Developer ID, at the first try.
 
+## The trial on Windows
+
+On 23 December 2026, on Windows 11 with WSL 3, with real installers of three versions, in a folder of
+their own, a small Linux machine running, and a server on the same computer in place of GitHub:
+
+| Tried | What happened |
+|---|---|
+| **Install**, then **Restart Now** | The installer was loaded and checked. The question named the machine that would stop |
+| The update | The app closed after 1 s, the new one was open after 5 s and its daemon after 6 s. The machine ran again by itself. What had waited was gone |
+| An installer that may not write one of the files | It took back what it did and opened the old app after 3.5 s. The engine and the machine came back, and the app offered the version again |
+| Removing it | The folder, the entry in Windows' list and Docker's context were gone, and the `PATH` was as before. The data was there |
+
+Not tried: an installer ended by force in the middle, and a computer that loses its power then.
+
 ## Alternatives considered
 
 - **Install while everything runs, and restart later,** as hideTerm: between
@@ -157,13 +193,12 @@ launchd took the new version, signed with the same Developer ID, at the first tr
 - `hidecore-update` has the steps and no window. What is the Mac's is behind one
   small interface, so that the order, the interruptions and the failures are
   tested on Linux, against a server of releases on the same machine.
-- There is an update only where there is an engine: on Windows the app does not
-  look yet.
 - The download needs room for the package and for a second bundle, until the
   next start.
 - A release must have a file that ends in `-macos-universal.dmg` with
   `hideCore.app` in it, signed with the same Developer ID as the last one, and
   files that end in `-x86_64.AppImage` and `-aarch64.AppImage`, which say in their
-  desktop entry which version they are (`X-AppImage-Version`).
+  desktop entry which version they are (`X-AppImage-Version`). For Windows it needs one that ends in
+  `-windows-x86_64-setup.exe`, with the version in its file.
 - The format number starts at 1 with the first release: earlier versions could
   not read it.

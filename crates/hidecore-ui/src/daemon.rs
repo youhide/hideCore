@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use hidecore_client::control::Client;
+use hidecore_core::model::Certificates;
 use hidecore_core::paths::Paths;
+use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
 /// How far the app's own start has come.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -21,20 +23,32 @@ pub enum Start {
 /// The `hidecore` this app came with. `None` for an app by itself, as
 /// `cargo run` starts it: whoever runs that runs a daemon too.
 pub fn command() -> Option<PathBuf> {
-    beside(&std::env::current_exe().ok()?.canonicalize().ok()?)
+    let exe = std::env::current_exe().ok()?;
+    // Windows gives a real path in a form that many programs do not take.
+    let exe = if cfg!(windows) {
+        exe
+    } else {
+        exe.canonicalize().ok()?
+    };
+    beside(&exe)
 }
 
 /// What says that the programs are in a whole hideCore: its `hidecore` starts
 /// only that.
 const WHOLE: &str = if cfg!(target_os = "linux") {
     "guest/hidecore-guest"
+} else if cfg!(windows) {
+    // What Cargo builds is in no folder of this name.
+    "bin/hidecored.exe"
 } else {
     "Info.plist"
 };
 
 fn beside(exe: &Path) -> Option<PathBuf> {
     let programs = exe.parent()?;
-    let command = programs.join("hidecore");
+    let command = programs
+        .join("hidecore")
+        .with_extension(std::env::consts::EXE_EXTENSION);
     let whole = programs.parent()?.join(WHOLE);
     (whole.is_file() && command.is_file()).then_some(command)
 }
@@ -55,9 +69,25 @@ pub fn is_missing() -> bool {
     Paths::current().is_some_and(|paths| !Client::is_current(&paths.control_socket))
 }
 
+/// Those of this computer that the engine trusts. `None` if that is turned off, or while
+/// nobody answers. Not for the window's thread.
+pub fn certificates() -> Option<Certificates> {
+    let mut client = Client::connect(&Paths::current()?.control_socket).ok()??;
+    match client.ask(&ClientMessage::Status).ok()? {
+        ServerMessage::Status(status) => status.certificates,
+        _ => None,
+    }
+}
+
 /// Runs `hidecore start` to its end.
 pub fn start(command: &Path) -> io::Result<()> {
     run(command, &["start"])
+}
+
+/// Starts the daemon alone, as a login does: what sleeps goes on sleeping.
+#[cfg(windows)]
+pub fn start_at_login(command: &Path) -> io::Result<()> {
+    run(command, &["start", hidecore_core::autostart::AT_LOGIN])
 }
 
 /// Runs `hidecore set-up`, for a daemon that runs already: a start that failed may
@@ -86,7 +116,15 @@ pub fn allow_machines() -> io::Result<()> {
 }
 
 fn run(command: &Path, args: &[&str]) -> io::Result<()> {
-    let output = Command::new(command)
+    let mut command = Command::new(command);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        /// No window for a program of the console: `CREATE_NO_WINDOW`.
+        const NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(NO_WINDOW);
+    }
+    let output = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -118,17 +156,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_bundle_has_the_command() {
+    fn only_a_whole_one_has_the_command() {
         let root = tempfile::tempdir().unwrap();
-        let programs = root.path().join("hideCore.app/Contents/MacOS");
+        let app = root.path().join("hideCore");
+        let exe = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        // As Cargo leaves them, all in one folder.
+        let programs = app.join("debug");
         fs::create_dir_all(&programs).unwrap();
-        fs::write(programs.join("hidecore"), "").unwrap();
-        let app = programs.join("hidecore-ui");
-        assert_eq!(beside(&app), None);
-        let whole = root.path().join("hideCore.app/Contents").join(WHOLE);
+        for name in ["hidecore", "hidecored", "hidecore-ui"] {
+            fs::write(programs.join(exe(name)), "").unwrap();
+        }
+        assert_eq!(beside(&programs.join(exe("hidecore-ui"))), None);
+        let whole = app.join(WHOLE);
         fs::create_dir_all(whole.parent().unwrap()).unwrap();
         fs::write(whole, "").unwrap();
-        assert_eq!(beside(&app), Some(programs.join("hidecore")));
+        let programs = app.join("bin");
+        fs::create_dir_all(&programs).unwrap();
+        let app = programs.join(exe("hidecore-ui"));
+        assert_eq!(beside(&app), None);
+        fs::write(programs.join(exe("hidecore")), "").unwrap();
+        assert_eq!(beside(&app), Some(programs.join(exe("hidecore"))));
     }
 
     #[test]

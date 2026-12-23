@@ -12,7 +12,8 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
+use std::thread::JoinHandle;
 
 use hidecore_core::boxed::{DOOR, Spec};
 use hidecore_core::guest::BootConfig;
@@ -26,7 +27,7 @@ use rustix::process::{chroot, getgid, getuid, pivot_root};
 use rustix::thread::UnshareFlags;
 
 use crate::init::{self, AGENT, BASE, DATA, NETWORK, mount_fs, shared};
-use crate::{door, sys};
+use crate::{door, seal, sys};
 
 /// Where the box asks for names: `pasta` passes what comes here on to the
 /// computer's own server, also to one that listens only on its loopback.
@@ -60,33 +61,60 @@ fn failed(what: &str, error: impl std::fmt::Display) -> io::Error {
 fn this_program(role: &str, spec: &Spec) -> io::Result<Command> {
     let mut command = Command::new(std::env::current_exe()?);
     command
+        // It goes by its name, and may be the launcher of WSL's.
+        .arg0(AGENT)
         .arg(role)
         .arg(serde_json::to_string(spec).map_err(io::Error::other)?);
     Ok(command)
 }
 
-/// The launcher. Each side tells the other with a byte that its part is done.
+/// The launcher.
 pub fn launch(spec: &Spec) -> io::Result<ExitCode> {
     let folder = spec.data.parent().expect("in the data folder");
-    let ids = Ids::of(subids::keep(Path::new("/etc"), user(), folder)?);
+    let given = subids::keep(Path::new("/etc"), user(), folder)?;
+    let ended = start(spec, given, None)?.wait()?;
+    Ok(if ended.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Starts the box, and returns once it is whole but for what `box-init` does. Each side
+/// tells the other with a byte that its part is done.
+///
+/// Root may start one for an ordinary user, `owner`, whose number is the group's, too:
+/// then nothing in the box is root anywhere else, as if that user had started it. What it
+/// has to say then comes through a pipe, and nothing that root has open is left to it.
+pub fn start(spec: &Spec, given: Both, owner: Option<u32>) -> io::Result<Started> {
+    let ids = Ids::of(given, owner);
     let mut command = this_program("box-inside", spec)?;
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    if let Some(owner) = owner {
+        // Without root's groups, too.
+        command.uid(owner).gid(owner).stderr(Stdio::piped());
+        sys::leave_nothing_open()?;
+    }
     sys::end_with_parent(&mut command);
-    let mut inside = command.spawn()?;
-    let mut tell = inside.stdin.take().expect("piped");
-    let mut told = inside.stdout.take().expect("piped");
-    let pid = inside.id();
+    let mut inside = Started::new(command.spawn()?);
+    let mut tell = inside.child.stdin.take().expect("piped");
+    let mut told = inside.child.stdout.take().expect("piped");
+    let pid = inside.child.id();
     let result = (|| {
         fs::write(spec.cgroup.join("cgroup.procs"), pid.to_string())
             .map_err(|error| failed("its cgroup", error))?;
         tell.write_all(b"c")?;
         told.read_exact(&mut [0])?;
         for ids in &ids {
-            ids.give(pid)?;
+            if owner.is_some() {
+                ids.write(pid)?;
+            } else {
+                ids.give(pid)?;
+            }
         }
         tell.write_all(b"i")?;
         told.read_exact(&mut [0])?;
-        connect(spec, pid)?;
+        connect(spec, pid, owner)?;
         tell.write_all(b"n")
     })();
     if let Err(error) = result {
@@ -98,12 +126,34 @@ pub fn launch(spec: &Spec) -> io::Result<ExitCode> {
         }
         return Err(failed("the way in", ended));
     }
-    let ended = inside.wait()?;
-    Ok(if ended.success() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(inside)
+}
+
+/// A box that was started.
+pub struct Started {
+    pub child: Child,
+    /// Passes on what it says, if that comes through a pipe.
+    says: Option<JoinHandle<()>>,
+}
+
+impl Started {
+    fn new(mut child: Child) -> Self {
+        let says = child.stderr.take().map(|mut says| {
+            std::thread::spawn(move || {
+                let _ = io::copy(&mut says, &mut io::stderr());
+            })
+        });
+        Self { child, says }
+    }
+
+    /// Waits for its end, and until all is passed on that it said.
+    pub fn wait(&mut self) -> io::Result<ExitStatus> {
+        let ended = self.child.wait()?;
+        if let Some(says) = self.says.take() {
+            let _ = says.join();
+        }
+        Ok(ended)
+    }
 }
 
 fn user() -> u32 {
@@ -114,21 +164,25 @@ fn user() -> u32 {
 /// computer set aside for the user.
 struct Ids {
     program: &'static str,
+    /// The file of a process that has them.
+    file: &'static str,
     own: u32,
     given: Given,
 }
 
 impl Ids {
-    fn of(both: Both) -> [Self; 2] {
+    fn of(both: Both, owner: Option<u32>) -> [Self; 2] {
         [
             Self {
                 program: "newuidmap",
-                own: user(),
+                file: "uid_map",
+                own: owner.unwrap_or_else(user),
                 given: both.users,
             },
             Self {
                 program: "newgidmap",
-                own: getgid().as_raw(),
+                file: "gid_map",
+                own: owner.unwrap_or_else(|| getgid().as_raw()),
                 given: both.groups,
             },
         ]
@@ -144,6 +198,17 @@ impl Ids {
         let mut map = vec![[0, self.own, 1], [1, containers.first, containers.count]];
         map.extend(machines.map(|range| [subids::MACHINE, range.first, range.count]));
         map
+    }
+
+    /// Gives them as root, who needs nobody's leave.
+    fn write(&self, pid: u32) -> io::Result<()> {
+        let mut text = String::new();
+        for [here, there, count] in self.map() {
+            text += &format!("{here} {there} {count}\n");
+        }
+        // The kernel takes it in one piece, once.
+        fs::write(format!("/proc/{pid}/{}", self.file), text)
+            .map_err(|error| failed(self.file, error))
     }
 
     fn give(&self, pid: u32) -> io::Result<()> {
@@ -169,9 +234,13 @@ impl Ids {
 
 /// Has `pasta` carry the network of the process `pid`. It leaves by itself with
 /// that process.
-fn connect(spec: &Spec, pid: u32) -> io::Result<()> {
-    let output = Command::new(&spec.pasta)
-        .args(network(pid))
+fn connect(spec: &Spec, pid: u32, owner: Option<u32>) -> io::Result<()> {
+    let mut pasta = Command::new(&spec.pasta);
+    pasta.args(network(pid));
+    if let Some(owner) = owner {
+        pasta.uid(owner).gid(owner);
+    }
+    let output = pasta
         .output()
         .map_err(|error| failed(&spec.pasta.display().to_string(), error))?;
     if output.status.success() {
@@ -260,7 +329,7 @@ fn remove(folder: &Path) -> io::Result<()> {
 /// box has, or the one whose data is in `folder`.
 fn with_ids(role: &str, args: &[String], folder: Option<&Path>) -> ExitCode {
     let done = (|| {
-        let ids = Ids::of(subids::of(Path::new("/etc"), user(), folder)?);
+        let ids = Ids::of(subids::of(Path::new("/etc"), user(), folder)?, None);
         let mut child = Command::new(std::env::current_exe()?)
             .arg(role)
             .args(args)
@@ -323,6 +392,15 @@ fn apparmor_refuses() -> bool {
 
 /// The way in.
 pub fn inside(spec: &Spec) -> io::Result<ExitCode> {
+    match enter(spec) {
+        // The launcher gave up, and says why itself. The first complaint is the one that the
+        // user reads.
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(ExitCode::FAILURE),
+        ended => ended,
+    }
+}
+
+fn enter(spec: &Spec) -> io::Result<ExitCode> {
     let (mut told, mut tell) = (io::stdin(), io::stdout());
     let mut wait = || told.read_exact(&mut [0]);
     let mut done = || tell.write_all(b".").and_then(|()| tell.flush());
@@ -453,6 +531,11 @@ pub fn init(spec: &Spec) -> io::Result<ExitCode> {
     unmount("/run/oldroot", UnmountFlags::DETACH)?;
     fs::remove_dir("/run/oldroot")?;
     rustix::process::umask(Mode::from_raw_mode(0o022));
+    if spec.sealed {
+        // From here on, and for all that the agent starts.
+        sys::filter_calls(&seal::against_vsock(), false)
+            .map_err(|error| failed("its filter", error))?;
+    }
     let error = Command::new(AGENT)
         .arg("agent")
         .env_clear()
@@ -552,6 +635,7 @@ mod tests {
         let range = |first, count| subids::Range { first, count };
         let ids = Ids {
             program: "newuidmap",
+            file: "uid_map",
             own: 1000,
             given: Given {
                 containers: range(100_000, subids::CONTAINERS),

@@ -30,6 +30,26 @@ pub struct Spec {
     /// What the VM reads on its kernel's command line
     /// ([`crate::guest::BootConfig`]).
     pub boot: String,
+    /// Whether the box must not reach a computer around its VM (ADR 0033): nothing in it
+    /// can then make a socket of vsock, by any way.
+    #[serde(default)]
+    pub sealed: bool,
+}
+
+/// The first of what a box that did not start complained of in `console`, which is the
+/// nearest to the cause.
+pub fn first_complaint(console: &Path) -> Option<String> {
+    let console = std::fs::read_to_string(console).ok()?;
+    let mut said = console
+        .lines()
+        .filter_map(|line| Some(line.split_once(": box: ")?.1.to_owned()));
+    said.next()
+}
+
+/// Why a box did not start, from what it wrote to `console`.
+pub fn why(console: &Path) -> String {
+    first_complaint(console)
+        .unwrap_or_else(|| "the box ended without saying why: see `hidecore logs --vm`".to_owned())
 }
 
 /// The folder of [`Spec::run`] with the agent's sockets, one for each port it
@@ -39,4 +59,19 @@ pub const DOOR: &str = "door";
 /// The socket for `port` in the folder `door`.
 pub fn socket(door: &Path, port: u32) -> PathBuf {
     door.join(format!("{port}.sock"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_start_says_the_first_cause() {
+        let console = tempfile::NamedTempFile::new().unwrap();
+        assert!(why(console.path()).contains("hidecore logs"));
+        let said = "hidecore-guest [1.2]: box: no newuidmap on this computer\n\
+                    hidecore-guest [1.3]: box: failed to fill whole buffer\n";
+        std::fs::write(console.path(), said).unwrap();
+        assert_eq!(why(console.path()), "no newuidmap on this computer");
+    }
 }

@@ -2,7 +2,7 @@
 //! (ADR 0022): downloaded when the user says so, and put in this one's place
 //! when they say so again, since that stops what runs.
 //!
-//! There is nothing to update on a system without an engine. To see this
+//! What nobody installed, as a development build, is not updated. To see this
 //! there, build with the `testing` feature and start the app with
 //! `HIDECORE_TEST_UPDATE` naming a folder: a server in it says that there is a
 //! new version of an app that is only a folder.

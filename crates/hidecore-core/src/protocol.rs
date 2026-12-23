@@ -203,6 +203,7 @@ mod tests {
             domains: None,
             https: None,
             lost_ports: Vec::new(),
+            certificates: None,
             config: None,
             vm: None,
         })

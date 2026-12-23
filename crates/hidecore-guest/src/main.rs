@@ -6,8 +6,9 @@
 //! launcher and the init of the environments (`environment NAME`,
 //! `environment-init NAME`) and of the machines (`machine-…`), as
 //! `hidecore-runtime` what dockerd runs containers with, and as `mac` and
-//! `xdg-open` a program in a machine. Run by hand as any other PID (for a test), it
-//! skips the init duties and only listens.
+//! `xdg-open` a program in a machine. As `hidecore-launch` it starts the box in
+//! WSL, from outside of it, and as `mount` that program for WSL there. Run by hand as any other PID (for a test), it skips
+//! the init duties and only listens.
 
 /// Logs to the console with the time since boot, as the kernel does. Each
 /// line is one write, so the lines of the agent's processes never mix.
@@ -41,6 +42,8 @@ mod environment;
 #[cfg(target_os = "linux")]
 mod events;
 #[cfg(target_os = "linux")]
+mod hold;
+#[cfg(target_os = "linux")]
 mod hybrid;
 #[cfg(target_os = "linux")]
 mod init;
@@ -48,6 +51,8 @@ mod init;
 mod limits;
 #[cfg(target_os = "linux")]
 mod machine;
+#[cfg(target_os = "linux")]
+mod mount;
 #[cfg(target_os = "linux")]
 mod network;
 #[cfg(target_os = "linux")]
@@ -57,7 +62,13 @@ mod reaper;
 #[cfg(target_os = "linux")]
 mod replaced;
 #[cfg(target_os = "linux")]
+mod seal;
+#[cfg(target_os = "linux")]
 mod sys;
+#[cfg(target_os = "linux")]
+mod trust;
+#[cfg(target_os = "linux")]
+mod wsl;
 
 #[cfg(target_os = "linux")]
 use machine::launch;
@@ -69,6 +80,13 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = args.collect();
     if std::path::Path::new(&name).file_name() == Some(hybrid::RUNTIME.as_ref()) {
         return hybrid::runtime(&args);
+    }
+    if std::path::Path::new(&name).file_name() == Some(mount::NAME.as_ref()) {
+        return mount::run();
+    }
+    if std::path::Path::new(&name).file_name() == Some(wsl::NAME.as_ref()) {
+        limits::of_programs();
+        return wsl::run(&args);
     }
     let tool = std::path::Path::new(&name).file_name();
     if let Some(code) = tool
@@ -91,6 +109,7 @@ fn main() -> std::process::ExitCode {
         Some("box-init") => boxed::run(boxed::init, &args[1..]),
         Some("environment") => environment::launch(&args[1..]),
         Some("environment-init") => environment::init(&args[1..]),
+        Some("vsock-ways") => seal::ways(),
         Some("machine-outside") => launch::run(launch::outside, &args[1..]),
         Some("machine-inside") => launch::run(launch::inside, &args[1..]),
         Some("machine-init") => launch::run(launch::init, &args[1..]),

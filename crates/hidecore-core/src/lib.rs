@@ -13,10 +13,12 @@
 pub mod asks;
 pub mod autostart;
 pub mod boxed;
+pub mod cgroups;
 pub mod config;
 pub mod costs;
 pub mod data;
 pub mod domains;
+pub mod drives;
 pub mod files;
 pub mod guest;
 pub mod licenses;
@@ -26,6 +28,7 @@ pub mod model;
 pub mod paths;
 pub mod protocol;
 pub mod subids;
+pub mod wsl;
 
 pub use config::Config;
 pub use model::{EngineState, Environment, EnvironmentKind, Status, VmUsage};

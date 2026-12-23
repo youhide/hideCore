@@ -187,7 +187,6 @@ pub fn call<Answer: Message + Default>(
 }
 
 /// Turns a connection to Docker into one to BuildKit.
-#[cfg(unix)]
 fn connect(
     engine: &Engine,
     open: impl FnOnce(Stopper),
@@ -196,14 +195,7 @@ fn connect(
 
     let (early, socket) = engine.upgrade("/grpc", "h2c")?;
     open(Stopper(socket.try_clone()?));
-    socket.set_nonblocking(true)?;
-    let (reader, writer) = tokio::io::split(tokio::net::UnixStream::from_std(socket)?);
+    let (reader, writer) = tokio::io::split(hidecore_platform::ipc::adopt(socket)?);
     let reader = AsyncReadExt::chain(io::Cursor::new(early), reader);
     Ok(tokio::io::join(reader, writer))
-}
-
-/// There is nothing to connect to there yet: see `socket.rs`.
-#[cfg(windows)]
-fn connect(_: &Engine, _: impl FnOnce(Stopper)) -> io::Result<tokio::io::DuplexStream> {
-    Err(io::ErrorKind::NotFound.into())
 }

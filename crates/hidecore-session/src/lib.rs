@@ -5,11 +5,19 @@
 //! A shell in a machine is attended on the host and runs in the guest. A command
 //! of the host's that a machine asks for is attended in the guest and runs on the
 //! host, where [`own`] starts it.
-#![cfg(unix)]
 
 mod attend;
+#[cfg_attr(windows, path = "own/windows.rs")]
 pub mod own;
 mod program;
 
 pub use attend::{attend, size, terminal};
-pub use program::{Program, resize};
+pub use program::Program;
+#[cfg(unix)]
+pub use program::resize;
+
+/// What the two ends have between them.
+#[cfg(windows)]
+type Stream = hidecore_platform::ipc::BlockingStream;
+#[cfg(unix)]
+type Stream = std::os::unix::net::UnixStream;

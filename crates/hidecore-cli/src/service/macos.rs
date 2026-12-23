@@ -93,10 +93,25 @@ pub fn editor() -> Command {
     command
 }
 
-pub fn remove_data(folder: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(folder) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+/// What `hidecore delete` deletes.
+pub struct Data(PathBuf);
+
+impl Data {
+    #[expect(clippy::unnecessary_wraps, reason = "as on Windows")]
+    pub fn of(paths: &Paths) -> io::Result<Self> {
+        Ok(Self(paths.data_dir.clone()))
+    }
+
+    /// Where it is, for who is asked.
+    pub fn place(&self) -> String {
+        self.0.display().to_string()
+    }
+
+    pub fn remove(&self) -> io::Result<()> {
+        match fs::remove_dir_all(&self.0) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 }
 

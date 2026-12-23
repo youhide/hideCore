@@ -15,7 +15,7 @@ use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
 use hidecore_core::config::{Appearance, ByteSize, Config, FreezePolicy};
 use hidecore_core::machine::Share;
-use hidecore_core::model::Https;
+use hidecore_core::model::{Certificates, Https};
 use hidecore_core::paths::Paths;
 use hidecore_platform::Host;
 
@@ -39,6 +39,8 @@ use docker::Known;
 
 const REVEAL: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
 } else {
     "Show in Folder"
 };
@@ -97,6 +99,8 @@ pub struct Settings {
     applying: Option<Start>,
     /// How the names over HTTPS do, for who asked for them.
     https: Option<Https>,
+    /// Those of this computer that the engine trusts, as it last said.
+    certificates: Option<Certificates>,
     host: Host,
     /// Those that a shell can open in.
     terminals: Vec<String>,
@@ -120,6 +124,9 @@ pub struct Settings {
     _subscriptions: [Subscription; 2],
 }
 
+/// Whether the engine runs in a VM of hideCore's own.
+const OWN_VM: bool = cfg!(target_os = "macos");
+
 pub const SEARCH_HINT: &str = "Search settings";
 
 pub enum SettingsEvent {
@@ -142,6 +149,7 @@ impl Settings {
             applied: None,
             applying: None,
             https: None,
+            certificates: None,
             host: hidecore_platform::detect(),
             terminals: Vec::new(),
             filter: String::new(),
@@ -165,6 +173,8 @@ impl Settings {
                         .is_some_and(|before| *before != start)
                     {
                         this.applying = Some(start).filter(|start| *start != Start::NotAsked);
+                        // The engine may have taken others.
+                        this.read(cx);
                         cx.notify();
                     }
                     let snapshot = store.read(cx).snapshot();
@@ -192,7 +202,6 @@ impl Settings {
 
     /// Whether the app has an item in the menu bar. `None` until the file is
     /// read, and while it makes no sense.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn menu_bar(&self) -> Option<bool> {
         Some(self.config.as_ref()?.as_ref().ok()?.app.menu_bar)
     }
@@ -220,10 +229,13 @@ impl Settings {
 
     /// Reads the file again.
     pub fn read(&mut self, cx: &mut Context<Self>) {
-        let look = |file: &Path| (config::read(file), shell::terminals());
-        self.work(cx, look, |this, (result, terminals), cx| {
-            if this.terminals != terminals {
-                this.terminals = terminals;
+        let look = |file: &Path| {
+            let looked = (shell::terminals(), daemon::certificates());
+            (config::read(file), looked)
+        };
+        self.work(cx, look, |this, (result, looked), cx| {
+            if (&this.terminals, &this.certificates) != (&looked.0, &looked.1) {
+                (this.terminals, this.certificates) = looked;
                 cx.notify();
             }
             this.show(result, cx);
@@ -449,17 +461,25 @@ impl Settings {
     fn machine(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
         let (vm, default) = (&config.vm, Config::default().vm);
         let cpus = vm.cpus.map_or(self.host.cpus as u64, u64::from);
-        // On Linux the containers share the computer, as any program does.
-        let linux = self.host.linux.is_some();
+        // On Linux the containers share the computer, as any program does, and on Windows the
+        // VM of WSL, whose size is not hideCore's to say.
+        let linux = !OWN_VM;
         // As the daemon decides it: half of the machine's for a VM.
         let most = self.host.memory / if linux { 1 } else { 2 };
+        let or_all = |value: String, is_default| match is_default {
+            true if cfg!(windows) => "All".to_owned(),
+            _ => value,
+        };
         let memory = vm.memory.map_or(most, |size| size.0);
         let top = self.host.memory;
         let mut rows = vec![
             self.stepped(
                 (
                     "Processors",
-                    if linux {
+                    if cfg!(windows) {
+                        "How much of them everything in it may use together. All that WSL has, \
+                         unless you say less."
+                    } else if linux {
                         "How much of them everything in it may use together. All, unless you \
                          say less."
                     } else {
@@ -467,7 +487,10 @@ impl Settings {
                          less."
                     },
                 ),
-                (cpus.to_string(), vm.cpus.is_none()),
+                (
+                    or_all(cpus.to_string(), vm.cpus.is_none()),
+                    vm.cpus.is_none(),
+                ),
                 (1..=self.host.cpus as u64, cpus),
                 |cpus| Change::Cpus(cpus.map(|cpus| cpus as u32)),
                 cx,
@@ -475,7 +498,10 @@ impl Settings {
             self.stepped(
                 (
                     "Memory",
-                    if linux {
+                    if cfg!(windows) {
+                        "The most everything in it may hold together. All that WSL has, unless \
+                         you say less."
+                    } else if linux {
                         "The most everything in it may hold together. No limit, unless you say \
                          one."
                     } else {
@@ -483,7 +509,10 @@ impl Settings {
                          machine's, unless you say otherwise."
                     },
                 ),
-                (gib(memory), vm.memory.is_none()),
+                (
+                    or_all(gib(memory), vm.memory.is_none()),
+                    vm.memory.is_none(),
+                ),
                 (
                     MEMORY
                         .into_iter()
@@ -536,7 +565,7 @@ impl Settings {
             let policy = (policy != FreezePolicy::NoContainers).then_some(policy);
             let _ = this.update(cx, |this, cx| this.change(Change::Freeze(policy), cx));
         };
-        let what = match (idle.freeze, cfg!(target_os = "linux")) {
+        let what = match (idle.freeze, !OWN_VM) {
             (FreezePolicy::NoContainers, false) => {
                 "Stops the VM when no container runs, and gives its memory back. The next use of \
                  Docker starts it."
@@ -614,6 +643,32 @@ impl Settings {
         row.into_iter().chain(https).collect()
     }
 
+    /// For networks that open TLS on its way (ADR 0032).
+    fn certificates_row(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        const TITLE: &str = "This computer's certificates";
+        let colors = Colors::get(cx);
+        let on = config.certificates.from_computer;
+        let control = toggle("certificates", TITLE, on, colors).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                this.change(Change::Certificates(on.then_some(false)), cx);
+            },
+        ));
+        let text = "Trusts the ones that you or your company added here, when it gets images and \
+                    builds them. Programs in containers keep to their own.";
+        let row = self.row(TITLE, text, None, control, cx);
+        let names = self.certificates.as_ref().and_then(show::trusted);
+        let names = names.filter(|_| on && row.is_some()).map(|names| {
+            line().child(
+                div()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(colors.muted)
+                    .child(names),
+            )
+        });
+        row.into_iter().chain(names).collect()
+    }
+
     fn theme_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
         const TITLE: &str = "Theme";
         let choices = [
@@ -634,10 +689,6 @@ impl Settings {
 
     fn login_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
         const TITLE: &str = "Start at login";
-        // How it is on Windows comes with its engine.
-        if !cfg!(any(target_os = "macos", target_os = "linux")) {
-            return None;
-        }
         let on = config.app.login;
         let control = toggle("login", TITLE, on, Colors::get(cx)).on_click(cx.listener(
             move |this, _: &ClickEvent, _, cx| {
@@ -664,7 +715,12 @@ impl Settings {
                  either way.",
             )
         } else {
-            return Vec::new();
+            (
+                "Show in the tray",
+                "hideCore stays there when its window is closed, maybe behind the arrow beside the \
+                 clock. Without it, closing the window quits the app. The engine runs on either \
+                 way.",
+            )
         };
         let on = config.app.menu_bar;
         let control = toggle("menu-bar", title, on, Colors::get(cx)).on_click(cx.listener(
@@ -800,7 +856,11 @@ impl Settings {
     }
 
     fn shares(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
-        const TEXT: &str = "The folders containers can mount, at the same paths.";
+        const TEXT: &str = if cfg!(windows) {
+            "The folders containers can mount."
+        } else {
+            "The folders containers can mount, at the same paths."
+        };
         let paths = &config.shares.paths;
         let words: Vec<_> = ["Shared folders", TEXT]
             .into_iter()
@@ -867,6 +927,10 @@ impl Settings {
              they can write to, a program in a machine can change what runs on this computer, such \
              as your shell's settings. With a folder, a machine's user is you on this computer, \
              too: what breaks out of it can do what you can."
+        } else if cfg!(windows) {
+            "The folders Linux machines see, C:\\src at /mnt/c/src, unless one has its own. In one \
+             they can write to, a program in a machine can change what runs on this computer, such \
+             as your shell's settings."
         } else {
             "The folders Linux machines see, at the same paths, unless one has its own. In one \
              they can write to, a program in a machine can change what runs on this computer, such \
@@ -955,7 +1019,7 @@ impl Settings {
     }
 
     fn hybrid(&mut self, config: &Config, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
-        const TEXT: &str = if cfg!(target_os = "linux") {
+        const TEXT: &str = if !OWN_VM {
             "Generated folders of a project, such as node_modules or target, that containers keep \
              in hideCore's data, and not in the project. On this computer they look empty."
         } else {
@@ -1090,7 +1154,17 @@ impl Settings {
                 Tone::Failed,
                 Some("Try Again"),
             ),
-            _ if self.applied.as_ref().is_none_or(same) => return None,
+            _ if self.applied.as_ref().is_none_or(same) => {
+                if !self.certificates.as_ref().is_some_and(|now| now.changed) {
+                    return None;
+                }
+                (
+                    "This computer's certificates have changed. hideCore restarts to take them."
+                        .to_owned(),
+                    Tone::News,
+                    Some("Restart"),
+                )
+            }
             _ => (
                 "hideCore restarts to apply the changes.".to_owned(),
                 Tone::News,
@@ -1211,16 +1285,16 @@ impl Render for Settings {
             Some(Ok(config)) => {
                 let groups = [
                     (
-                        if cfg!(target_os = "linux") {
-                            "Engine"
-                        } else {
-                            "Linux VM"
-                        },
+                        if OWN_VM { "Linux VM" } else { "Engine" },
                         self.machine(&config, cx),
                     ),
                     ("Docker", self.docker(cx)),
                     ("When idle", self.idle(&config, cx)),
-                    ("Network", self.domains(&config, cx)),
+                    ("Network", {
+                        let mut rows = self.domains(&config, cx);
+                        rows.extend(self.certificates_row(&config, cx));
+                        rows
+                    }),
                     ("Shells", self.shells(&config, cx)),
                     (
                         "The app",

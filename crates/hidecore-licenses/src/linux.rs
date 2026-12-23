@@ -71,7 +71,7 @@ pub fn gather(gathered: &mut Gathered, args: &Args) -> io::Result<PathBuf> {
     for name in missing {
         gathered.problem(format!("{name} is not in {}", args.folder.display()));
     }
-    pasta(gathered, args)?;
+    pasta(gathered, &args.alpine, &args.passt)?;
     let ours = PROGRAMS.iter().map(|(_, program)| *program);
     let ours: Vec<_> = ours.chain([IN_FRONT]).collect();
     crates::gather(gathered, &ours, &[&args.target])?;
@@ -109,12 +109,12 @@ fn docker(
 }
 
 /// The program that we build, with what is linked into it.
-fn pasta(gathered: &mut Gathered, args: &Args) -> io::Result<()> {
+pub fn pasta(gathered: &mut Gathered, release: &str, passt: &str) -> io::Result<()> {
     let known = gathered.known.pasta.clone();
-    if known.version != args.passt {
+    if known.version != passt {
         gathered.problem(format!(
             "known.toml is for passt {} and this is {}",
-            known.version, args.passt
+            known.version, passt
         ));
     }
     let name = known.source.url.rsplit('/').next().unwrap_or("passt");
@@ -135,11 +135,11 @@ fn pasta(gathered: &mut Gathered, args: &Args) -> io::Result<()> {
         texts: Vec::new(),
     };
     gathered.add(program, texts);
-    let index = alpine::index(gathered, &args.alpine)?;
+    let index = alpine::index(gathered, release)?;
     for name in &known.alpine {
         let package = index.iter().find(|(_, one)| one.name == *name);
         let Some((_, package)) = package else {
-            gathered.problem(format!("Alpine {} has no {name}", args.alpine));
+            gathered.problem(format!("Alpine {release} has no {name}"));
             continue;
         };
         // A few functions of hundreds of megabytes: the license as SPDX has it.

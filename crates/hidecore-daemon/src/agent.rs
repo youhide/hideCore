@@ -5,17 +5,17 @@ use std::io;
 
 use hidecore_core::guest::{AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage};
 use hidecore_core::protocol::{FrameDecoder, encode};
+use hidecore_platform::ipc::Stream;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
 
 pub struct Agent {
-    stream: UnixStream,
+    stream: Stream,
     decoder: FrameDecoder,
 }
 
 impl Agent {
     /// Greets the agent on a new connection, checking the protocol version.
-    pub async fn greet(stream: UnixStream) -> io::Result<Self> {
+    pub async fn greet(stream: Stream) -> io::Result<Self> {
         let mut agent = Self {
             stream,
             decoder: FrameDecoder::new(),

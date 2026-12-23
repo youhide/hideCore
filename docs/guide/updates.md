@@ -5,8 +5,8 @@ downloaded or changed until you say so. Docker, Linux and the tools in hideCore 
 
 ## On a Mac, and with an AppImage
 
-1. Press **Download**. Containers go on.
-2. Press **Update and Reopen**. It says which containers stop, and asks.
+1. Press **Install**. Containers go on.
+2. Press **Restart Now**. It says which containers stop, and asks.
 3. hideCore closes, takes the new version and opens again.
 
 Docker then starts the containers that have a restart policy, such as `restart: unless-stopped`. The others
@@ -19,7 +19,7 @@ This is the same if you installed it with Homebrew.
 
 ## With a .deb or an .rpm
 
-The app tells you, and **Get It** opens the page of the release. [Download the package](install.md) and
+The app tells you, and **Download** opens the page of the release. [Download the package](install.md) and
 install it as you did the first. Containers go on meanwhile. To change to the new version:
 
 ```bash

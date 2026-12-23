@@ -7,10 +7,10 @@ use std::fmt;
 use std::io::{self, Read, Write};
 use std::thread;
 
+use hidecore_platform::ipc::BlockingStream as Socket;
 use serde_json::{Map, Value, json};
 
 use crate::docker::{Engine, Payload, end_input, text};
-use crate::socket::Socket;
 
 /// Debian 13's slim image, for its GNU tar: the same bytes from any of
 /// [`HELPER_REPOSITORIES`], because Docker checks them against the digest.

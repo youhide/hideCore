@@ -7,6 +7,7 @@
 //! hidecore-licenses guest ROOT --kernel guest/kernel --alpine 3.25 …
 //! hidecore-licenses app hideCore.app --guest DIR …
 //! hidecore-licenses linux FOLDER --guest DIR/x86_64 …
+//! hidecore-licenses windows FOLDER --guest DIR …
 //! ```
 //!
 //! The first runs while the guest's base image is built, where its files still
@@ -23,6 +24,7 @@ mod guest;
 mod known;
 mod linux;
 mod texts;
+mod windows;
 
 use std::io;
 use std::path::PathBuf;
@@ -56,6 +58,8 @@ enum Command {
     App(app::Args),
     /// hideCore's folder on Linux, with the same.
     Linux(linux::Args),
+    /// hideCore's folder on Windows, with the same.
+    Windows(windows::Args),
 }
 
 /// What a run gathers.
@@ -119,6 +123,7 @@ fn run(args: Args) -> io::Result<()> {
         Command::Guest(args) => guest::gather(&mut gathered, &args)?,
         Command::App(args) => app::gather(&mut gathered, &args)?,
         Command::Linux(args) => linux::gather(&mut gathered, &args)?,
+        Command::Windows(args) => windows::gather(&mut gathered, &args)?,
     };
     if !gathered.problems.is_empty() {
         return Err(io::Error::other(format!(

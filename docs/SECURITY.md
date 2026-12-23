@@ -2,7 +2,7 @@
 
 The surface of hideCore on a Mac: what a container, a Linux machine, a web page and
 another user can each get to, and what keeps them from the rest. What is different on Linux
-has [a section of its own](#on-linux). It was read through
+and on Windows has sections of their own ([Linux](#on-linux), [Windows](#on-windows)). It was read through
 and tried before the first release (2026-12-22), in QEMU with a Linux host in the
 Mac's place unless it says otherwise.
 
@@ -27,6 +27,10 @@ folder is the user's alone (0700), and each socket too (0600).
 - `~/.hidecore` is covered in the machines. A container that is given the whole home folder
   has it. The keys in it are for the machines' `ssh`, which answers only through the control
   socket, so they open nothing from there.
+- **A container that may write the whole home folder can do what the user can,** on every system. It can
+  change the settings of the user's shell, and `~/.hidecore/commands.json`, the list of the machines that may run
+  commands on the computer, which counts from the daemon's next start. Give a container the project's
+  folder, not the home.
 
 ## From a container
 
@@ -97,10 +101,79 @@ holds there with the box in the VM's place, but for this:
 - **Unless it was given a folder.** Then its user is the user of the computer, and what breaks out
   has the user's files, those of a container's root, and those that the users of other machines
   with folders have. A machine for programs that you do not trust gets `--no-share`.
+- **A machine does not read the kernel's log,** also where the computer lets everybody
+  (`kernel.dmesg_restrict` is 0): it is of all that the computer does. A machine has no `/dev/kmsg` and
+  cannot make one, `/proc/kmsg` is not open to it, and a filter refuses it `syslog(2)`. On a Mac, where the log is
+  only the VM's, it is the same.
 - **Ports below 1024** are not a user's to listen on, so nothing of hideCore's is there.
 
 `scripts/check-box.sh` tries the first, the third in part, and the fifth of these on a running
 hideCore, and `scripts/check-machine.sh` the two about machines.
+
+## On Windows
+
+Docker runs in the same box as on Linux, in a WSL distribution of hideCore's own
+([ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)). WSL runs all of the user's
+distributions in one VM with one kernel, so what "On Linux" says of the computer's kernel holds for that VM's.
+
+### Who can open the pipes
+
+- **Only the user,** also not another account that may use the computer, and nobody from another computer. That holds for
+  all four: Docker's, the one that only watches, the control pipe and the app's.
+- **Nobody can stand in for hideCore's daemon.** A pipe's name is free to whoever takes it first. The daemon does not start
+  where one of its names is taken, and hideCore's own programs talk to no pipe of such a name that is not
+  the user's. Docker's own tools do not look.
+- **A pipe is in no folder,** so no share leads a container or a machine to one. `-v /var/run/docker.sock:…` still gives a
+  container the engine, and with it all shared folders.
+- **The launcher's two ports** on vsock take connections from Windows alone, and there WSL lets only the user and the
+  system make them.
+- **The key for the machines,** its folder and the `ssh` files beside it are the user's alone, which is looked at
+  each time the daemon starts. The rest of `~/.hidecore` has the rights of the folder it is in: who moves it to a
+  drive where others may write lets them change hideCore's files.
+
+### What a container and a machine can reach
+
+- **Of the drives, the shared folders,** by default the user's own. Nothing else is mounted in the distribution, and
+  WSL starts no Windows program from it. What gets out of a container into the box has all the shared folders. A machine
+  has those of its settings, and never hideCore's own two folders in them: `~/.hidecore`, and the one with
+  the distribution's disk.
+- **Root in the box is an ordinary user of the VM,** whose number nobody else has. A container with `--privileged` and
+  everything of the host's writes no setting of the kernel, and sees no disk, process or mount of another distribution.
+  Started by root instead, as the first trial did, the box let such a container set what the kernel runs as root.
+- **What listens only on a loopback stays out of reach,** as on Linux: the box has a network of its own, and `pasta`
+  is told to lead to none.
+- **A port of hideCore's is hideCore's alone.** Windows lets two programs have one port if both say so, and gives the second the
+  connections. hideCore's cannot be shared.
+- **A hole in the kernel** leads into the user's other distributions, and from their root to all drives. Keep WSL up to
+  date (`wsl --update`), and run what you believe to be hostile elsewhere.
+
+### What the seal is for
+
+WSL serves all of the user's drives to its VM over vsock, and namespaces do not keep a container from
+vsock. Without more, `--privileged` would be a way around what is shared. So before the agent starts, a filter
+refuses every way to a socket of vsock, for all that ever runs in the box and for good. `io_uring` is one of
+those ways, so there is none in the box.
+
+The daemon reaches the agent over vsock all the same: the launcher, outside of the box, takes the connection and
+passes it on to a Unix socket. It opens its ports only once the box runs, so that the box inherits none.
+`hidecore-guest vsock-ways`, in the box, tries every way.
+
+### What `host-exec` allows
+
+- **Nothing, until the user turns commands on for that machine** (`hidecore machine set NAME commands on`).
+  Which machines may is looked up on Windows at each command, and the engine cannot add one. A new machine does not
+  inherit it from a deleted one of its name.
+- **The list is a file in `~/.hidecore`,** `commands.json`, which no machine sees. A container that may write the
+  whole home folder can change it, as on [the other systems](#the-sockets-on-the-mac).
+- **Then all that the user can do.** The command is a program of Windows with the user's rights and variables, not kept to
+  the shared folders. Turn it on only for a machine whose every program you trust.
+- **Never as administrator.** If the daemon itself was started as one, it refuses.
+- **A name is looked for on the `PATH`,** never in the folder that the command comes from, where the machine
+  may have put a program: that takes `./name`. What is passed to a `.cmd` or `.bat` stays words, or it does not start.
+- **It ends when the caller leaves,** when the user turns commands off and when the engine stops, with all that it
+  started. What a command leaves running after its own end goes on.
+- **`xdg-open` works for every machine:** `http` and `https` addresses only, five a minute, which Windows opens in the
+  user's browser.
 
 ## Files that the agent reads
 
@@ -112,11 +185,27 @@ The app looks into volumes, images, containers and machines through the agent, w
 - A copy on the Mac goes only into folders that the copy made. Names with `/`, `..` and the
   like end it; set-user bits are dropped; links are copied as links.
 
+## Certificates
+
+The engine trusts the CAs that were added to this computer, besides its own list
+([ADR 0032](adr/0032-the-engine-trusts-what-the-user-added.md)).
+
+- Who has the key of such a CA can already stand in for any site to this computer's programs. With
+  this they can for a registry too, on a network that they control. An image named by its digest is
+  checked by that. `[certificates] from_computer = false` turns it off.
+- hideCore only reads them. To add one takes the user's password, root, or whoever manages the
+  computer. On Windows a program of the user's can add one for that user, and with that for the
+  user's browser and for the engine. A container cannot: it reaches files, and not the registry.
+- The files of `~/.docker/certs.d` go to the engine as well, keys among them. There they are in
+  memory only. A container with `--privileged` can read them, as it can all of the engine.
+
 ## Updates
 
 Over HTTPS only, for a version that is newer, with the size and the checksum that GitHub
 gives, and signed by the same developer with the same identifier, which is checked again right
-before the exchange. None is put in place unless the user says so.
+before the exchange. None is put in place unless the user says so. An AppImage and the installer for
+Windows have no signature yet, so there the checksum is all: see
+[ADR 0022](adr/0022-the-app-replaces-itself-whole.md), 11 and 14.
 
 ## Found and fixed
 

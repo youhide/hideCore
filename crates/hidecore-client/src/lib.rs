@@ -47,7 +47,6 @@ pub mod networks;
 pub mod new_build;
 pub mod shell;
 pub mod show;
-mod socket;
 pub mod ssh;
 pub mod terminal;
 #[cfg(all(target_os = "linux", feature = "testing"))]

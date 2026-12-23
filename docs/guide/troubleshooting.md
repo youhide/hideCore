@@ -23,11 +23,11 @@ export PATH="$PATH:$HOME/.hidecore/bin"
 
 ## Docker says it cannot connect
 
-- **Is it hideCore that Docker asks?** `docker context ls` marks the engine in use. Choose hideCore with
-  `docker context use hidecore`.
+- **Is it hideCore that Docker asks?** **Settings**, **Docker** says so, and **Use hideCore** changes it. In a
+  terminal, `docker context ls` marks the engine in use, and `docker context use hidecore` chooses hideCore.
 - **Is `DOCKER_HOST` set?** Then Docker ignores the context. `unset DOCKER_HOST`, and take it out of your
   shell's settings.
-- **Does hideCore run?** `hidecore start` starts it, or says why it cannot.
+- **Does hideCore run?** Open the app, or run `hidecore start`: it starts, or says why it cannot.
 
 ## docker pull says "error getting credentials"
 

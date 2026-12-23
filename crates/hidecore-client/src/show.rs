@@ -8,7 +8,7 @@ use std::fmt;
 use hidecore_core::domains::{self, Place, Route, Site};
 use hidecore_core::guest::Protocol;
 use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
-use hidecore_core::model::{Https, Lost, LostPort};
+use hidecore_core::model::{Certificates, Https, Lost, LostPort};
 
 use crate::builds::{Build, BuildState};
 use crate::files::{Entry, FileKind};
@@ -19,11 +19,12 @@ use crate::time::Time;
 /// Bytes, as Docker writes them.
 pub struct Size(pub u64);
 
-/// What the engine runs in, after "the": on Linux there is no VM (ADR 0028).
-pub const HOST: &str = if cfg!(target_os = "linux") {
-    "engine"
-} else {
+/// What the engine runs in, after "the": only on macOS there is a VM of ours (ADR 0028,
+/// ADR 0033).
+pub const HOST: &str = if cfg!(target_os = "macos") {
     "Linux VM"
+} else {
+    "engine"
 };
 
 impl fmt::Display for Size {
@@ -180,6 +181,35 @@ pub fn why_lost(lost: &LostPort) -> String {
         ),
         Lost::Other { error } => format!("Port {port} could not be opened: {error}."),
     }
+}
+
+/// Whose certificates the engine trusts besides its own, and which registries have
+/// their own, in a sentence each. `None` for nobody's.
+pub fn trusted(certificates: &Certificates) -> Option<String> {
+    /// A company has one or two.
+    const SHOWN: usize = 5;
+    let said = |what: &str, names: &[String]| {
+        let more = match names.len().saturating_sub(SHOWN) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        let names = names[..names.len().min(SHOWN)].join(", ");
+        (!names.is_empty()).then(|| format!("{what}: {names}{more}."))
+    };
+    let sentences: Vec<_> = [
+        said(
+            "The engine trusts what was added to this computer",
+            &certificates.names,
+        ),
+        said(
+            "The engine has certificates for single registries",
+            &certificates.registries,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!sentences.is_empty()).then(|| sentences.join(" "))
 }
 
 /// The published ports, the ones a list has room for: `8080 → 80`, or `80 → 80
@@ -1261,6 +1291,33 @@ mod tests {
         assert_eq!(over_https("http://localhost:80", &snapshot), None);
         snapshot.domains = None;
         assert_eq!(ports(&snapshot), [None, here, None, None]);
+    }
+
+    #[test]
+    fn whose_certificates() {
+        let with = |count: usize| {
+            trusted(&Certificates {
+                names: (1..=count).map(|name| format!("CA {name}")).collect(),
+                registries: Vec::new(),
+                changed: false,
+            })
+        };
+        assert_eq!(with(0), None);
+        assert_eq!(
+            with(2).unwrap(),
+            "The engine trusts what was added to this computer: CA 1, CA 2."
+        );
+        assert!(with(5).unwrap().ends_with("CA 5."));
+        assert!(with(7).unwrap().ends_with("CA 5 and 2 more."));
+        let registry = Certificates {
+            names: Vec::new(),
+            registries: vec!["shop.test".into()],
+            changed: false,
+        };
+        assert_eq!(
+            trusted(&registry).unwrap(),
+            "The engine has certificates for single registries: shop.test."
+        );
     }
 
     #[test]

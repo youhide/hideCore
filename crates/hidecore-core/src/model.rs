@@ -62,6 +62,10 @@ pub struct Status {
     /// The ports of containers that nothing answers on here.
     #[serde(default)]
     pub lost_ports: Vec<LostPort>,
+    /// The certificates of this computer that the engine trusts (ADR 0032). Only in the
+    /// answer to `status`, and not where that is turned off.
+    #[serde(default)]
+    pub certificates: Option<Certificates>,
     /// The text of `config.toml` as the daemon read it at its start: what is
     /// in use, whatever the file says since.
     #[serde(default)]
@@ -70,6 +74,18 @@ pub struct Status {
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]
     pub vm: Option<VmUsage>,
+}
+
+/// The certificates that were added to this computer, and that the engine has too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Certificates {
+    /// Whose they are, in order.
+    pub names: Vec<String>,
+    /// The registries that have files of their own in `certs.d`.
+    #[serde(default)]
+    pub registries: Vec<String>,
+    /// The computer has others by now, which the engine takes when it starts next.
+    pub changed: bool,
 }
 
 /// A port that a container publishes and this computer did not give it, or not

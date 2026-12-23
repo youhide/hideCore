@@ -1,4 +1,4 @@
-//! The app's one window, which on Linux comes and goes: a window cannot be hidden
+//! The app's one window, which on Linux and Windows comes and goes: it cannot be hidden
 //! there, so putting the app away closes it, and what was in it waits to be shown in
 //! a new one. What an entity ties to a window goes through here.
 
@@ -25,7 +25,6 @@ struct Another;
 impl Global for Another {}
 
 /// The window, unless the app is away.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn window(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<Shown>()?.window
 }
@@ -42,7 +41,7 @@ pub fn set(window: &Window, cx: &mut App) {
 }
 
 /// Says that the window goes, and returns it.
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 pub fn take(cx: &mut App) -> Option<AnyWindowHandle> {
     cx.default_global::<Shown>().window.take()
 }

@@ -32,8 +32,11 @@ arch=$(uname -m | sed 's/arm64/aarch64/')
 app=$target/hideCore.app
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 . "$here/app.sh"
-# The daemon of the build before this one.
-[[ -x $app/Contents/MacOS/hidecore ]] && "$app/Contents/MacOS/hidecore" stop
+# The daemon of the build before this one, and not that of an installed hideCore, which
+# serves the same folder.
+if pgrep -qxf "$app/Contents/MacOS/hidecored.*"; then
+    "$app/Contents/MacOS/hidecore" stop
+fi
 start_app "$app" "$version"
 rm -r "$app/Contents/Library"
 cp "$target/hidecore" "$target/hidecored" "$target/hidecore-ui" "$app/Contents/MacOS/"

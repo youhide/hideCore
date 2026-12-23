@@ -108,6 +108,9 @@ struct Program {
     child: Child,
     /// Whether it was waited for: its number may be another's since.
     is_gone: bool,
+    /// It and all that it started.
+    #[cfg(windows)]
+    job: hidecore_platform::windows::Job,
 }
 
 impl Program {
@@ -166,19 +169,20 @@ impl Program {
         self.signal(rustix::process::Signal::KILL);
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     fn is_over(&mut self) -> bool {
         self.is_gone || !matches!(self.child.try_wait(), Ok(None))
     }
 
-    #[cfg(not(unix))]
+    /// Windows has no word for it that a program without a window hears.
+    #[cfg(windows)]
     fn ask_to_stop(&mut self) {
         self.kill();
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     fn kill(&mut self) {
-        let _ = self.child.kill();
+        let _ = self.job.end();
     }
 }
 
@@ -273,12 +277,17 @@ impl Worker {
             .stderr(Stdio::piped());
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
+        #[cfg(not(windows))]
         let mut child = command.spawn()?;
+        #[cfg(windows)]
+        let (mut child, job) = hidecore_platform::windows::Job::start(command)?;
         let out = child.stdout.take().expect("piped");
         let errors = child.stderr.take().expect("piped");
         let program = Arc::new(Mutex::new(Program {
             child,
             is_gone: false,
+            #[cfg(windows)]
+            job,
         }));
         let waits = {
             let program = program.clone();
@@ -493,7 +502,6 @@ mod tests {
     }
 
     /// What it wrote until it ended, and how it did.
-    #[cfg(unix)]
     fn end(told: &Receiver<News>) -> (Vec<String>, io::Result<()>) {
         let mut texts = Vec::new();
         loop {
@@ -526,6 +534,45 @@ mod tests {
     #[cfg(unix)]
     fn script(text: &'static str) -> (Working, Receiver<News>) {
         start(move |worker| worker.run(Command::new("sh").args(["-c", text])))
+    }
+
+    #[cfg(windows)]
+    fn script(text: &'static str) -> (Working, Receiver<News>) {
+        start(move |worker| worker.run(Command::new("cmd").args(["/D", "/C", text])))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_tells_its_output_and_why_it_failed() {
+        let (_working, told) = script("echo one& echo two");
+        let (texts, result) = end(&told);
+        assert_eq!(texts, ["one", "two"]);
+        assert!(result.is_ok());
+
+        let (_working, told) = script("echo fine& echo no such service: web>&2& exit 14");
+        let (texts, result) = end(&told);
+        assert_eq!(texts.len(), 2);
+        assert_eq!(result.unwrap_err().to_string(), "no such service: web");
+
+        let (_working, told) = script("exit 3");
+        let error = end(&told).1.unwrap_err().to_string();
+        assert_eq!(error, "it ended with exit code 3");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_stop_reaches_all_that_a_program_started() {
+        // What `cmd` starts has the output, too, which ends only with the last who has it.
+        let (working, told) = script("echo ready& ping -n 1000 127.0.0.1 >nul");
+        let News::Lines(lines) = told.recv_timeout(Duration::from_secs(20)).unwrap() else {
+            panic!("it writes first");
+        };
+        assert_eq!(lines[0].text, "ready");
+        // Until `ping` is there.
+        thread::sleep(Duration::from_millis(500));
+        working.stop();
+        let result = end(&told).1;
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
     }
 
     #[cfg(unix)]
@@ -578,13 +625,15 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
     }
 
-    #[cfg(unix)]
     #[test]
     fn stopped_before_it_began_nothing_goes_on() {
         let (tell, told) = mpsc::channel::<()>();
         let (working, news) = start(move |worker| {
             let _ = told.recv();
-            worker.run(Command::new("sleep").arg("1000"))
+            #[cfg(unix)]
+            return worker.run(Command::new("sleep").arg("1000"));
+            #[cfg(windows)]
+            worker.run(Command::new("ping").args(["-n", "1000", "127.0.0.1"]))
         });
         working.stop();
         drop(tell);

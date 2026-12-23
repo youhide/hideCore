@@ -12,7 +12,6 @@ use ureq::tls::{RootCerts, TlsConfig};
 /// Where releases are published.
 pub const RELEASES_PAGE: &str = "https://github.com/youhide/hideCore/releases";
 /// Where to ask for the latest.
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) const LATEST: &str = "https://api.github.com/repos/youhide/hideCore/releases/latest";
 
 /// To connect, and to begin to answer.

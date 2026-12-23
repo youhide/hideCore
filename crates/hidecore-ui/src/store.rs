@@ -224,9 +224,7 @@ impl Store {
         self.doing.get(&(kind, id.to_owned())).copied()
     }
 
-    /// Whether anything is being done: to an item, or as work that takes time. For the icon,
-    /// which Windows has yet to get.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    /// Whether anything is being done: to an item, or as work that takes time.
     pub fn is_busy(&self, cx: &App) -> bool {
         let mut works = self.works.iter();
         !self.doing.is_empty() || works.any(|(_, work)| !work.read(cx).is_over())

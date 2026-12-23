@@ -13,7 +13,15 @@ is at the top: ⌘F on a Mac, Ctrl+F on Linux.
 
 ## Start, stop, restart and delete
 
-The buttons at the end of each line do that, and so do those of an open container.
+The buttons at the end of each line do that, and so do those of an open container. A right click on a line
+opens a menu with all of it, and with **Copy Name** and **Copy ID**. What cannot
+be done now says why there. Every page of the app has that menu.
+
+By the keyboard: the arrows choose a line, ⇧F10 opens its menu, ⌘C copies its name and ⌫ deletes it, after
+asking. On Linux they are Shift+F10 or the menu key, Ctrl+C and Delete.
+
+For several at once, press more lines with ⌘ on a Mac or Ctrl on Linux, or press one with Shift for all up to
+it. ⌘A or Ctrl+A takes all. What can be done to them is under the list, and in the menu.
 
 Deleting a container loses what it wrote outside its volumes. The volumes and the image stay.
 
@@ -82,6 +90,16 @@ Only builds of Docker's own builder are there, and not those of one you made wit
 hideCore's icon stays there with the window closed. Its menu opens pages in the browser and shells in
 containers, and puts hideCore to sleep. If something runs, it says what will stop.
 
+The icon tells what goes on:
+
+- **Its core runs from cell to cell** while something is built, or while the app does something for you.
+- **The cells come one by one** while hideCore starts or wakes up.
+- **They hop once** when a container or a machine has come up.
+- **The lowest one blinks three times** when a container ended with an error.
+- **All of it is faint** while hideCore sleeps.
+
+It moves only then. If your system is set to less motion, it does not move at all.
+
 ## Tools that do not know Docker contexts
 
 Some tools want the address of Docker's socket:
@@ -90,4 +108,4 @@ Some tools want the address of Docker's socket:
 export DOCKER_HOST=unix://$HOME/.hidecore/run/docker.sock
 ```
 
-The app has this line, and others, under **Commands**.
+The app has the address under **Settings**, **Docker**, with a button that copies it.

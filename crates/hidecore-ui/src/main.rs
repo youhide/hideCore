@@ -6,7 +6,7 @@
 mod about;
 mod acknowledgements;
 mod activity;
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 mod at_login;
 mod builds;
 mod choices;
@@ -21,14 +21,13 @@ mod files;
 mod form;
 mod icons;
 mod images;
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 mod instance;
 mod layout;
 mod list;
 mod machine;
 mod machines;
 mod menu;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod menu_bar;
 mod motion;
 mod networks;
@@ -161,13 +160,15 @@ fn main() {
         std::process::exit(1);
     }
     let at_login = std::env::args().any(|arg| arg == hidecore_core::autostart::AT_LOGIN);
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     if at_login && !at_login::is_wanted() {
         return;
     }
     // An app by itself is somebody's work on it, beside the one they use.
-    #[cfg(target_os = "linux")]
-    let instance = match daemon::command().map(|_| instance::find(at_login)) {
+    #[cfg(not(target_os = "macos"))]
+    let is_the_users = daemon::command().is_some();
+    #[cfg(not(target_os = "macos"))]
+    let instance = match is_the_users.then(|| instance::find(at_login)) {
         Some(Ok(instance::Found::Another)) => return,
         Some(Ok(instance::Found::Nobody(instance))) => Some(instance),
         Some(Err(error)) => {
@@ -178,7 +179,7 @@ fn main() {
     };
     let application = application().with_assets(icons::Assets);
     // Without its window it may be in the tray.
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     let application = application.with_quit_mode(gpui::QuitMode::Explicit);
     // Opened again, from the Finder or the Dock, while its window is away.
     #[cfg(target_os = "macos")]
@@ -225,17 +226,17 @@ fn main() {
         prompt::init(cx);
         remembered::init(cx);
         theme::init(cx);
-        // Opened so when the user logs in (ADR 0035). On Linux no window can be hidden:
-        // there is none until it is asked for.
-        #[cfg(target_os = "linux")]
+        // Opened so when the user logs in (ADR 0035). No window can be hidden on Linux
+        // and Windows: there is none until it is asked for.
+        #[cfg(not(target_os = "macos"))]
         if at_login {
             menu_bar::without_a_window(cx);
         } else {
             window::open(None, true, cx);
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
         window::open(None, !at_login, cx);
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         if let Some(instance) = instance {
             instance.listen(cx);
         }

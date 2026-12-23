@@ -75,7 +75,7 @@
 
       <div class="tour reveal" data-tour>
         <div class="tabs" role="tablist" aria-label="Sections of the app">
-          <button role="tab" id="tab-containers" aria-controls="tour" aria-selected="true" data-shot="containers" data-alt="All containers in a table, with their state, image, ports and project">Containers</button>
+          <button role="tab" id="tab-containers" aria-controls="tour" aria-selected="true" data-shot="containers" data-alt="All containers in a table, with their state, image, ports and age">Containers</button>
           <button role="tab" id="tab-images" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="images" data-alt="The images, with their tags, sizes and age, and which are in use">Images</button>
           <button role="tab" id="tab-volumes" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="volumes" data-alt="The volumes, with their sizes and who uses them">Volumes</button>
           <button role="tab" id="tab-machines" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="machines" data-alt="Two Linux machines, Ubuntu and Fedora, and the settings of one of them">Machines</button>
@@ -83,7 +83,7 @@
           <button role="tab" id="tab-settings" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="settings" data-alt="The settings: processors, memory, disk, sleep and shared folders">Settings</button>
         </div>
         <div id="tour" role="tabpanel" aria-labelledby="tab-containers">
-          <img class="shot" src="assets/containers.webp" width="2160" height="1402" loading="lazy" alt="All containers in a table, with their state, image, ports and project">
+          <img class="shot" src="assets/containers.webp" width="2160" height="1402" loading="lazy" alt="All containers in a table, with their state, image, ports and age">
         </div>
       </div>
 
@@ -134,7 +134,7 @@
         <article class="card wide reveal">
           <div class="copy">
             <h3>Dark at night, light by day</h3>
-            <p>The app follows the system, with hideTerm’s colors: Dracula and Alucard. It is a native window, drawn on the GPU, with an item in the menu bar.</p>
+            <p>The app follows the system, with hideTerm’s colors: Dracula and Alucard. It is a native window, drawn on the GPU, and its icon in the menu bar moves while there is work to do.</p>
           </div>
           <img class="shot" src="assets/projects-light.webp" width="2160" height="1402" loading="lazy" alt="The hideCore window in light colors, with the same projects">
         </article>
@@ -147,7 +147,8 @@
         <li><b>Other architectures</b> run too: arm64 images on an Intel Mac, through QEMU's user emulator.</li>
         <li><b>Lives next to other engines</b>, on its own Docker context. <code>hidecore migrate</code> copies their images and volumes, and leaves them as they were.</li>
         <li><b>Space comes back</b>: files deleted in the VM shrink its disk on the Mac.</li>
-        <li><b>Runs as you</b>, never as root, and starts at login.</li>
+        <li><b>Runs as you</b>, never as root. It starts at login, or only when you open it.</li>
+        <li><b>Several at once</b>: choose rows to start, stop or delete them together. A right click on one shows all that can be done to it.</li>
       </ul>
     </section>
 
@@ -227,13 +228,14 @@
 
   <footer>
     <div class="brand"><img src="logo.svg" alt="" width="24" height="24">hideCore</div>
-    <p>Made with Rust by <a href="https://github.com/youhide">Youri Theodora Kopoulos Kirchner Mattar</a>, next to <a href="https://github.com/youhide/hideTerm">hideTerm</a>. MIT or Apache-2.0.</p>
-    <nav>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
       <a href="https://github.com/youhide/hideCore">GitHub</a>
       <a href="guide/">Guide</a>
       <a href="https://github.com/sponsors/youhide">Sponsor</a>
       <a href="https://github.com/youhide/hideCore/issues">Issues</a>
     </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
   </footer>
 
   <script src="main.js" defer></script>

@@ -10,9 +10,8 @@ use std::net::Shutdown;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use hidecore_platform::ipc::BlockingStream as Socket;
 use serde_json::Value;
-
-use crate::socket::Socket;
 
 /// The newest API used: Docker 28's. From 1.52 on, `/system/df` answers in
 /// another shape.
@@ -167,7 +166,6 @@ impl Engine {
 
     /// Turns a connection into one of another protocol: the bytes that came
     /// with the answer, and the socket.
-    #[cfg(unix)]
     pub(crate) fn upgrade(&self, path: &str, protocol: &str) -> io::Result<(Vec<u8>, Socket)> {
         let mut stream = self.open()?;
         stream.set_read_timeout(Some(FIRST_ANSWER))?;
@@ -495,7 +493,7 @@ fn encode(text: &str) -> String {
     encoded
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

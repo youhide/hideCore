@@ -25,9 +25,8 @@ use crate::images::Images;
 use crate::layout::{Layout, Split, Splits};
 use crate::list::{Away, Kind, Line, List, ListEvent, Page};
 use crate::machines::Machines;
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 use crate::menu_bar::Early;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
 use crate::placement::Placement;
@@ -172,7 +171,6 @@ pub struct MainWindow {
     /// Where the window went, until that is written down.
     moved: Option<Placement>,
     settling: Option<Task<()>>,
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     menu_bar: Entity<MenuBar>,
     _subscriptions: Vec<Subscription>,
 }
@@ -180,7 +178,6 @@ pub struct MainWindow {
 /// Brings the main window forward for what another one was asked and cannot do.
 pub fn hand_over(action: &impl Action, cx: &mut App) {
     let action = action.boxed_clone();
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     menu_bar::show_window(cx);
     shown::in_window(cx, move |window, cx| {
         window.activate_window();
@@ -192,6 +189,8 @@ pub fn hand_over(action: &impl Action, cx: &mut App) {
 /// before it. `show` is false where the app opens only for its item in the menu bar or
 /// the tray.
 pub fn open(main: Option<Entity<MainWindow>>, show: bool, cx: &mut App) {
+    #[cfg(windows)]
+    menu_bar::wake(cx);
     let place = Remembered::get(cx).window.as_ref();
     let (bounds, display_id) = place
         .and_then(|place| place.to_window(cx))
@@ -258,9 +257,9 @@ impl MainWindow {
         let focus_handle = cx.focus_handle();
         let sidebar = Sidebar::remembered(cx);
         // What came at login goes on in the window.
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         let Early { store, menu_bar } = Early::take(cx);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
         let store = cx.new(Store::new);
         #[cfg(target_os = "macos")]
         let menu_bar = cx.new(|cx| MenuBar::new(store.clone(), cx));
@@ -277,7 +276,6 @@ impl MainWindow {
         let updates = cx.new(|cx| Updates::new(store.clone(), cx));
         let welcome = cx.new(|cx| Welcome::new(store.clone(), cx));
         let settings = cx.new(|cx| Settings::new(&store, updates.clone(), window, cx));
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
         menu_bar.update(cx, |_, cx| MenuBar::follow(&settings, cx));
         let lists = [
             Self::follow(&projects, cx),
@@ -366,7 +364,6 @@ impl MainWindow {
             pointer_is_old: false,
             moved: None,
             settling: None,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
             menu_bar,
         };
         this._subscriptions.extend(lists.into_iter().flatten());
@@ -406,7 +403,7 @@ impl MainWindow {
         })
     }
 
-    /// Makes `window` its own: the first, and on Linux each that comes after it.
+    /// Makes `window` its own: the first, and each that comes after it on Linux and Windows.
     fn show_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         shown::set(window, cx);
         cx.set_global(Colors::chosen(window, cx));
@@ -450,9 +447,8 @@ impl MainWindow {
     /// Closing the window quits, unless the app can be found in the menu bar or the
     /// tray.
     fn close(&mut self, cx: &mut Context<Self>) {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.menu_bar.read(cx).shows() {
-            #[cfg(target_os = "linux")]
+            #[cfg(not(target_os = "macos"))]
             self.activity
                 .update(cx, |activity, cx| activity.set_window_shows(false, cx));
             menu_bar::put_away(cx);

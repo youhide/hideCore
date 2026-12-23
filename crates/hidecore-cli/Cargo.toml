@@ -13,18 +13,22 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
-
-[target.'cfg(unix)'.dependencies]
 hidecore-client.workspace = true
 hidecore-core.workspace = true
 hidecore-session.workspace = true
-rustix = { workspace = true, features = ["process"] }
 serde_json.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
 hidecore-platform.workspace = true
 
-[target.'cfg(unix)'.dev-dependencies]
+[target.'cfg(windows)'.dependencies]
+hidecore-wsl.workspace = true
+windows-registry.workspace = true
+
+[dev-dependencies]
 tempfile.workspace = true
 
 [lints]

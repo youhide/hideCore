@@ -12,41 +12,29 @@ macro_rules! log {
     ($($arg:tt)*) => { eprintln!("hidecored: {}", format_args!($($arg)*)) };
 }
 
-// The engine, the proxy and the control API are the same on both; each has a
-// backend of its own.
-#[cfg(unix)]
 mod agent;
-#[cfg(unix)]
 mod commands;
-#[cfg(unix)]
 mod control;
-#[cfg(unix)]
 mod docker;
-#[cfg(unix)]
+// Tested everywhere, and of use where the engine has other paths.
+#[cfg(any(windows, test))]
+mod drives;
 mod engine;
-#[cfg(unix)]
 mod files;
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
+// Where the engine runs: the one thing that each system has of its own.
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod host;
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
-mod host;
-#[cfg(unix)]
 mod https;
-#[cfg(unix)]
-mod limits;
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 mod login;
-#[cfg(unix)]
 mod machines;
-#[cfg(unix)]
+mod os;
 mod ports;
-#[cfg(unix)]
 mod returns;
-#[cfg(unix)]
 mod ssh;
-#[cfg(unix)]
+mod trust;
 mod web;
 
 use std::path::PathBuf;
@@ -64,42 +52,29 @@ struct Args {
 }
 
 fn main() -> ExitCode {
-    // Started by the daemon itself, to become a command that a machine asked for.
-    #[cfg(unix)]
-    if let Err(error) = hidecore_session::own::enter() {
+    if let Err(error) = os::begin() {
         eprintln!("hidecored: {error}");
         return ExitCode::from(126);
     }
     let args = Args::parse();
-    #[cfg(unix)]
-    {
-        let runtime = match tokio::runtime::Runtime::new() {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                log!("{error}");
-                return ExitCode::FAILURE;
-            }
-        };
-        match runtime.block_on(run::run(args)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                log!("{error}");
-                ExitCode::FAILURE
-            }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            log!("{error}");
+            return ExitCode::FAILURE;
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = args;
-        log!("the daemon runs on macOS and Linux for now: Windows comes in M8");
-        ExitCode::FAILURE
+    };
+    match runtime.block_on(run::run(args)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            log!("{error}");
+            ExitCode::FAILURE
+        }
     }
 }
 
-#[cfg(unix)]
 mod run {
     use std::io;
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
@@ -109,8 +84,8 @@ mod run {
     use hidecore_core::machine::Share;
     use hidecore_core::model::Https;
     use hidecore_core::paths::Paths;
-    use tokio::net::UnixListener;
-    use tokio::signal::unix::{SignalKind, signal};
+    use hidecore_platform::files::private_folder;
+    use hidecore_platform::ipc::{self, Listener};
     use tokio::sync::Notify;
 
     use crate::commands::Commands;
@@ -119,7 +94,8 @@ mod run {
     use crate::machines::ForMachines;
     use crate::ssh::Ssh;
     use crate::{
-        Args, commands, control, docker, files, https, limits, machines, ports, returns, ssh, web,
+        Args, commands, control, docker, files, https, machines, os, ports, returns, ssh, trust,
+        web,
     };
 
     pub async fn run(args: Args) -> io::Result<()> {
@@ -131,8 +107,10 @@ mod run {
             Some(guest) => guest,
             None => bundled_guest()?,
         };
-        private_dir(&paths.data_dir)?;
-        private_dir(&paths.run_dir)?;
+        // On Linux files with the set-user bit in there may be the user's, made by who is in
+        // a container or a machine: nobody else on the computer may reach them.
+        private_folder(&paths.data_dir)?;
+        private_folder(&paths.run_dir)?;
         // Of a login, when nobody asked for it since (ADR 0035).
         #[cfg(target_os = "macos")]
         let at_login = by_launchd() && !login::is_asked(&paths.run_dir);
@@ -143,20 +121,21 @@ mod run {
         login::ask(&paths.run_dir)?;
         // An older hideCore must not touch what a newer one changed (ADR 0022).
         data::claim(&paths.data_dir)?;
-        log_to_file(&paths.daemon_log())?;
+        os::log_to_file(&paths.daemon_log())?;
 
-        if let Err(error) = limits::raise() {
-            log!("the limit on open files: {error}");
-        }
+        os::prepare();
 
         let host = hidecore_platform::detect();
         let engine = Engine::new(Host::new(&config, &paths, &guest, host.memory)?);
         let _ = engine.config.set(text);
+        if config.certificates.from_computer {
+            let _ = engine.trust.set(trust::look(paths.expand("~")));
+        }
         let commands = Commands::load(paths.data_dir.join("commands.json"));
         let _ = engine.commands.set(commands);
-        let docker_socket = bind(&paths.docker_socket)?;
-        let docker_watch_socket = bind(&paths.docker_watch_socket)?;
-        let control_socket = bind(&paths.control_socket)?;
+        let docker_socket = Listener::bind(&paths.docker_socket)?;
+        let docker_watch_socket = Listener::bind(&paths.docker_watch_socket)?;
+        let control_socket = Listener::bind(&paths.control_socket)?;
         log!(
             "ready: Docker on {}, control on {}",
             paths.docker_socket.display(),
@@ -165,20 +144,19 @@ mod run {
         tokio::spawn(docker::serve(docker_socket, engine.clone()));
         tokio::spawn(docker::watch(docker_watch_socket, engine.clone()));
         let quit = Arc::new(Notify::new());
+        let folders = os::Folders::new(&config, &paths);
         let shares = config.machines.shares.iter().map(|share| {
             let share = Share::parse(share);
             Share {
-                path: paths.expand(&share.path).to_string_lossy().into_owned(),
+                path: folders.there(&paths.expand(&share.path).to_string_lossy()),
                 ..share
             }
         });
         let for_machines = Arc::new(ForMachines {
             shares: shares.collect(),
-            // Under both names, where the user keeps it behind a link.
-            hidden: [paths.data_dir.clone(), paths.data_dir.canonicalize()?]
-                .map(|path| path.to_string_lossy().into_owned())
-                .into(),
+            hidden: folders.every(&os::own_folders(&paths)?),
             ssh: Some(Ssh::beside_this_program(paths.data_dir.join("ssh"))?),
+            folders: Some(folders),
         });
         tokio::spawn(control::serve(
             control_socket,
@@ -194,7 +172,7 @@ mod run {
             engine.clone(),
             paths.data_dir.join("returns"),
         ));
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         crate::login::follow(paths.clone());
         #[cfg(target_os = "macos")]
         if at_login && config.app.menu_bar {
@@ -223,7 +201,7 @@ mod run {
         tokio::spawn(ports::forward(engine.clone(), web, for_machines));
         // On Linux the containers mount the folders themselves, whose events the
         // kernel raises.
-        if cfg!(target_os = "macos") {
+        if cfg!(not(target_os = "linux")) {
             tokio::spawn(files::forward(engine.clone()));
         }
         tokio::spawn(engine.clone().watch_idle(config.idle.clone()));
@@ -233,18 +211,19 @@ mod run {
             config.machines.sleep,
         ));
 
-        let mut term = signal(SignalKind::terminate())?;
-        let mut interrupt = signal(SignalKind::interrupt())?;
         tokio::select! {
-            _ = term.recv() => {}
-            _ = interrupt.recv() => {}
+            told = os::told_to_end() => told?,
             () = quit.notified() => {}
         }
         log!("stopping");
         let stopped = engine.stop().await;
-        let _ = std::fs::remove_file(&paths.docker_socket);
-        let _ = std::fs::remove_file(&paths.docker_watch_socket);
-        let _ = std::fs::remove_file(&paths.control_socket);
+        for socket in [
+            &paths.docker_socket,
+            &paths.docker_watch_socket,
+            &paths.control_socket,
+        ] {
+            let _ = ipc::forget(socket);
+        }
         login::forget(&paths.run_dir);
         stopped
     }
@@ -310,62 +289,5 @@ mod run {
             Ok(status) => log!("the app did not open at login: {status}"),
             Err(error) => log!("the app did not open at login: {error}"),
         }
-    }
-
-    /// Under launchd there is no terminal: the log goes to a file, which
-    /// `hidecore logs` shows.
-    fn log_to_file(path: &Path) -> io::Result<()> {
-        if rustix::termios::isatty(std::io::stderr()) {
-            return Ok(());
-        }
-        std::fs::create_dir_all(path.parent().expect("the logs' folder"))?;
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
-        rustix::stdio::dup2_stderr(&file)?;
-        Ok(())
-    }
-
-    /// Makes a folder only the user can enter.
-    fn private_dir(path: &Path) -> io::Result<()> {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-    }
-
-    /// Binds a socket, replacing a stale one but never a live one: that is
-    /// another daemon.
-    fn bind(path: &Path) -> io::Result<UnixListener> {
-        if std::os::unix::net::UnixStream::connect(path).is_ok() {
-            return Err(io::Error::other(format!(
-                "{} answers: another hidecored is running",
-                path.display()
-            )));
-        }
-        match std::fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(listener)
-    }
-
-    /// On Linux files with the set-user bit in there may be the user's, made by who is
-    /// in a container or a machine: nobody else on the computer may reach them.
-    #[test]
-    fn nobody_else_enters_the_data_folder() {
-        let home = tempfile::tempdir().unwrap();
-        let folder = home.path().join(".hidecore");
-        let mode = || folder.metadata().unwrap().permissions().mode() & 0o777;
-        private_dir(&folder).unwrap();
-        assert_eq!(mode(), 0o700);
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-        private_dir(&folder).unwrap();
-        assert_eq!(mode(), 0o700);
     }
 }

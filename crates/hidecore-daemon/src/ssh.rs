@@ -4,13 +4,13 @@
 //! ours once the user wants it to.
 
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hidecore_core::machine::{self, Machine};
+use hidecore_platform::files::{make_private_folder, new_private_file, only_users};
 use ssh_key::getrandom::SysRng;
 use ssh_key::rand_core::UnwrapErr;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
@@ -42,12 +42,16 @@ impl Ssh {
     /// With the `hidecore` that came with this daemon.
     pub fn beside_this_program(folder: PathBuf) -> io::Result<Self> {
         let daemon = std::env::current_exe()?.canonicalize()?;
-        Ok(Self::new(folder, daemon.with_file_name("hidecore")))
+        Ok(Self::new(
+            folder,
+            daemon.with_file_name(format!("hidecore{}", std::env::consts::EXE_SUFFIX)),
+        ))
     }
 
     /// The public key for the machines. The pair is made the first time.
     pub fn key(&self) -> io::Result<String> {
         let _alone = self.making.lock().expect("never poisoned");
+        self.guard()?;
         let file = self.folder.join(KEY);
         let key = match fs::read(&file) {
             Ok(text) => PrivateKey::from_openssh(text).map_err(io::Error::other)?,
@@ -64,21 +68,30 @@ impl Ssh {
         key.public_key().to_openssh().map_err(io::Error::other)
     }
 
+    /// Sees to it that nobody but the user opens what is in the folder: `ssh` takes no key
+    /// that others can read, and one of them may have been put here in another way.
+    fn guard(&self) -> io::Result<()> {
+        let files = [KEY, KNOWN_HOSTS, CONFIG].map(|name| self.folder.join(name));
+        for path in std::iter::once(&self.folder).chain(&files) {
+            match only_users(path) {
+                Ok(true) => log!("{}: is the user's alone now", path.display()),
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Writes a file of the folder, whole or not at all, for the user alone.
     fn write(&self, name: &str, text: &str) -> io::Result<()> {
-        let mut folder = fs::DirBuilder::new();
-        folder.recursive(true).mode(0o700).create(&self.folder)?;
+        make_private_folder(&self.folder)?;
+        only_users(&self.folder)?;
         let new = self.folder.join(format!("{name}.new"));
         match fs::remove_file(&new) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        let mut options = OpenOptions::new();
-        let mut file = options
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&new)?;
+        let mut file = new_private_file(&new)?;
         file.write_all(text.as_bytes())?;
         fs::rename(&new, self.folder.join(name))
     }
@@ -153,13 +166,23 @@ fn is_safe(machine: &Machine) -> bool {
         })
 }
 
-/// A path for `ssh`, to which `%` says that something is to be put there.
+/// A path for `ssh`, to which `%` says that something is to be put there, and `\` that
+/// what follows means something else. Windows takes `/` too.
 fn quoted(path: &Path) -> String {
-    format!("\"{}\"", path.display()).replace('%', "%%")
+    let path = path.to_string_lossy();
+    let path = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    };
+    format!("\"{path}\"").replace('%', "%%")
 }
 
-/// A path in the command that `ssh` gives to the user's shell.
+/// A path in the command that `ssh` gives to the user's shell, or on Windows starts itself.
 fn for_shell(path: &Path) -> String {
+    if cfg!(windows) {
+        return quoted(path);
+    }
     let path = path.to_string_lossy().replace('\'', r"'\''");
     format!("'{path}'").replace('%', "%%")
 }
@@ -169,6 +192,9 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, host: Arc<ForMachines>) {
     let Some(ssh) = &host.ssh else {
         return;
     };
+    if let Err(error) = ssh.guard() {
+        log!("{}: {error}", ssh.folder.display());
+    }
     let mut machines = engine.machines();
     if machines.borrow_and_update().is_empty() {
         // Those of the last time may not be read yet, and without any there is
@@ -190,8 +216,6 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, host: Arc<ForMachines>) {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
 
     fn machine(name: &str, user: &str, host_key: &str) -> Machine {
@@ -215,16 +239,23 @@ mod tests {
             machine("dev", "ana.b", HOST_KEY),
         ];
         let text = ssh.config(&machines);
-        let first = "\nHost ubuntu.hidecore\n    \
+        let command = if cfg!(windows) {
+            "\"/It's 5%%/hidecore\""
+        } else {
+            r"'/It'\''s 5%%/hidecore'"
+        };
+        let first = format!(
+            "\nHost ubuntu.hidecore\n    \
                      HostName ubuntu.hidecore\n    \
                      HostKeyAlias ubuntu.hidecore\n    \
                      User ana\n    \
-                     ProxyCommand '/It'\\''s 5%%/hidecore' ssh-proxy ubuntu\n    \
+                     ProxyCommand {command} ssh-proxy ubuntu\n    \
                      IdentityFile \"/Users/a b/.hidecore/ssh/id_ed25519\"\n    \
                      IdentitiesOnly yes\n    \
                      UserKnownHostsFile \"/Users/a b/.hidecore/ssh/known_hosts\"\n    \
-                     StrictHostKeyChecking yes\n";
-        assert!(text.contains(first), "{text}");
+                     StrictHostKeyChecking yes\n"
+        );
+        assert!(text.contains(&first), "{text}");
         assert!(text.contains("\nHost dev.hidecore\n"), "{text}");
         let known = Ssh::known_hosts(&machines);
         assert!(known.starts_with(&format!("ubuntu.hidecore {HOST_KEY}\n")));
@@ -257,10 +288,18 @@ mod tests {
         assert!(key.starts_with("ssh-ed25519 AAAA") && key.ends_with(" hideCore"));
         assert_eq!(ssh.key().unwrap(), key);
         ssh.tell(&[machine("ubuntu", "ana", HOST_KEY)]).unwrap();
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&folder), 0o700);
-        for name in [KEY, KNOWN_HOSTS, CONFIG] {
-            assert_eq!(mode(&folder.join(name)), 0o600, "{name}");
+        // The folder and all in it.
+        for name in ["", KEY, KNOWN_HOSTS, CONFIG] {
+            assert!(!only_users(&folder.join(name)).unwrap(), "{name}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&folder), 0o700);
+            for name in [KEY, KNOWN_HOSTS, CONFIG] {
+                assert_eq!(mode(&folder.join(name)), 0o600, "{name}");
+            }
         }
     }
 }

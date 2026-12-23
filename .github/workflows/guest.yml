@@ -71,6 +71,12 @@ jobs:
           docker run --rm -v "$PWD/guest:/guest" hidecore-guest-build
           /guest/build-pasta.sh ${{ matrix.arch }} /guest/out/${{ matrix.arch }}
 
+      # What Windows gives WSL (ADR 0033): the same base system, unpacked.
+      - name: Distribution for WSL
+        run: >
+          docker run --rm -v "$PWD/guest:/guest" hidecore-guest-build
+          /guest/build-wsl.sh /guest/out/${{ matrix.arch }} /guest/out/${{ matrix.arch }}/wsl
+
       - name: Boot test (QEMU)
         run: >
           docker run --rm -v "$PWD/guest:/guest:ro" hidecore-guest-build
@@ -86,6 +92,14 @@ jobs:
             guest/out/${{ matrix.arch }}/base.packages
             guest/out/${{ matrix.arch }}/licenses.json
             guest/out/${{ matrix.arch }}/pasta*
+          retention-days: 14
+
+      # Compressed already.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wsl-${{ matrix.arch }}
+          path: guest/out/${{ matrix.arch }}/wsl
+          compression-level: 0
           retention-days: 14
 
       # For the release: compressed already.

@@ -11,10 +11,11 @@ use std::time::{Duration, SystemTime};
 pub use hidecore_core::files::{Entry, FileKind, FilePath, Link, Name, Place};
 use hidecore_core::files::{FileFrame, FileReply, FileRequest, read_frame, write_message};
 use hidecore_core::protocol::ClientMessage;
+use hidecore_platform::files::new_private_folder;
+use hidecore_platform::ipc::BlockingStream as Socket;
 
 use crate::control::Client;
 use crate::docker::Stopper;
-use crate::socket::Socket;
 
 /// A volume, an image, a container or a machine that is open.
 pub struct Files {
@@ -248,7 +249,8 @@ impl Writing {
             return Ok(());
         };
         let done = match entry.kind {
-            FileKind::Folder => make_folder(&place).map(|()| {
+            // Only the user goes in until the copy is done.
+            FileKind::Folder => new_private_folder(&place).map(|()| {
                 self.made.insert(path.clone());
                 self.folders.push((place, entry.clone()));
             }),
@@ -287,7 +289,7 @@ impl Writing {
         }
         match entry.kind {
             FileKind::Folder => {
-                make_folder(&self.to)?;
+                new_private_folder(&self.to)?;
                 self.made.insert(FilePath::new());
                 self.folders.push((self.to.clone(), entry.clone()));
             }
@@ -351,14 +353,6 @@ impl Writing {
             let _ = fs::remove_dir_all(&self.to);
         }
     }
-}
-
-/// Only the user goes in until the copy is done.
-fn make_folder(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    return std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(path);
-    #[cfg(not(unix))]
-    fs::create_dir(path)
 }
 
 /// `path` under `to`. `None` for names this system cannot have.

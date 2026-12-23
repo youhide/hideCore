@@ -10,7 +10,7 @@ use hidecore_client::machines;
 use hidecore_client::{show, ssh};
 use hidecore_core::machine::{Choices, InUse, Progress, Session};
 use hidecore_core::paths::Paths;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
 #[derive(Subcommand)]
@@ -23,8 +23,8 @@ pub enum MachineCommand {
         /// ubuntu:24.04. Without it, what the name says, or Ubuntu.
         #[arg(long)]
         distro: Option<String>,
-        /// A folder it sees at the same path, instead of those in the
-        /// settings. `:ro` after it: only to read. Can be repeated. On Linux
+        /// A folder it sees, instead of those in the settings: at the same path, on
+        /// Windows C:\src at /mnt/c/src. `:ro` after it: only to read. Can be repeated. On Linux
         /// what breaks out of a machine with a folder can do what you can.
         #[arg(long, value_name = "PATH[:ro]")]
         share: Vec<String>,
@@ -52,7 +52,7 @@ pub enum MachineCommand {
     },
     /// Has this computer set user IDs aside for machines, which it asks your
     /// password for once. Making the first machine asks the same.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     Allow {
         /// Do not ask before the engine starts again.
         #[arg(long)]
@@ -121,7 +121,7 @@ fn connect(paths: &Paths) -> io::Result<Client> {
 pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()> {
     let mut client = connect(paths)?;
     match command {
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         MachineCommand::Allow { yes } => {
             if !allow(&mut client, paths, yes)? {
                 println!("Nothing changed.");
@@ -146,7 +146,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 keep_running: keep_running.then_some(true),
             };
             let new = machines::new(&name, distro.as_deref(), choices, home)?;
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "linux")]
             if !machines::are_allowed() {
                 if !io::stdin().is_terminal() {
                     return Err(io::Error::other(hidecore_core::subids::MISSING));
@@ -244,7 +244,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
 
 /// Sees to user IDs for machines, and has the engine start again with them. `false`
 /// if the user would rather not.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn allow(client: &mut Client, paths: &Paths, yes: bool) -> io::Result<bool> {
     let set_aside = machines::are_allowed();
     println!(

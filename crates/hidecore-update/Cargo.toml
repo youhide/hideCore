@@ -31,6 +31,10 @@ hidecore-appimage.workspace = true
 hidecore-client.workspace = true
 hidecore-core.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+hidecore-core.workspace = true
+hidecore-platform.workspace = true
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 hidecore-appimage = { workspace = true, features = ["testing"] }
 

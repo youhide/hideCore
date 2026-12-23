@@ -52,6 +52,14 @@ fn snapshot(networks: &[&str]) -> Snapshot {
     }
 }
 
+/// The window of an app that came at login opens long after the first news.
+#[gpui::test]
+fn it_begins_with_what_is_known_already(cx: &mut TestAppContext) {
+    let store = cx.new(|cx| Store::for_a_test(snapshot(&["bridge", "one"]), cx));
+    let list = cx.new(|cx| List::<Networks>::new(store, cx));
+    assert_eq!(list.read_with(cx, |list, _| list.shown.len()), 2);
+}
+
 /// `bridge`, `one`, `three` and `two`, in this order, with `web` in `one`.
 fn show(cx: &mut TestAppContext) -> (Entity<List<Networks>>, &mut VisualTestContext) {
     show_these(&["bridge", "one", "three", "two"], cx)
@@ -71,7 +79,6 @@ fn show_these<'a>(
         shown::set(window, cx);
         let list = cx.new(|cx| {
             let mut list = List::new(store, cx);
-            list.refresh(cx);
             list.set_on_screen(true, cx);
             list
         });
