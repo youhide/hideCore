@@ -13,7 +13,11 @@ is at the top: ⌘F on a Mac, Ctrl+F on Linux.
 
 ## Start, stop, restart and delete
 
-The buttons at the end of each line do that, and so do those of an open container.
+The buttons at the end of each line do that, and so do those of an open container. A right click on a line
+opens a menu with all of it, and with **Copy Name** and **Copy ID**. Every page of the app has that menu.
+
+By the keyboard: the arrows choose a line, ⇧F10 opens its menu, ⌘C copies its name and ⌫ deletes it, after
+asking. On Linux they are Shift+F10 or the menu key, Ctrl+C and Delete.
 
 Deleting a container loses what it wrote outside its volumes. The volumes and the image stay.
 

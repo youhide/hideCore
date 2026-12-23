@@ -1,4 +1,4 @@
-# Images and volumes
+# Images, volumes and networks
 
 ## See what there is, and who uses it
 
@@ -39,6 +39,20 @@ And volumes without a name of their own that no container uses:
 ```bash
 docker volume prune
 ```
+
+## Make a network
+
+Containers in a network of their own find each other by name. Under **Networks**, press **+**, or in a
+terminal:
+
+```bash
+docker network create shared
+```
+
+The form also has the addresses its containers get, if you need certain ones, and **Reaches outside**: off,
+its containers reach only each other.
+
+A right click on a network connects a container to it or disconnects one, while the container runs.
 
 ## Get the space back
 
