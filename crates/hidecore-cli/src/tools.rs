@@ -41,6 +41,8 @@ pub fn offer(
     docker_config: &Path,
     data_dir: &Path,
 ) -> io::Result<Vec<&'static str>> {
+    // First, and whatever becomes of the plugins: without it there is no `docker`.
+    offer_commands(bundled, data_dir)?;
     let mut offered = Vec::new();
     let user_plugins = docker_config.join("cli-plugins");
     for plugin in PLUGINS {
@@ -59,6 +61,10 @@ pub fn offer(
         }
     }
 
+    Ok(offered)
+}
+
+fn offer_commands(bundled: &Path, data_dir: &Path) -> io::Result<()> {
     let bin = terminal::folder(data_dir);
     fs::create_dir_all(&bin)?;
     relink(&bundled.join("bin").join("docker"), &bin.join("docker"))?;
@@ -68,7 +74,7 @@ pub fn offer(
     {
         relink(&contents.join("MacOS/hidecore"), &bin.join("hidecore"))?;
     }
-    Ok(offered)
+    Ok(())
 }
 
 /// Removes hideCore's links, leaving everything else alone.
@@ -123,13 +129,13 @@ fn is_ours(link: &Path) -> bool {
     })
 }
 
-/// Points `link` at `target`, replacing hideCore's own link. Returns
-/// whether it changed.
+/// Points `link` at `target`, replacing hideCore's own link, and one that leads
+/// nowhere: an engine that was removed leaves such links. Returns whether it changed.
 fn relink(target: &Path, link: &Path) -> io::Result<bool> {
     if fs::read_link(link).is_ok_and(|current| current == target) {
         return Ok(false);
     }
-    if is_ours(link) {
+    if is_ours(link) || link.is_symlink() && !link.exists() {
         fs::remove_file(link)?;
     }
     std::os::unix::fs::symlink(target, link)?;
@@ -152,6 +158,22 @@ mod tests {
             fs::write(bundled.join(file), "").unwrap();
         }
         bundled
+    }
+
+    #[test]
+    fn what_a_removed_engine_left_is_in_nobody_s_way() {
+        let root = tempfile::tempdir().unwrap();
+        let bundled = bundle(root.path());
+        let (docker_config, data) = (root.path().join(".docker"), root.path().join("data"));
+        let plugins = docker_config.join("cli-plugins");
+        fs::create_dir_all(&plugins).unwrap();
+        // A link of its own, to an app that is gone.
+        let left = plugins.join("docker-compose");
+        std::os::unix::fs::symlink("/Applications/Gone.app/docker-compose", &left).unwrap();
+        let offered = offer(&bundled, &docker_config, &data).unwrap();
+        assert_eq!(offered, PLUGINS);
+        assert!(left.exists() && is_ours(&left));
+        assert!(data.join("bin/docker").exists());
     }
 
     #[test]

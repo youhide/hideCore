@@ -19,6 +19,8 @@ pub struct Store {
     live: Option<Live>,
     snapshot: Snapshot,
     start: Start,
+    /// Why terminals or Docker may be without hideCore, though it runs.
+    unfinished: Option<String>,
     /// What is being done, by the kind of item and its ID.
     doing: HashMap<(&'static str, String), Verb>,
     _news: Task<()>,
@@ -73,6 +75,7 @@ impl Store {
             live,
             snapshot: Snapshot::default(),
             start: Start::NotAsked,
+            unfinished: None,
             doing: HashMap::new(),
             _news: news,
         }
@@ -88,16 +91,27 @@ impl Store {
         self.run_daemon(daemon::start, cx);
     }
 
-    /// Finishes what an earlier start may have left undone. Nothing of it shows: the
-    /// daemon runs.
+    /// Why the last [`Self::set_up`] failed.
+    pub fn unfinished(&self) -> Option<&String> {
+        self.unfinished.as_ref()
+    }
+
+    /// Finishes what an earlier start may have left undone. The daemon runs: only what
+    /// goes wrong shows.
     fn set_up(&mut self, cx: &mut Context<Self>) {
         let Some(command) = daemon::command() else {
             return;
         };
-        cx.background_spawn(async move {
-            if let Err(error) = daemon::set_up(&command) {
-                log::error!("could not finish setting up hideCore: {error}");
+        cx.spawn(async move |this, cx| {
+            let ended = cx.background_spawn(async move { daemon::set_up(&command) });
+            let problem = ended.await.err().map(|error| error.to_string());
+            if let Some(problem) = &problem {
+                log::error!("could not finish setting up hideCore: {problem}");
             }
+            let _ = this.update(cx, |this, cx| {
+                this.unfinished = problem;
+                cx.notify();
+            });
         })
         .detach();
     }

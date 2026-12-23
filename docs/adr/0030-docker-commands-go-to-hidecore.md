@@ -31,7 +31,9 @@ Where the user's login shell finds no `docker`, or no `hidecore`, the start also
 marked line at the end of the file that the shell reads: `~/.zprofile` or bash's on a Mac,
 `~/.zshrc` or `~/.bashrc` on Linux, a file of its own for fish. It puts `~/.hidecore/bin`
 at the end of the `PATH`, so a `docker` that the user installs comes first. It is written
-once: who takes it out does not get it back. `leave` and `delete` take it out, and the file
+once: who takes it out does not get it back by itself. The file may also have been put back
+from a repository of the user's, so the first page says when terminals find no `docker`, and
+has a button that writes the line again. `leave` and `delete` take it out, and the file
 is then what it was, byte for byte.
 
 A first start can end before its daemon answers: it was slow, or macOS waited for the user

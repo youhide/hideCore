@@ -132,23 +132,34 @@ impl Welcome {
 
     /// Makes hideCore the engine of Docker commands, or gives them back.
     fn switch(&mut self, to_hidecore: bool, cx: &mut Context<Self>) {
+        let how = if to_hidecore {
+            welcome::use_hidecore
+        } else {
+            welcome::use_before
+        };
+        self.change("Could not switch", how, cx);
+    }
+
+    /// Changes how this computer uses hideCore. `failed` begins what is said of an error.
+    fn change(
+        &mut self,
+        failed: &'static str,
+        how: fn(&Paths, &std::path::Path) -> std::io::Result<()>,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             let switched = cx.background_spawn(async move {
                 let Some((paths, home)) = places() else {
                     return (Ok(()), None);
                 };
-                let result = if to_hidecore {
-                    welcome::use_hidecore(&paths, &home)
-                } else {
-                    welcome::use_before(&paths, &home)
-                };
+                let result = how(&paths, &home);
                 (result, Some(Facts::read(&paths, &home)))
             });
             let (result, facts) = switched.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => this.problem = None,
-                    Err(error) => this.problem = Some(format!("Could not switch: {error}")),
+                    Err(error) => this.problem = Some(format!("{failed}: {error}")),
                 }
                 this.facts = facts;
                 cx.notify();
@@ -364,12 +375,19 @@ impl Welcome {
     fn docker(&self, facts: &Facts, cx: &mut Context<Self>) -> Row {
         let colors = Colors::get(cx);
         let mut notes = Vec::new();
-        if let Some(folder) = &facts.add_to_path {
-            notes.push(Note::Quiet(format!(
-                "This computer has no docker command. hideCore brings one: add {} to your PATH.",
+        let add = facts.add_to_path.as_ref().map(|folder| {
+            notes.push(Note::Bad(format!(
+                "Terminals find no docker command. hideCore brings one, in {}.",
                 folder.display()
             )));
-        }
+            let add = button("add-to-terminals", "Add It to Terminals", colors).on_click(
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    const FAILED: &str = "Could not add it";
+                    this.change(FAILED, welcome::add_to_terminals, cx);
+                }),
+            );
+            div().flex().pt_1().child(add).into_any_element()
+        });
         if facts.brought {
             notes.push(Note::Quiet(
                 "hideCore brought the docker command. A terminal that was open already does \
@@ -377,6 +395,8 @@ impl Welcome {
                     .into(),
             ));
         }
+        let unfinished = self.store.read(cx).unfinished();
+        notes.extend(unfinished.map(|why| Note::Bad(format!("Not all of it is set up: {why}"))));
         notes.extend(self.problem.clone().map(Note::Bad));
         let name = context::NAME;
         let (text, control) = if facts.in_use {
@@ -408,7 +428,7 @@ impl Welcome {
             title: "Docker commands".into(),
             text,
             notes,
-            under: None,
+            under: add,
             control,
         }
     }

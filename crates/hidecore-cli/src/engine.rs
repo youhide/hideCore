@@ -94,7 +94,7 @@ fn start(paths: &Paths, home: &Path) -> io::Result<()> {
             println!("Terminals you open from now on have the docker command.");
         }
         Found::No => println!(
-            "No docker command on this {}: add {} to your PATH for hideCore's.",
+            "Terminals on this {} find no docker command: add {} to your PATH for hideCore's.",
             service::COMPUTER,
             terminal::folder(&paths.data_dir).display()
         ),
@@ -132,11 +132,11 @@ fn offer_commands(
         return Ok((Vec::new(), Ok(Found::Already)));
     }
     let docker_config = context::docker_config(home);
-    let plugins = tools::offer(&bundled, &docker_config, &paths.data_dir)?;
-    let bin = terminal::folder(&paths.data_dir);
-    let mut commands = vec!["docker", "hidecore"];
-    commands.retain(|command| bin.join(command).exists());
-    Ok((plugins, terminal::offer(&paths.data_dir, home, &commands)))
+    let plugins = tools::offer(&bundled, &docker_config, &paths.data_dir);
+    // Also where Docker's plugins could not be had: `docker` works without them.
+    let commands = terminal::commands(&paths.data_dir);
+    let found = terminal::offer(&paths.data_dir, home, &commands);
+    Ok((plugins?, found))
 }
 
 /// What is left of a start whose daemon answered too late, or that macOS held back

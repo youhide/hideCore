@@ -4,7 +4,8 @@
 //!
 //! One line at the end of the file that the user's shell reads at its start does
 //! that, at the end of the `PATH`: whatever else the user installs comes first. It
-//! is written once. Who takes it out does not get it back.
+//! is written once. Who takes it out does not get it back, unless they ask for it
+//! ([`offer_again`]): the file may also have been put back as it was, from a copy.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -65,10 +66,50 @@ pub enum Found {
 /// Sees to it that the terminals find each of `commands`, which are in hideCore's
 /// folder.
 pub fn offer(data_dir: &Path, home: &Path, commands: &[&str]) -> io::Result<Found> {
+    let (shell, path) = terminals(data_dir);
+    offer_to(shell.as_deref(), &path, data_dir, home, commands)
+}
+
+/// The user's shell, and the `PATH` that it begins with.
+fn terminals(data_dir: &Path) -> (Option<PathBuf>, std::ffi::OsString) {
     let shell = std::env::var_os("SHELL").map(PathBuf::from);
     let shell = shell.filter(|shell| shell.is_absolute());
     let path = without(std::env::var_os("PATH").as_deref(), &folder(data_dir));
-    offer_to(shell.as_deref(), &path, data_dir, home, commands)
+    (shell, path)
+}
+
+/// Whether a new terminal finds `docker`, whoever sees to that. It asks the user's
+/// shell, if hideCore knows how.
+pub fn have_docker(data_dir: &Path, home: &Path) -> bool {
+    let (shell, path) = terminals(data_dir);
+    match shell.filter(|shell| Startup::of(shell, home).is_some()) {
+        Some(shell) => finds(&shell, &path, &["docker"]),
+        None => are_on(&path, &["docker"]),
+    }
+}
+
+/// The names of what hideCore brings, as far as they are in its folder.
+pub fn commands(data_dir: &Path) -> Vec<&'static str> {
+    let bin = folder(data_dir);
+    let mut commands = vec!["docker", "hidecore"];
+    commands.retain(|command| bin.join(command).exists());
+    commands
+}
+
+/// As [`offer`], also where the line was there once and is gone: the user asks.
+pub fn offer_again(data_dir: &Path, home: &Path) -> io::Result<Found> {
+    forget_a_lost_line(data_dir)?;
+    offer(data_dir, home, &commands(data_dir))
+}
+
+fn forget_a_lost_line(data_dir: &Path) -> io::Result<()> {
+    if is_on(data_dir) {
+        return Ok(());
+    }
+    match fs::remove_file(done_file(data_dir)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// `path` without hideCore's folder: the terminal that asks may have it from a line
@@ -399,6 +440,11 @@ mod tests {
         withdraw(&data).unwrap();
         assert_eq!(offer(), Found::No);
         assert!(!is_on(&data));
+        // Until they ask for it. One that is there is not written twice.
+        for new in [true, false] {
+            forget_a_lost_line(&data).unwrap();
+            assert_eq!(offer(), Found::Ours { new });
+        }
     }
 
     #[test]

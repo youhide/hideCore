@@ -57,7 +57,11 @@ impl Facts {
             .unwrap_or_default();
         let bin = terminal::folder(&paths.data_dir);
         let brought = terminal::is_on(&paths.data_dir);
-        let missing = !brought && bin.join("docker").exists() && !has_docker(home, &bin);
+        // The user may have put the folder on the `PATH` themselves: the shell knows.
+        let missing = !brought
+            && bin.join("docker").exists()
+            && !has_docker(home, &bin)
+            && !terminal::have_docker(&paths.data_dir, home);
         let used = context::others(&docker_config, &paths.data_dir);
         let (sources, closed) = offered(migrate::sources(
             &docker_config,
@@ -96,6 +100,17 @@ pub fn use_hidecore(paths: &Paths, home: &Path) -> std::io::Result<()> {
     let docker_config = context::docker_config(home);
     context::install(&docker_config, &paths.docker_socket)?;
     context::take(&docker_config, &paths.data_dir)
+}
+
+/// Has the terminals find the `docker` that hideCore brings.
+pub fn add_to_terminals(paths: &Paths, home: &Path) -> std::io::Result<()> {
+    match terminal::offer_again(&paths.data_dir, home)? {
+        terminal::Found::No => Err(std::io::Error::other(format!(
+            "hideCore does not know this shell: add {} to your PATH",
+            terminal::folder(&paths.data_dir).display()
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Points Docker back at the context it used, or at the default one.
