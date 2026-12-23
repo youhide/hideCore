@@ -135,7 +135,7 @@ It then starts with hideCore and keeps the engine up.
 Off, until you allow it for one machine:
 
 ```bash
-hidecore machine set ubuntu mac-commands on
+hidecore machine set ubuntu commands on
 ```
 
 Then, in the machine, on a Mac:
@@ -144,7 +144,11 @@ Then, in the machine, on a Mac:
 mac open report.pdf
 ```
 
-On Linux the word before the command is `mac` too, as in `mac xdg-open report.pdf`.
+And on Linux:
+
+```bash
+host-exec xdg-open report.pdf
+```
 
 A program in it that can run commands on your computer can do all that you can. So can a container started with
 `--privileged`, while one machine is allowed.
