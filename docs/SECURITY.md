@@ -2,7 +2,7 @@
 
 The surface of hideCore on a Mac: what a container, a Linux machine, a web page and
 another user can each get to, and what keeps them from the rest. What is different on Linux
-has [a section of its own](#on-linux). It was read through
+and on Windows has sections of their own ([Linux](#on-linux), [Windows](#on-windows)). It was read through
 and tried before the first release (2026-12-22), in QEMU with a Linux host in the
 Mac's place unless it says otherwise.
 
@@ -101,6 +101,26 @@ holds there with the box in the VM's place, but for this:
 
 `scripts/check-box.sh` tries the first, the third in part, and the fifth of these on a running
 hideCore, and `scripts/check-machine.sh` the two about machines.
+
+## On Windows
+
+Docker runs in the same box as on Linux, in a WSL distribution of hideCore's own
+([ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)). WSL runs all of the user's
+distributions in one VM with one kernel, so what "On Linux" says of the computer's kernel holds for that VM's.
+
+- **Root in the box is an ordinary user of the VM,** whose number nobody else has. A container with `--privileged` and
+  everything of the host's writes no setting of the kernel, and sees no disk, process or mount of another distribution.
+  Started by root instead, as the first trial did, the box let such a container set what the kernel runs as root.
+- **No program in the box makes a socket of vsock.** WSL serves all of the user's drives there, and namespaces do not keep a
+  container from it. A filter refuses every way to such a socket, for all in the box and for good. `io_uring` is
+  one of those ways, so there is none in the box.
+- **Of the drives the box has the shared folders** and nothing else. What gets out of a container into the box has those.
+- **A hole in the kernel** leads into the user's other distributions, and from their root to all drives. Keep WSL up to
+  date (`wsl --update`), and run what you believe to be hostile elsewhere.
+- **The launcher's two ports** on vsock take connections from Windows alone, and there only the user and the system may make them.
+- **A pipe of hideCore's** is the user's alone, and refuses other computers.
+
+`hidecore-guest vsock-ways`, in the box, tries the second.
 
 ## Files that the agent reads
 
