@@ -591,6 +591,23 @@ impl Settings {
         row.into_iter().chain(https).collect()
     }
 
+    fn login_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
+        const TITLE: &str = "Start at login";
+        // How it is on Windows comes with its engine.
+        if !cfg!(any(target_os = "macos", target_os = "linux")) {
+            return None;
+        }
+        let on = config.app.login;
+        let control = toggle("login", TITLE, on, Colors::get(cx)).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                this.change(Change::Login(on.then_some(false)), cx);
+            },
+        ));
+        let text = "Docker is there from the start, and containers that ran before come back. \
+                    Without it, hideCore starts when you open it.";
+        self.row(TITLE, text, None, control, cx)
+    }
+
     fn menu_bar_row(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
         let (title, text) = if cfg!(target_os = "macos") {
             (
@@ -1169,12 +1186,11 @@ impl Render for Settings {
                     ("Network", self.domains(&config, cx)),
                     ("Shells", self.shells(&config, cx)),
                     (
-                        if cfg!(target_os = "linux") {
-                            "Tray"
-                        } else {
-                            "Menu bar"
-                        },
-                        self.menu_bar_row(&config, cx),
+                        "The app",
+                        self.login_row(&config, cx)
+                            .into_iter()
+                            .chain(self.menu_bar_row(&config, cx))
+                            .collect(),
                     ),
                     ("Updates", self.new_versions(&config, cx)),
                     ("Shared folders", self.shares(&config, cx)),

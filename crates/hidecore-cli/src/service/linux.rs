@@ -82,8 +82,13 @@ pub fn stop(paths: &Paths) -> io::Result<bool> {
     Ok(on)
 }
 
+/// Whether a daemon that does not answer is to run.
+pub fn is_due(_: &Paths) -> bool {
+    is_on()
+}
+
 /// Whether systemd keeps the daemon running.
-pub fn is_on() -> bool {
+fn is_on() -> bool {
     let asked = Command::new("systemctl")
         .args(["--user", "--quiet", "is-active", SERVICE])
         .status();

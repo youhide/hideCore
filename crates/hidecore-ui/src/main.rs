@@ -167,12 +167,19 @@ fn main() {
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
         prompt::init(cx);
         remembered::init(cx);
-        window::open(None, cx);
+        // The daemon opens it so when the user logs in (ADR 0035).
+        let at_login = cfg!(target_os = "macos") && std::env::args().any(|arg| arg == "--at-login");
+        window::open(None, !at_login, cx);
         #[cfg(target_os = "linux")]
         if let Some(instance) = instance {
             instance.listen(cx);
         }
-        cx.activate(true);
+        if at_login {
+            #[cfg(target_os = "macos")]
+            menu_bar::put_away(cx);
+        } else {
+            cx.activate(true);
+        }
     });
 }
 

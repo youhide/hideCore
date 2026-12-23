@@ -179,7 +179,8 @@ pub fn hand_over(action: &impl Action, cx: &mut App) {
 }
 
 /// Opens the app's window. `main` is what one showed before it, and `bounds` where.
-pub fn open(before: Option<(Entity<MainWindow>, WindowBounds)>, cx: &mut App) {
+/// `show` is false where the app opens only for its item in the menu bar or the tray.
+pub fn open(before: Option<(Entity<MainWindow>, WindowBounds)>, show: bool, cx: &mut App) {
     let (main, bounds) = before.unzip();
     let bounds = bounds.unwrap_or_else(|| {
         let size = size(px(SIZE.0), px(SIZE.1));
@@ -198,6 +199,8 @@ pub fn open(before: Option<(Entity<MainWindow>, WindowBounds)>, cx: &mut App) {
             }),
             // Or macOS holds back the first click on what is in the bar.
             app_owns_titlebar_drag: true,
+            show,
+            focus: show,
             window_decorations: Some(WindowDecorations::Client),
             window_min_size: Some(size(px(760.), px(480.))),
             app_id: Some(crate::APP_ID.into()),

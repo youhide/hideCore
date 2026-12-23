@@ -167,7 +167,7 @@ fn stop(paths: &Paths) -> io::Result<()> {
 
 fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     let Some(mut client) = Client::connect(&paths.control_socket)? else {
-        if service::is_on() {
+        if service::is_due(paths) {
             println!("hideCore is starting, or failing to: see `hidecore logs`.");
         } else {
             println!("hideCore is stopped.");

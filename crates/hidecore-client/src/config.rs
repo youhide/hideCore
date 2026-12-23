@@ -33,6 +33,8 @@ pub enum Change {
     /// Whether they go to sleep when nobody uses them.
     MachineSleep(Option<bool>),
     Terminal(Option<String>),
+    /// Whether hideCore starts when the user logs in.
+    Login(Option<bool>),
     MenuBar(Option<bool>),
     /// A project's folders on the VM's disk; `None` takes the project out.
     Hybrid(String, Option<Vec<String>>),
@@ -89,6 +91,7 @@ impl Change {
                 vec!["app", "terminal"],
                 value(name.clone().map(Value::from)),
             ),
+            Self::Login(on) => (vec!["app", "login"], value(on.map(Value::from))),
             Self::MenuBar(on) => (vec!["app", "menu_bar"], value(on.map(Value::from))),
             Self::Hybrid(project, folders) => (vec!["hybrid", "projects", project], list(folders)),
         }
@@ -426,6 +429,7 @@ paths = [
             Change::Freeze(Some(FreezePolicy::NoTraffic)),
             Change::After(Some(Duration::from_secs(90))),
             Change::Terminal(Some("iTerm".into())),
+            Change::Login(Some(false)),
             Change::MenuBar(Some(false)),
         ];
         let text = changes
@@ -439,6 +443,7 @@ paths = [
         assert_eq!(config.idle.freeze, FreezePolicy::NoTraffic);
         assert_eq!(config.idle.after, Duration::from_secs(90));
         assert_eq!(config.app.terminal.as_deref(), Some("iTerm"));
+        assert!(!config.app.login);
         assert!(!config.app.menu_bar);
         assert_eq!(duration(Duration::from_secs(300)), "5m");
         assert_eq!(duration(Duration::from_secs(7200)), "2h");

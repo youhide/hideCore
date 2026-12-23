@@ -332,7 +332,7 @@ pub fn show_window(cx: &mut App) {
         shown::in_window(cx, |window, _| window.activate_window());
     } else if cx.has_global::<Away>() {
         let Away(main, bounds) = cx.remove_global();
-        window::open(Some((main, bounds)), cx);
+        window::open(Some((main, bounds)), true, cx);
     }
 }
 

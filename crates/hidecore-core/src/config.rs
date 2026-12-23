@@ -226,6 +226,9 @@ pub struct AppConfig {
     /// as `"iTerm"`, and a program's elsewhere. `None`: the system's own
     /// choice.
     pub terminal: Option<String>,
+    /// Start hideCore when the user logs in, with its item in the menu bar or the tray
+    /// and no window. Without it, hideCore starts when the app opens (ADR 0035).
+    pub login: bool,
     /// An item in the menu bar on macOS, and in the tray of a Linux desktop that
     /// has one, where the app stays when its window is closed. Without it, closing
     /// the window quits the app.
@@ -236,6 +239,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             terminal: None,
+            login: true,
             menu_bar: true,
         }
     }

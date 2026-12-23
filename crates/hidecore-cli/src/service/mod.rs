@@ -16,7 +16,7 @@ mod system;
 mod system;
 
 pub use system::{
-    COMPUTER, HOST, TOOLS, app, editor, is_on, is_ours, remove_data, start, stop, tidy,
+    COMPUTER, HOST, TOOLS, app, editor, is_due, is_ours, remove_data, start, stop, tidy,
 };
 
 #[cfg(not(target_os = "macos"))]

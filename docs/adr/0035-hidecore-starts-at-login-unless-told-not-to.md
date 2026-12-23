@@ -1,0 +1,56 @@
+# 0035. hideCore starts at login, unless told not to
+
+- Status: Accepted
+- Date: 2026-12-23
+
+## Context
+
+The engine starts at login already: on a Mac it is a launch agent (ADR 0013), on Linux a
+service of the user's (ADR 0028). Two things are missing. The app does not come with it, so
+its item in the menu bar or the tray is not there until the user opens hideCore. And who
+does not want hideCore at login has no setting for it: `hidecore stop` keeps it away, but only
+until the app opens again.
+
+On a Mac an agent's file is inside the signed app, with `RunAtLoad`: it cannot be changed, and
+registering the agent starts it at once. The agent of a user who wants no start at login has
+to be registered all the same, to run at all.
+
+## Decision
+
+`[app] login` in `config.toml`, **Start at login** in Settings, on unless the user says
+otherwise. It covers the engine and the app's item together.
+
+**On a Mac the daemon decides.** launchd starts it at every login, and it has to tell that from a
+start that somebody asked for:
+
+1. `hidecore start` leaves a note, `~/.hidecore/run/asked`, before it registers the agent. The
+   daemon leaves it too, once it goes on, and takes it away when it ends as it should: at
+   `hidecore stop`, and at the end of a login.
+2. A daemon that launchd started and that finds no note is at a login. With `login = false` it
+   ends there, with success, and launchd leaves it at that. Otherwise it goes on, and opens the
+   app with `--at-login`: behind everything, without a window or an icon in the Dock.
+3. After a crash the note is still there: the daemon goes on whatever the setting is, and
+   does not open an app that the user quit.
+
+With the item in the menu bar turned off, the app does not open at login: nobody would see it.
+
+**On Linux** systemd and the desktop decide: the service is enabled or not, and the app has a file
+in the desktop's autostart folder.
+
+## Alternatives considered
+
+- **The app as a login item of its own** (`SMAppService.mainApp`): macOS opens it as if the user
+  did, with its window, and lists it in Login Items beside the engine.
+- **A second agent, without `RunAtLoad`:** two agents for one daemon, and the user would have to
+  allow each.
+- **Unregistering the agent** when the setting goes off: that stops the engine and all
+  containers at that moment.
+
+## Consequences
+
+- With the setting off, containers that ran before a restart come back when the app opens, not
+  before.
+- After a power cut the note is still there, and hideCore starts once at the next login even with
+  the setting off.
+- hideCore stays in System Settings, Login Items, with the setting off: macOS lists what may
+  start, not what does.

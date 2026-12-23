@@ -19,6 +19,7 @@ pub mod domains;
 pub mod files;
 pub mod guest;
 pub mod licenses;
+pub mod login;
 pub mod machine;
 pub mod model;
 pub mod paths;

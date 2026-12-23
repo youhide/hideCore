@@ -103,6 +103,7 @@ mod run {
 
     use hidecore_core::config::Config;
     use hidecore_core::data;
+    use hidecore_core::login;
     use hidecore_core::machine::Share;
     use hidecore_core::model::Https;
     use hidecore_core::paths::Paths;
@@ -130,6 +131,14 @@ mod run {
         };
         private_dir(&paths.data_dir)?;
         private_dir(&paths.run_dir)?;
+        // Of a login, when nobody asked for it since (ADR 0035).
+        #[cfg(target_os = "macos")]
+        let at_login = by_launchd() && !login::is_asked(&paths.run_dir);
+        #[cfg(target_os = "macos")]
+        if at_login && !config.app.login {
+            return Ok(());
+        }
+        login::ask(&paths.run_dir)?;
         // An older hideCore must not touch what a newer one changed (ADR 0022).
         data::claim(&paths.data_dir)?;
         log_to_file(&paths.data_dir.join("logs").join("hidecored.log"))?;
@@ -183,6 +192,10 @@ mod run {
             engine.clone(),
             paths.data_dir.join("returns"),
         ));
+        #[cfg(target_os = "macos")]
+        if at_login && config.app.menu_bar {
+            std::thread::spawn(open_the_app);
+        }
         tokio::spawn(commands::answer(engine.clone(), for_machines.clone()));
         tokio::spawn(ssh::keep(engine.clone(), for_machines.clone()));
         let web = config
@@ -228,6 +241,7 @@ mod run {
         let _ = std::fs::remove_file(&paths.docker_socket);
         let _ = std::fs::remove_file(&paths.docker_watch_socket);
         let _ = std::fs::remove_file(&paths.control_socket);
+        login::forget(&paths.run_dir);
         stopped
     }
 
@@ -251,6 +265,47 @@ mod run {
                 io::Error::other("not in the app: say where the guest is with --guest")
             })?;
         Ok(guest)
+    }
+
+    /// Whether launchd started this, as the app's agent.
+    #[cfg(target_os = "macos")]
+    fn by_launchd() -> bool {
+        const AGENT: &str = "io.github.youhide.hidecore.daemon";
+        std::env::var_os("XPC_SERVICE_NAME").is_some_and(|name| name == AGENT)
+    }
+
+    /// Opens the app at login, for its item in the menu bar: without its window, and
+    /// behind what the user has in front.
+    #[cfg(target_os = "macos")]
+    fn open_the_app() {
+        use std::process::{Command, Stdio};
+
+        // One that macOS brought back would show its window.
+        let user = rustix::process::getuid().as_raw().to_string();
+        let open = Command::new("/usr/bin/pgrep")
+            .args(["-q", "-x", "-U", &user, "hidecore-ui"])
+            .status();
+        if open.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let app = exe.ancestors().nth(3);
+        let Some(app) = app.filter(|app| app.extension().is_some_and(|end| end == "app")) else {
+            return;
+        };
+        let opened = Command::new("/usr/bin/open")
+            .args(["-g", "-j"])
+            .arg(app)
+            .args(["--args", "--at-login"])
+            .stdin(Stdio::null())
+            .status();
+        match opened {
+            Ok(status) if status.success() => {}
+            Ok(status) => log!("the app did not open at login: {status}"),
+            Err(error) => log!("the app did not open at login: {error}"),
+        }
     }
 
     /// Under launchd there is no terminal: the log goes to a file, which

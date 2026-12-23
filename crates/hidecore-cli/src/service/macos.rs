@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use hidecore_client::control::Client;
+use hidecore_core::login;
 use hidecore_core::paths::Paths;
 use hidecore_platform::macos::agent::{self, AgentStatus};
 
@@ -74,9 +75,15 @@ pub fn is_ours(_: &Path) -> bool {
     true
 }
 
-/// Whether macOS keeps the daemon running.
-pub fn is_on() -> bool {
+/// Whether macOS has the daemon, to start it when the user logs in.
+fn is_on() -> bool {
     agent::status() == AgentStatus::Enabled
+}
+
+/// Whether a daemon that does not answer is to run: not one that the user does not want
+/// at login (ADR 0035).
+pub fn is_due(paths: &Paths) -> bool {
+    is_on() && login::is_asked(&paths.run_dir)
 }
 
 /// Opens a file in the user's editor and waits.
@@ -104,11 +111,11 @@ fn register(paths: &Paths) -> io::Result<()> {
     if agent::status() == AgentStatus::Enabled {
         unregister(paths)?;
     }
-    register_once()?;
+    register_once(paths)?;
     match Client::wait(&paths.control_socket, REFUSED_AFTER) {
         Err(error) if error.kind() == io::ErrorKind::TimedOut => {
             unregister(paths)?;
-            register_once()
+            register_once(paths)
         }
         answer => answer.map(drop),
     }
@@ -119,7 +126,9 @@ fn register(paths: &Paths) -> io::Result<()> {
 /// started again, and loses nothing.
 const REFUSED_AFTER: Duration = Duration::from_secs(15);
 
-fn register_once() -> io::Result<()> {
+fn register_once(paths: &Paths) -> io::Result<()> {
+    // Or the daemon takes this for a login. Also for later: once it is allowed, it starts.
+    login::ask(&paths.run_dir)?;
     // Before its first registration an agent reads as not found.
     if agent::status() == AgentStatus::RequiresApproval {
         return Err(needs_approval());
