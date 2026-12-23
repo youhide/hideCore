@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use crate::command_line;
+use crate::command_line::{self, Plugin};
 use crate::docker::Engine;
 use crate::live::Snapshot;
 use crate::model::{Container, Project, Volume};
@@ -135,7 +135,7 @@ impl Compose {
             .args(["config", "--format", "json"])
             .stdin(Stdio::null())
             .output()
-            .map_err(missing)?;
+            .map_err(|error| Plugin::Compose.explain(error))?;
         if !output.status.success() {
             return Err(io::Error::other(refused(&output.stderr)));
         }
@@ -158,7 +158,9 @@ impl Compose {
         if build {
             command.arg("--build");
         }
-        worker.run(&mut command).map_err(missing)
+        worker
+            .run(&mut command)
+            .map_err(|error| Plugin::Compose.explain(error))
     }
 
     /// Pulls the images it does not build.
@@ -166,25 +168,10 @@ impl Compose {
         worker.step("Pulling the images");
         let mut command = self.command(socket);
         command.args(["pull", "--ignore-buildable"]);
-        worker.run(&mut command).map_err(missing)
+        worker
+            .run(&mut command)
+            .map_err(|error| Plugin::Compose.explain(error))
     }
-}
-
-fn missing(error: io::Error) -> io::Error {
-    match error.kind() {
-        io::ErrorKind::NotFound => io::Error::other("the docker command was not found"),
-        _ if is_dockers_own(&error.to_string()) => io::Error::other(NO_COMPOSE),
-        _ => error,
-    }
-}
-
-const NO_COMPOSE: &str =
-    "Docker has no Compose here. hideCore adds its own as it starts, so start it again";
-
-/// Whether these last words are Docker's and not Compose's: without the plugin it takes the
-/// flags for its own, or knows no such command.
-fn is_dockers_own(last: &str) -> bool {
-    last.contains("'docker --help'")
 }
 
 /// Why Compose refused a file: its last line, without what it quotes of a file with
@@ -197,10 +184,8 @@ fn refused(said: &[u8]) -> String {
     if last.is_empty() {
         return "Compose did not say why".to_owned();
     }
-    if is_dockers_own(last) {
-        return NO_COMPOSE.to_owned();
-    }
-    last.to_owned()
+    let lacking = Plugin::Compose.lacking(last);
+    lacking.unwrap_or_else(|| last.to_owned())
 }
 
 /// The volumes that go with a project when all of it does: those Compose made for it, and
@@ -232,7 +217,9 @@ pub fn delete(
     command.args(["--project-name", name, "down", "--remove-orphans"]);
     // Not where the file of another may be found: Compose looks in the folders above too.
     command.current_dir(command_line::bare_folder());
-    worker.run(&mut command).map_err(missing)?;
+    worker
+        .run(&mut command)
+        .map_err(|error| Plugin::Compose.explain(error))?;
     worker.step("Deleting the volumes");
     let total = volumes.len() as u64;
     for (done, volume) in volumes.iter().enumerate() {
@@ -294,23 +281,10 @@ mod tests {
     }
 
     #[test]
-    fn a_docker_without_compose_is_known_by_its_last_words() {
-        let usage = "Usage:  docker [OPTIONS] COMMAND [ARG...]";
-        for said in [
-            format!(
-                "unknown flag: --ansi\n\n{usage}\n\nRun 'docker --help' for more information\n"
-            ),
-            "docker: unknown command: docker compose\n\nRun 'docker --help' for more information"
-                .to_owned(),
-            "docker: 'compose' is not a docker command.\nSee 'docker --help'\n".to_owned(),
-        ] {
-            assert_eq!(refused(said.as_bytes()), NO_COMPOSE);
-            // A job has only the last line.
-            let last = io::Error::other(said.trim().lines().last().unwrap().to_owned());
-            assert_eq!(missing(last).to_string(), NO_COMPOSE);
-        }
-        let own = b"unknown flag: --x\n\nRun 'docker compose up --help' for more information";
-        assert_ne!(refused(own), NO_COMPOSE);
+    fn a_docker_without_compose_is_no_fault_of_the_file() {
+        let said = b"unknown flag: --ansi\n\nUsage:  docker [OPTIONS] COMMAND [ARG...]\n\n\
+                     Run 'docker --help' for more information\n";
+        assert!(refused(said).starts_with("Docker has no Compose here"));
     }
 
     #[test]

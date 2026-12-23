@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::Mutex;
 
 use crate::builds::Build;
-use crate::command_line;
+use crate::command_line::{self, Plugin};
 use crate::docker::{Engine, Payload};
 use crate::hidden::Hidden;
 use crate::model::array;
@@ -209,7 +209,7 @@ pub fn build(socket: &Path, new: &NewBuild, worker: &Worker) -> io::Result<()> {
         if error.kind() == io::ErrorKind::Interrupted {
             return error;
         }
-        let text = error.to_string();
+        let text = Plugin::Buildx.explain(error).to_string();
         let text = text.trim_start_matches("ERROR: ");
         let text = text.trim_start_matches("failed to build: ");
         let text = text.trim_start_matches("failed to solve: ");

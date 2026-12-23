@@ -3,6 +3,7 @@
 
 use std::env;
 use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -36,6 +37,36 @@ pub fn docker(socket: &Path) -> Command {
     #[cfg(windows)]
     hidecore_platform::windows::without_window(&mut command);
     command
+}
+
+/// What `docker` does only with a plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plugin {
+    Compose,
+    Buildx,
+}
+
+impl Plugin {
+    /// Says it if these last words are of a `docker` without it: that one takes the plugin's
+    /// flags for its own, or knows no such command, and ends with its own help.
+    pub fn lacking(self, last: &str) -> Option<String> {
+        let begins = ["Run 'docker --help'", "See 'docker --help'"];
+        let is_dockers = begins.iter().any(|begin| last.trim().starts_with(begin));
+        is_dockers.then(|| {
+            format!(
+                "Docker has no {self:?} here. hideCore adds its own as it starts, so start it again"
+            )
+        })
+    }
+
+    /// Why a job with it failed, if that is because it or `docker` is not there.
+    pub fn explain(self, error: io::Error) -> io::Error {
+        if error.kind() == io::ErrorKind::NotFound {
+            return io::Error::other("the docker command was not found");
+        }
+        self.lacking(&error.to_string())
+            .map_or(error, io::Error::other)
+    }
 }
 
 /// Where hideCore has its `docker`: linked in its folder, and on Windows in the installed
@@ -79,6 +110,30 @@ mod tests {
         let docker = app.path().join("docker").join("bin");
         std::fs::create_dir_all(&docker).unwrap();
         assert_eq!(in_app(&program), Some(docker));
+    }
+
+    #[test]
+    fn a_docker_without_a_plugin_is_known_by_its_last_words() {
+        for last in [
+            "Run 'docker --help' for more information",
+            "See 'docker --help'",
+        ] {
+            let why = Plugin::Buildx.explain(io::Error::other(last)).to_string();
+            assert!(why.starts_with("Docker has no Buildx here. "), "{why}");
+            let why = Plugin::Compose.lacking(last).unwrap();
+            assert!(why.starts_with("Docker has no Compose here. "), "{why}");
+        }
+        for own in [
+            "Run 'docker compose up --help' for more information",
+            "ERROR: failed to build: process \"docker --help\" did not complete",
+        ] {
+            let same = Plugin::Buildx.explain(io::Error::other(own));
+            assert_eq!(same.to_string(), own);
+        }
+        let stopped = Plugin::Buildx.explain(io::ErrorKind::Interrupted.into());
+        assert_eq!(stopped.kind(), io::ErrorKind::Interrupted);
+        let none = Plugin::Buildx.explain(io::ErrorKind::NotFound.into());
+        assert_eq!(none.to_string(), "the docker command was not found");
     }
 
     #[test]
