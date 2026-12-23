@@ -403,6 +403,7 @@ impl Fake {
                                 https: None,
                                 lost_ports: Vec::new(),
                                 certificates: None,
+                                lacking: Vec::new(),
                                 config: Some(String::new()),
                                 vm: None,
                             }))?;
@@ -416,6 +417,7 @@ impl Fake {
                         https: None,
                         lost_ports: Vec::new(),
                         certificates: None,
+                        lacking: Vec::new(),
                         config: Some(String::new()),
                         vm: None,
                     }))?,

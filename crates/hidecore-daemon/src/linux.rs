@@ -15,6 +15,7 @@ use hidecore_core::config::Config;
 use hidecore_core::guest::{AGENT_PORT, BootConfig, BootShare};
 use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
+use hidecore_core::service::Manager;
 use hidecore_platform::ipc::BlockingStream;
 
 use crate::engine::{Backend, Machine};
@@ -32,6 +33,7 @@ pub struct Host {
     /// The base system, packed.
     packed: PathBuf,
     console: PathBuf,
+    lacking: Vec<String>,
 }
 
 impl Host {
@@ -71,19 +73,34 @@ impl Host {
         let logs = paths.data_dir.join("logs");
         fs::create_dir_all(&logs)?;
         let cgroup = own_cgroup(&fs::read_to_string("/proc/self/cgroup")?)?;
+        let cgroup = take(&cgroup)?;
+        let lacking = cgroups::lacking(cgroup)?;
+        if let Some(without) = cgroups::without(&lacking) {
+            log!("{without}");
+        }
+        let has = |name: &str| !lacking.iter().any(|one| one == name);
+        // It would not start with a limit that nobody can keep it to.
+        let (memory, cpus) = (config.vm.memory, config.vm.cpus);
+        let (memory, cpus) = (
+            memory.filter(|_| has("memory")),
+            cpus.filter(|_| has("cpu")),
+        );
+        if (memory, cpus) != (config.vm.memory, config.vm.cpus) {
+            log!("the limits of [vm] in config.toml that need those are left out");
+        }
         Ok(Self {
             spec: Spec {
                 base: paths.data_dir.join("guest").join(name(&packed)?),
                 data: paths.data_dir.join("data"),
                 run: paths.run_dir.join("box"),
-                cgroup: take(&cgroup)?.join(boxed::CGROUP),
+                cgroup: cgroup.join(boxed::CGROUP),
                 pasta: if pasta.is_file() {
                     pasta
                 } else {
                     "pasta".into()
                 },
-                memory: config.vm.memory.map(|size| size.0),
-                cpus: config.vm.cpus,
+                memory: memory.map(|size| size.0),
+                cpus,
                 ports: fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
                     .ok()
                     .and_then(|range| beside(&range)),
@@ -93,6 +110,7 @@ impl Host {
             launcher,
             packed,
             console: logs.join("console.log"),
+            lacking,
         })
     }
 
@@ -172,8 +190,8 @@ fn take(dir: &Path) -> io::Result<&Path> {
     })();
     taken.map_err(|error: io::Error| {
         io::Error::other(format!(
-            "it has no cgroup of its own ({error}): start it with `hidecore start`, or in a \
-             service: systemd-run --user -p Delegate=yes hidecored"
+            "it has no cgroup of its own ({error}): {}",
+            Manager::current().gives_cgroups()
         ))
     })
 }
@@ -194,16 +212,33 @@ impl Place {
     }
 }
 
-impl Backend for Host {
-    type Machine = Box;
-
-    fn boot(&self) -> io::Result<Box> {
-        self.unpack()?;
-        let place = Place {
+impl Host {
+    fn place(&self) -> Place {
+        Place {
             launcher: self.launcher.clone(),
             data_dir: self.spec.data.parent().expect("in hideCore's").to_owned(),
             cgroup: self.spec.cgroup.clone(),
-        };
+        }
+    }
+}
+
+impl Backend for Host {
+    type Machine = Box;
+
+    fn leave(&self) -> io::Result<()> {
+        // What is left of the box has them too, and nobody can take them from above it.
+        self.place().clear()?;
+        let own = self.spec.cgroup.parent().expect("the daemon's");
+        cgroups::take_back(own)
+    }
+
+    fn lacking(&self) -> Vec<String> {
+        self.lacking.clone()
+    }
+
+    fn boot(&self) -> io::Result<Box> {
+        self.unpack()?;
+        let place = self.place();
         place.clear()?;
         fs::create_dir(&self.spec.cgroup)?;
         cgroups::limit(&self.spec.cgroup, self.spec.memory, self.spec.cpus)?;

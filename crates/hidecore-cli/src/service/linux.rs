@@ -1,4 +1,5 @@
-//! `hidecored` as a service of the user's systemd (ADR 0028).
+//! `hidecored` as a service of the user's, on Linux (ADR 0028). Who starts it and stops it
+//! is a [`Manager`] (ADR 0043).
 
 use std::fs;
 use std::io;
@@ -6,10 +7,12 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use hidecore_core::autostart::Autostart;
+use hidecore_client::control::Client;
+use hidecore_core::autostart::{Autostart, LEAVE};
+use hidecore_core::boxed;
 use hidecore_core::paths::Paths;
+use hidecore_core::service::{self, Manager};
 use hidecore_core::subids;
-use hidecore_core::{boxed, cgroups};
 
 use super::{quit_daemon, wait_until_gone};
 
@@ -19,11 +22,6 @@ pub const COMPUTER: &str = "computer";
 pub const HOST: &str = "engine";
 /// Where the app has Docker's tools.
 pub const TOOLS: &str = "docker";
-
-const SERVICE: &str = "hidecore.service";
-
-/// Where a package puts hideCore, with a service and a profile of its own.
-const PACKAGED: &str = "/usr/lib/hidecore";
 
 /// What the box's launcher ends with where AppArmor does not know it.
 const NO_PROFILE: i32 = 3;
@@ -44,98 +42,57 @@ pub fn app() -> io::Result<PathBuf> {
 /// Starts this app's daemon, in the place of one of another version.
 pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
     allow_a_box(&app.join("guest/hidecore-guest"))?;
-    // One that somebody runs by hand.
-    if !is_on() {
-        quit_daemon(paths)?;
-    }
-    let file = unit_file()?;
-    if app == Path::new(PACKAGED) {
-        // One from before the package would take the place of its own.
-        match fs::remove_file(&file) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
+    let manager = Manager::current();
+    // Another start could be making a new box where this one takes the old one away, or have
+    // a daemon that this one would end.
+    let alone = fs::File::open(&paths.data_dir).ok();
+    if let Some(folder) = &alone
+        && folder.try_lock().is_err()
+    {
+        folder.lock()?;
+        if manager.is_on() {
+            return Ok(());
         }
-    } else {
-        fs::create_dir_all(file.parent().expect("systemd's folder"))?;
-        fs::write(&file, unit(&app.join("bin/hidecored"))?)?;
     }
-    systemctl(&["daemon-reload"])?;
-    // Another start could be making a new box where this one takes the old one away.
-    let _alone = match fs::File::open(&paths.data_dir) {
-        Ok(folder) => folder.lock().map(|()| Some(folder))?,
-        Err(_) => None,
-    };
-    if !is_on() {
-        free_the_service(paths, app)?;
+    match manager {
+        // It ends the one it runs by itself.
+        Manager::Systemd if manager.is_on() => {}
+        // Whoever started it is not known here, and might not do so again.
+        Manager::Other => {
+            if let Some(client) = Client::connect(&paths.control_socket)? {
+                return Err(io::Error::other(format!(
+                    "hideCore {} runs, and this is {}: who started that one has to start this one",
+                    client.version(),
+                    env!("CARGO_PKG_VERSION")
+                )));
+            }
+        }
+        // By hand, or by oxinit, which would wait for it: it does not see it end once that
+        // has made cgroups of its own.
+        _ => drop(quit_daemon(paths)?),
     }
-    // Whether it starts at login too, it sees to itself (ADR 0035).
-    systemctl(&["restart", SERVICE])
-}
-
-/// Takes away what a daemon that was killed left in the service's cgroup. Nothing can start
-/// there while it hands controllers on to others, and a systemd before 258 cannot remove
-/// those that a machine's system made: they belong to its users.
-fn free_the_service(paths: &Paths, app: &Path) -> io::Result<()> {
-    let Some(service) = own_cgroups()?.and_then(|top| find(&top, SERVICE)) else {
-        return Ok(());
-    };
-    let left = service.join(boxed::CGROUP);
-    // Whatever runs there is systemd's to end first.
-    if !left.exists() || !cgroups::is_empty(&service)? {
-        return Ok(());
+    if !manager.is_on() {
+        let launcher = app.join("guest/hidecore-guest");
+        manager.free(|left| boxed::clear(&launcher, &paths.data_dir, left))?;
     }
-    // It may be about to try once more.
-    systemctl(&["stop", SERVICE])?;
-    boxed::clear(&app.join("guest/hidecore-guest"), &paths.data_dir, &left)?;
-    // It gave up after a few tries, and would count this one too.
-    let _ = systemctl(&["reset-failed", SERVICE]);
-    Ok(())
-}
-
-/// The cgroup that systemd keeps all of this user's services in.
-fn own_cgroups() -> io::Result<Option<PathBuf>> {
-    let output = Command::new("systemctl")
-        .args(["--user", "show", "--property=ControlGroup", "--value"])
-        .output()?;
-    let path = String::from_utf8_lossy(&output.stdout);
-    let path = path.trim().trim_start_matches('/');
-    Ok((output.status.success() && !path.is_empty())
-        .then(|| Path::new("/sys/fs/cgroup").join(path)))
-}
-
-/// The cgroup of the service `name`, in one of the slices below `top`. No service's own are
-/// looked through.
-fn find(top: &Path, name: &str) -> Option<PathBuf> {
-    let folder = top.join(name);
-    if folder.is_dir() {
-        return Some(folder);
-    }
-    let folders = fs::read_dir(top).ok()?.flatten();
-    let mut slices = folders.filter(|entry| {
-        entry.file_name().to_string_lossy().ends_with(".slice")
-            && entry.file_type().is_ok_and(|kind| kind.is_dir())
-    });
-    slices.find_map(|entry| find(&entry.path(), name))
+    manager.start(app)
 }
 
 /// Stops the daemon. `false` where none runs.
 pub fn stop(paths: &Paths) -> io::Result<bool> {
-    let file = unit_file()?;
-    let packaged = Path::new("/usr/lib/systemd/user").join(SERVICE).exists();
-    if !file.exists() && !packaged {
+    let manager = Manager::current();
+    if !manager.has_service()? {
         return quit_daemon(paths);
     }
-    let on = is_on();
-    systemctl(&["disable", "--quiet", "--now", SERVICE])?;
-    if file.exists() {
-        fs::remove_file(file)?;
-    }
+    let on = manager.is_on();
+    // As at the start.
+    let quit = manager == Manager::Oxinit && quit_daemon(paths)?;
+    manager.stop()?;
     // The app would come at login, and start what was stopped.
     Autostart::current(paths).take()?;
     if !on {
-        return quit_daemon(paths);
+        return Ok(quit || quit_daemon(paths)?);
     }
-    systemctl(&["daemon-reload"])?;
     wait_until_gone(paths)?;
     Ok(on)
 }
@@ -143,37 +100,16 @@ pub fn stop(paths: &Paths) -> io::Result<bool> {
 /// Has the app quit, which may be in the tray, with its program about to go. It does so
 /// for one of another version that opens (`instance.rs` there), and this is none.
 pub fn close_app(_: &Paths) {
-    const APP: [&str; 4] = [
-        "io.github.youhide.hidecore",
-        "/io/github/youhide/hidecore",
-        "io.github.youhide.hidecore.App",
-        "Open",
-    ];
+    let Ok(app) = app() else { return };
     // It fails where no app runs.
-    let _ = Command::new("busctl")
-        .args([
-            "--user",
-            "--quiet",
-            "--auto-start=no",
-            "--timeout=5",
-            "call",
-        ])
-        .args(APP)
-        .args(["s", "none"])
+    let _ = Command::new(app.join("bin/hidecore-ui"))
+        .arg(LEAVE)
         .output();
 }
 
 /// Whether a daemon that does not answer is to run.
 pub fn is_due(_: &Paths) -> bool {
-    is_on()
-}
-
-/// Whether systemd keeps the daemon running.
-fn is_on() -> bool {
-    let asked = Command::new("systemctl")
-        .args(["--user", "--quiet", "is-active", SERVICE])
-        .status();
-    asked.is_ok_and(|status| status.success())
+    Manager::current().is_on()
 }
 
 /// Opens a file in the user's editor and waits.
@@ -248,10 +184,7 @@ pub fn tidy(paths: &Paths) -> io::Result<()> {
 /// Whether the user's service is this app's, and not one of another hideCore on
 /// this computer.
 pub fn is_ours(app: &Path) -> bool {
-    match unit_file().and_then(fs::read_to_string) {
-        Ok(unit) => self::unit(&app.join("bin/hidecored")).is_ok_and(|ours| ours == unit),
-        Err(_) => app == Path::new(PACKAGED),
-    }
+    service::is_of(app)
 }
 
 /// Makes sure that this user can have a box, before a service tries. Where
@@ -422,61 +355,6 @@ fn profile(name: &str, launcher: &Path) -> io::Result<String> {
     ))
 }
 
-fn unit_file() -> io::Result<PathBuf> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|config| config.is_absolute())
-        .or_else(|| Some(std::env::home_dir()?.join(".config")))
-        .ok_or_else(|| io::Error::other("no home folder"))?;
-    Ok(config.join("systemd/user").join(SERVICE))
-}
-
-/// The service that runs `daemon`. It has the cgroups of the engine to itself
-/// (`Delegate`), and stops the engine itself before the rest is killed. It starts below
-/// them, where one can also start after another that was killed (systemd 254).
-fn unit(daemon: &Path) -> io::Result<String> {
-    let daemon = daemon
-        .to_str()
-        .filter(|path| !path.contains(['"', '\\', '\n']))
-        .ok_or_else(|| io::Error::other("systemd cannot run a program from this folder"))?
-        // systemd's own expansions.
-        .replace('%', "%%")
-        .replace('$', "$$");
-    Ok(format!(
-        "[Unit]\n\
-         Description=hideCore, containers without root\n\
-         \n\
-         [Service]\n\
-         ExecStart=\"{daemon}\"\n\
-         Delegate=yes\n\
-         DelegateSubgroup=daemon\n\
-         KillMode=mixed\n\
-         TimeoutStopSec=30\n\
-         Restart=on-failure\n\
-         \n\
-         [Install]\n\
-         WantedBy=default.target\n"
-    ))
-}
-
-fn systemctl(args: &[&str]) -> io::Result<()> {
-    let output = Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .output()
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => io::Error::other(
-                "hideCore is a service of systemd, which this computer does not have",
-            ),
-            _ => error,
-        })?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let said = String::from_utf8_lossy(&output.stderr);
-    Err(io::Error::other(format!("systemctl: {}", said.trim())))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,33 +373,6 @@ mod tests {
         let why = " (usermod: cannot lock /etc/subuid; try again later)";
         assert_eq!(why_not(Some(1), said.as_bytes()), why);
         assert_eq!(why_not(None, b""), "");
-    }
-
-    #[test]
-    fn a_service_is_found_in_its_slice() {
-        let top = tempfile::tempdir().unwrap();
-        let service = top.path().join("app.slice/app-mine.slice").join(SERVICE);
-        let other = top.path().join("app.slice/other.service/x.slice");
-        fs::create_dir_all(other.join(SERVICE)).unwrap();
-        assert_eq!(find(top.path(), SERVICE), None, "another service's");
-        fs::create_dir_all(&service).unwrap();
-        assert_eq!(find(top.path(), SERVICE), Some(service));
-    }
-
-    #[test]
-    fn the_service() {
-        let unit = unit(Path::new("/opt/100% mine/bin/hidecored")).unwrap();
-        assert!(unit.contains("\nExecStart=\"/opt/100%% mine/bin/hidecored\"\n"));
-        assert!(unit.contains("\nDelegate=yes\n"));
-        assert!(super::unit(Path::new("/a\nb")).is_err());
-    }
-
-    /// Whoever changes one changes the other.
-    #[test]
-    fn the_package_has_the_same_service() {
-        let packaged = include_str!("../../../../packaging/linux/hidecore.service");
-        let daemon = Path::new(PACKAGED).join("bin/hidecored");
-        assert_eq!(packaged, unit(&daemon).unwrap());
     }
 
     /// Also of who has no message bus, as on a server.

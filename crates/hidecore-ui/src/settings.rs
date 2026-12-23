@@ -101,6 +101,8 @@ pub struct Settings {
     https: Option<Https>,
     /// Those of this computer that the engine trusts, as it last said.
     certificates: Option<Certificates>,
+    /// The controllers that the engine has to do without, as it last said.
+    lacking: Vec<String>,
     host: Host,
     /// Those that a shell can open in.
     terminals: Vec<String>,
@@ -150,6 +152,7 @@ impl Settings {
             applying: None,
             https: None,
             certificates: None,
+            lacking: Vec::new(),
             host: hidecore_platform::detect(),
             terminals: Vec::new(),
             filter: String::new(),
@@ -230,12 +233,18 @@ impl Settings {
     /// Reads the file again.
     pub fn read(&mut self, cx: &mut Context<Self>) {
         let look = |file: &Path| {
-            let looked = (shell::terminals(), daemon::certificates());
-            (config::read(file), looked)
+            let status = daemon::status();
+            let of_engine = status.map(|status| (status.certificates, status.lacking));
+            let (certificates, lacking) = of_engine.unwrap_or_default();
+            (
+                config::read(file),
+                (shell::terminals(), certificates, lacking),
+            )
         };
         self.work(cx, look, |this, (result, looked), cx| {
-            if (&this.terminals, &this.certificates) != (&looked.0, &looked.1) {
-                (this.terminals, this.certificates) = looked;
+            let known = (&this.terminals, &this.certificates, &this.lacking);
+            if known != (&looked.0, &looked.1, &looked.2) {
+                (this.terminals, this.certificates, this.lacking) = looked;
                 cx.notify();
             }
             this.show(result, cx);
@@ -524,6 +533,17 @@ impl Settings {
                 cx,
             ),
         ];
+        // Nothing to choose where nobody could keep the engine to it.
+        for (row, (title, name)) in rows
+            .iter_mut()
+            .zip([("Processors", "cpu"), ("Memory", "memory")])
+        {
+            if self.lacking.iter().any(|one| one == name) {
+                let text = "All of this computer's. It gives your services no cgroup controller to \
+                            limit that with.";
+                *row = self.row(title, text, None, div(), cx);
+            }
+        }
         if !linux {
             rows.push(self.stepped(
                 (
@@ -689,6 +709,12 @@ impl Settings {
 
     fn login_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
         const TITLE: &str = "Start at login";
+        #[cfg(target_os = "linux")]
+        if !hidecore_core::service::Manager::current().asks_about_login() {
+            let text = "This system decides that, by the services that it starts with your \
+                        session.";
+            return self.row(TITLE, text, None, div(), cx);
+        }
         let on = config.app.login;
         let control = toggle("login", TITLE, on, Colors::get(cx)).on_click(cx.listener(
             move |this, _: &ClickEvent, _, cx| {

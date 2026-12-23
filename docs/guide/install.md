@@ -88,7 +88,8 @@ Current distributions have all of this:
 
 - Linux 5.11 or later, with version 2 of the kernel's cgroups.
 - glibc 2.35 or later, as in Debian 12, Ubuntu 22.04 and Fedora 36.
-- systemd, for the user: hideCore is a service of yours, not of the system.
+- systemd, or hideOS's oxinit, for the user: hideCore is a service of yours, not of the system. With
+  another service manager, have it start `hidecored` in a cgroup that is yours.
 - `newuidmap` and `newgidmap`. The packages bring them. For an AppImage, install `uidmap` on Debian and
   Ubuntu, or `shadow-utils` on Fedora.
 - For the window, the libraries `libxcb` and `libxkbcommon-x11`, and Vulkan's. The packages bring them,

@@ -12,6 +12,11 @@ name = "hidecore-ui"
 path = "src/main.rs"
 
 [features]
+default = ["wayland", "x11"]
+# The two that a Linux desktop shows windows by. A system with one of them only needs no
+# libraries of the other.
+wayland = ["gpui_platform/wayland"]
+x11 = ["gpui_platform/x11"]
 # Updates of a pretended app from a server of releases on this machine, to see
 # them on a system without any: see `updates.rs`.
 testing = ["hidecore-update/testing"]

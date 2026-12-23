@@ -30,6 +30,7 @@ fi
 /usr/bin/hidecore
 /usr/lib/hidecore
 /usr/lib/systemd/user/hidecore.service
+/usr/lib/oxinit/user-units/hidecore.toml
 /usr/share/applications/io.github.youhide.hidecore.desktop
 /usr/share/icons/hicolor/256x256/apps/io.github.youhide.hidecore.png
 /usr/share/icons/hicolor/scalable/apps/io.github.youhide.hidecore.svg

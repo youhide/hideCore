@@ -22,6 +22,8 @@ pub use windows::Autostart;
 
 /// Tells the app that nobody opened it.
 pub const AT_LOGIN: &str = "--at-login";
+/// Has the app have another one quit, and open no window itself.
+pub const LEAVE: &str = "--leave";
 
 /// `None` where there is no such file.
 fn read(file: &Path) -> io::Result<Option<String>> {

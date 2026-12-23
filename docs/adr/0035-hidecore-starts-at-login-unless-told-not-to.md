@@ -34,7 +34,8 @@ start that somebody asked for:
 
 With the item in the menu bar turned off, the app does not open at login: nobody would see it.
 
-**On Linux** systemd and the desktop decide: the service is enabled or not, and the app has a file
+**On Linux** systemd and the desktop decide (where it is systemd,
+[ADR 0043](0043-who-starts-hidecored-on-linux.md)): the service is enabled or not, and the app has a file
 in the desktop's autostart folder. The daemon keeps both to the setting. It looks when it starts
 and whenever `config.toml` changes, whoever changes it, and nothing that runs is stopped.
 

@@ -1,25 +1,20 @@
 //! Whether hideCore is there at login, on Linux and Windows (ADR 0035). On Linux systemd
-//! starts the daemon if its service is enabled, and the desktop opens the app for its item in
-//! the tray. Windows opens only the app, which starts the daemon. All of it goes by `[app]` in
+//! starts the daemon if its service is enabled, where it is systemd (ADR 0043), and the desktop
+//! opens the app for its item in the tray. Windows opens only the app, which starts the daemon. All of it goes by `[app]` in
 //! `config.toml`, and follows it while the daemon runs, whoever changes the file. What runs is
 //! not touched.
 
-#[cfg(any(target_os = "linux", test))]
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "linux")]
-use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use hidecore_core::autostart::Autostart;
 use hidecore_core::config::{AppConfig, Config};
 use hidecore_core::paths::Paths;
-use notify::{Event, EventKind, RecursiveMode, Watcher};
-
 #[cfg(target_os = "linux")]
-const SERVICE: &str = "hidecore.service";
+use hidecore_core::service::Manager;
+use notify::{Event, EventKind, RecursiveMode, Watcher};
 
 /// How long an editor may take to be done with the file.
 const SETTLED: Duration = Duration::from_millis(200);
@@ -44,10 +39,7 @@ fn is_the_users(paths: &Paths) -> bool {
 
 #[cfg(target_os = "linux")]
 fn is_the_users(_: &Paths) -> bool {
-    let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
-    cgroup
-        .lines()
-        .any(|line| line.split('/').any(|part| part == SERVICE))
+    Manager::current().has_started_this()
 }
 
 /// Tells `apply` what the file says, now and whenever that is something else.
@@ -107,7 +99,7 @@ fn folders(file: &Path) -> Vec<PathBuf> {
 
 fn apply(paths: &Paths, app: &AppConfig) {
     #[cfg(target_os = "linux")]
-    if let Err(error) = enable(app.login) {
+    if let Err(error) = Manager::current().enable(app.login) {
         log!("the start at login: {error}");
     }
     let autostart = Autostart::current(paths);
@@ -121,25 +113,6 @@ fn apply(paths: &Paths, app: &AppConfig) {
     if let Err(error) = done {
         log!("the app at login: {error}");
     }
-}
-
-/// Has systemd start the service at login, or not. One that runs does so on.
-#[cfg(target_os = "linux")]
-fn enable(on: bool) -> io::Result<()> {
-    let systemctl = |verb| {
-        Command::new("systemctl")
-            .args(["--user", "--quiet", verb, SERVICE])
-            .output()
-    };
-    if systemctl("is-enabled")?.status.success() == on {
-        return Ok(());
-    }
-    let output = systemctl(if on { "enable" } else { "disable" })?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let said = String::from_utf8_lossy(&output.stderr);
-    Err(io::Error::other(format!("systemctl: {}", said.trim())))
 }
 
 /// The app beside this daemon, as the installer puts them. What Cargo builds is in no
@@ -168,6 +141,8 @@ fn program(paths: &Paths) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

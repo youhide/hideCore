@@ -70,6 +70,10 @@ pub struct Status {
     /// in use, whatever the file says since.
     #[serde(default)]
     pub config: Option<String>,
+    /// The controllers of cgroups that this computer does not give the engine, on Linux
+    /// ([`crate::cgroups::missed`]).
+    #[serde(default)]
+    pub lacking: Vec<String>,
     /// What the VM costs this computer. Only in the answer to `status`: it
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]

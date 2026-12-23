@@ -25,7 +25,7 @@ pub fn say(text: &str) {
             &text,
         ],
         &["kdialog", "--title", TITLE, "--error", &text],
-        // systemd's, which hideCore needs anyway. It stays until it is closed.
+        // systemd's, where that is. It stays until it is closed.
         &[
             "busctl",
             "--user",
