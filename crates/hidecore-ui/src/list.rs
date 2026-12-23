@@ -40,7 +40,7 @@ use crate::table::{self, Width};
 use crate::theme::Colors;
 use crate::unused::{Leftovers, UnusedPane};
 use crate::widgets::{Tone, button, dot, icon_button, main_button, problem_bar};
-use crate::work::{Job, Work, WorkEvent};
+use crate::work::{Work, WorkEvent};
 
 const KEY_CONTEXT: &str = "List";
 
@@ -157,7 +157,7 @@ pub trait Kind: Sized + 'static {
     type Item: Clone + 'static;
     type Column: Copy + PartialEq + 'static;
     type Pane: Pane;
-    /// Makes one: [`NoForm`](crate::form::NoForm) where [`Self::MAKES`] is nothing.
+    /// Makes one.
     type Form: Form;
 
     /// In lower case and plural, such as `containers`.
@@ -165,8 +165,8 @@ pub trait Kind: Sized + 'static {
     const COLUMNS: &'static [(Self::Column, &'static str, Width)];
     /// How many of the columns stay next to the open pane.
     const BESIDE: usize = 2;
-    /// What its **+** says, such as `New Network`, for a page that makes something.
-    const MAKES: Option<&'static str> = None;
+    /// What its **+** says, such as `New Network`.
+    const MAKES: &'static str;
     /// What is said of those that nothing uses, for a page that can delete them together.
     const UNUSED: Option<&'static Leftovers> = None;
     /// The most verbs an item can have at once.
@@ -618,14 +618,11 @@ impl<K: Kind> List<K> {
     fn render_nothing(&self, cx: &mut Context<Self>) -> gpui::Div {
         let colors = Colors::get(cx);
         let message = engine::message(format!("No {} yet", K::NAME), K::HINT, colors);
-        message.children(K::MAKES.map(|label| {
-            let make = cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.make(window, cx);
-            });
-            main_button("make-first", label, colors)
-                .mt_2()
-                .on_click(make)
-        }))
+        let make = cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.make(window, cx);
+        });
+        let button = main_button("make-first", K::MAKES, colors);
+        message.child(button.mt_2().on_click(make))
     }
 
     /// The row of what is being made, which opens how that goes.

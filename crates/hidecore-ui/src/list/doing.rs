@@ -261,12 +261,9 @@ impl<K: Kind> List<K> {
                 let _ = this.update(cx, |this, cx| act(this, window, cx));
             }))
         };
-        let mut entries = Vec::new();
-        entries.extend(K::MAKES.map(|label| {
-            item(label, |this, window, cx| {
-                this.make(window, cx);
-            })
-        }));
+        let mut entries = vec![item(K::MAKES, |this, window, cx| {
+            this.make(window, cx);
+        })];
         for offer in K::of_page() {
             entries.push(menu::Entry::Item(self.menu_item(&[], &offer, None, cx)));
         }
@@ -316,9 +313,6 @@ impl<K: Kind> List<K> {
                         this.begin_asked(id, &asked, cx);
                     }
                 });
-            }),
-            Does::Work(job) => MenuItem::new(label, move |_, cx| {
-                let _ = this.update(cx, |this, cx| this.begin_work(job(), cx));
             }),
             Does::Look(tab) => MenuItem::new(label, move |window, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -424,7 +418,6 @@ impl<K: Kind> List<K> {
                 let form = edit(&store, window, cx);
                 self.show_edit(form, cx);
             }
-            Does::Work(job) => self.begin_work(job(), cx),
             // The others are about an item.
             _ => {}
         }

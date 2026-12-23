@@ -57,7 +57,7 @@ impl Kind for Containers {
         (Column::Ports, "Ports", Width::Fixed(130.)),
         (Column::Created, "Created", Width::Fixed(120.)),
     ];
-    const MAKES: Option<&'static str> = Some("Run an Image");
+    const MAKES: &'static str = "Run an Image";
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Containers,
         about: "These do not run.",

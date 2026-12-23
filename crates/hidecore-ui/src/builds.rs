@@ -136,7 +136,7 @@ impl Kind for Builds {
         (Column::Took, "Took", Width::Fixed(110.)),
         (Column::Started, "Started", Width::Fixed(150.)),
     ];
-    const MAKES: Option<&'static str> = Some("Build a Folder");
+    const MAKES: &'static str = "Build a Folder";
     const VERBS: usize = 1;
     const HINT: &'static str =
         "Build a folder with a Dockerfile. What terminals build shows here too.";

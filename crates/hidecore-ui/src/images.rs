@@ -23,7 +23,7 @@ use self::new::NewImage;
 use crate::extra::{Does, Extra, Offer};
 use crate::icons::Icon;
 use crate::list::{Cell, Kind, ListEvent, Verb};
-use crate::pane::{Facts, FactsPane, HasFacts, now};
+use crate::pane::{FILES, Facts, FactsPane, HasFacts, now};
 use crate::store::{Deed, Store};
 use crate::table::Width;
 use crate::unused::Leftovers;
@@ -107,7 +107,7 @@ impl Kind for Images {
         (Column::Used, "Used by", Width::Fixed(130.)),
         (Column::Created, "Created", Width::Fixed(130.)),
     ];
-    const MAKES: Option<&'static str> = Some("Pull Image");
+    const MAKES: &'static str = "Pull Image";
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Images,
         about: "No container is made of these, running or not.",
@@ -182,6 +182,9 @@ impl Kind for Images {
         let of_it = Offer::open("Show Container", of_it.collect(), "no containers");
         vec![
             Offer::new("Run…", run).icon(Icon::Play).into(),
+            Offer::new("Files", Does::Look(FILES))
+                .icon(Icon::Folder)
+                .into(),
             again.icon(Icon::Restart).into(),
             Extra::Rule,
             edit("Tag…", For::Tag).icon(Icon::Edit).into(),

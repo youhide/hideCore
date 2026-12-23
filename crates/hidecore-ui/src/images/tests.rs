@@ -98,7 +98,7 @@ fn pulling_again_asks_first(cx: &mut TestAppContext) {
 
     // Of several names the user says which, with the keyboard too.
     press(row(1), MouseButton::Left, cx);
-    cx.simulate_keystrokes("menu down enter down enter");
+    cx.simulate_keystrokes("menu down down enter down enter");
     cx.run_until_parked();
     answer("Pull ghcr.io/ana/shop:1 again?", "Cancel", cx);
 }

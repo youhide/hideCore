@@ -37,7 +37,7 @@ impl Kind for Networks {
         (Column::Subnet, "Subnet", Width::Fixed(160.)),
         (Column::Used, "Used by", Width::Fixed(130.)),
     ];
-    const MAKES: Option<&'static str> = Some("New Network");
+    const MAKES: &'static str = "New Network";
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Networks,
         about: "No container is in these, running or not.",

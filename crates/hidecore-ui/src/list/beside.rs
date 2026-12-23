@@ -216,14 +216,6 @@ impl<K: Kind> List<K> {
         }
     }
 
-    /// Begins work that takes time, and shows how it goes.
-    pub fn begin_work(&mut self, job: Job, cx: &mut Context<Self>) {
-        let work = self
-            .store
-            .update(cx, |store, cx| store.begin(K::NAME, job, cx));
-        self.show_work(work, cx);
-    }
-
     /// Shows how work of this page goes, or went.
     pub fn show_work(&mut self, work: Entity<Work>, cx: &mut Context<Self>) {
         let events = shown::subscribe(&work, cx, Self::work_asked);
@@ -291,7 +283,7 @@ impl<K: Kind> Page for Entity<List<K>> {
     }
 
     fn makes(&self) -> Option<&'static str> {
-        K::MAKES
+        Some(K::MAKES)
     }
 
     fn make(&self, window: &mut Window, cx: &mut App) {

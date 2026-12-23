@@ -110,7 +110,7 @@ impl Kind for Machines {
         (Column::Use, "In use by", Width::Fixed(130.)),
         (Column::Ports, "Ports", Width::Fixed(130.)),
     ];
-    const MAKES: Option<&'static str> = Some("New Machine");
+    const MAKES: &'static str = "New Machine";
     const VERBS: usize = 4;
     const SHELL: bool = true;
     const HINT: &'static str = "Each is a Linux system of its own, with your files.";

@@ -13,7 +13,6 @@ use crate::form::{AnyForm, FormEvent};
 use crate::icons::Icon;
 use crate::list::{ListEvent, Verb};
 use crate::store::{Deed, Store};
-use crate::work::Job;
 
 /// One line of an item's menu.
 #[derive(Clone)]
@@ -51,8 +50,6 @@ pub enum Does {
     Verb(Verb),
     /// Asks the engine for something, and shows that as it does for a verb.
     Ask(Asked),
-    /// Begins work that takes time, and shows how it goes.
-    Work(Rc<dyn Fn() -> Job>),
     /// Opens the item beside the list, at the tab of this title.
     Look(&'static str),
     /// Opens a form about the item beside the list, such as for another name. That of the
@@ -136,11 +133,6 @@ impl Offer {
     ) -> Self {
         let ask = Rc::new(move || Deed::docker(ask.clone()));
         Self::new(label, Does::Ask(Asked { doing, what, ask }))
-    }
-
-    /// Begins work that takes time.
-    pub fn work(label: impl Into<SharedString>, job: impl Fn() -> Job + 'static) -> Self {
-        Self::new(label, Does::Work(Rc::new(job)))
     }
 
     /// Opens a menu of its own, which is off for a reason while there is nothing in it.

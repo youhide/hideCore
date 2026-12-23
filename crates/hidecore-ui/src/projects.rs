@@ -40,7 +40,7 @@ impl Kind for Projects {
         (Column::Services, "Services", Width::Fixed(90.)),
         (Column::Ports, "Ports", Width::Share),
     ];
-    const MAKES: Option<&'static str> = Some("Open a Compose File");
+    const MAKES: &'static str = "Open a Compose File";
     const VERBS: usize = 3;
     const HINT: &'static str =
         "A project is the services of a Compose file, started and stopped together.";

@@ -77,25 +77,6 @@ impl Render for AnyForm {
     }
 }
 
-/// Of a page that makes nothing.
-pub struct NoForm;
-
-impl EventEmitter<FormEvent> for NoForm {}
-
-impl Form for NoForm {
-    fn new(_: Entity<Store>, _: &mut Window, _: &mut Context<Self>) -> Self {
-        Self
-    }
-
-    fn focus(&self, _: &mut Window, _: &mut Context<Self>) {}
-}
-
-impl Render for NoForm {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
 /// What is in a [`frame`].
 pub enum Content {
     /// Groups of fields, which scroll.

@@ -42,7 +42,7 @@ impl Kind for Volumes {
         what: What::Volumes,
         about: "No container has these, running or not. A project that was taken down may still have its data here, so those with a name are only deleted if you choose them.",
     });
-    const MAKES: Option<&'static str> = Some("New Volume");
+    const MAKES: &'static str = "New Volume";
     const VERBS: usize = 1;
     const HINT: &'static str = "What containers keep in one stays when they are deleted.";
 
