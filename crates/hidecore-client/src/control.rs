@@ -61,6 +61,13 @@ impl Client {
             .is_some_and(|client| client.server == ours)
     }
 
+    /// The version of the daemon that answers.
+    pub fn version(&self) -> &str {
+        self.server
+            .strip_prefix("hidecored ")
+            .unwrap_or(&self.server)
+    }
+
     /// Waits up to `timeout` for a daemon that is starting.
     pub fn wait(socket: &Path, timeout: Duration) -> io::Result<Self> {
         let deadline = std::time::Instant::now() + timeout;

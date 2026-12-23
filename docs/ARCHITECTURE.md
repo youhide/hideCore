@@ -239,7 +239,7 @@ namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
   it is a login like any other (`machine/session.rs`); in Alpine it is `su -l`.
   `ssh` reaches a machine through `hidecore ssh-proxy`, for which the agent starts
   the machine's own `sshd` with that one connection (`machine/ssh.rs`): nothing
-  listens. `mac` and `xdg-open` in a machine ask the Mac through a socket that only
+  listens. `mac` (or `host-exec`) and `xdg-open` in a machine ask the Mac through a socket that only
   that machine has (`machine/asks.rs`); the daemon fetches what was asked and decides
   (`commands.rs`).
   What a container image lacks to be a system is installed by the scripts in

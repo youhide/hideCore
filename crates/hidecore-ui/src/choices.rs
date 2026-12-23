@@ -6,6 +6,7 @@ use gpui::{
     Render, SharedString, Window, div, prelude::*,
 };
 use hidecore_client::machines;
+use hidecore_client::show::HOST;
 use hidecore_core::config::Config;
 use hidecore_core::machine::{Choices, Share};
 
@@ -253,14 +254,15 @@ impl ChoicesEditor {
         };
         let keep = self.choices.keep_running;
         let text = match keep {
-            Some(true) => {
-                "It starts with hideCore and keeps the Linux VM up, with the memory that takes."
-            }
+            Some(true) => format!(
+                "It starts with hideCore and keeps the {HOST} up, with the memory that takes."
+            ),
             _ if keep == Some(false) || self.config.machines.sleep => {
                 "It sleeps when no shell is open, nothing a shell left runs, and it listens on no \
                  port. The next shell wakes it."
+                    .to_owned()
             }
-            _ => "It keeps running, and the Linux VM with it.",
+            _ => format!("It keeps running, and the {HOST} with it."),
         };
         group(TITLE, colors)
             .child(

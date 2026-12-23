@@ -36,7 +36,7 @@ use hidecore_guest::ids::Ids;
 pub const FOLDER: &str = "/run/hidecore/asks";
 
 /// The programs that ask, all of them this binary, by what they are called.
-pub const TOOLS: [&str; 2] = ["mac", "xdg-open"];
+pub const TOOLS: [&str; 3] = ["mac", "host-exec", "xdg-open"];
 
 /// Where a machine has that binary.
 pub const TOOL: &str = "/run/hidecore/bin/hidecore";

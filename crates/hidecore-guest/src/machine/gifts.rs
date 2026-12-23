@@ -172,7 +172,7 @@ impl Table {
                 continue;
             }
             let Some(found) = Found::find(host, &share.path)? else {
-                said.push(format!("{} is not shared with the VM", share.path));
+                said.push(format!("{} is not shared with hideCore", share.path));
                 continue;
             };
             if covered.iter().any(|hidden| found.is_in_or_is(hidden)) {

@@ -18,6 +18,7 @@ use tokio::net::UnixStream;
 use crate::agent::Agent;
 use crate::control::send;
 use crate::engine::{Backend, Engine};
+use crate::host::HOST;
 use crate::ssh::Ssh;
 
 /// What the host gives machines as they start.
@@ -236,7 +237,7 @@ pub async fn make<B: Backend>(
             read = guest.read(&mut buffer) => match read? {
                 0 => {
                     let progress = Progress::Failed {
-                        message: "the VM stopped".to_owned(),
+                        message: format!("the {HOST} stopped"),
                     };
                     return send(&mut client, &ServerMessage::Progress { progress }).await;
                 }

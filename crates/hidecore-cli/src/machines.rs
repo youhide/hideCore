@@ -34,7 +34,7 @@ pub enum MachineCommand {
         /// The ports it listens on are not on this computer's localhost.
         #[arg(long)]
         no_ports: bool,
-        /// It starts with the VM, and does not go to sleep when nobody uses it:
+        /// It starts with hideCore, and does not go to sleep when nobody uses it:
         /// for what works without a port, as cron does.
         #[arg(long)]
         keep_running: bool,
@@ -44,7 +44,7 @@ pub enum MachineCommand {
         name: String,
         what: What,
         /// keep-running: on, off (it sleeps when nobody uses it) or default (as
-        /// config.toml says). mac-commands: on or off, whether its programs may
+        /// config.toml says). commands: on or off, whether its programs may
         /// run commands on this computer, as you. ports: on or off. shares: default, none, or its
         /// own folders, each PATH or PATH:ro; for when it starts next.
         #[arg(required = true)]
@@ -83,7 +83,8 @@ pub enum What {
     KeepRunning,
     Ports,
     Shares,
-    MacCommands,
+    #[value(alias = "mac-commands")]
+    Commands,
 }
 
 /// Takes one choice as the command line has it.
@@ -102,7 +103,7 @@ fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> i
             choices.ports = on.ok_or_else(|| io::Error::other("on or off?"))?;
         }
         (What::Shares, ["default"]) => choices.shares = None,
-        (What::MacCommands, _) => return Err(io::Error::other("mac-commands: on or off")),
+        (What::Commands, _) => return Err(io::Error::other("commands: on or off")),
         (What::Shares, ["none"]) => choices.shares = Some(Vec::new()),
         (What::Shares, folders) => {
             let folders = folders.iter().map(|folder| machines::share(folder, home));
@@ -204,17 +205,18 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             let machine = machines.into_iter().find(|machine| machine.name == name);
             let machine =
                 machine.ok_or_else(|| io::Error::other(format!("no machine called {name}")))?;
-            if what == What::MacCommands {
+            if what == What::Commands {
                 let on = match value.iter().map(String::as_str).collect::<Vec<_>>()[..] {
                     ["on"] => true,
                     ["off"] => false,
-                    _ => return Err(io::Error::other("mac-commands: on or off")),
+                    _ => return Err(io::Error::other("commands: on or off")),
                 };
                 machines::allow_commands(&mut client, &name, on)?;
                 if on {
                     println!(
-                        "{} In {name}, `mac COMMAND` runs one now.",
-                        machines::COMMANDS
+                        "{} In {name}, `{} COMMAND` runs one now.",
+                        machines::COMMANDS,
+                        machines::ON_THIS_COMPUTER
                     );
                 }
                 return Ok(());

@@ -591,7 +591,9 @@ impl Machines {
         let init = line
             .strip_prefix("init ")
             .and_then(|pid| pid.trim().parse().ok())
-            .ok_or_else(|| io::Error::other(format!("{name} did not start: see the VM's log")))?;
+            .ok_or_else(|| {
+                io::Error::other(format!("{name} did not start: see `hidecore logs --vm`"))
+            })?;
 
         let running = Running {
             ids,

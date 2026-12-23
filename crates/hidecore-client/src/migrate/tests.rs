@@ -58,6 +58,9 @@ fn sources_come_from_docker_contexts() {
         )
     );
     assert!(find("nothing-like-it").is_err());
+    // Docker's own, which no file describes.
+    let default = ("Docker".to_owned(), PathBuf::from("/var/run/docker.sock"));
+    assert_eq!(find("default").unwrap(), default);
     context::install(&docker_config, Path::new("/run/other.sock")).unwrap();
     assert_eq!(
         find(context::NAME).unwrap().1,

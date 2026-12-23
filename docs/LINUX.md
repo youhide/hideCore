@@ -118,6 +118,32 @@ scripts/bundle-linux.sh guest/out/x86_64 ~/hideCore
 - A port that Docker chooses by itself (`-p 80`, `-P`) is from 20000 to 32767. Docker's
   usual ones are among those that Linux gives outgoing connections, and from inside the box it
   cannot see which of them are taken.
+- `docker info` tells the processors and the memory of the computer: there is no VM of another
+  size. The limits of `[vm]` hold all the same.
+- Containers can be limited in memory, processors and processes, but which processors one runs on
+  (`--cpuset-cpus`) Docker leaves out with a warning, and Activity has no column for the disk:
+  systemd does not let a user's services have those by itself. This does, as root and for every
+  user, from the next login on:
+
+  ```bash
+  sudo mkdir -p /etc/systemd/system/user@.service.d
+  ```
+
+  ```bash
+  printf '[Service]\nDelegate=cpu cpuset io memory pids\n' | sudo tee /etc/systemd/system/user@.service.d/delegate.conf
+  ```
+
+  Limits for one disk (`--device-read-bps`) do not work either way: the box has none of the
+  computer's disks.
+- `hidecore logs --engine` is `--vm` on the Mac, and in a machine `host-exec COMMAND` runs a
+  command on this computer, as `mac COMMAND` does there. Each takes the other's name too.
+- `hidecore migrate --from default` copies from the Docker that a distribution's packages
+  install. That one lets in only root and the group `docker`.
+- There is no menu bar with an app's menus. About, the welcome page and looking for updates are
+  in Settings, and the keys are the same with Ctrl in the place of Command; Ctrl+B shows and
+  hides the sidebar.
+- Removing a package runs `hidecore leave`. On the Mac it is run by hand, unless Homebrew
+  removes the app.
 - It ends when the user logs out. `loginctl enable-linger` keeps it.
 - What containers write as root belongs to the user. What they write as another user belongs to
   one of the IDs in `/etc/subuid`, which `hidecore delete` knows how to remove.

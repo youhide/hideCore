@@ -150,6 +150,13 @@ pub const ALLOW: &str = "Each machine gets user IDs of its own, so that what bre
                          this once. Then the engine starts again: containers that run now stop, \
                          and those with a restart policy come back.";
 
+/// What runs a command on this computer, in a machine. Both names are in every one.
+pub const ON_THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "mac"
+} else {
+    "host-exec"
+};
+
 /// What it means that a machine has folders of this computer.
 pub const FOLDERS: &str = if cfg!(target_os = "linux") {
     "In one it can write to, a program in it can change what runs on this computer, such as your \

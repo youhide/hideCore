@@ -1,4 +1,4 @@
-//! `mac` and `xdg-open` in a machine (ADR 0023, 7). They run there, as whoever
+//! `mac`, or `host-exec`, and `xdg-open` in a machine (ADR 0023, 7). They run there, as whoever
 //! starts them, and have no rights of their own: all they do is ask.
 
 use std::io::{self, Read, Write};
@@ -20,7 +20,7 @@ const NOT_OPENED: u8 = 4;
 /// Runs the tool called `name`, if there is one.
 pub fn run(name: &str, args: &[String]) -> Option<ExitCode> {
     let (result, failed) = match name {
-        "mac" => (mac(args), NOT_RUN),
+        "mac" | "host-exec" => (host(name, args), NOT_RUN),
         "xdg-open" => (open(args), NOT_OPENED),
         _ => return None,
     };
@@ -33,13 +33,13 @@ pub fn run(name: &str, args: &[String]) -> Option<ExitCode> {
     })
 }
 
-/// `mac COMMAND…`: ends as the command does.
-fn mac(args: &[String]) -> io::Result<u8> {
+/// `mac COMMAND…`, or `host-exec`, which fits any computer: ends as the command does.
+fn host(name: &str, args: &[String]) -> io::Result<u8> {
     if let ["-h" | "--help"] = &*args.iter().map(String::as_str).collect::<Vec<_>>() {
         println!(
-            "mac COMMAND [ARGS…] runs a command on your computer, as you, in the same folder.\n\
-             mac alone is a shell there. It has to be turned on for this machine, there:\n\
-             hidecore machine set NAME mac-commands on"
+            "{name} COMMAND [ARGS…] runs a command on your computer, as you, in the same folder.\n\
+             {name} alone is a shell there. It has to be turned on for this machine, there:\n\
+             hidecore machine set NAME commands on"
         );
         return Ok(0);
     }

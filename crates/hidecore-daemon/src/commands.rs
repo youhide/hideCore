@@ -244,7 +244,7 @@ async fn one<B: Backend>(
             &mut guest,
             Err(format!(
                 "{machine} may not run commands there. On your computer, `hidecore machine set \
-                 {machine} mac-commands on` lets it"
+                 {machine} commands on` lets it"
             )),
         )
         .await;

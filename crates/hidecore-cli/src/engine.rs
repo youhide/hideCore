@@ -27,7 +27,7 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
         Command::SetUp => set_up(paths, home),
         Command::Stop => stop(paths),
         Command::Status { memory } => status(paths, home, memory),
-        Command::Logs { follow, vm } => logs(paths, follow, vm),
+        Command::Logs { follow, console } => logs(paths, follow, console),
         Command::Config => config(paths),
         Command::Delete { yes } => delete(paths, home, yes),
         Command::Leave => leave(paths, home),
@@ -37,6 +37,11 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
             anonymous_volumes,
         } => {
             let (name, socket) = find_source(&from, &context::docker_config(home), home)?;
+            // Where people reach another engine, there may be a link to this one.
+            let real = |socket: &Path| socket.canonicalize().ok();
+            if real(&socket).is_some_and(|socket| Some(socket) == real(&paths.docker_socket)) {
+                return Err(io::Error::other(format!("{from} is hideCore itself")));
+            }
             let source = Side::connect(&name, &socket)?;
             let target = Side::connect("hideCore", &paths.docker_socket)?;
             migrate::run(&source, &target, dry_run, anonymous_volumes)
@@ -184,6 +189,14 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     } else {
         println!("hideCore is running; the {} {state}.", service::HOST);
     }
+    // As after a package was installed over another: what runs goes on until then.
+    let (theirs, ours) = (client.version(), env!("CARGO_PKG_VERSION"));
+    if theirs != ours {
+        println!(
+            "It is still version {theirs}. `hidecore start` changes to {ours}, which stops what \
+             runs; Docker starts again the containers with a restart policy."
+        );
+    }
     if let Some(vm) = status.vm {
         println!("The {} takes {} of memory.", service::HOST, Size(vm.memory));
     }
@@ -235,8 +248,8 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn logs(paths: &Paths, follow: bool, vm: bool) -> io::Result<()> {
-    let path = if vm {
+fn logs(paths: &Paths, follow: bool, console: bool) -> io::Result<()> {
+    let path = if console {
         paths.data_dir.join("logs").join("console.log")
     } else {
         daemon_log(paths)

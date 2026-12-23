@@ -242,7 +242,9 @@ How they work is decided in
       its own, which the first one asks for (ADR 0031). *Tried in QEMU on
       Ubuntu 26.04 and Fedora 45, with all five distributions; no real computer
       and no arm64 yet.*
-- [ ] The app and the CLI work the same as on macOS.
+- [x] The app and the CLI work the same as on macOS. *Every command and page tried in
+      QEMU on Ubuntu 26.04, on X11 and on Wayland (sway). What differs, and why, is in
+      LINUX.md.*
 - [x] The menu bar's item in the tray, with the same menu. *Tried with Ubuntu
       26.04's GNOME, KDE Plasma 6.6 and, without a tray, Fedora 45's GNOME, on
       Wayland in containers, and on X11 with Ubuntu's.*

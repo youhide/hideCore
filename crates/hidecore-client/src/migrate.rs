@@ -51,6 +51,10 @@ const TAR_FLAGS: &str = "--file=- --directory=/volume --numeric-owner --acls --x
 /// The writing side found files in a volume that should be new.
 const NOT_EMPTY: i64 = 90;
 
+/// Where Docker's own context `default` leads: on Linux to the Docker that a
+/// distribution's or Docker's own packages install.
+const DEFAULT: &str = "/var/run/docker.sock";
+
 /// One of the two engines, and what to call it.
 pub struct Side {
     pub engine: Engine,
@@ -109,7 +113,7 @@ pub fn sources(docker_config: &Path, home: &Path, ours: &Path, used: Option<&str
         .chain(named)
         .filter_map(|from| find_source(&from, docker_config, home).ok())
         .collect();
-    let default = PathBuf::from("/var/run/docker.sock");
+    let default = PathBuf::from(DEFAULT);
     places.push(("Docker".to_owned(), default.clone()));
     // Several names may lead to one engine, hideCore's own too.
     let real = |socket: &Path| socket.canonicalize().unwrap_or_else(|_| socket.to_owned());
@@ -175,6 +179,9 @@ pub fn find_source(from: &str, docker_config: &Path, home: &Path) -> io::Result<
                 ))
             })?,
         (None, Some(usual)) => home.join(usual),
+        (None, None) if from == "default" => {
+            return Ok(("Docker".to_owned(), PathBuf::from(DEFAULT)));
+        }
         (None, None) => {
             return Err(io::Error::other(format!(
                 "no engine called {from}: `docker context ls` lists the names"
@@ -189,6 +196,13 @@ impl Side {
         let engine = Engine::connect(socket).map_err(|error| match error.kind() {
             io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
                 io::Error::other(format!("{name} is not running: start it, then try again"))
+            }
+            io::ErrorKind::PermissionDenied if cfg!(target_os = "linux") => {
+                io::Error::other(format!(
+                    "{name} lets in only root and the group docker. This puts you in it, which \
+                     gives you root's rights on this computer: sudo usermod -aG docker $USER. \
+                     Then log in again"
+                ))
             }
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
                 io::Error::other(format!("{name} does not answer"))

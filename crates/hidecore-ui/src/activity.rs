@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -13,7 +14,7 @@ use gpui::{
     KeyDownEvent, MouseMoveEvent, PathBuilder, Pixels, Render, Role, Subscription, Task,
     UniformListScrollHandle, Window, canvas, div, point, prelude::*, px, uniform_list,
 };
-use hidecore_client::activity::{EVERY, Load, Looking, Part, Sample, Taken};
+use hidecore_client::activity::{self, EVERY, Load, Looking, Part, Sample, Taken};
 use hidecore_client::show::{self, Size};
 use hidecore_core::model::EngineState;
 
@@ -46,6 +47,14 @@ const COLUMNS: [(Column, &str, Width); 5] = [
     (Column::Network, "Network", Width::Fixed(190.)),
     (Column::Disk, "Disk", Width::Fixed(190.)),
 ];
+
+/// Those that can say something here.
+fn columns() -> impl Iterator<Item = (Column, &'static str, Width)> {
+    static DISK: LazyLock<bool> = LazyLock::new(activity::counts_the_disk);
+    COLUMNS
+        .into_iter()
+        .filter(|(column, ..)| *column != Column::Disk || *DISK)
+}
 
 /// The two curves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -518,9 +527,8 @@ impl Activity {
             What::Machine(_) => (Icon::Machine, "machine"),
         };
         let mut label = Vec::new();
-        let cells: Vec<_> = COLUMNS
-            .iter()
-            .map(|&(column, title, width)| {
+        let cells: Vec<_> = columns()
+            .map(|(column, title, width)| {
                 let text = row.cell(column);
                 if column == Column::Name {
                     label.push(format!("{text}, {kind}"));
@@ -548,9 +556,8 @@ impl Activity {
 
     fn render_table(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = Colors::get(cx);
-        let headers: Vec<_> = COLUMNS
-            .iter()
-            .map(|&(column, title, width)| {
+        let headers: Vec<_> = columns()
+            .map(|(column, title, width)| {
                 let sorted = (self.sort.0 == column).then_some(self.sort.1);
                 let press =
                     cx.listener(move |this, _: &ClickEvent, _, cx| this.sort_by(column, cx));

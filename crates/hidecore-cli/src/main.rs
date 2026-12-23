@@ -51,6 +51,18 @@ struct Args {
     command: Command,
 }
 
+/// On Linux there is no VM (ADR 0028). Each system takes the other's name too.
+const CONSOLE: [&str; 2] = if cfg!(target_os = "linux") {
+    ["engine", "vm"]
+} else {
+    ["vm", "engine"]
+};
+
+/// What is said of a command, on Linux or where there is a VM.
+const fn by_system(linux: &'static str, vm: &'static str) -> &'static str {
+    if cfg!(target_os = "linux") { linux } else { vm }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Starts hideCore, and again at every login.
@@ -59,27 +71,39 @@ enum Command {
     /// a start that did not come to it. The app runs it each time it opens.
     #[command(hide = true)]
     SetUp,
-    /// Stops the VM and the daemon, until `hidecore start`.
+    #[command(about = by_system(
+        "Stops hideCore and everything in it, until `hidecore start`",
+        "Stops the VM and the daemon, until `hidecore start`",
+    ))]
     Stop,
     /// Whether hideCore runs, and what runs in it.
     Status {
-        /// Also say what the VM's memory goes to.
+        /// Also say what the memory goes to.
         #[arg(long)]
         memory: bool,
     },
-    /// The daemon's log, or the VM's console.
+    #[command(about = by_system(
+        "What hideCore wrote down, or Linux and Docker in it",
+        "The daemon's log, or the VM's console",
+    ))]
     Logs {
         /// Keep printing what comes.
         #[arg(short, long)]
         follow: bool,
-        /// The VM's console instead of the daemon's log.
-        #[arg(long)]
-        vm: bool,
+        #[arg(
+            long = CONSOLE[0],
+            alias = CONSOLE[1],
+            help = by_system(
+                "What Linux and Docker wrote down, instead of hideCore itself",
+                "The VM's console instead of the daemon's log",
+            ),
+        )]
+        console: bool,
     },
     /// Opens `config.toml` in your editor and checks it afterwards.
     Config,
-    /// Deletes hideCore's data: every container, image and volume, and the
-    /// VM's disk. The configuration stays.
+    /// Deletes hideCore's data: every container, image, volume and machine. The
+    /// configuration stays.
     Delete {
         /// Do not ask first.
         #[arg(long)]
@@ -183,4 +207,43 @@ fn end_unread(error: &std::io::Error) -> ! {
     }
     eprintln!("hidecore: writing the output: {error}");
     std::process::exit(1);
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    /// The help of a command and of all in it.
+    fn help(command: &mut clap::Command) -> String {
+        let mut text = command.render_long_help().to_string();
+        for inner in command.get_subcommands_mut() {
+            text += &help(inner);
+        }
+        text
+    }
+
+    #[test]
+    fn the_help_speaks_of_a_vm_only_where_there_is_one() {
+        let help = help(&mut Args::command());
+        assert_eq!(help.contains("VM"), !cfg!(target_os = "linux"), "{help}");
+    }
+
+    #[test]
+    fn each_system_takes_the_words_of_the_other() {
+        for word in ["--vm", "--engine"] {
+            let args = Args::parse_from(["hidecore", "logs", word]);
+            assert!(matches!(args.command, Command::Logs { console: true, .. }));
+        }
+        for word in ["commands", "mac-commands"] {
+            let words = ["hidecore", "machine", "set", "dev", word, "on"];
+            let Command::Machine(machines::MachineCommand::Set { what, .. }) =
+                Args::parse_from(words).command
+            else {
+                panic!("not a set");
+            };
+            assert!(what == machines::What::Commands);
+        }
+    }
 }

@@ -116,6 +116,22 @@ impl Part {
     }
 }
 
+/// Whether what containers read and write on the disk is counted. On Linux the user's
+/// systemd has to be let count it, which it is not by itself.
+pub fn counts_the_disk() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let user = rustix::process::getuid().as_raw();
+        let theirs = format!(
+            "/sys/fs/cgroup/user.slice/user-{user}.slice/user@{user}.service/cgroup.controllers"
+        );
+        std::fs::read_to_string(theirs)
+            .is_ok_and(|controllers| controllers.split_whitespace().any(|one| one == "io"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
 impl Sample {
     /// What the containers use together.
     pub fn total(&self) -> Load {
