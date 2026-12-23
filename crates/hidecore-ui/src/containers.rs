@@ -110,7 +110,8 @@ impl Kind for Containers {
             opens.off = Some(NOT_UP.into());
         }
         let logs = Offer::new("Logs", Does::Show("Logs")).icon(Icon::File);
-        let mut offers = vec![opens.into(), logs.into(), Extra::Rule];
+        let files = Offer::new("Files", Does::Show("Files")).icon(Icon::Folder);
+        let mut offers = vec![opens.into(), logs.into(), files.into(), Extra::Rule];
         // One that is paused can be resumed instead.
         if item.state != ContainerState::Paused {
             let id = id.clone();

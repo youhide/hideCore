@@ -41,6 +41,10 @@ the connection dies.
    whose root is somewhere else in each container, a symlink that leads out is
    shown and not followed. Only regular files are ever opened for reading:
    a FIFO would block, and a device is not the volume's.
+   A container's own files (added in M9) are read as its first process sees them, through
+   `/proc`, and while none runs as its layers have them, in such an overlay with what it
+   wrote on top. What is mounted in it is not followed: its volumes have a place of their
+   own, and reading in its `/proc` might never end.
 5. **A copy is a list of items and their bytes**, not an archive. Symlinks are
    copied as symlinks. The client writes only below a folder it has just made,
    and only into folders of the same copy, so neither names nor symlinks can

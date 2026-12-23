@@ -712,6 +712,28 @@ fn the_files_of_volumes_and_images() {
     assert!(error.contains("No such image"), "{error}");
     assert_eq!(daemon.uses(), 0);
 
+    // A container has what it wrote over its image, whether it runs or not. What is
+    // mounted in it is somewhere else.
+    let id = run(&docker, &["--volume=data:/data"], "sleep 600");
+    let write = "echo mine > /etc/own; rm /etc/passwd; ln -s /etc/own /link";
+    docker.docker(&["exec", &id, "sh", "-c", write]);
+    let own = Place::Container { id: id.clone() };
+    let look = || {
+        assert!(folder(&own, "").unwrap().contains(&"data".to_owned()));
+        assert!(!folder(&own, "etc").unwrap().contains(&"passwd".to_owned()));
+        for file_of in ["etc/own", "link"] {
+            assert_eq!(file(&own, file_of).unwrap().lines.unwrap(), ["mine"]);
+        }
+    };
+    look();
+    for mounted in ["data", "proc"] {
+        let error = folder(&own, mounted).unwrap_err().to_string();
+        assert!(error.contains("is mounted there"), "{error}");
+    }
+    docker.docker(&["kill", &id]);
+    look();
+    assert_eq!(daemon.uses(), 0);
+
     // Saving is use, and what is saved is what was there.
     let save = |place: &Place, path: &str, to: &std::path::Path| {
         let (tell, done) = mpsc::channel();
