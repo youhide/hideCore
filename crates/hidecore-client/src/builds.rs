@@ -14,6 +14,7 @@ use crate::buildkit::messages::{
     StatusResponse, Timestamp, UpdateBuildHistoryRequest, UpdateBuildHistoryResponse,
 };
 use crate::docker::{Engine, Stopper};
+use crate::hidden::Hidden;
 use crate::logs::{Lines, LogLine};
 use crate::time::Time;
 
@@ -39,10 +40,20 @@ pub struct Build {
     /// The folder it was started from, when it was on this machine.
     pub folder: Option<String>,
     pub file: String,
+    /// Where that is, when it is not in the folder under its usual name.
+    pub file_path: Option<String>,
     /// The stage of the file it stopped at, when not the last.
     pub target: Option<String>,
     pub arguments: BTreeMap<String, String>,
     pub platforms: Option<String>,
+    /// The labels that were asked for, besides those of the file.
+    pub labels: BTreeMap<String, String>,
+    /// The network its steps are in, when not the usual one.
+    pub network: Option<String>,
+    /// Whether it had other folders or images by name, which nobody wrote down.
+    pub has_contexts: bool,
+    /// What Docker may have the image it made under.
+    pub made: Vec<String>,
     /// The repository and the commit.
     pub source: Option<String>,
     pub started: Time,
@@ -58,6 +69,7 @@ pub struct Build {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Local {
     folder: Option<String>,
+    file: Option<String>,
 }
 
 impl Build {
@@ -66,11 +78,22 @@ impl Build {
             let value = record.attributes.get(name)?;
             (!value.is_empty()).then(|| value.clone())
         };
+        let named = |prefix: &str| -> BTreeMap<_, _> {
+            let all = record.attributes.iter();
+            all.filter_map(|(name, value)| {
+                Some((name.strip_prefix(prefix)?.to_owned(), value.clone()))
+            })
+            .collect()
+        };
+        let arguments = named("build-arg:");
         let ended = record.completed_at.as_ref().map(time);
         let state = match (&record.error, ended) {
             // Nobody waits for it any more.
             (Some(error), _) if error.code == 1 => BuildState::Cancelled,
-            (Some(error), _) => BuildState::Failed(error.message.clone()),
+            (Some(error), _) => {
+                let hidden = Hidden::all(&arguments);
+                BuildState::Failed(hidden.hide(&error.message).into_owned())
+            }
             (None, Some(_)) => BuildState::Done,
             (None, None) => BuildState::Running,
         };
@@ -83,22 +106,30 @@ impl Build {
             .map(short_image)
             .collect();
         images.dedup();
+        // Docker's older store has an image under the digest of its configuration.
+        let config = record.exporter_response.get("containerimage.config.digest");
+        let result = record.result.iter();
+        let results = result.flat_map(|result| result.first.iter().chain(result.all.values()));
+        let mut made: Vec<_> = results
+            .map(|one| one.digest.clone())
+            .chain(config.cloned())
+            .collect();
+        made.sort();
+        made.dedup();
         let remote = attribute("context").filter(|context| context.contains("://"));
         Some(Self {
             id: record.reference.clone(),
             state,
             images,
             folder: local.folder,
+            file_path: local.file,
             file: attribute("filename").unwrap_or_else(|| "Dockerfile".to_owned()),
             target: attribute("target"),
-            arguments: record
-                .attributes
-                .iter()
-                .filter_map(|(name, value)| {
-                    let name = name.strip_prefix("build-arg:")?;
-                    Some((name.to_owned(), value.clone()))
-                })
-                .collect(),
+            arguments,
+            labels: named("label:"),
+            network: attribute("force-network-mode"),
+            has_contexts: !named("context:").is_empty(),
+            made,
             platforms: attribute("platform"),
             source: remote.or_else(|| {
                 let source = attribute("vcs:source")?;
@@ -187,11 +218,14 @@ fn local(refs: &Path, id: &str) -> Local {
         return Local::default();
     };
     // Elsewhere, such as a repository, it is a URL.
-    let folder = value["LocalPath"].as_str().map(Path::new);
+    let path = |key: &str| {
+        let path = value[key].as_str().map(Path::new);
+        let path = path.filter(|path| path.is_absolute());
+        path.map(|path| path.display().to_string())
+    };
     Local {
-        folder: folder
-            .filter(|folder| folder.is_absolute())
-            .map(|folder| folder.display().to_string()),
+        folder: path("LocalPath"),
+        file: path("DockerfilePath"),
     }
 }
 
@@ -250,9 +284,11 @@ impl History {
             return self.builds.remove(&record.reference).is_some();
         }
         let known = self.builds.get(&record.reference);
-        let local = match (known.and_then(|build| build.folder.clone()), &self.refs) {
-            (Some(folder), _) => Local {
+        let known_folder = known.and_then(|build| Some((build.folder.clone()?, build)));
+        let local = match (known_folder, &self.refs) {
+            (Some((folder, build)), _) => Local {
                 folder: Some(folder),
+                file: build.file_path.clone(),
             },
             (None, Some(refs)) => local(refs, &record.reference),
             (None, None) => Local::default(),
@@ -411,7 +447,7 @@ mod tests {
         let mut one = record(&[("build-arg:A", "b"), ("filename", "Dockerfile")], images);
         let build = |record: &BuildHistoryRecord, folder: Option<&str>| {
             let folder = folder.map(str::to_owned);
-            Build::read(record, Local { folder }).unwrap()
+            Build::read(record, Local { folder, file: None }).unwrap()
         };
         let running = build(&one, Some("/src/shop"));
         assert_eq!(
@@ -444,6 +480,24 @@ mod tests {
             build(&one, None).state,
             BuildState::Failed("context canceled".into())
         );
+
+        // What it was given is not in what went wrong.
+        let given = [
+            ("build-arg:B", "s3cr3t"),
+            ("label:a", "b"),
+            ("context:x", "y"),
+        ];
+        let mut wrong = record(&given, "");
+        wrong.error = Some(Failure {
+            code: 2,
+            message: "\"/s3cr3t\": not found".into(),
+        });
+        let wrong = build(&wrong, None);
+        assert_eq!(
+            wrong.state,
+            BuildState::Failed("\"/•••\": not found".into())
+        );
+        assert!(wrong.has_contexts && wrong.labels["a"] == "b");
 
         // Without an image.
         let bare = record(&[("filename", "api.Dockerfile"), ("target", "")], "");
