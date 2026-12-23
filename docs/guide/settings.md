@@ -102,11 +102,15 @@ See [fast folders](files.md#fast-folders).
 ```toml
 [app]
 terminal = "iTerm"
+login = true
 menu_bar = true
 ```
 
 - `terminal` is where shells open: an app's name on a Mac, a program's on Linux. Without it, the system's
   choice.
+- `login` starts hideCore when you log in, with its item in the menu bar or the tray and no window.
+  With `false`, it starts when you open it, and containers that ran before come back then. On Linux your
+  desktop's own list of startup programs can keep the item away and leave Docker as it is.
 - `menu_bar` keeps the app in the menu bar, or in the tray, when its window is closed. With `false`,
   closing the window quits the app. Containers go on either way.
 
