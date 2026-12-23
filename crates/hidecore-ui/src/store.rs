@@ -115,6 +115,13 @@ impl Store {
         }
     }
 
+    /// As if the engine had news.
+    #[cfg(test)]
+    pub fn hear_for_a_test(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        self.snapshot = snapshot;
+        cx.notify();
+    }
+
     /// As if something were being done to an item.
     #[cfg(test)]
     pub fn begin_for_a_test(&mut self, kind: &'static str, id: &str, doing: &'static str) {
@@ -221,18 +228,40 @@ impl Store {
 
     /// Does `deed`; the task ends with it.
     pub fn act<D: Into<Deed>>(&self, deed: D) -> impl Future<Output = io::Result<()>> + use<D> {
-        let (tell, done) = oneshot::channel();
-        let tell = move |result| {
-            let _ = tell.send(result);
-        };
+        let (tell, done) = answer();
         match (&self.live, deed.into()) {
             (Some(live), Deed::Action(action)) => live.act(action, tell),
             (Some(live), Deed::Docker(ask)) => live.docker(ask, tell),
             (None, _) => drop(tell),
         }
-        async move {
-            done.await
-                .unwrap_or_else(|_| Err(io::Error::other("hideCore has no place on this system")))
-        }
+        done
     }
+
+    /// Asks Docker for something that has an answer. This wakes the VM.
+    pub fn docker<T: Send + 'static>(
+        &self,
+        ask: impl FnOnce(&Engine) -> io::Result<T> + Send + 'static,
+    ) -> impl Future<Output = io::Result<T>> + 'static {
+        let (tell, done) = answer();
+        if let Some(live) = &self.live {
+            live.docker(ask, tell);
+        }
+        done
+    }
+}
+
+/// What a thread tells, and the waiting for it.
+fn answer<T: Send + 'static>() -> (
+    impl FnOnce(io::Result<T>) + Send + 'static,
+    impl Future<Output = io::Result<T>> + 'static,
+) {
+    let (tell, done) = oneshot::channel();
+    let tell = move |result| {
+        let _ = tell.send(result);
+    };
+    let done = async move {
+        done.await
+            .unwrap_or_else(|_| Err(io::Error::other("hideCore has no place on this system")))
+    };
+    (tell, done)
 }

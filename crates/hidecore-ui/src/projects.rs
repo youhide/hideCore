@@ -9,6 +9,7 @@ use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::{Container, Project};
 use hidecore_client::show::{self, ProjectColumn as Column};
 
+use crate::form::NoForm;
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{self, LogView, Pane, PaneEvent};
 use crate::store::{Deed, Store};
@@ -22,6 +23,7 @@ impl Kind for Projects {
     type Item = Project;
     type Column = Column;
     type Pane = ProjectPane;
+    type Form = NoForm;
 
     const NAME: &'static str = "projects";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[

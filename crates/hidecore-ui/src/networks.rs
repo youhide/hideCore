@@ -8,6 +8,7 @@ use hidecore_client::show::{self, NetworkColumn as Column, Used};
 use crate::extra::{Does, Extra, Offer};
 use crate::icons::Icon;
 use crate::list::{Cell, Kind, ListEvent, Verb};
+use crate::new_network::NewNetwork;
 use crate::pane::{Facts, FactsPane, HasFacts};
 use crate::store::Deed;
 use crate::table::Width;
@@ -25,6 +26,7 @@ impl Kind for Networks {
     type Item = Used<Network>;
     type Column = Column;
     type Pane = FactsPane<Self>;
+    type Form = NewNetwork;
 
     const NAME: &'static str = "networks";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[
@@ -33,6 +35,7 @@ impl Kind for Networks {
         (Column::Subnet, "Subnet", Width::Fixed(160.)),
         (Column::Used, "Used by", Width::Fixed(130.)),
     ];
+    const MAKES: Option<&'static str> = Some("New Network");
     const VERBS: usize = 1;
     const HINT: &'static str = "Try: docker network create shared";
 
@@ -148,6 +151,7 @@ impl HasFacts for Networks {
     fn facts(used: &Used<Network>, _: &Snapshot) -> Facts {
         let network = &used.item;
         let project = network.project().unwrap_or_default();
+        let outside = if network.internal { "No" } else { "" };
         vec![
             (
                 "Used by",
@@ -162,6 +166,7 @@ impl HasFacts for Networks {
                     ("Project".into(), project.to_owned()),
                     ("Driver".into(), network.driver.clone()),
                     ("Subnet".into(), network.subnets.join(", ")),
+                    ("Reaches outside".into(), outside.to_owned()),
                     ("ID".into(), network.id.chars().take(12).collect()),
                 ],
             ),

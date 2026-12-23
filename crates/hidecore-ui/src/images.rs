@@ -5,6 +5,7 @@ use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::Image;
 use hidecore_client::show::{self, ImageColumn as Column, Size, Used};
 
+use crate::form::NoForm;
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{Facts, FactsPane, HasFacts, now};
 use crate::store::Deed;
@@ -16,6 +17,7 @@ impl Kind for Images {
     type Item = Used<Image>;
     type Column = Column;
     type Pane = FactsPane<Self>;
+    type Form = NoForm;
 
     const NAME: &'static str = "images";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[

@@ -21,6 +21,7 @@ use hidecore_core::subids;
 use crate::choices::ChoicesEditor;
 use crate::chrome;
 use crate::daemon;
+use crate::form::{Form, FormEvent};
 use crate::icons::{Icon, icon};
 use crate::machines::config;
 use crate::pane::{self, group};
@@ -30,15 +31,6 @@ use crate::theme::Colors;
 use crate::widgets::{
     Tone, button, dot, icon_button, main_button, problem_bar, progress_bar, segmented, spinner,
 };
-
-#[derive(Clone)]
-pub enum NewMachineEvent {
-    Close,
-    /// It is there, and runs.
-    Made(String),
-    /// It could not be made: the form says why.
-    Failed,
-}
 
 pub struct NewMachine {
     store: Entity<Store>,
@@ -117,10 +109,10 @@ impl Going {
     }
 }
 
-impl EventEmitter<NewMachineEvent> for NewMachine {}
+impl EventEmitter<FormEvent> for NewMachine {}
 
-impl NewMachine {
-    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl Form for NewMachine {
+    fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let distro = &DISTROS[0];
         let snapshot = store.read(cx).snapshot();
         let config = config(snapshot);
@@ -133,7 +125,7 @@ impl NewMachine {
                 cx.notify();
             }
             TextFieldEvent::Confirmed => {}
-            TextFieldEvent::Cancelled => cx.emit(NewMachineEvent::Close),
+            TextFieldEvent::Cancelled => cx.emit(FormEvent::Close),
         });
         Self {
             store,
@@ -154,21 +146,15 @@ impl NewMachine {
         }
     }
 
-    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.name.update(cx, |name, cx| name.focus(window, cx));
     }
 
-    pub fn is_making(&self) -> bool {
-        self.going.is_some()
-    }
-
-    /// The name of the one it makes.
-    pub fn making(&self) -> Option<SharedString> {
+    fn making(&self) -> Option<SharedString> {
         self.going.as_ref().map(|going| going.name.clone().into())
     }
 
-    /// How it goes, in a line, for while the form is out of sight.
-    pub fn line(&self) -> Option<(String, Tone)> {
+    fn line(&self) -> Option<(String, Tone)> {
         if let Some(going) = &self.going {
             let text = format!(
                 "Creating {}: {}",
@@ -182,7 +168,9 @@ impl NewMachine {
         let first = problem.lines().next().unwrap_or_default();
         Some((first.to_owned(), Tone::Failed))
     }
+}
 
+impl NewMachine {
     fn choose_distro(&mut self, distro: &'static Distro, cx: &mut Context<Self>) {
         self.distro = distro;
         self.release = distro.releases[0];
@@ -339,7 +327,7 @@ impl NewMachine {
                 let name = going.name.clone();
                 self.going = None;
                 match result {
-                    Ok(()) => cx.emit(NewMachineEvent::Made(name)),
+                    Ok(()) => cx.emit(FormEvent::Made(name)),
                     Err(error) => {
                         // The engine may run since before they were set aside.
                         if error.to_string() == subids::MISSING {
@@ -347,7 +335,7 @@ impl NewMachine {
                         }
                         self.problem = Some(format!("Could not create {name}: {error}").into());
                         self.failed = true;
-                        cx.emit(NewMachineEvent::Failed);
+                        cx.emit(FormEvent::Failed);
                     }
                 }
             }
@@ -565,7 +553,7 @@ impl Render for NewMachine {
             .flex_col()
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    cx.emit(NewMachineEvent::Close);
+                    cx.emit(FormEvent::Close);
                     cx.stop_propagation();
                 }
             }))
@@ -601,7 +589,7 @@ impl Render for NewMachine {
                     )
                     .child(chrome::controls().child(
                         icon_button("close", Icon::Close, "Close", colors).on_click(
-                            cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(NewMachineEvent::Close)),
+                            cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(FormEvent::Close)),
                         ),
                     )),
             )

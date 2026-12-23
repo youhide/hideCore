@@ -232,6 +232,11 @@ impl TextField {
         self.changed(cx);
     }
 
+    /// Whether what is typed goes in it.
+    pub fn has_keyboard(&self, window: &Window) -> bool {
+        self.focus_handle.is_focused(window)
+    }
+
     /// Gives it the keyboard, with all selected.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.line.select_all();

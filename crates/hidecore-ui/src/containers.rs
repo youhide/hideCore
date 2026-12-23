@@ -6,6 +6,7 @@ use hidecore_client::shell::Place;
 use hidecore_client::show::{self, ContainerColumn as Column};
 
 use crate::container::ContainerPane;
+use crate::form::NoForm;
 use crate::list::{Cell, Kind, Verb};
 use crate::store::Deed;
 use crate::table::Width;
@@ -16,6 +17,7 @@ impl Kind for Containers {
     type Item = Container;
     type Column = Column;
     type Pane = ContainerPane;
+    type Form = NoForm;
 
     const NAME: &'static str = "containers";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[

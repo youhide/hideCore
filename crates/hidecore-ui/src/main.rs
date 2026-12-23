@@ -18,6 +18,7 @@ mod daemon;
 mod engine;
 mod extra;
 mod files;
+mod form;
 mod icons;
 mod images;
 #[cfg(target_os = "linux")]
@@ -31,6 +32,7 @@ mod menu;
 mod menu_bar;
 mod networks;
 mod new_machine;
+mod new_network;
 mod pane;
 mod placement;
 mod projects;
