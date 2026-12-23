@@ -253,6 +253,7 @@ pub fn vsock_ways() -> Vec<(&'static str, io::Result<()>)> {
     // SAFETY: each call takes numbers and at most a pointer to room of the size that it
     // fills, which outlives it.
     unsafe {
+        #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
         let mut ways = vec![
             (
                 "socket",
