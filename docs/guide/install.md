@@ -105,7 +105,7 @@ processors, and on Debian 13 on an ARM one, in a virtual machine.
 There is no virtual machine: containers run on your own kernel, without root.
 
 - hideCore ends when you log out. To keep your containers running: `loginctl enable-linger`.
-- The first [Linux machine](machines.md#the-first-one-on-linux) asks for your password, once.
+- There are no [Linux machines](machines.md) yet.
 - [Names](ports.md#names) are on port 7080.
 - The app's menu is in the tray, where the desktop has one. KDE and Ubuntu do. Other GNOME desktops
   need the AppIndicator extension. Without a tray, closing the window quits the app, and containers go on.
