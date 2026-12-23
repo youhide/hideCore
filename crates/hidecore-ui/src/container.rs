@@ -1,5 +1,5 @@
-//! One container up close: what it is made of, its output as it comes, and
-//! everything Docker says about it.
+//! One container up close: what it is made of, its output as it comes, its files,
+//! and everything Docker says about it.
 
 use std::sync::Arc;
 
@@ -9,6 +9,7 @@ use gpui::{
     AnyElement, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription,
     Task, UniformListScrollHandle, Window, div, prelude::*,
 };
+use hidecore_client::files::Place;
 use hidecore_client::live::Watching;
 use hidecore_client::model::{Container, Details, Usage};
 use hidecore_client::show::{self, Size};
@@ -16,6 +17,7 @@ use hidecore_core::model::EngineState;
 
 use crate::containers::Containers;
 use crate::engine;
+use crate::files::Browser;
 use crate::list::Kind;
 use crate::pane::{self, LogView, Pane, PaneEvent, group, moment, pair};
 use crate::store::Store;
@@ -25,14 +27,16 @@ use crate::theme::Colors;
 enum Tab {
     Overview,
     Logs,
+    Files,
     Environment,
     Labels,
     Inspect,
 }
 
-const TABS: [(Tab, &str); 5] = [
+const TABS: [(Tab, &str); 6] = [
     (Tab::Overview, "Overview"),
     (Tab::Logs, "Logs"),
+    (Tab::Files, "Files"),
     (Tab::Environment, "Environment"),
     (Tab::Labels, "Labels"),
     (Tab::Inspect, "Inspect"),
@@ -48,6 +52,7 @@ pub struct ContainerPane {
     /// The lines of [`Details::inspect`].
     inspect: Arc<Vec<SharedString>>,
     logs: Option<Entity<LogView>>,
+    files: Option<Entity<Browser>>,
     inspect_scroll: UniformListScrollHandle,
     usage: Option<Usage>,
     watching: Option<(Watching, Task<()>)>,
@@ -68,6 +73,7 @@ impl Pane for ContainerPane {
             details: None,
             inspect: Arc::default(),
             logs: None,
+            files: None,
             inspect_scroll: UniformListScrollHandle::new(),
             usage: None,
             watching: None,
@@ -85,6 +91,7 @@ impl Pane for ContainerPane {
         self.details = None;
         self.inspect = Arc::default();
         self.logs = None;
+        self.files = None;
         self.usage = None;
         self.watching = None;
         self.refresh(cx);
@@ -104,6 +111,15 @@ impl ContainerPane {
         if tab == Tab::Logs && self.logs.is_none() {
             let container = [(self.id.clone(), String::new())];
             self.logs = LogView::open(&self.store, &container, cx);
+        }
+        if tab == Tab::Files
+            && self.files.is_none()
+            && let Some(container) = &self.container
+        {
+            let id = container.id.clone();
+            let (store, name) = (self.store.clone(), container.name.clone());
+            let files = cx.new(|cx| Browser::new(store, Place::Container { id }, name, cx));
+            self.files = Some(files);
         }
         cx.notify();
     }
@@ -287,6 +303,10 @@ impl Render for ContainerPane {
             (Tab::Overview, _) => self.render_overview(&container, cx),
             (Tab::Logs, _) => match self.logs.clone() {
                 Some(logs) => logs.into_any_element(),
+                None => div().into_any_element(),
+            },
+            (Tab::Files, _) => match self.files.clone() {
+                Some(files) => files.into_any_element(),
                 None => div().into_any_element(),
             },
             (Tab::Labels, _) => {

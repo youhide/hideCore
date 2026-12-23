@@ -31,7 +31,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 15;
+pub const GUEST_PROTOCOL_VERSION: u32 = 16;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -51,7 +51,7 @@ pub enum StreamTarget {
     /// agent says first, with [`AgentMessage::Done`] or an error, whether the
     /// container answers there.
     Container { id: String, port: u16 },
-    /// The files of a volume or an image, in the frames of [`crate::files`].
+    /// The files of a volume, an image or a container, in the frames of [`crate::files`].
     Files { place: Place },
     /// A port a machine listens on, from inside its network. UDP is carried as
     /// for [`Self::UdpPort`].

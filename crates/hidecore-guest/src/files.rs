@@ -26,6 +26,8 @@ const DEEPEST: usize = 256;
 pub struct Tree {
     root: OwnedFd,
     links: ResolveFlags,
+    /// What is said of a path that leaves it.
+    outside: &'static str,
 }
 
 impl Tree {
@@ -34,6 +36,7 @@ impl Tree {
         Self {
             root,
             links: ResolveFlags::BENEATH,
+            outside: "it leads outside",
         }
     }
 
@@ -42,6 +45,8 @@ impl Tree {
         Self {
             root,
             links: ResolveFlags::IN_ROOT,
+            // Nothing else leads out of it.
+            outside: "a volume, a folder or a part of the system is mounted there",
         }
     }
 
@@ -49,7 +54,7 @@ impl Tree {
         let inside = self.links | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_XDEV;
         let flags = flags | OFlags::CLOEXEC;
         openat2(&self.root, path, flags, Mode::empty(), inside).map_err(|error| match error {
-            rustix::io::Errno::XDEV => io::Error::other("it leads outside"),
+            rustix::io::Errno::XDEV => io::Error::other(self.outside),
             error => error.into(),
         })
     }

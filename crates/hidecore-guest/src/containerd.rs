@@ -16,6 +16,21 @@ use rustix::mount::{
 };
 use sha2::{Digest, Sha256};
 
+/// What Docker makes its containers of has the containers' IDs.
+pub(crate) async fn mounts_of(
+    containerd: &Containerd,
+    snapshotter: String,
+    container: &str,
+) -> io::Result<Vec<Mount>> {
+    let snapshot = SnapshotOf {
+        snapshotter,
+        key: container.to_owned(),
+    };
+    let method = "snapshots.v1.Snapshots/Mounts";
+    let answer: SnapshotMounts = containerd.ask(method, &snapshot).await?;
+    Ok(answer.mounts)
+}
+
 /// After this, containerd drops a view that nobody dropped.
 const LEASE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -90,8 +105,8 @@ fn unique() -> String {
     )
 }
 
-/// The folder that `mounts` would show, mounted nowhere: it goes with what is
-/// returned.
+/// The folder that `mounts` would show, only to be read, mounted nowhere: it goes with
+/// what is returned.
 pub(crate) fn root_of(mounts: &[Mount], here: fn(&Path) -> PathBuf) -> io::Result<OwnedFd> {
     let unknown = || io::Error::other(format!("a kind of image nobody expected: {mounts:?}"));
     let [mount] = mounts else {
@@ -101,16 +116,19 @@ pub(crate) fn root_of(mounts: &[Mount], here: fn(&Path) -> PathBuf) -> io::Resul
     if mount.kind == "bind" {
         return Ok(open(here(Path::new(&mount.source)), folder, Mode::empty())?);
     }
-    let layers = mount
-        .options
-        .iter()
-        .find_map(|option| option.strip_prefix("lowerdir="));
+    let option = |name: &str| {
+        let mut options = mount.options.iter();
+        options.find_map(|option| option.strip_prefix(name))
+    };
+    let layers = option("lowerdir=");
     let (true, Some(layers)) = (mount.kind == "overlay", layers) else {
         return Err(unknown());
     };
     let overlay = fsopen("overlay", FsOpenFlags::FSOPEN_CLOEXEC)?;
+    // What a container wrote is over its image, and nothing is written here.
+    let written = option("upperdir=");
     // One by one: together they may not fit where mount options go.
-    for layer in layers.split(':') {
+    for layer in written.into_iter().chain(layers.split(':')) {
         fsconfig_set_string(&overlay, "lowerdir+", here(Path::new(layer)))?;
     }
     fsconfig_set_flag(&overlay, "ro")?;
@@ -163,7 +181,7 @@ impl View {
 
     /// Gives both back. If it cannot, the lease does it later.
     pub async fn remove(self) {
-        let snapshot = SnapshotRemove {
+        let snapshot = SnapshotOf {
             snapshotter: self.snapshotter.clone(),
             key: self.id.clone(),
         };
@@ -245,7 +263,7 @@ struct ViewSnapshot {
 }
 
 #[derive(Clone, PartialEq, Message)]
-struct SnapshotRemove {
+struct SnapshotOf {
     #[prost(string, tag = "1")]
     snapshotter: String,
     #[prost(string, tag = "2")]
