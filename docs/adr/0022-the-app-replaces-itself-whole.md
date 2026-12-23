@@ -47,7 +47,10 @@ release, and hideCore is to do the same. Three things are different here:
    c. **Exchange the two bundles in one step**, the new one under the app's
       name and the old one under the other (`renamex_np` with `RENAME_SWAP`).
    d. Once this app has quit, open the new app, which registers its agent and starts it, as at any
-      start. The old one quits.
+      start. The old one quits, and asks to again every second, for five minutes: macOS
+      refuses while a question is on the screen. Then it has the user do it. What waits
+      for it does so for ten minutes and tries five times to open the new one. If it
+      gives up, `hidecore logs` says so.
 
    No file inside a bundle is ever replaced, and no registered bundle is
    touched.

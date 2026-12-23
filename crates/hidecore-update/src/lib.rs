@@ -8,6 +8,8 @@ pub mod linux;
 mod macos;
 mod package;
 mod release;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod reopen;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 

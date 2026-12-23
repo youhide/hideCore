@@ -3,15 +3,14 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use hidecore_client::control::Client;
 use hidecore_core::paths::Paths;
 use semver::Version;
 
-use crate::{Platform, Updater, release};
+use crate::{Platform, Updater, release, reopen};
 
 struct Mac;
 
@@ -180,49 +179,17 @@ impl Platform for Mac {
     }
 
     fn open(&self, app: &Path) -> io::Result<()> {
-        once_gone(std::process::id(), "/usr/bin/open", app)
+        let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
+        // Where `hidecore logs` looks.
+        let log = paths.data_dir.join("logs/hidecored.log");
+        let this = std::process::id();
+        reopen::once_gone(this, reopen::LOOKS, "/usr/bin/open", app, &log)
     }
-}
-
-/// Has `opener` open `app` as soon as the process `pid` is gone. While this app runs,
-/// macOS would only bring it forward, or give a second one an icon of its own in the Dock,
-/// beside the one that the user keeps there.
-fn once_gone(pid: u32, opener: &str, app: &Path) -> io::Result<()> {
-    const WAIT: &str = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; exec "$2" "$3""#;
-    Command::new("/bin/sh")
-        .args(["-c", WAIT, "sh", &pid.to_string(), opener])
-        .arg(app)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        // What ends with this app does not end it.
-        .process_group(0)
-        .spawn()
-        .map(drop)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use super::*;
-
-    #[test]
-    fn the_new_app_opens_once_the_old_one_is_gone() {
-        let folder = tempfile::tempdir().unwrap();
-        let app = folder.path().join("an app's name");
-        let mut old = Command::new("/bin/sleep").arg("60").spawn().unwrap();
-        once_gone(old.id(), "/usr/bin/touch", &app).unwrap();
-        std::thread::sleep(Duration::from_millis(500));
-        assert!(!app.exists());
-        old.kill().unwrap();
-        old.wait().unwrap();
-        let end = Instant::now() + Duration::from_secs(10);
-        while !app.exists() {
-            assert!(Instant::now() < end, "nothing opened it");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
 
     #[test]
     fn who_signed_an_app() {

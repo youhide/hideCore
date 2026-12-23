@@ -34,6 +34,11 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 /// After a wake, time for the network to come back.
 const AFTER_WAKE: Duration = Duration::from_secs(30);
 
+/// How often the app asks to quit after an update, and how long after the last time. It is
+/// less than what waits for it to be gone has patience for.
+const QUITS: u32 = 300;
+const QUIT_AGAIN: Duration = Duration::from_secs(1);
+
 #[derive(Clone, Debug)]
 enum State {
     Quiet,
@@ -273,11 +278,22 @@ impl Updates {
         self.work = Some(cx.spawn(async move |this, cx| {
             let applied = cx.background_spawn(async move { updater.apply(&ready) });
             let result = applied.await;
+            if result.is_ok() {
+                // The new one is open, or opens once this one is gone. macOS refuses to
+                // quit while a question is on the screen, and does not say so.
+                for _ in 0..QUITS {
+                    cx.update(|cx| cx.quit());
+                    cx.background_executor().timer(QUIT_AGAIN).await;
+                }
+                log::error!("hideCore was updated and did not quit");
+            }
             let _ = this.update(cx, |this, cx| {
                 let version = &release.version;
                 let problem = match result {
-                    // The new one is open, or opens once this one is gone.
-                    Ok(()) => return cx.quit(),
+                    Ok(()) => format!(
+                        "hideCore {version} is installed, and this one did not quit. Quit it: \
+                         the new one opens then, or can be opened."
+                    ),
                     Err(Failure::Kept(error)) => {
                         format!("Could not update to hideCore {version}: {error}")
                     }
