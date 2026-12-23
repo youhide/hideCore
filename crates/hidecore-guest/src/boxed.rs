@@ -252,6 +252,21 @@ pub fn deleting(args: &[String]) -> ExitCode {
     })
 }
 
+/// Removes the cgroup of a box that has ended, with those below it: a machine's own system
+/// makes some that belong to its users, and their folders are only in reach with the box's
+/// IDs (`box-clear FOLDER CGROUP`, the first for which IDs those are).
+pub fn clear(args: &[String]) -> ExitCode {
+    with_ids("box-clearing", args, args.first().map(Path::new))
+}
+
+pub fn clearing(args: &[String]) -> ExitCode {
+    with_ids_inside(|| {
+        let cgroup = args.get(1).ok_or_else(|| io::Error::other("which one?"))?;
+        hidecore_core::boxed::remove_cgroups(Path::new(cgroup))
+            .map_err(|error| failed(cgroup, error))
+    })
+}
+
 fn remove(folder: &Path) -> io::Result<()> {
     fs::remove_dir_all(folder).map_err(|error| failed(&folder.display().to_string(), error))
 }

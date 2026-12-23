@@ -80,7 +80,7 @@ impl Host {
                 base: paths.data_dir.join("guest").join(name(&packed)?),
                 data: paths.data_dir.join("data"),
                 run: paths.run_dir.join("box"),
-                cgroup: take(&cgroup)?.join("box"),
+                cgroup: take(&cgroup)?.join(boxed::CGROUP),
                 pasta: if pasta.is_file() {
                     pasta
                 } else {
@@ -200,36 +200,31 @@ fn take(dir: &Path) -> io::Result<&Path> {
     })
 }
 
-/// Ends what is in the cgroup at `dir`, and removes it with those below.
-fn clear(dir: &Path) -> io::Result<()> {
-    if !dir.exists() {
-        return Ok(());
-    }
-    fs::write(dir.join("cgroup.kill"), "1")?;
-    let deadline = Instant::now() + KILL_TIMEOUT;
-    loop {
-        match remove(dir) {
-            // Its processes are still on their way out.
-            Err(error)
-                if error.kind() == io::ErrorKind::ResourceBusy && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            result => return result,
-        }
-    }
+/// Where a box runs, and what can take away what it leaves.
+#[derive(Clone)]
+struct Place {
+    launcher: PathBuf,
+    data_dir: PathBuf,
+    cgroup: PathBuf,
 }
 
-fn remove(dir: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            remove(&entry.path())?;
+impl Place {
+    /// Ends what is in the cgroup, and removes it with those below.
+    fn clear(&self) -> io::Result<()> {
+        let dir = &self.cgroup;
+        if !dir.exists() {
+            return Ok(());
         }
-    }
-    match fs::remove_dir(dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
+        fs::write(dir.join("cgroup.kill"), "1")?;
+        let deadline = Instant::now() + KILL_TIMEOUT;
+        // Its processes are on their way out.
+        while !boxed::is_empty(dir)? {
+            if Instant::now() >= deadline {
+                return Err(io::Error::other("what ran in the box does not end"));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        boxed::clear(&self.launcher, &self.data_dir, dir)
     }
 }
 
@@ -238,7 +233,12 @@ impl Backend for Host {
 
     fn boot(&self) -> io::Result<Box> {
         self.unpack()?;
-        clear(&self.spec.cgroup)?;
+        let place = Place {
+            launcher: self.launcher.clone(),
+            data_dir: self.spec.data.parent().expect("in hideCore's").to_owned(),
+            cgroup: self.spec.cgroup.clone(),
+        };
+        place.clear()?;
         fs::create_dir(&self.spec.cgroup)?;
         self.limit()?;
         let door = self.spec.run.join(DOOR);
@@ -262,7 +262,7 @@ impl Backend for Host {
         let machine = Box {
             launcher: Mutex::new(launcher),
             door,
-            cgroup: self.spec.cgroup.clone(),
+            place,
         };
         let deadline = Instant::now() + BOOT_TIMEOUT;
         while !boxed::socket(&machine.door, AGENT_PORT).exists() {
@@ -294,7 +294,7 @@ fn why(console: &str) -> String {
 pub struct Box {
     launcher: Mutex<Child>,
     door: PathBuf,
-    cgroup: PathBuf,
+    place: Place,
 }
 
 impl Machine for Box {
@@ -311,19 +311,19 @@ impl Machine for Box {
         let mut launcher = self.launcher.lock().expect("never poisoned");
         launcher.kill()?;
         launcher.wait()?;
-        clear(&self.cgroup)
+        self.place.clear()
     }
 
     fn pause(&self) -> io::Result<()> {
-        fs::write(self.cgroup.join("cgroup.freeze"), "1")
+        fs::write(self.place.cgroup.join("cgroup.freeze"), "1")
     }
 
     fn resume(&self) -> io::Result<()> {
-        fs::write(self.cgroup.join("cgroup.freeze"), "0")
+        fs::write(self.place.cgroup.join("cgroup.freeze"), "0")
     }
 
     fn usage(&self) -> Option<VmUsage> {
-        let read = |file| fs::read_to_string(self.cgroup.join(file)).ok();
+        let read = |file| fs::read_to_string(self.place.cgroup.join(file)).ok();
         let current = read("memory.current")?.trim().parse().ok()?;
         let (memory, cpu) = (read("memory.stat")?, read("cpu.stat")?);
         Some(VmUsage {

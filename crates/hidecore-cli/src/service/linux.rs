@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use hidecore_core::autostart::Autostart;
+use hidecore_core::boxed;
 use hidecore_core::paths::Paths;
 use hidecore_core::subids;
 
@@ -59,8 +60,62 @@ pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
         fs::write(&file, unit(&app.join("bin/hidecored"))?)?;
     }
     systemctl(&["daemon-reload"])?;
+    // Another start could be making a new box where this one takes the old one away.
+    let _alone = match fs::File::open(&paths.data_dir) {
+        Ok(folder) => folder.lock().map(|()| Some(folder))?,
+        Err(_) => None,
+    };
+    if !is_on() {
+        free_the_service(paths, app)?;
+    }
     // Whether it starts at login too, it sees to itself (ADR 0035).
     systemctl(&["restart", SERVICE])
+}
+
+/// Takes away what a daemon that was killed left in the service's cgroup. Nothing can start
+/// there while it hands controllers on to others, and a systemd before 258 cannot remove
+/// those that a machine's system made: they belong to its users.
+fn free_the_service(paths: &Paths, app: &Path) -> io::Result<()> {
+    let Some(service) = own_cgroups()?.and_then(|top| find(&top, SERVICE)) else {
+        return Ok(());
+    };
+    let left = service.join(boxed::CGROUP);
+    // Whatever runs there is systemd's to end first.
+    if !left.exists() || !boxed::is_empty(&service)? {
+        return Ok(());
+    }
+    // It may be about to try once more.
+    systemctl(&["stop", SERVICE])?;
+    boxed::clear(&app.join("guest/hidecore-guest"), &paths.data_dir, &left)?;
+    // It gave up after a few tries, and would count this one too.
+    let _ = systemctl(&["reset-failed", SERVICE]);
+    Ok(())
+}
+
+/// The cgroup that systemd keeps all of this user's services in.
+fn own_cgroups() -> io::Result<Option<PathBuf>> {
+    let output = Command::new("systemctl")
+        .args(["--user", "show", "--property=ControlGroup", "--value"])
+        .output()?;
+    let path = String::from_utf8_lossy(&output.stdout);
+    let path = path.trim().trim_start_matches('/');
+    Ok((output.status.success() && !path.is_empty())
+        .then(|| Path::new("/sys/fs/cgroup").join(path)))
+}
+
+/// The cgroup of the service `name`, in one of the slices below `top`. No service's own are
+/// looked through.
+fn find(top: &Path, name: &str) -> Option<PathBuf> {
+    let folder = top.join(name);
+    if folder.is_dir() {
+        return Some(folder);
+    }
+    let folders = fs::read_dir(top).ok()?.flatten();
+    let mut slices = folders.filter(|entry| {
+        entry.file_name().to_string_lossy().ends_with(".slice")
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+    });
+    slices.find_map(|entry| find(&entry.path(), name))
 }
 
 /// Stops the daemon. `false` where none runs.
@@ -361,7 +416,8 @@ fn unit_file() -> io::Result<PathBuf> {
 }
 
 /// The service that runs `daemon`. It has the cgroups of the engine to itself
-/// (`Delegate`), and stops the engine itself before the rest is killed.
+/// (`Delegate`), and stops the engine itself before the rest is killed. It starts below
+/// them, where one can also start after another that was killed (systemd 254).
 fn unit(daemon: &Path) -> io::Result<String> {
     let daemon = daemon
         .to_str()
@@ -377,6 +433,7 @@ fn unit(daemon: &Path) -> io::Result<String> {
          [Service]\n\
          ExecStart=\"{daemon}\"\n\
          Delegate=yes\n\
+         DelegateSubgroup=daemon\n\
          KillMode=mixed\n\
          TimeoutStopSec=30\n\
          Restart=on-failure\n\
@@ -422,6 +479,17 @@ mod tests {
         let why = " (usermod: cannot lock /etc/subuid; try again later)";
         assert_eq!(why_not(Some(1), said.as_bytes()), why);
         assert_eq!(why_not(None, b""), "");
+    }
+
+    #[test]
+    fn a_service_is_found_in_its_slice() {
+        let top = tempfile::tempdir().unwrap();
+        let service = top.path().join("app.slice/app-mine.slice").join(SERVICE);
+        let other = top.path().join("app.slice/other.service/x.slice");
+        fs::create_dir_all(other.join(SERVICE)).unwrap();
+        assert_eq!(find(top.path(), SERVICE), None, "another service's");
+        fs::create_dir_all(&service).unwrap();
+        assert_eq!(find(top.path(), SERVICE), Some(service));
     }
 
     #[test]

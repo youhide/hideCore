@@ -141,6 +141,21 @@ it, it starts at login unless the user says otherwise
 as launch agents do. Who wants it to stay runs `loginctl enable-linger`, which
 may ask for a password.
 
+A daemon that was killed leaves the box's cgroup behind, and the kernel lets nothing start in the
+service's own cgroup while that hands controllers on. systemd removes what is left before it starts
+the next one. A machine's own system makes cgroups that belong to its users, though, whose IDs are not
+the user's ([ADR 0031](0031-on-linux-a-machine-has-ids-of-its-own.md)), and a user's systemd can remove
+those only from version 258 on, by asking the system's. So hideCore sees to it itself:
+
+- The service has `DelegateSubgroup=daemon`: `hidecored` starts below the service's cgroup, where it
+  moved by itself before, and can also start there after another that was killed. systemd knows this
+  since 254. Older ones ignore it with a line in the journal.
+- Before it makes a box, `hidecored` removes what is left of the last one. Where that is not the user's,
+  the box's launcher does it in a user namespace with the box's IDs, as it deletes the box's files.
+- `hidecore start` does the same before it asks systemd, for those before 254, and for a service of an
+  older hideCore that is stuck. It finds the cgroup by the service's name in the user's slices, takes
+  only the box's in it, and only if no process is in there. Two that start at once wait for each other.
+
 *Considered:* the app as the parent (containers would end with a window), and a
 system service (section 2). Without systemd there is nobody to give the box its
 cgroups, and hideCore does not start.
