@@ -141,7 +141,8 @@ The engine trusts the CAs that were added to this computer, besides its own list
   this they can for a registry too, on a network that they control. An image named by its digest is
   checked by that. `[certificates] from_computer = false` turns it off.
 - hideCore only reads them. To add one takes the user's password, root, or whoever manages the
-  computer.
+  computer. On Windows a program of the user's can add one for that user, and with that for the
+  user's browser and for the engine. A container cannot: it reaches files, and not the registry.
 - The files of `~/.docker/certs.d` go to the engine as well, keys among them. There they are in
   memory only. A container with `--privileged` can read them, as it can all of the engine.
 

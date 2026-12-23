@@ -1,6 +1,6 @@
 # 0032. The engine trusts the certificates that the user's computer was given
 
-- **Status:** Accepted. Built for macOS and Linux; on a Mac it is still to be tried.
+- **Status:** Accepted. Built for macOS, Linux and Windows; on a Mac it is still to be tried.
 - **Date:** 2026-12-23
 
 ## Context
@@ -71,6 +71,16 @@ engine trust them again.
    | openSUSE | `/etc/pki/trust/anchors` |
 
    A file in the folder that is not in the list is not trusted by the computer yet, nor by us.
+
+   **On Windows, added** is a certificate among the *Trusted Root Certification Authorities* that the
+   user, an administrator or a company put there. Windows keeps these in stores of their own, and
+   each is read by itself: the user's, the computer's, those of a policy for either, and that of a
+   company's directory. The roots of Microsoft's program are in another store, `AuthRoot`, which is
+   not read. Windows comes with some of Microsoft's own in the computer's store all the same: what
+   Microsoft's list of its program has, or is one of the six that are still good, is left out there.
+   Of the rest one counts if Windows itself takes it for a root, for TLS, now. So the uses that it was
+   limited to count, and so does Windows' list of what is never to be trusted. The network is not
+   asked.
 5. **Only good ones.** One that has expired, that is not valid yet, or that cannot be read is
    left out. One that may not sign others stays: it speaks for itself alone, as that of a
    registry which signed its own. hideCore's own CA of ADR 0027, which is for browsers, is to be
@@ -153,6 +163,10 @@ engine trust them again.
   with no question on the screen; that a CA from a device's management shows in the
   administrator's; that writing files in the home folder cannot change them; and how long
   reading takes, against the cold start's second.
+- **On Windows** reading takes 3 ms, and 30 ms the first time (Windows 11, 2026-12-23). Of 13 in the
+  computer's store there, 10 were in Microsoft's list, two had ended in 1999, and one was added, by a game's
+  program: for TLS, and with no right to sign others. The rules were tried with certificates in memory.
+  A pull from a registry whose CA only Windows knows is still to be tried.
 - **Tried on Linux,** Ubuntu 26.04, with a registry whose CA only the computer knows. Pull, push,
   `FROM` and `ADD https://…` fail before it is added and work after the engine's next start; the
   same with the CA in `~/.docker/certs.d`, and with a registry that asks for a certificate. The

@@ -171,11 +171,8 @@ fn of_this_computer() -> io::Result<Vec<Vec<u8>>> {
     linux::in_both(&linux::FOLDERS, &linux::LISTS)
 }
 
-/// There is no engine to give them to yet.
 #[cfg(windows)]
-fn of_this_computer() -> io::Result<Vec<Vec<u8>>> {
-    Ok(Vec::new())
-}
+use hidecore_platform::windows::trusted as of_this_computer;
 
 #[cfg(target_os = "linux")]
 mod linux {

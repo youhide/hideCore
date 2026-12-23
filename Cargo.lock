@@ -3133,6 +3133,7 @@ dependencies = [
  "objc2-service-management",
  "objc2-virtualization",
  "raw-window-handle",
+ "rcgen",
  "serde",
  "serde_json",
  "sysinfo 0.40.5",
