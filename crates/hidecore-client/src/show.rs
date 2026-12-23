@@ -240,6 +240,33 @@ pub fn address(container: &Container, snapshot: &Snapshot) -> Option<String> {
     Some(domains::address(&name, snapshot.domains?))
 }
 
+/// Where a browser finds what is on a published port. `None` for one that is not open
+/// here, or speaks no TCP.
+pub fn port_address(port: &Port, lost_ports: &[LostPort]) -> Option<String> {
+    let host = port.host.filter(|_| port.protocol == "tcp")?;
+    if lost(port, lost_ports).is_some() {
+        return None;
+    }
+    let scheme = if matches!(port.container, 443 | 8443) {
+        "https"
+    } else {
+        "http"
+    };
+    Some(format!("{scheme}://localhost:{host}"))
+}
+
+/// All that a browser can open of a container: by its name, and on its ports.
+pub fn pages(container: &Container, snapshot: &Snapshot) -> Vec<String> {
+    let named = address(container, snapshot);
+    let secure = named.as_ref().and_then(|url| over_https(url, snapshot));
+    let ports = container.ports.iter();
+    let ports = ports.filter_map(|port| port_address(port, &snapshot.lost_ports));
+    let mut pages: Vec<_> = named.into_iter().chain(secure).chain(ports).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    pages.retain(|url| seen.insert(url.clone()));
+    pages
+}
+
 /// The same for a project.
 pub fn project_address(project: &str, snapshot: &Snapshot) -> Option<String> {
     let name = domains::project_name(&sites(snapshot), project)?;

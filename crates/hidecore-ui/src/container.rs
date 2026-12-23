@@ -90,6 +90,12 @@ impl Pane for ContainerPane {
         self.refresh(cx);
         self.select(self.tab, cx);
     }
+
+    fn turn_to(&mut self, tab: &'static str, cx: &mut Context<Self>) {
+        if let Some((tab, _)) = TABS.iter().find(|(_, title)| *title == tab) {
+            self.select(*tab, cx);
+        }
+    }
 }
 
 impl ContainerPane {
@@ -186,17 +192,8 @@ impl ContainerPane {
             let lost = |port| show::lost(port, &snapshot.lost_ports);
             let ports = container.ports.iter().map(|port| {
                 let text = show::port(port);
-                let host = port.host.filter(|_| port.protocol == "tcp");
-                match host.filter(|_| lost(port).is_none()) {
-                    Some(host) => {
-                        let scheme = if matches!(port.container, 443 | 8443) {
-                            "https"
-                        } else {
-                            "http"
-                        };
-                        let url = format!("{scheme}://localhost:{host}");
-                        pane::link(text, url, colors)
-                    }
+                match show::port_address(port, &snapshot.lost_ports) {
+                    Some(url) => pane::link(text, url, colors),
                     None => div().child(text).into_any_element(),
                 }
             });
