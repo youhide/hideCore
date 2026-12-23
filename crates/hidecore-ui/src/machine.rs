@@ -316,7 +316,6 @@ impl Render for MachinePane {
         let facts = [
             ("System", system.clone()),
             ("In use by", used),
-            ("Shell", format!("hidecore shell {}", machine.name)),
             (
                 "SSH",
                 match self.ssh {

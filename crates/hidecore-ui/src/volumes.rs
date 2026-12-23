@@ -44,7 +44,7 @@ impl Kind for Volumes {
     });
     const MAKES: Option<&'static str> = Some("New Volume");
     const VERBS: usize = 1;
-    const HINT: &'static str = "Try: docker volume create data";
+    const HINT: &'static str = "What containers keep in one stays when they are deleted.";
 
     fn find(
         snapshot: &Snapshot,
