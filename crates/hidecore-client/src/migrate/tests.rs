@@ -145,19 +145,11 @@ fn how_far_a_copy_is() {
     assert_eq!((tally.number, tally.part()), (3, 1.));
 }
 
-#[test]
-fn only_the_end_of_the_complaints_is_kept() {
-    let mut tail = Tail::default();
-    tail.push(&[b'a'; 2000]);
-    tail.push(b"the end\n");
-    let text = tail.to_string();
-    assert!(text.ends_with("the end") && text.len() < 1024);
-}
-
 #[cfg(target_os = "linux")]
 mod engines {
     use std::collections::BTreeMap;
     use std::fs;
+    use std::io::Write;
     use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
     use std::process::{Command, Stdio};
 

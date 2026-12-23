@@ -20,6 +20,7 @@
 pub mod activity;
 mod buildkit;
 pub mod builds;
+mod carry;
 pub mod config;
 pub mod context;
 pub mod control;

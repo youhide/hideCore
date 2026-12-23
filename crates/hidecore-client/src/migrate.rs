@@ -5,8 +5,7 @@
 //! - Images go through `docker save` and `docker load`'s own API calls, so
 //!   they keep their tags.
 //! - Volumes go from a `tar` in a container on one side to a `tar` in a
-//!   container on the other: Docker's own archive API drops extended
-//!   attributes and writes the holes of sparse files out.
+//!   container on the other ([`carry`](crate::carry)).
 //!
 //! Nothing in the source is changed, and nothing the target already has is
 //! overwritten. A volume being copied is held by a container labelled
@@ -15,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -23,33 +22,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::carry::{self, CHANGED, Definition, Helper, NOT_EMPTY, remove_container};
 use crate::context;
-use crate::docker::{Engine, Payload, end_input, text};
+use crate::docker::{Engine, Payload, text};
 use crate::model::array;
 use crate::show::Size;
 
 /// On the containers that copy; its value is the volume's name.
 const LABEL: &str = "io.github.youhide.hidecore.migrate";
-
-/// Debian 13's slim image, for its GNU tar: the same bytes from any of
-/// [`HELPER_REPOSITORIES`], because Docker checks them against the digest.
-const HELPER_DIGEST: &str =
-    "sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979";
-
-/// Tried in this order: Docker Hub limits how much an address may pull.
-const HELPER_REPOSITORIES: [&str; 3] = [
-    "docker.io/library/debian",
-    "public.ecr.aws/docker/library/debian",
-    "mirror.gcr.io/library/debian",
-];
-
-/// What both `tar`s must agree on. The labels of SELinux belong to the
-/// machine, not to the files.
-const TAR_FLAGS: &str = "--file=- --directory=/volume --numeric-owner --acls --xattrs \
-     --xattrs-include=* --xattrs-exclude=security.selinux";
-
-/// The writing side found files in a volume that should be new.
-const NOT_EMPTY: i64 = 90;
 
 /// Where Docker's own context `default` leads: on Linux to the Docker that a
 /// distribution's or Docker's own packages install.
@@ -237,10 +217,7 @@ enum ImageStep {
 
 #[derive(Debug)]
 struct Volume {
-    name: String,
-    driver: String,
-    labels: Value,
-    options: Value,
+    of: Definition,
     /// As its files say, holes included. Unknown on some engines.
     size: Option<u64>,
     /// The running containers that use it, in the source.
@@ -363,7 +340,7 @@ impl Plan {
             .iter()
             .filter(|(_, step)| step.copies())
             .filter(|(volume, _)| !volume.used_by.is_empty())
-            .map(|(volume, _)| (volume.name.as_str(), volume.used_by.as_slice()))
+            .map(|(volume, _)| (volume.of.name.as_str(), volume.used_by.as_slice()))
     }
 }
 
@@ -392,7 +369,7 @@ fn volume_item(volume: &Volume, step: &VolumeStep) -> Option<Item> {
     }
     Some(Item {
         kind: Kind::Volume,
-        name: volume.name.clone(),
+        name: volume.of.name.clone(),
         size: volume.size.filter(|_| step.copies()),
     })
 }
@@ -799,15 +776,15 @@ fn plan_volumes(
             report.anonymous_volumes += 1;
             continue;
         }
-        let step = if let Some(containers) = left.remove(&volume.name) {
+        let step = if let Some(containers) = left.remove(&volume.of.name) {
             VolumeStep::StartOver(containers)
-        } else if there.contains(&volume.name) {
-            report.volumes_there.push(volume.name.clone());
+        } else if there.contains(&volume.of.name) {
+            report.volumes_there.push(volume.of.name.clone());
             VolumeStep::Exists
-        } else if volume.driver != "local" {
-            report.other_drivers.push(volume.name.clone());
+        } else if volume.of.driver != "local" {
+            report.other_drivers.push(volume.of.name.clone());
             VolumeStep::OtherDriver
-        } else if !volume.options["type"].is_null() || !volume.options["device"].is_null() {
+        } else if !volume.of.options["type"].is_null() || !volume.of.options["device"].is_null() {
             VolumeStep::Define
         } else {
             VolumeStep::Copy
@@ -855,17 +832,19 @@ fn volumes(source: &Side) -> io::Result<Vec<(Volume, bool)>> {
             let anonymous = !labels["com.docker.volume.anonymous"].is_null()
                 || (name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit()));
             let volume = Volume {
-                driver: text(&volume["Driver"]),
-                options: volume["Options"].clone(),
+                of: Definition {
+                    driver: text(&volume["Driver"]),
+                    options: volume["Options"].clone(),
+                    labels,
+                    name: name.clone(),
+                },
                 size: sizes.get(&name).copied(),
                 used_by: used_by.remove(&name).unwrap_or_default(),
-                labels,
-                name,
             };
             (volume, anonymous)
         })
         .collect();
-    volumes.sort_by(|(one, _), (other, _)| one.name.cmp(&other.name));
+    volumes.sort_by(|(one, _), (other, _)| one.of.name.cmp(&other.of.name));
     Ok(volumes)
 }
 
@@ -903,10 +882,10 @@ fn left_behind(target: &Side) -> io::Result<BTreeMap<String, Vec<String>>> {
 
 fn define_volume(target: &Side, volume: &Volume) -> io::Result<()> {
     let body = json!({
-        "Name": volume.name,
-        "Driver": volume.driver,
-        "DriverOpts": volume.options,
-        "Labels": volume.labels,
+        "Name": volume.of.name,
+        "Driver": volume.of.driver,
+        "DriverOpts": volume.of.options,
+        "Labels": volume.of.labels,
     });
     target
         .engine
@@ -920,133 +899,24 @@ struct Helpers {
     target: Helper,
 }
 
-struct Helper {
-    image: String,
-    /// Not there before, so not there after.
-    fetched: bool,
-}
-
 impl Helpers {
     fn fetch(source: &Side, target: &Side, watch: &mut Watch) -> io::Result<Self> {
+        let mut fetch = |side: &Side| {
+            let Watch { tell, stop } = &mut *watch;
+            let pulls = || tell(Event::Prepares(side.name.clone()));
+            Helper::fetch(&side.engine, &side.name, pulls, || {
+                !stop.load(Ordering::Relaxed)
+            })
+        };
         Ok(Self {
-            source: Helper::fetch(source, watch)?,
-            target: Helper::fetch(target, watch)?,
+            source: fetch(source)?,
+            target: fetch(target)?,
         })
     }
 
     fn remove(self, source: &Side, target: &Side) {
-        for (side, helper) in [(source, self.source), (target, self.target)] {
-            if helper.fetched {
-                // Left behind, it is only a small image nobody uses.
-                let _ = side
-                    .engine
-                    .delete(&format!("/images/{}", helper.image), &[]);
-            }
-        }
-    }
-}
-
-impl Helper {
-    fn fetch(side: &Side, watch: &mut Watch) -> io::Result<Self> {
-        let named = HELPER_REPOSITORIES.map(|repository| format!("{repository}@{HELPER_DIGEST}"));
-        for image in [HELPER_DIGEST]
-            .into_iter()
-            .chain(named.iter().map(String::as_str))
-        {
-            if side.engine.find(&image_path(image))?.is_some() {
-                return Ok(Self {
-                    image: image.to_owned(),
-                    fetched: false,
-                });
-            }
-        }
-        (watch.tell)(Event::Prepares(side.name.clone()));
-        let mut errors = Vec::new();
-        for (repository, image) in HELPER_REPOSITORIES.iter().zip(named) {
-            let query = [("fromImage", *repository), ("tag", HELPER_DIGEST)];
-            let pulled =
-                side.engine
-                    .follow_while("/images/create", &query, Payload::Nothing, || {
-                        !watch.stopped()
-                    });
-            match pulled {
-                Ok(()) => {
-                    return Ok(Self {
-                        image,
-                        fetched: true,
-                    });
-                }
-                Err(error) if watch.stopped() => return Err(error),
-                Err(error) => errors.push(error.to_string()),
-            }
-        }
-        Err(io::Error::other(format!(
-            "{} could not pull the image that copies volumes: {}",
-            side.name,
-            errors.join("; ")
-        )))
-    }
-}
-
-/// A container that holds `volume` at `/volume` and runs `script` once
-/// started. Made with the volume's definition, it creates a missing volume
-/// already marked as unfinished.
-fn create_container(
-    side: &Side,
-    helper: &Helper,
-    volume: &Volume,
-    writes: bool,
-    script: &str,
-) -> io::Result<String> {
-    let mut labels = serde_json::Map::new();
-    labels.insert(LABEL.to_owned(), volume.name.as_str().into());
-    let body = json!({
-        "Image": helper.image,
-        "Entrypoint": ["/bin/sh", "-c", script],
-        "Cmd": [],
-        "User": "0:0",
-        "Labels": labels,
-        "AttachStdin": writes,
-        "OpenStdin": writes,
-        "StdinOnce": writes,
-        "AttachStdout": true,
-        "AttachStderr": true,
-        "HostConfig": {
-            // A reader is not needed once it ends; a writer marks its volume
-            // until that is whole.
-            "AutoRemove": !writes,
-            "NetworkMode": "none",
-            // The output is the volume: it must not land in a log.
-            "LogConfig": { "Type": "none" },
-            // For `trusted.*` attributes, which Docker in Docker leaves in
-            // its volumes.
-            "CapAdd": ["SYS_ADMIN"],
-            "Mounts": [{
-                "Type": "volume",
-                "Source": volume.name,
-                "Target": "/volume",
-                "ReadOnly": !writes,
-                "VolumeOptions": {
-                    "NoCopy": true,
-                    "Labels": volume.labels,
-                    "DriverConfig": { "Name": volume.driver, "Options": volume.options },
-                },
-            }],
-        },
-    });
-    let created = side
-        .engine
-        .post("/containers/create", &[], Payload::Json(&body))?;
-    Ok(text(&created["Id"]))
-}
-
-fn remove_container(side: &Side, id: &str) -> io::Result<()> {
-    match side
-        .engine
-        .delete(&format!("/containers/{id}"), &[("force", "1")])
-    {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+        self.source.remove(&source.engine);
+        self.target.remove(&target.engine);
     }
 }
 
@@ -1063,7 +933,7 @@ fn copy_volume(
         // It may be hours since the plan.
         if target
             .engine
-            .find(&format!("/volumes/{}", volume.name))?
+            .find(&format!("/volumes/{}", volume.of.name))?
             .is_some()
         {
             return Err(io::Error::other(format!(
@@ -1072,7 +942,7 @@ fn copy_volume(
             )));
         }
     } else {
-        let filters = json!({ "volume": [volume.name] }).to_string();
+        let filters = json!({ "volume": [volume.of.name] }).to_string();
         let users = target
             .engine
             .get("/containers/json", &[("all", "1"), ("filters", &filters)])?;
@@ -1088,30 +958,19 @@ fn copy_volume(
             )));
         }
     }
-    let read = format!(
-        "exec tar --create --format=posix --pax-option=delete=atime,delete=ctime --sparse \
-         {TAR_FLAGS} ."
-    );
-    let prepare = if fresh {
-        format!("[ -z \"$(find /volume -mindepth 1 -print -quit)\" ] || exit {NOT_EMPTY}")
-    } else {
-        "find /volume -mindepth 1 -delete || exit".to_owned()
+    let marks = [(LABEL, volume.of.name.as_str())];
+    let container = |side: &Side, helper, writes, script: &str| {
+        carry::create_container(&side.engine, helper, &volume.of, writes, script, "", &marks)
     };
-    let write = format!(
-        "{prepare}; exec tar --extract --preserve-permissions --same-owner \
-         --delay-directory-restore {TAR_FLAGS}"
-    );
-    // `*` is for tar, not for the shell.
-    let [read, write] = [read, write].map(|script| format!("set -f; {script}"));
-
-    let writer = create_container(target, &helpers.target, volume, true, &write)?;
+    let script = carry::writing(false, !fresh);
+    let writer = container(target, &helpers.target, true, &script)?;
     // The new container marks the volume from here on.
     for container in stale {
-        remove_container(target, container)?;
+        remove_container(&target.engine, container)?;
     }
     let mut touched = true;
     let copied =
-        create_container(source, &helpers.source, volume, false, &read).and_then(|reader| {
+        container(source, &helpers.source, false, &carry::reading(false)).and_then(|reader| {
             let copied = pipe(
                 (source, &reader),
                 (target, &writer),
@@ -1120,15 +979,15 @@ fn copy_volume(
                 watch,
             );
             // It removes itself when it ends well.
-            let _ = remove_container(source, &reader);
+            let _ = remove_container(&source.engine, &reader);
             copied
         });
-    remove_container(target, &writer)?;
+    remove_container(&target.engine, &writer)?;
     if copied.is_err() && touched {
         // Half a volume must not pass for a whole one.
         target
             .engine
-            .delete(&format!("/volumes/{}", volume.name), &[])?;
+            .delete(&format!("/volumes/{}", volume.of.name), &[])?;
     }
     copied
 }
@@ -1142,141 +1001,39 @@ fn pipe(
     touched: &mut bool,
     watch: &mut Watch,
 ) -> io::Result<u64> {
-    let (output, _) = source.engine.attach(reader, false)?;
-    let (messages, input) = target.engine.attach(writer, true)?;
-    // Waiting starts before they do, or a quick end would be missed.
-    let read_end = wait(&source.engine, reader)?;
-    let write_end = wait(&target.engine, writer)?;
-    start(&target.engine, writer)?;
-    start(&source.engine, reader)?;
-
     let mut progress = Progress::new(watch);
-    let mut read_errors = Tail::default();
-    let mut refused = None;
-    let (read, write, write_errors) = thread::scope(|scope| {
-        // Its messages are read all along, or a long list of them would
-        // block it.
-        let writer_says = scope.spawn(move || {
-            let mut errors = Tail::default();
-            let _ = messages.read(|_, bytes| {
-                errors.push(bytes);
-                Ok(())
-            });
-            errors
-        });
-        // Docker keeps the connection of a container that ended, and what is
-        // sent there waits forever: the input ends with the writer.
-        let writer_ends = scope.spawn(|| {
-            let code = exit_code(write_end);
-            let _ = end_input(&input);
-            code
-        });
-        let sent = output.read(|is_error, bytes| {
-            if is_error {
-                read_errors.push(bytes);
-                return Ok(());
-            }
-            (&input).write_all(bytes).inspect_err(|error| {
-                refused = Some(error.to_string());
-            })?;
+    let written = carry::fill(&target.engine, writer, |input| {
+        let (code, errors) = carry::drain(&source.engine, reader, |bytes| {
+            input.write_all(bytes)?;
             progress.add(bytes.len())
-        });
-        // How the reader ended is asked before the writer is told that this
-        // was all.
-        let read = if refused.is_some() {
-            Ok(0)
-        } else {
-            sent.and_then(|()| exit_code(read_end))
-        };
-        let _ = match read {
-            Ok(0) => end_input(&input),
-            _ => remove_container(target, writer),
-        };
-        (
-            read,
-            writer_ends.join().expect("only waits"),
-            writer_says.join().expect("only reads"),
-        )
-    });
-    match read? {
-        0 => {}
-        1 => {
-            return Err(io::Error::other(format!(
+        })?;
+        match code {
+            0 => Ok(()),
+            CHANGED => Err(io::Error::other(format!(
                 "its files changed during the copy: stop {} and run this again",
                 if volume.used_by.is_empty() {
                     "what uses it".to_owned()
                 } else {
                     volume.used_by.join(", ")
                 }
-            )));
+            ))),
+            code => Err(io::Error::other(format!(
+                "reading it failed ({code}): {errors}"
+            ))),
         }
-        code => {
-            return Err(io::Error::other(format!(
-                "reading it failed ({code}): {read_errors}"
-            )));
-        }
-    }
-    match write? {
-        0 if refused.is_none() => Ok(progress.done),
-        NOT_EMPTY => {
+    });
+    match written? {
+        (0, _) => Ok(progress.done),
+        (NOT_EMPTY, _) => {
             *touched = false;
             Err(io::Error::other(format!(
                 "{} has a volume with that name now",
                 target.name
             )))
         }
-        code => Err(io::Error::other(format!(
-            "writing it failed ({code}): {write_errors}{}",
-            refused.unwrap_or_default()
+        (code, errors) => Err(io::Error::other(format!(
+            "writing it failed ({code}): {errors}"
         ))),
-    }
-}
-
-fn start(engine: &Engine, container: &str) -> io::Result<()> {
-    engine
-        .post(
-            &format!("/containers/{container}/start"),
-            &[],
-            Payload::Nothing,
-        )
-        .map(drop)
-}
-
-/// Asks for a container's end. The engine accepts at once, and answers then.
-fn wait(engine: &Engine, container: &str) -> io::Result<impl Read> {
-    engine.stream(
-        "POST",
-        &format!("/containers/{container}/wait"),
-        &[("condition", "next-exit")],
-        Payload::Nothing,
-    )
-}
-
-fn exit_code(mut end: impl Read) -> io::Result<i64> {
-    let mut answer = String::new();
-    end.read_to_string(&mut answer)?;
-    let answer: Value = serde_json::from_str(&answer).map_err(io::Error::other)?;
-    answer["StatusCode"]
-        .as_i64()
-        .ok_or_else(|| io::Error::other("the engine did not say how the copy ended"))
-}
-
-/// The end of what a `tar` complained about.
-#[derive(Default)]
-struct Tail(Vec<u8>);
-
-impl Tail {
-    fn push(&mut self, bytes: &[u8]) {
-        const MOST: usize = 1024;
-        self.0.extend_from_slice(bytes);
-        let excess = self.0.len().saturating_sub(MOST);
-        self.0.drain(..excess);
-    }
-}
-
-impl fmt::Display for Tail {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(String::from_utf8_lossy(&self.0).trim())
     }
 }
 
