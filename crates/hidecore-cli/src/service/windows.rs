@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 use hidecore_client::control::Client;
 use hidecore_core::autostart::Autostart;
 use hidecore_core::paths::{Paths, app_pipe};
+use hidecore_core::wsl::DISTRIBUTION;
 use hidecore_platform::ipc::BlockingStream;
 use hidecore_platform::windows::start_apart;
+use hidecore_wsl::{Deletion, Wsl};
 
 use super::quit_daemon;
 
@@ -167,6 +169,46 @@ fn is_running(program: &Path) -> bool {
                 || error.raw_os_error() == Some(SHARING_VIOLATION)
         }
         Ok(_) => false,
+    }
+}
+
+/// What `hidecore delete` deletes: hideCore's own WSL distribution, and the data folder.
+pub struct Data {
+    distribution: Deletion,
+    disk: PathBuf,
+    folder: PathBuf,
+}
+
+impl Data {
+    /// Fails if WSL has another's distribution by that name.
+    pub fn of(paths: &Paths) -> io::Result<Self> {
+        let disk = paths.wsl_dir();
+        Ok(Self {
+            distribution: Deletion::of(Wsl::of_this_computer(), disk.clone())?,
+            disk,
+            folder: paths.data_dir.clone(),
+        })
+    }
+
+    /// Where it is, for who is asked.
+    pub fn place(&self) -> String {
+        format!(
+            "the WSL distribution {DISTRIBUTION} ({}) and {}",
+            self.disk.display(),
+            self.folder.display()
+        )
+    }
+
+    pub fn remove(&self) -> io::Result<()> {
+        self.distribution.run()?;
+        // hideCore's folder around the disk, which nothing else is in.
+        if let Some(around) = self.disk.parent() {
+            let _ = fs::remove_dir(around);
+        }
+        match fs::remove_dir_all(&self.folder) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 }
 

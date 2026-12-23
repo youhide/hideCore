@@ -18,11 +18,9 @@ mod system;
 
 #[cfg(not(target_os = "macos"))]
 pub use system::close_app;
-#[cfg(unix)]
-pub use system::remove_data;
 #[cfg(target_os = "linux")]
 pub use system::set_ids_aside;
-pub use system::{COMPUTER, HOST, TOOLS, app, editor, is_due, is_ours, start, stop, tidy};
+pub use system::{COMPUTER, Data, HOST, TOOLS, app, editor, is_due, is_ours, start, stop, tidy};
 #[cfg(windows)]
 pub use system::{NOTHING_RAN, stop_for_update};
 

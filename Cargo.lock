@@ -2993,6 +2993,7 @@ dependencies = [
  "hidecore-core",
  "hidecore-platform",
  "hidecore-session",
+ "hidecore-wsl",
  "rustix",
  "serde_json",
  "tempfile",
@@ -3208,6 +3209,7 @@ dependencies = [
  "hidecore-core",
  "serde_json",
  "tempfile",
+ "windows-registry 0.101.0",
 ]
 
 [[package]]

@@ -5,6 +5,7 @@
 //! | Configuration | `~/.config/hidecore/config.toml` |
 //! | Data (disks, images, logs) | `~/.hidecore/` |
 //! | Sockets | `~/.hidecore/run/` |
+//! | On Windows, the disk of images, volumes and machines | `%LOCALAPPDATA%\hideCore\wsl` |
 //!
 //! The data folder is short on purpose: a Unix socket's path must fit in
 //! `sockaddr_un`, 104 bytes on macOS and 108 on Linux, terminator included.
@@ -77,6 +78,15 @@ impl Paths {
     /// What the daemon writes down. The console of Linux is next to it.
     pub fn daemon_log(&self) -> PathBuf {
         self.data_dir.join("logs").join("hidecored.log")
+    }
+
+    /// The folder with the disk of hideCore's own WSL distribution (ADR 0033). It is not in
+    /// the data folder: what is in there may follow the user to another computer.
+    #[cfg(windows)]
+    pub fn wsl_dir(&self) -> PathBuf {
+        let local = std::env::var_os("LOCALAPPDATA");
+        let local = local.map_or_else(|| self.expand(r"~\AppData\Local"), PathBuf::from);
+        local.join("hideCore").join("wsl")
     }
 
     /// The paths for the current user, or `None` without a home folder.

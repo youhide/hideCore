@@ -25,6 +25,7 @@ rustix = { workspace = true, features = ["process"] }
 hidecore-platform.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+hidecore-wsl.workspace = true
 windows-registry.workspace = true
 
 [dev-dependencies]

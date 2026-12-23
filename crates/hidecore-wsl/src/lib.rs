@@ -7,5 +7,5 @@
 mod distribution;
 mod program;
 
-pub use distribution::{Distribution, Held, Package};
+pub use distribution::{Deletion, Distribution, Held, Package};
 pub use program::Wsl;

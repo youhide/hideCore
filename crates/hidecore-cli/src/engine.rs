@@ -43,7 +43,6 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
         Command::Status { memory } => status(paths, home, memory),
         Command::Logs { follow, console } => logs(paths, follow, console),
         Command::Config => config(paths),
-        #[cfg(unix)]
         Command::Delete { yes } => delete(paths, home, yes),
         Command::Leave => leave(paths, home),
         #[cfg(unix)]
@@ -356,13 +355,13 @@ fn withdraw(paths: &Paths, docker_config: &Path) -> io::Result<()> {
     docker.and(tools)
 }
 
-#[cfg(unix)]
 fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
+    let data = service::Data::of(paths)?;
     if !yes {
         print!(
             "This deletes every container, image and volume in hideCore, in {}.\n\
              Type `delete` to go on: ",
-            paths.data_dir.display()
+            data.place()
         );
         io::stdout().flush()?;
         let mut answer = String::new();
@@ -374,7 +373,7 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
     }
     service::stop(paths)?;
     withdraw(paths, &context::docker_config(home))?;
-    service::remove_data(&paths.data_dir)?;
+    data.remove()?;
     println!("hideCore's data is gone. `hidecore start` begins anew.");
     Ok(())
 }

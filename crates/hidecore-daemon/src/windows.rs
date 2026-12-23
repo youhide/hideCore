@@ -40,19 +40,13 @@ impl Host {
     pub fn new(config: &Config, paths: &Paths, guest: &Path, _memory: u64) -> io::Result<Self> {
         let logs = paths.data_dir.join("logs");
         fs::create_dir_all(&logs)?;
-        let wsl = local_data(paths).join("hideCore").join("wsl");
         let package = Package::in_folder(guest)?;
         Ok(Self {
-            distribution: Distribution::new(Wsl::of_this_computer(), wsl, package),
+            distribution: Distribution::new(Wsl::of_this_computer(), paths.wsl_dir(), package),
             start: start(config, paths),
             console: logs.join("console.log"),
         })
     }
-}
-
-/// Where a program keeps what is only of this computer.
-fn local_data(paths: &Paths) -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map_or_else(|| paths.expand(r"~\AppData\Local"), PathBuf::from)
 }
 
 /// What the box is started with.

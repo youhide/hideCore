@@ -4,6 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -18,11 +19,16 @@ const KERNEL: (u32, u32) = (6, 7);
 /// user's language.
 const NOT_INSTALLED: i32 = 50;
 
+/// Says in which folder the distribution of a name has its disk, if there is one.
+pub type Folders = dyn Fn(&str) -> io::Result<Option<PathBuf>> + Send + Sync;
+
 /// The `wsl.exe` of this computer.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Wsl {
     program: PathBuf,
     before: Vec<OsString>,
+    /// `wsl.exe` does not tell this.
+    folders: Arc<Folders>,
 }
 
 /// How a run of it ended.
@@ -44,12 +50,21 @@ impl Wsl {
     pub fn of_this_computer() -> Self {
         let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         let program = PathBuf::from(system).join("System32").join("wsl.exe");
-        Self::new(program, Vec::new())
+        Self::new(program, Vec::new(), Arc::new(registered))
     }
 
-    /// Another program in its place, with these arguments before all others.
-    pub fn new(program: PathBuf, before: Vec<OsString>) -> Self {
-        Self { program, before }
+    /// Another program in its place, with these arguments before all others, and what says
+    /// where a distribution is.
+    pub fn new(program: PathBuf, before: Vec<OsString>, folders: Arc<Folders>) -> Self {
+        Self {
+            program,
+            before,
+            folders,
+        }
+    }
+
+    pub(crate) fn folder_of(&self, name: &str) -> io::Result<Option<PathBuf>> {
+        (self.folders)(name)
     }
 
     pub(crate) fn command<S: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = S>) -> Command {
@@ -139,6 +154,32 @@ impl Wsl {
             .map(String::from)
             .collect())
     }
+}
+
+/// What WSL has written down of the user's distributions, each in a key of its own.
+#[cfg(windows)]
+fn registered(name: &str) -> io::Result<Option<PathBuf>> {
+    const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+    let Ok(all) = windows_registry::CURRENT_USER.open(KEY) else {
+        return Ok(None);
+    };
+    for id in all.keys().map_err(io::Error::from)? {
+        let Ok(one) = all.open(&id) else { continue };
+        // As WSL compares them.
+        let is_it = one
+            .get_string("DistributionName")
+            .is_ok_and(|its| its.eq_ignore_ascii_case(name));
+        if is_it {
+            let folder = one.get_string("BasePath").map_err(io::Error::from)?;
+            return Ok(Some(PathBuf::from(folder)));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(not(windows))]
+fn registered(_: &str) -> io::Result<Option<PathBuf>> {
+    Ok(None)
 }
 
 const NO_WSL: &str = "hideCore needs the Windows Subsystem for Linux. In a terminal with the \

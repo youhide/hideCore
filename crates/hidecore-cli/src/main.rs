@@ -118,7 +118,6 @@ enum Command {
     Config,
     /// Deletes hideCore's data: every container, image, volume and machine. The
     /// configuration stays.
-    #[cfg(unix)]
     Delete {
         /// Do not ask first.
         #[arg(long)]

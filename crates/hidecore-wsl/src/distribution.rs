@@ -255,24 +255,70 @@ impl Distribution {
             }
         }
     }
+}
 
-    /// Deletes the distribution with all that is in it.
-    pub fn delete(&self) -> io::Result<()> {
-        // One of this name that is not in the folder is somebody else's.
-        if !self.folder.join(DISK).exists() {
-            return Ok(());
+/// Deleting the distribution with all that is in it. It is asked about first, which changes
+/// nothing: one that hideCore did not make is refused then.
+pub struct Deletion {
+    wsl: Wsl,
+    folder: PathBuf,
+}
+
+impl Deletion {
+    /// Of the distribution whose disk is in `folder`.
+    pub fn of(wsl: Wsl, folder: PathBuf) -> io::Result<Self> {
+        let deletion = Self { wsl, folder };
+        deletion.is_registered()?;
+        Ok(deletion)
+    }
+
+    /// Whether WSL knows it. By its name alone it could be anybody's: hideCore's has its disk
+    /// in hideCore's folder.
+    fn is_registered(&self) -> io::Result<bool> {
+        let Some(its) = self.wsl.folder_of(DISTRIBUTION)? else {
+            return Ok(false);
+        };
+        if is_same(&its, &self.folder) {
+            return Ok(true);
         }
-        let args = ["--unregister", DISTRIBUTION];
-        let ended = self.wsl.run(args, LONG, |_| Ok(()))?;
-        if !ended.worked() {
-            return Err(io::Error::other(format!(
-                "WSL did not delete hideCore's distribution: {}",
-                ended.said
-            )));
+        Err(io::Error::other(format!(
+            "WSL has a distribution called {DISTRIBUTION} in {}, which is not hideCore's: nothing \
+             was deleted",
+            its.display()
+        )))
+    }
+
+    pub fn run(&self) -> io::Result<()> {
+        if self.is_registered()? {
+            let args = ["--unregister", DISTRIBUTION];
+            let ended = self.wsl.run(args, LONG, |_| Ok(()))?;
+            if !ended.worked() {
+                return Err(io::Error::other(format!(
+                    "WSL did not delete hideCore's distribution: {}",
+                    ended.said
+                )));
+            }
         }
+        // Also a disk that WSL had forgotten.
         match fs::remove_dir_all(&self.folder) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
+        }
+    }
+}
+
+/// Whether both name one folder, which WSL writes as `\\?\C:\…` or as it was given.
+fn is_same(one: &Path, other: &Path) -> bool {
+    match (one.canonicalize(), other.canonicalize()) {
+        (Ok(one), Ok(other)) => one == other,
+        // One that is not there, or not ours to see, is taken by its name.
+        _ => {
+            let name = |path: &Path| {
+                let path = path.to_string_lossy().to_lowercase().replace('/', "\\");
+                let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+                path.trim_end_matches('\\').to_owned()
+            };
+            name(one) == name(other)
         }
     }
 }
