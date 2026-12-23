@@ -462,6 +462,10 @@ enum Tab {
     Files,
 }
 
+/// The tab with the files of an item that has any.
+pub const FILES: &str = "Files";
+const TABS: [(Tab, &str); 2] = [(Tab::Overview, "Overview"), (Tab::Files, FILES)];
+
 pub struct FactsPane<K: HasFacts> {
     store: Entity<Store>,
     id: String,
@@ -491,9 +495,20 @@ impl<K: HasFacts> Pane for FactsPane<K> {
         self.files = None;
         self.select(self.tab, cx);
     }
+
+    fn turn_to(&mut self, tab: &'static str, cx: &mut Context<Self>) {
+        if let Some((tab, _)) = TABS.iter().find(|(_, title)| *title == tab) {
+            self.select(*tab, cx);
+        }
+    }
 }
 
 impl<K: HasFacts> FactsPane<K> {
+    #[cfg(test)]
+    pub fn shows_files(&self) -> bool {
+        self.tab == Tab::Files && self.files.is_some()
+    }
+
     fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
         if tab == Tab::Files && self.files.is_none() {
@@ -530,10 +545,7 @@ impl<K: HasFacts> Render for FactsPane<K> {
                 group(title, colors).children(pairs)
             })
             .collect();
-        let tabs = K::place(&item).map(|_| {
-            let all = [(Tab::Overview, "Overview"), (Tab::Files, "Files")];
-            self::tabs(&all, self.tab, Self::select, cx)
-        });
+        let tabs = K::place(&item).map(|_| self::tabs(&TABS, self.tab, Self::select, cx));
         let content = match (self.tab, &self.files) {
             (Tab::Files, Some(files)) => files.clone().into_any_element(),
             _ => scrolling("facts", &self.id, groups).into_any_element(),

@@ -236,8 +236,10 @@ pub enum ListEvent {
     /// To show a machine, by name.
     Machine(String),
     /// To show an image, by its ID.
+    #[allow(dead_code, reason = "for the page of the containers")]
     Image(String),
     /// To show a project, by name.
+    #[allow(dead_code, reason = "for the page of the containers")]
     Project(String),
 }
 

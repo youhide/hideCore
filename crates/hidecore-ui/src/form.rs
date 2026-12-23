@@ -64,6 +64,11 @@ impl AnyForm {
             view: form.into(),
         }
     }
+
+    #[cfg(test)]
+    pub fn form<F: 'static>(&self) -> Option<Entity<F>> {
+        self.view.clone().downcast().ok()
+    }
 }
 
 impl Render for AnyForm {
