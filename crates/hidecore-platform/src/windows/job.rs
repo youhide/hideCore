@@ -42,7 +42,7 @@ impl Job {
         }
     }
 
-    fn new() -> io::Result<Self> {
+    pub(super) fn new() -> io::Result<Self> {
         // SAFETY: no name and no attributes; the handle is new, and ours alone.
         let job = unsafe {
             let job = CreateJobObjectW(null(), null());
@@ -65,9 +65,9 @@ impl Job {
         Ok(Self(job))
     }
 
-    fn take(&self, child: &Child) -> io::Result<()> {
+    pub(super) fn take(&self, process: &impl AsRawHandle) -> io::Result<()> {
         // SAFETY: both handles are open until the call is over.
-        worked(unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), child.as_raw_handle()) })
+        worked(unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process.as_raw_handle()) })
     }
 
     /// Ends all of them at once.

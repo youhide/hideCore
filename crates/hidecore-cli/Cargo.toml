@@ -15,10 +15,10 @@ path = "src/main.rs"
 clap.workspace = true
 hidecore-client.workspace = true
 hidecore-core.workspace = true
+hidecore-session.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-hidecore-session.workspace = true
 rustix = { workspace = true, features = ["process"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]

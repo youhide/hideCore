@@ -3147,6 +3147,7 @@ name = "hidecore-session"
 version = "0.4.0"
 dependencies = [
  "hidecore-core",
+ "hidecore-platform",
  "rustix",
  "serde",
  "serde_json",

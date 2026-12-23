@@ -15,14 +15,10 @@ use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_client::activity;
 use hidecore_client::config::TEMPLATE;
 use hidecore_client::context;
-#[cfg(unix)]
 use hidecore_client::migrate::{Side, find_source};
 use hidecore_client::show::{Size, trusted, why_lost};
-#[cfg(unix)]
-use hidecore_client::terminal;
 use hidecore_client::terminal::Found;
 
-#[cfg(unix)]
 use crate::migrate;
 use crate::{Command, service, tools};
 
@@ -45,7 +41,6 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
         Command::Config => config(paths),
         Command::Delete { yes } => delete(paths, home, yes),
         Command::Leave => leave(paths, home),
-        #[cfg(unix)]
         Command::Migrate {
             from,
             dry_run,
@@ -61,7 +56,6 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
             let target = Side::connect("hideCore", &paths.docker_socket)?;
             migrate::run(&source, &target, dry_run, anonymous_volumes)
         }
-        #[cfg(unix)]
         Command::Machine(_)
         | Command::Shell { .. }
         | Command::Ssh(_)
@@ -350,7 +344,7 @@ fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
 fn withdraw(paths: &Paths, docker_config: &Path) -> io::Result<()> {
     let docker = context::withdraw(docker_config, &paths.data_dir);
     #[cfg(unix)]
-    let docker = docker.and(terminal::withdraw(&paths.data_dir));
+    let docker = docker.and(hidecore_client::terminal::withdraw(&paths.data_dir));
     let tools = tools::withdraw(docker_config, &paths.data_dir);
     docker.and(tools)
 }
