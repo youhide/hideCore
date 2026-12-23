@@ -77,6 +77,8 @@ pub mod messages {
         pub completed_at: Option<Timestamp>,
         #[prost(map = "string, string", tag = "9")]
         pub exporter_response: HashMap<String, String>,
+        #[prost(message, optional, tag = "10")]
+        pub result: Option<BuildResult>,
         #[prost(int32, tag = "15")]
         pub cached_steps: i32,
         #[prost(int32, tag = "16")]
@@ -85,6 +87,21 @@ pub mod messages {
         pub completed_steps: i32,
         #[prost(int32, tag = "19")]
         pub warnings: i32,
+    }
+
+    /// What came of a build: its index, or its image alone.
+    #[derive(Clone, PartialEq, Message)]
+    pub struct BuildResult {
+        #[prost(message, optional, tag = "1")]
+        pub first: Option<Descriptor>,
+        #[prost(map = "int64, message", tag = "3")]
+        pub all: HashMap<i64, Descriptor>,
+    }
+
+    #[derive(Clone, PartialEq, Message)]
+    pub struct Descriptor {
+        #[prost(string, tag = "2")]
+        pub digest: String,
     }
 
     #[derive(Clone, PartialEq, Message)]

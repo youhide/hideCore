@@ -13,9 +13,11 @@
 //! - [`shell`]: a shell in a container, in the user's terminal;
 //! - [`terminal`]: hideCore's commands on the `PATH` of the user's terminals;
 //! - [`files`]: the files of volumes, images and containers;
+//! - [`hidden`]: what a build was given, left out of what it says;
 //! - [`images`]: naming, pulling, pushing, saving and loading images;
 //! - [`machines`]: Linux machines, and a program in one;
 //! - [`networks`]: making a network, and who is in it;
+//! - [`new_build`]: building a folder, and the cache of all builds;
 //! - [`work`]: what takes time, with its progress and its output, until it is stopped;
 //! - [`unused`]: what nothing uses, and deleting it;
 //! - [`live`]: what runs now, kept up to date without keeping the VM awake
@@ -32,6 +34,7 @@ pub mod context;
 pub mod control;
 pub mod docker;
 pub mod files;
+pub mod hidden;
 pub mod images;
 pub mod live;
 pub mod logs;
@@ -39,6 +42,7 @@ pub mod machines;
 pub mod migrate;
 pub mod model;
 pub mod networks;
+pub mod new_build;
 pub mod shell;
 pub mod show;
 mod socket;
