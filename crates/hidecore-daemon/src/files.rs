@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_platform::files::Stamp;
+use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
@@ -207,7 +208,7 @@ fn real_changes(
 ) -> BTreeSet<PathBuf> {
     let mut paths = BTreeSet::new();
     for event in events {
-        if matches!(event.kind, EventKind::Access(_)) {
+        if matches!(event.kind, EventKind::Access(_)) || is_of_what_is_in_it(event) {
             continue;
         }
         for path in &event.paths {
@@ -230,6 +231,15 @@ fn real_changes(
         }
     }
     paths
+}
+
+/// Windows says of a folder that it changed whenever something in it did, which is told by
+/// itself. The folder's own event comes together with the file's, and chokidar 6 then misses
+/// some of the file's, as seen in trials and not traced in chokidar.
+fn is_of_what_is_in_it(event: &Event) -> bool {
+    cfg!(windows)
+        && event.kind == EventKind::Modify(ModifyKind::Any)
+        && event.paths.iter().all(|path| path.is_dir())
 }
 
 impl Followed {
@@ -304,7 +314,7 @@ async fn send<B: Backend>(engine: &Arc<Engine<B>>, paths: Vec<String>) -> io::Re
 mod tests {
     use std::cell::Cell;
 
-    use notify::event::{ModifyKind, RemoveKind};
+    use notify::event::RemoveKind;
 
     use super::*;
 
@@ -355,6 +365,25 @@ mod tests {
             assert_eq!(watches(&mounts), BTreeMap::from([("/p".into(), true)]));
         }
         assert_eq!(watches(&[file]), BTreeMap::from([("/p".into(), false)]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_did_not_change_with_what_is_in_it() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("src");
+        let file = folder.join("a.js");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&file, "1").unwrap();
+        let told = |kind, path: &Path| {
+            let events = [Event::new(kind).add_path(path.to_owned())];
+            !real_changes(&events, &mut HashMap::new(), |_| true, Stamp::of).is_empty()
+        };
+        let modified = EventKind::Modify(ModifyKind::Any);
+        assert!(told(modified, &file));
+        assert!(!told(modified, &folder));
+        let made = EventKind::Create(notify::event::CreateKind::Any);
+        assert!(told(made, &folder));
     }
 
     #[test]
