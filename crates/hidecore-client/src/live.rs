@@ -218,6 +218,11 @@ impl Live {
         });
     }
 
+    /// The daemon's sockets, for [work](crate::work) that goes on by itself.
+    pub fn sockets(&self) -> &Sockets {
+        &self.shared.sockets
+    }
+
     /// Looks closer at a container, on a thread of its own.
     pub fn details(&self, id: &str, done: impl FnOnce(io::Result<Details>) + Send + 'static) {
         let (watch, id) = (self.shared.sockets.watch.clone(), id.to_owned());

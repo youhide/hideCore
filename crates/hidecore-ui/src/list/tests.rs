@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowAppearance, size};
 use hidecore_client::model::{Container, ContainerState, Network};
+use hidecore_client::unused::Unused;
 use hidecore_core::model::EngineState;
 
 use super::*;
@@ -310,4 +311,86 @@ fn a_form_gives_way_to_an_item_and_comes_back(cx: &mut TestAppContext) {
     // The arrows are the list's.
     cx.simulate_keystrokes("down");
     assert!(list.read_with(cx, |list, _| list.selected.is_some()));
+}
+
+#[gpui::test]
+fn what_nothing_uses_is_shown_before_it_goes(cx: &mut TestAppContext) {
+    let (list, cx) = show(cx);
+    cx.executor().allow_parking();
+    let button = |cx: &mut VisualTestContext, name: &'static str| {
+        let bounds = cx.debug_bounds(name).expect(name);
+        press(bounds.center(), MouseButton::Left, cx);
+    };
+    button(cx, "unused");
+    let pane = list.read_with(cx, |list, _| match &list.beside {
+        Some(Beside::Unused { pane, .. }) => pane.clone(),
+        _ => panic!("it is beside the list"),
+    });
+    let one = |name: &str, precious| Unused {
+        id: format!("{name}-id"),
+        name: name.into(),
+        precious,
+        ..Unused::default()
+    };
+    pane.update(cx, |pane, cx| {
+        pane.show_for_a_test(vec![one("three", false), one("two", true)], cx);
+    });
+    cx.run_until_parked();
+
+    // What has data under a name goes only if it was chosen, and is asked for again.
+    button(cx, "unused: two");
+    button(cx, "delete-unused");
+    let (question, lost) = cx.pending_prompt().expect("a question");
+    assert_eq!(question, "Delete 2 networks with their data?");
+    assert!(lost.starts_with("two. "), "{lost}");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert!(list.read_with(cx, |list, _| matches!(
+        list.beside,
+        Some(Beside::Unused { .. })
+    )));
+
+    // The rest goes at once: this was the question.
+    button(cx, "unused: two");
+    button(cx, "delete-unused");
+    let work = list.read_with(cx, |list, _| match &list.beside {
+        Some(Beside::Work { work, .. }) => work.clone(),
+        _ => panic!("how it goes is in its place"),
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !work.read_with(cx, |work, _| work.is_over()) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    // There is no engine here. In sight it needs no line; out of sight it has one, until
+    // it was read.
+    let lines = |cx: &VisualTestContext| {
+        list.read_with(cx, |list, cx| {
+            let lines = list.lines(cx).into_iter();
+            lines.map(|line| (line.text, line.tone)).collect::<Vec<_>>()
+        })
+    };
+    assert!(lines(cx).is_empty());
+    press(row(1), MouseButton::Left, cx);
+    let away = lines(cx);
+    assert!(
+        away[0]
+            .0
+            .starts_with("Could not delete all that was chosen: "),
+        "{away:?}"
+    );
+    assert_eq!(away[0].1, Tone::Failed);
+    work.update(cx, |work, cx| work.dismiss(cx));
+    cx.run_until_parked();
+    assert!(lines(cx).is_empty());
+}
+
+#[test]
+fn many_names_are_not_all_said() {
+    assert_eq!(count("networks", 1), "1 network");
+    assert_eq!(count("images", 12), "12 images");
+    assert_eq!(names(&["a", "b"]), "a, b");
+    let all = ["a"; 10];
+    assert_eq!(names(&all), "a, a, a, a, a, a, a, a and 2 more");
 }

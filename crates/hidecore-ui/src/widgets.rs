@@ -89,6 +89,23 @@ pub fn main_button(id: &'static str, label: &'static str, colors: Colors) -> Sta
         .map(|button| accented(button, colors))
 }
 
+/// The same, for what cannot be undone.
+pub fn danger_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    colors: Colors,
+) -> Stateful<Div> {
+    worded(id, label, colors)
+        .debug_selector(|| id.into())
+        .px_4()
+        .h(px(32.))
+        .text_sm()
+        .bg(colors.bad.opacity(0.2))
+        .text_color(colors.bad)
+        .font_weight(FontWeight::MEDIUM)
+        .hover(move |button| button.bg(colors.bad.opacity(0.3)))
+}
+
 /// As [`button`], for what the news it is in asks for.
 pub fn accent_button(
     id: impl Into<ElementId>,
@@ -109,8 +126,13 @@ fn accented(button: Stateful<Div>, colors: Colors) -> Stateful<Div> {
         .focus_visible(move |style| style.border_color(colors.text))
 }
 
-fn worded(id: impl Into<ElementId>, label: &'static str, colors: Colors) -> Stateful<Div> {
-    pressable(id, label, colors)
+fn worded(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    colors: Colors,
+) -> Stateful<Div> {
+    let label = label.into();
+    pressable(id, label.clone(), colors)
         .flex()
         .flex_none()
         .items_center()

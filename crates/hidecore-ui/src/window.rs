@@ -24,7 +24,7 @@ use crate::engine;
 use crate::icons::{Icon, icon};
 use crate::images::Images;
 use crate::layout::{Layout, Split, Splits};
-use crate::list::{Kind, List, ListEvent, Page};
+use crate::list::{Away, Kind, Line, List, ListEvent, Page};
 use crate::machines::Machines;
 #[cfg(target_os = "linux")]
 use crate::menu_bar::Early;
@@ -44,7 +44,7 @@ use crate::theme::Colors;
 use crate::updates::Updates;
 use crate::volumes::Volumes;
 use crate::welcome::{Welcome, WelcomeEvent};
-use crate::widgets::{button, caption, icon_button, pressable, strip};
+use crate::widgets::{Tone, button, caption, icon_button, pressable, strip};
 use crate::{
     CheckForUpdates, CloseWindow, FocusNext, FocusPrevious, OpenSettings, Search, ShowSection,
     ShowWelcome, ToggleSidebar, chrome,
@@ -582,31 +582,34 @@ impl MainWindow {
         }
     }
 
-    /// How what is being made goes, while its own place does not show it.
-    fn render_making(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement + use<>> {
+    /// What goes on in the lists, or went wrong, while its own place does not show it.
+    fn render_away(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement + use<>> {
         let colors = Colors::get(cx);
-        let lines = Section::numbered().filter_map(|(at, section)| {
-            let (text, tone) = self.list(section)?.line(cx)?;
-            Some((at, section, text, tone))
-        });
-        let lines: Vec<_> = lines.collect();
-        let lines = lines.into_iter().map(|(at, section, text, tone)| {
-            let show = cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.select(section, cx);
-                if let Some(list) = this.list(section) {
-                    list.make(window, cx);
+        let mut strips = Vec::new();
+        for (_, section) in Section::numbered() {
+            let lines = self.list(section).map(|list| list.lines(cx));
+            for Line { text, tone, of } in lines.unwrap_or_default() {
+                let mut actions = Vec::new();
+                if let (Tone::Failed, Away::Work(work)) = (tone, &of) {
+                    let work = work.clone();
+                    let dismiss = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        work.update(cx, |work, cx| work.dismiss(cx));
+                    };
+                    let dismiss = button("dismiss-away", "Dismiss", colors).on_click(dismiss);
+                    actions.push(dismiss.into_any_element());
                 }
-            });
-            let show = button("show-making", "Show", colors).on_click(show);
-            strip(
-                ("making", at),
-                text,
-                tone,
-                vec![show.into_any_element()],
-                colors,
-            )
-        });
-        lines.collect()
+                let show = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.select(section, cx);
+                    if let Some(list) = this.list(section) {
+                        list.show(of.clone(), window, cx);
+                    }
+                });
+                let show = button("show-away", "Show", colors).on_click(show);
+                actions.push(show.into_any_element());
+                strips.push(strip(("away", strips.len()), text, tone, actions, colors));
+            }
+        }
+        strips
     }
 
     fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -843,7 +846,7 @@ impl Render for MainWindow {
                 div().flex_none().w(px(width)).h_full().child(pane)
             }));
         let copying = self.welcome.update(cx, |welcome, cx| welcome.line(cx));
-        let making = self.render_making(cx);
+        let away = self.render_away(cx);
         let beside = self.sidebar.shows() && !self.sidebar.floats();
         let content = div()
             .size_full()
@@ -867,7 +870,7 @@ impl Render for MainWindow {
                         .h_full()
                         .child(views)
                         .children(copying)
-                        .children(making)
+                        .children(away)
                         .child(self.updates.clone()),
                 )
                 .children(self.sidebar.floats().then(|| {

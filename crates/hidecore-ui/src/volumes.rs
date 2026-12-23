@@ -4,12 +4,14 @@ use hidecore_client::files::Place;
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::Volume;
 use hidecore_client::show::{self, Size, Used, VolumeColumn as Column};
+use hidecore_client::unused::What;
 
 use crate::form::NoForm;
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{Facts, FactsPane, HasFacts, moment};
 use crate::store::{Deed, Store};
 use crate::table::Width;
+use crate::unused::Leftovers;
 
 pub struct Volumes;
 
@@ -34,6 +36,11 @@ impl Kind for Volumes {
         (Column::Used, "Used by", Width::Fixed(130.)),
         (Column::Created, "Created", Width::Fixed(130.)),
     ];
+    const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
+        what: What::Volumes,
+        about: "No container has these, running or not. A project that was taken down may still have its data here, so those with a name are only deleted if you choose them.",
+        lost: "Everything in them is lost, and cannot be brought back.",
+    });
     const VERBS: usize = 1;
     const HINT: &'static str = "Try: docker volume create data";
 
