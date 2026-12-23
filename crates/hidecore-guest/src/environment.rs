@@ -28,7 +28,7 @@ use rustix::process::{chroot, getpid, pivot_root};
 use rustix::thread::UnshareFlags;
 
 use crate::init::{
-    self, AGENT, BASE, DATA, NETWORK, TRUST, delegate_controllers, mount_fs, shared,
+    self, AGENT, BASE, DATA, HOLD, NETWORK, TRUST, delegate_controllers, mount_fs, shared,
 };
 use crate::reaper::{reaper, supervise};
 use crate::trust;
@@ -128,6 +128,7 @@ fn kept_at(name: &str, kept: &str) -> PathBuf {
 /// Prepares the VM for environments: their cgroup, with every controller.
 pub fn prepare() -> io::Result<()> {
     fs::create_dir_all(TRUST)?;
+    fs::create_dir_all(HOLD)?;
     fs::create_dir_all(CGROUPS)?;
     delegate_controllers(Path::new(CGROUPS))
 }
@@ -242,9 +243,9 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
             mount_bind_recursive(&source, inside(path))?;
         }
     }
-    // The VM's DNS servers, which `/etc/resolv.conf` points to, and the certificates,
-    // which may not have come yet.
-    for folder in [NETWORK, TRUST] {
+    // The VM's DNS servers, which `/etc/resolv.conf` points to, the certificates, which
+    // may not have come yet, and who holds folders.
+    for folder in [NETWORK, TRUST, HOLD] {
         fs::create_dir_all(inside(folder))?;
         mount_bind(folder, inside(folder))?;
         mount_remount_readonly(&inside(folder))?;

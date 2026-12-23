@@ -42,6 +42,8 @@ mod environment;
 #[cfg(target_os = "linux")]
 mod events;
 #[cfg(target_os = "linux")]
+mod hold;
+#[cfg(target_os = "linux")]
 mod hybrid;
 #[cfg(target_os = "linux")]
 mod init;

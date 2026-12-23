@@ -12,7 +12,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use crate::init;
+use crate::{hold, init};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -27,12 +27,13 @@ const STORE: &str = "/var/lib/hidecore/hybrid";
 
 /// The runtime's entry point.
 pub fn runtime(args: &[String]) -> ExitCode {
-    if let Some(bundle) = created_bundle(args)
-        && let Err(error) = prepare(&bundle)
-    {
-        // The shim shows it as why the container does not start.
-        eprintln!("hybrid folders: {error}");
-        return ExitCode::FAILURE;
+    if let Some(bundle) = created_bundle(args) {
+        if let Err(error) = prepare(&bundle) {
+            // The shim shows it as why the container does not start.
+            eprintln!("hybrid folders: {error}");
+            return ExitCode::FAILURE;
+        }
+        hold::ask(&bundle);
     }
     let error = Command::new(RUNC).args(args).exec();
     eprintln!("{RUNC}: {error}");
