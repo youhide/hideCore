@@ -2,18 +2,22 @@
 //! D-Bus. KDE has such a tray, and GNOME with the extension AppIndicator, which
 //! Ubuntu brings.
 
+use std::path::Path;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use std::{fs, io};
 
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::future::{Either, select};
 use gpui::{App, AppContext, Task};
+use hidecore_core::paths::Paths;
 use ksni::menu::{StandardItem, SubMenu};
 use ksni::{Icon, MenuItem, OfflineReason, ToolTip, TrayMethods};
 
+use super::icon::{self, Frame};
 use super::{Command, Entry, Told};
 
 /// How long a tray may be gone before the app comes back by itself: a panel that
@@ -24,11 +28,14 @@ const GONE: Duration = Duration::from_secs(5);
 /// [`GONE`], so that the window stays away meanwhile.
 const AGAIN: Duration = Duration::from_secs(2);
 
-/// The icon by name, which the panel draws in its own color.
-const ICON: &str = "hidecore-tray-symbolic";
+/// What is new for the tray.
+enum News {
+    Entries(Vec<Entry>),
+    Frame(Frame),
+}
 
 pub struct Item {
-    entries: mpsc::UnboundedSender<Vec<Entry>>,
+    news: mpsc::UnboundedSender<News>,
     _presence: Task<()>,
 }
 
@@ -44,10 +51,10 @@ impl Item {
             seen,
             offline: Arc::default(),
             refused: None,
-            icons: icons(),
-            pixmap: pixmap()?,
+            icons: None,
+            frame: Frame::asleep(),
         };
-        let (entries, told) = mpsc::unbounded();
+        let (news, told) = mpsc::unbounded();
         let executor = cx.background_executor().clone();
         let again = {
             let executor = executor.clone();
@@ -59,14 +66,20 @@ impl Item {
         // the tray when this one is dropped.
         cx.background_spawn(run(tray, told, again)).detach();
         Ok(Self {
-            entries,
+            news,
             _presence: presence,
         })
     }
 
     #[expect(clippy::unnecessary_wraps, reason = "as on macOS")]
     pub fn set(&mut self, entries: &[Entry]) -> Result<(), std::convert::Infallible> {
-        let _ = self.entries.unbounded_send(entries.to_vec());
+        let _ = self.news.unbounded_send(News::Entries(entries.to_vec()));
+        Ok(())
+    }
+
+    #[expect(clippy::unnecessary_wraps, reason = "as on macOS")]
+    pub fn draw(&mut self, frame: Frame) -> Result<(), std::convert::Infallible> {
+        let _ = self.news.unbounded_send(News::Frame(frame));
         Ok(())
     }
 }
@@ -75,9 +88,15 @@ impl Item {
 /// with its [`Item`].
 async fn run<F: Future>(
     mut tray: Tray,
-    mut entries: mpsc::UnboundedReceiver<Vec<Entry>>,
+    mut news: mpsc::UnboundedReceiver<News>,
     wait: impl Fn() -> F,
 ) {
+    let run = Paths::current().map(|paths| paths.run_dir);
+    match run.map(|run| icons(&run)) {
+        Some(Ok(folder)) => tray.icons = Some(folder),
+        Some(Err(error)) => log::warn!("the tray's icons: {error}"),
+        None => {}
+    }
     loop {
         let (refused, mut refusal) = mpsc::unbounded();
         tray.refused = Some(refused);
@@ -85,10 +104,15 @@ async fn run<F: Future>(
             Ok(handle) => {
                 handle.update(|tray| tray.say()).await;
                 loop {
-                    match select(entries.next(), refusal.next()).await {
+                    match select(news.next(), refusal.next()).await {
                         Either::Left((Some(newer), _)) => {
-                            tray.entries.clone_from(&newer);
-                            handle.update(|tray| tray.entries = newer).await;
+                            tray.take(newer);
+                            // The library tells the panel only what has changed.
+                            let (entries, frame) = (tray.entries.clone(), tray.frame);
+                            let put = |tray: &mut Tray| {
+                                (tray.entries, tray.frame) = (entries, frame);
+                            };
+                            handle.update(put).await;
                         }
                         Either::Left((None, _)) => return handle.shutdown().await,
                         Either::Right(_) => break,
@@ -99,8 +123,8 @@ async fn run<F: Future>(
         }
         wait().await;
         loop {
-            match entries.try_recv() {
-                Ok(newer) => tray.entries = newer,
+            match news.try_recv() {
+                Ok(newer) => tray.take(newer),
                 Err(error) if error.is_closed() => return,
                 Err(_) => break,
             }
@@ -118,13 +142,20 @@ struct Tray {
     /// Told when the tray would not have the item, which then has to be put there
     /// anew.
     refused: Option<mpsc::UnboundedSender<()>>,
-    /// The folder with the icon, where hideCore is whole.
+    /// The folder with every frame of the icon, for a panel that draws it in its own
+    /// color.
     icons: Option<String>,
-    /// For a panel that does not find it.
-    pixmap: Vec<Icon>,
+    frame: Frame,
 }
 
 impl Tray {
+    fn take(&mut self, news: News) {
+        match news {
+            News::Entries(entries) => self.entries = entries,
+            News::Frame(frame) => self.frame = frame,
+        }
+    }
+
     /// The same, for another try.
     fn again(&self) -> Self {
         self.offline.store(false, Ordering::SeqCst);
@@ -160,12 +191,12 @@ impl ksni::Tray for Tray {
     fn icon_name(&self) -> String {
         self.icons
             .as_ref()
-            .map(|_| ICON.to_owned())
+            .map(|_| named(self.frame))
             .unwrap_or_default()
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
-        self.pixmap.clone()
+        pixmap(self.frame)
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -261,28 +292,54 @@ async fn follow<F: Future>(
     }
 }
 
-/// The folder in which hideCore has the icon, and nothing more: GNOME looks in no
-/// folder below it.
-fn icons() -> Option<String> {
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let icons = exe.parent()?.parent()?.join("share/icons");
-    let there = icons.join(format!("{ICON}.svg")).is_file();
-    there.then(|| icons.to_str().map(str::to_owned))?
+/// Puts every frame of the icon in a folder that has nothing more: GNOME looks in no
+/// folder below it. A frame's name says how it looks, so what is there stays.
+fn icons(run: &Path) -> io::Result<String> {
+    let folder = run.join("tray");
+    fs::create_dir_all(&folder)?;
+    let files = icon::all().into_iter().map(|frame| (named(frame), frame));
+    let files: Vec<_> = files
+        .map(|(name, frame)| (format!("{name}.svg"), frame))
+        .collect();
+    for (name, frame) in &files {
+        let (file, new) = (folder.join(name), folder.join("new"));
+        if !file.is_file() {
+            // Whole or not at all: a panel may look at any time.
+            fs::write(&new, frame.svg())?;
+            fs::rename(&new, &file)?;
+        }
+    }
+    // Those of another version.
+    for entry in fs::read_dir(&folder)?.flatten() {
+        if !files.iter().any(|(name, _)| entry.file_name() == **name) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    let folder = folder.into_os_string().into_string();
+    folder.map_err(|_| io::Error::other("its path is no text"))
+}
+
+fn named(frame: Frame) -> String {
+    format!("hidecore-tray-{}-symbolic", frame.name())
 }
 
 /// The same drawing in pixels, in white with a dark edge: whether the panel is light
 /// or dark cannot be known.
-fn pixmap() -> image::ImageResult<Vec<Icon>> {
-    let png = include_bytes!("../../../../assets/icons/menu-bar.png");
-    let icon = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgba8();
-    let (width, height) = icon.dimensions();
-    let alpha = |x: i64, y: i64| match (u32::try_from(x), u32::try_from(y)) {
-        (Ok(x), Ok(y)) if x < width && y < height => icon.get_pixel(x, y).0[3],
-        _ => 0,
+fn pixmap(frame: Frame) -> Vec<Icon> {
+    const SIDE: u32 = 36;
+    let side = i64::from(SIDE);
+    let cover = frame.cover(SIDE);
+    let alpha = |x: i64, y: i64| {
+        let there = (0..side).contains(&x) && (0..side).contains(&y);
+        if there {
+            cover[(y * side + x) as usize]
+        } else {
+            0
+        }
     };
-    let mut data = Vec::with_capacity(width as usize * height as usize * 4);
-    for y in 0..i64::from(height) {
-        for x in 0..i64::from(width) {
+    let mut data = Vec::with_capacity(cover.len() * 4);
+    for y in 0..side {
+        for x in 0..side {
             let own = alpha(x, y);
             let near = [(0, 1), (1, 0), (0, -1), (-1, 0)];
             let near = near.map(|(right, down)| alpha(x + right, y + down));
@@ -296,11 +353,11 @@ fn pixmap() -> image::ImageResult<Vec<Icon>> {
             data.extend([edge, shade, shade, shade]);
         }
     }
-    Ok(vec![Icon {
-        width: width as i32,
-        height: height as i32,
+    vec![Icon {
+        width: SIDE as i32,
+        height: SIDE as i32,
         data,
-    }])
+    }]
 }
 
 #[cfg(test)]
@@ -311,11 +368,28 @@ mod tests {
 
     #[test]
     fn the_icon_is_seen_on_any_panel() {
-        let icon = pixmap().unwrap().remove(0);
+        let icon = pixmap(Frame::awake()).remove(0);
         assert_eq!(icon.data.len(), (icon.width * icon.height * 4) as usize);
         let has = |pixel: [u8; 4]| icon.data.chunks(4).any(|one| one == pixel);
         assert!(has([255, 255, 255, 255]) && has([0, 0, 0, 0]));
         assert!(icon.data.chunks(4).any(|one| one[0] > 200 && one[1] < 60));
+    }
+
+    #[test]
+    fn a_panel_finds_every_frame_by_its_name() {
+        let run = tempfile::tempdir().unwrap();
+        let old = run.path().join("tray/hidecore-tray-old-symbolic.svg");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, "").unwrap();
+        let folder = icons(run.path()).unwrap();
+        assert!(!old.exists());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), icon::all().len());
+        for frame in icon::all() {
+            let file = Path::new(&folder).join(format!("{}.svg", named(frame)));
+            assert_eq!(fs::read_to_string(file).unwrap(), frame.svg());
+        }
+        // And again, over what is there.
+        assert_eq!(icons(run.path()).unwrap(), folder);
     }
 
     #[test]

@@ -11,6 +11,7 @@ use gpui::{ActivationPolicy, App, Task};
 use tray_icon::menu::MenuEvent;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+use super::icon::Frame;
 use super::{Command, Entry, Told, menu};
 use crate::shown;
 
@@ -46,6 +47,11 @@ impl Item {
         })
     }
 
+    pub fn draw(&mut self, frame: Frame) -> Result<(), Box<dyn std::error::Error>> {
+        self.tray.set_icon_templated(Some(icon(frame)?))?;
+        Ok(())
+    }
+
     pub fn set(&mut self, entries: &[Entry]) -> tray_icon::menu::Result<()> {
         let (menu, commands) = menu::of(entries)?;
         self.tray.set_menu(Some(Box::new(menu)));
@@ -55,15 +61,20 @@ impl Item {
 }
 
 fn tray() -> Result<TrayIcon, Box<dyn std::error::Error>> {
-    let png = include_bytes!("../../../../assets/icons/menu-bar.png");
-    let icon = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.into_rgba8();
-    let (width, height) = icon.dimensions();
     let tray = TrayIconBuilder::new()
         // In the color that the bar has now.
-        .with_icon_templated(Icon::from_rgba(icon.into_raw(), width, height)?)
+        .with_icon_templated(icon(Frame::asleep())?)
         .with_tooltip("hideCore")
         .build()?;
     Ok(tray)
+}
+
+/// 18 points, for a screen with two pixels in one. macOS takes only the shape.
+fn icon(frame: Frame) -> Result<Icon, tray_icon::BadIcon> {
+    const SIDE: u32 = 36;
+    let cover = frame.cover(SIDE);
+    let pixels = cover.into_iter().flat_map(|cover| [0, 0, 0, cover]);
+    Icon::from_rgba(pixels.collect(), SIDE, SIDE)
 }
 
 /// Takes the app off the screen and out of the Dock. Its window stays as it

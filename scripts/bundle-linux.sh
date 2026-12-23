@@ -28,8 +28,6 @@ cargo build --locked $release -p hidecore-guest --target "$musl"
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/guest"
 cp "$target/$profile/hidecore" "$target/$profile/hidecored" "$target/$profile/hidecore-ui" "$out/bin/"
-install -Dm644 assets/icons/hidecore-tray-symbolic.svg \
-  "$out/share/icons/hidecore-tray-symbolic.svg"
 cp "$target/$musl/$profile/hidecore-guest" "$out/guest/"
 for file in "$guest"/pasta*; do
   [ ! -f "$file" ] || install -m 755 "$file" "$out/guest/"
