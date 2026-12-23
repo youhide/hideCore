@@ -5,8 +5,6 @@ enough. All of them share hideCore's one engine with Docker, so a second one cos
 
 ![Two machines, and the choices for one of them](../../site/assets/machines.webp)
 
-They are for macOS and Linux. hideCore for Windows does not have them yet.
-
 ## Make one
 
 In the app, under **Machines**, press **+**. Or:
@@ -78,7 +76,8 @@ same name. It starts the machine if it sleeps.
 
 ## Choose which folders it sees
 
-A machine sees your home, and on a Mac `/Volumes`, at the same paths, and may write there.
+A machine sees your home, and on a Mac `/Volumes`, at the same paths, and may write there. On Windows it sees your
+user folder, and `C:\Users\you` is `/mnt/c/Users/you` in it.
 
 **A program in it can then change what runs on your computer**, such as your shell's settings. On Linux the
 user of such a machine is you: what breaks out of it can do what you can. For code you do not trust, give
@@ -93,6 +92,9 @@ Or only some folders, with `:ro` for those it may only read:
 ```bash
 hidecore machine create build --share ~/Git/shop --share ~/Documents:ro
 ```
+
+On Windows a program in a machine that reads many files works faster with those in the machine's own home, and there it
+also hears each change. In a folder of Windows it hears only what changes at the top of the one it watches.
 
 Later, change it in the app beside the machine, or:
 
@@ -109,6 +111,9 @@ A machine is as separate as a container is, and not as a computer of its own.
 
 A server in a machine answers on your computer's `localhost`, on the same port, unless something else has
 that port. Its pages also have a name: `http://ubuntu.hidecore.localhost`.
+
+On Windows, `ping` of the internet gets no answer from a machine. Everything over TCP and UDP works: to see whether it is
+online, use `curl` or `wget`.
 
 To keep its ports in:
 
@@ -151,6 +156,15 @@ And on Linux:
 ```bash
 host-exec xdg-open report.pdf
 ```
+
+And on Windows, where a program is found as in your own terminal, and nothing after it is PowerShell alone:
+
+```bash
+host-exec notepad.exe notes.txt
+```
+
+Paths among the words stay as you write them: a program of Windows does not know `/mnt/c`. It starts in the same folder,
+if that is one of yours. While hideCore runs as administrator, no machine can run anything.
 
 A program in it that can run commands on your computer can do all that you can. So can a container started with
 `--privileged`, while one machine is allowed.
