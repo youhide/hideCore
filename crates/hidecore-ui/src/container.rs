@@ -98,7 +98,7 @@ impl Pane for ContainerPane {
         self.select(self.tab, cx);
     }
 
-    fn turn_to(&mut self, tab: &'static str, cx: &mut Context<Self>) {
+    fn look(&mut self, tab: &'static str, cx: &mut Context<Self>) {
         if let Some((tab, _)) = TABS.iter().find(|(_, title)| *title == tab) {
             self.select(*tab, cx);
         }

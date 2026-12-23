@@ -40,8 +40,8 @@ pub trait Pane: Render + EventEmitter<PaneEvent> + Sized {
     fn new(store: Entity<Store>, id: String, cx: &mut Context<Self>) -> Self;
     /// Shows another item.
     fn show(&mut self, id: String, cx: &mut Context<Self>);
-    /// Turns to one of its tabs, by its title.
-    fn turn_to(&mut self, _tab: &'static str, _: &mut Context<Self>) {}
+    /// Turns to the tab of this title, if it has that one.
+    fn look(&mut self, _tab: &'static str, _: &mut Context<Self>) {}
 }
 
 /// The item's name, a line about it, what can be done or is being done, and the way out: the
