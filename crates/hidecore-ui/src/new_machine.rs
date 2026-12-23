@@ -9,7 +9,8 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
     App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, IntoElement, KeyDownEvent,
-    Render, Role, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    PromptButton, PromptLevel, Render, Role, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 use hidecore_client::live::{Make, Making};
 use hidecore_client::machines;
@@ -238,6 +239,32 @@ impl NewMachine {
         cx.notify();
     }
 
+    fn ask_to_allow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(stops) = show::what_stops(self.store.read(cx).snapshot()) else {
+            self.allow(cx);
+            return;
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Allow machines and restart hideCore now?",
+            Some(&format!(
+                "This stops {stops}. Docker starts again the containers with a restart policy. \
+                 Nothing in hideCore is deleted."
+            )),
+            &[
+                PromptButton::ok("Allow Machines"),
+                PromptButton::cancel("Later"),
+            ],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, Self::allow);
+            }
+        })
+        .detach();
+    }
+
     fn allow(&mut self, cx: &mut Context<Self>) {
         if self.allowed != Allowed::No {
             return;
@@ -264,10 +291,19 @@ impl NewMachine {
 
     fn render_allow(&self, cx: &mut Context<Self>) -> Div {
         let colors = Colors::get(cx);
-        let label = if self.allowed == Allowed::Asking {
-            "Waiting…"
+        let control = if self.allowed == Allowed::Asking {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .child(spinner(px(16.), colors.accent))
+                .child("Waiting for your password, then for the engine")
         } else {
-            "Allow Machines"
+            let ask = cx.listener(|this, _: &ClickEvent, window, cx| this.ask_to_allow(window, cx));
+            div()
+                .flex()
+                .child(button("allow", "Allow Machines", colors).on_click(ask))
         };
         group("Before the first machine", colors)
             .child(
@@ -276,12 +312,7 @@ impl NewMachine {
                     .text_color(colors.muted)
                     .child(machines::ALLOW),
             )
-            .child(
-                div().flex().child(
-                    button("allow", label, colors)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.allow(cx))),
-                ),
-            )
+            .child(control)
     }
 
     fn heard(&mut self, news: Make, cx: &mut Context<Self>) {

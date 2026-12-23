@@ -103,21 +103,19 @@ impl Root {
     pub fn write(&self, path: &str, text: &str, mode: u32) -> io::Result<()> {
         let (folder, _) = split(path);
         self.folder(folder)?;
-        let flags = OFlags::WRONLY | OFlags::CREATE;
         let mode = Mode::from_raw_mode(mode);
-        let file = match self.open(path, flags | OFlags::EXCL, mode) {
-            Ok(file) => {
+        // Also behind a link, which is followed inside.
+        let there = self.open(path, OFlags::WRONLY | OFlags::TRUNC, Mode::empty());
+        let file = match there {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let file = self.open(path, OFlags::WRONLY | OFlags::CREATE, mode)?;
                 if let Some(owner) = self.owner {
                     let (user, group) = (Uid::from_raw(owner), Gid::from_raw(owner));
                     fchown(&file, Some(user), Some(group))?;
                 }
                 file
             }
-            // Also behind a link, which is followed inside.
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                self.open(path, flags | OFlags::TRUNC, mode)?
-            }
-            Err(error) => return Err(error),
+            file => file?,
         };
         File::from(file).write_all(text.as_bytes())
     }
@@ -191,5 +189,28 @@ mod tests {
         assert!(inside.join("etc/new/file").is_symlink());
         root.remove("etc/new/file").unwrap();
         root.remove("etc/new/file").unwrap();
+    }
+
+    #[test]
+    fn what_it_makes_has_the_owner_also_behind_a_link() {
+        use std::os::unix::fs::{MetadataExt, chown};
+
+        let place = tempfile::tempdir().unwrap();
+        if !crate::owners::can_give(place.path()) {
+            eprintln!("skipped: only root gives files away");
+            return;
+        }
+        let owner = |name: &str| place.path().join(name).metadata().unwrap().uid();
+        let root = Root::at(place.path()).unwrap().owned_by(70_000);
+        root.write("etc/plain", "text", 0o644).unwrap();
+        symlink("/run/made", place.path().join("etc/link")).unwrap();
+        std::fs::create_dir(place.path().join("run")).unwrap();
+        root.write("etc/link", "text", 0o644).unwrap();
+        assert_eq!([owner("etc/plain"), owner("run/made")], [70_000; 2]);
+        // One that is there keeps its own.
+        chown(place.path().join("run/made"), Some(70_001), None).unwrap();
+        root.write("etc/link", "new", 0o644).unwrap();
+        assert_eq!(owner("run/made"), 70_001);
+        assert_eq!(root.read("run/made").unwrap(), "new");
     }
 }
