@@ -235,6 +235,10 @@ pub enum ListEvent {
     Container(String),
     /// To show a machine, by name.
     Machine(String),
+    /// To show an image, by its ID.
+    Image(String),
+    /// To show a project, by name.
+    Project(String),
 }
 
 pub struct List<K: Kind> {
@@ -364,6 +368,20 @@ impl<K: Kind> List<K> {
         self.chosen.only(&id);
         self.show_chosen(cx);
         window.focus(&self.focus, cx);
+    }
+
+    /// Chooses an item, and shows a tab of its pane.
+    pub fn show_tab(
+        &mut self,
+        id: String,
+        tab: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select(id, window, cx);
+        if let Some(Beside::Item { pane, .. }) = &self.beside {
+            pane.update(cx, |pane, cx| pane.turn_to(tab, cx));
+        }
     }
 
     /// Goes by what is chosen now: the row in sight, and one alone up close. Several have

@@ -3,8 +3,8 @@
 //! [`Form`] has the fields, and says how the making goes.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, IntoElement,
-    KeyDownEvent, Render, Role, SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, AnyView, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, IntoElement,
+    KeyDownEvent, Render, Role, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::chrome;
@@ -43,6 +43,32 @@ pub trait Form: Render + EventEmitter<FormEvent> + Sized {
     /// How that goes, in a line, for while the form is out of sight.
     fn line(&self) -> Option<(String, Tone)> {
         None
+    }
+}
+
+/// A form about an item, whatever is in it, for a list to have beside it.
+pub struct AnyForm {
+    view: AnyView,
+    _events: Subscription,
+}
+
+impl EventEmitter<FormEvent> for AnyForm {}
+
+impl AnyForm {
+    pub fn new<F: Render + EventEmitter<FormEvent>>(
+        form: Entity<F>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            _events: cx.subscribe(&form, |_, _, event: &FormEvent, cx| cx.emit(event.clone())),
+            view: form.into(),
+        }
+    }
+}
+
+impl Render for AnyForm {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.view.clone())
     }
 }
 
