@@ -22,7 +22,7 @@ use rustix::fs::{AtFlags, FileType, Mode, OFlags, StatxFlags, fstat, open, statx
 use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 
 use super::{CGROUPS, Kept, Machines};
-use crate::init::{machines_host, shared_in};
+use crate::init::{HOST, shared};
 
 /// How often it looks.
 const EVERY: Duration = Duration::from_secs(1);
@@ -323,7 +323,7 @@ fn shares() -> Vec<Shared> {
     };
     let mut all = Vec::new();
     for share in config.shares {
-        match open_one(shared_in(machines_host(), &share.path)) {
+        match open_one(shared(&share.path)) {
             Ok(share) => all.push(share),
             Err(error) => log!("watches in {}: {error}", share.path),
         }
@@ -441,7 +441,7 @@ fn place(watch: &Watch, share: &Shared) -> io::Result<(String, bool)> {
     let kind = FileType::from_raw_mode(known.stx_mode.into());
     let path = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
     let path = path.to_string_lossy();
-    path.strip_prefix(machines_host())
+    path.strip_prefix(HOST)
         .filter(|path| path.starts_with('/') && !path.ends_with(" (deleted)"))
         .map(|path| (path.to_owned(), kind == FileType::Directory))
         .ok_or_else(|| io::ErrorKind::NotFound.into())

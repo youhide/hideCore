@@ -26,7 +26,7 @@ use rustix::mount::{
 use rustix::process::{chroot, getgid, getuid, pivot_root};
 use rustix::thread::UnshareFlags;
 
-use crate::init::{self, AGENT, BASE, DATA, MACHINES_HOST, NETWORK, mount_fs, shared};
+use crate::init::{self, AGENT, BASE, DATA, NETWORK, mount_fs, shared};
 use crate::{door, seal, sys};
 
 /// Where the box asks for names: `pasta` passes what comes here on to the
@@ -496,10 +496,6 @@ pub fn init(spec: &Spec) -> io::Result<ExitCode> {
         ) {
             log!("share {error}");
         }
-    }
-
-    if let Some(machines) = &spec.machines {
-        bind(machines, at(MACHINES_HOST))?;
     }
 
     rustix::system::sethostname(b"hidecore")?;

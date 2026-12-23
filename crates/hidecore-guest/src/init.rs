@@ -39,17 +39,6 @@ pub const TRUST: &str = "/run/trust";
 /// Where the host's shared folders are mounted in the guest system.
 pub const HOST: &str = "/mnt/host";
 
-/// Where they are once more for machines, if those are to have other mounts of them than the
-/// containers (ADR 0033, 5).
-pub const MACHINES_HOST: &str = "/mnt/machines-host";
-
-/// Where machines have the host's folders from.
-pub fn machines_host() -> &'static str {
-    static APART: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| Path::new(MACHINES_HOST).is_dir());
-    if *APART { MACHINES_HOST } else { HOST }
-}
-
 /// Apple's server calls whoever asks the owner of every file, and checks
 /// permissions as the user of the Mac. The option is our kernel's
 /// (`guest/kernel/patches`): without it the guest caches one caller's answer
@@ -58,12 +47,7 @@ const SHARE_OPTIONS: &str = "caller_owns";
 
 /// Where the host's folder `path` is in the guest system.
 pub fn shared(path: &str) -> PathBuf {
-    shared_in(HOST, path)
-}
-
-/// The same below another folder than [`HOST`].
-pub fn shared_in(host: &str, path: &str) -> PathBuf {
-    Path::new(host).join(path.trim_start_matches('/'))
+    Path::new(HOST).join(path.trim_start_matches('/'))
 }
 
 /// The device of the base image: the first disk.

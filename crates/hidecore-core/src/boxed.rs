@@ -34,10 +34,6 @@ pub struct Spec {
     /// can then make a socket of vsock, by any way.
     #[serde(default)]
     pub sealed: bool,
-    /// Where the shares are once more for machines, if they are to have others than the
-    /// containers (ADR 0033, 5): a folder with each at its own path in it.
-    #[serde(default)]
-    pub machines: Option<PathBuf>,
 }
 
 /// The first of what a box that did not start complained of in `console`, which is the

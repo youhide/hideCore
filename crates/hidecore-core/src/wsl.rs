@@ -41,10 +41,6 @@ pub struct Folder {
 pub enum Ask {
     Start {
         shares: Vec<Folder>,
-        /// A folder of hideCore's own, on which the launcher tries whether programs in the
-        /// box can hear of changes below the folder that they watch. It is nowhere in the
-        /// box.
-        trial: Option<Folder>,
         /// The most memory the box may hold, in bytes.
         memory: Option<u64>,
         /// How many processors' time it may take.
@@ -68,9 +64,6 @@ pub enum Answer {
     /// The box runs, and its agent answers at this place.
     Ready {
         place: Place,
-        /// Whether programs in containers hear of changes below the folder they watch,
-        /// and not only in it.
-        deep: bool,
     },
     Done,
     Usage {
@@ -105,11 +98,10 @@ mod tests {
             vm: "id".into(),
             ports: vec![(1024, 50_123)],
         };
-        let ready =
-            serde_json::to_string(&Answer::Ready { place, deep: true }).expect("serializes");
+        let ready = serde_json::to_string(&Answer::Ready { place }).expect("serializes");
         assert_eq!(
             ready,
-            r#"{"type":"ready","place":{"over":"vsock","vm":"id","ports":[[1024,50123]]},"deep":true}"#
+            r#"{"type":"ready","place":{"over":"vsock","vm":"id","ports":[[1024,50123]]}}"#
         );
         let back: Answer = serde_json::from_str(&ready).expect("parses");
         assert!(
