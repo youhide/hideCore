@@ -3007,6 +3007,7 @@ dependencies = [
  "hidecore-core",
  "hidecore-grpc",
  "hidecore-guest",
+ "hidecore-platform",
  "prost",
  "rustix",
  "semver",

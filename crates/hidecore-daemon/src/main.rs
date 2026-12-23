@@ -109,7 +109,7 @@ mod run {
     use hidecore_core::machine::Share;
     use hidecore_core::model::Https;
     use hidecore_core::paths::Paths;
-    use tokio::net::UnixListener;
+    use hidecore_platform::ipc::{self, Listener};
     use tokio::signal::unix::{SignalKind, signal};
     use tokio::sync::Notify;
 
@@ -154,9 +154,9 @@ mod run {
         let _ = engine.config.set(text);
         let commands = Commands::load(paths.data_dir.join("commands.json"));
         let _ = engine.commands.set(commands);
-        let docker_socket = bind(&paths.docker_socket)?;
-        let docker_watch_socket = bind(&paths.docker_watch_socket)?;
-        let control_socket = bind(&paths.control_socket)?;
+        let docker_socket = Listener::bind(&paths.docker_socket)?;
+        let docker_watch_socket = Listener::bind(&paths.docker_watch_socket)?;
+        let control_socket = Listener::bind(&paths.control_socket)?;
         log!(
             "ready: Docker on {}, control on {}",
             paths.docker_socket.display(),
@@ -242,9 +242,13 @@ mod run {
         }
         log!("stopping");
         let stopped = engine.stop().await;
-        let _ = std::fs::remove_file(&paths.docker_socket);
-        let _ = std::fs::remove_file(&paths.docker_watch_socket);
-        let _ = std::fs::remove_file(&paths.control_socket);
+        for socket in [
+            &paths.docker_socket,
+            &paths.docker_watch_socket,
+            &paths.control_socket,
+        ] {
+            let _ = ipc::forget(socket);
+        }
         login::forget(&paths.run_dir);
         stopped
     }
@@ -334,25 +338,6 @@ mod run {
             .mode(0o700)
             .create(path)?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-    }
-
-    /// Binds a socket, replacing a stale one but never a live one: that is
-    /// another daemon.
-    fn bind(path: &Path) -> io::Result<UnixListener> {
-        if std::os::unix::net::UnixStream::connect(path).is_ok() {
-            return Err(io::Error::other(format!(
-                "{} answers: another hidecored is running",
-                path.display()
-            )));
-        }
-        match std::fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(listener)
     }
 
     /// On Linux files with the set-user bit in there may be the user's, made by who is

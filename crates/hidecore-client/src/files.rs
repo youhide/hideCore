@@ -11,10 +11,10 @@ use std::time::{Duration, SystemTime};
 pub use hidecore_core::files::{Entry, FileKind, FilePath, Link, Name, Place};
 use hidecore_core::files::{FileFrame, FileReply, FileRequest, read_frame, write_message};
 use hidecore_core::protocol::ClientMessage;
+use hidecore_platform::ipc::BlockingStream as Socket;
 
 use crate::control::Client;
 use crate::docker::Stopper;
-use crate::socket::Socket;
 
 /// A volume or an image that is open.
 pub struct Files {

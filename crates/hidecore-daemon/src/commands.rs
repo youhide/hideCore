@@ -16,9 +16,9 @@ use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, S
 use hidecore_core::machine::{Machine, Share, Terminal};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::encode;
+use hidecore_platform::ipc::{self, BlockingStream, Stream};
 use hidecore_session::own;
 use tokio::io::AsyncWriteExt;
-use tokio::net::UnixStream;
 use tokio::sync::watch;
 
 use crate::agent::Agent;
@@ -268,9 +268,8 @@ async fn one<B: Backend>(
         Err(error) => return say(&mut guest, Err(error.to_string())).await,
     };
     let _activity = engine.activity();
-    let (ours, theirs) = UnixStream::pair()?;
-    let theirs = theirs.into_std()?;
-    theirs.set_nonblocking(false)?;
+    let (ours, theirs) = BlockingStream::pair()?;
+    let ours = ipc::adopt(ours)?;
     let carrying =
         tokio::task::spawn_blocking(move || program.carry(theirs, |times| leader.end(times)));
     let mut state = engine.state();
@@ -301,7 +300,7 @@ async fn one<B: Backend>(
     carried
 }
 
-async fn say(guest: &mut UnixStream, result: Result<(), String>) -> io::Result<()> {
+async fn say(guest: &mut Stream, result: Result<(), String>) -> io::Result<()> {
     let answer = match result {
         Ok(()) => Answer::Done,
         Err(message) => Answer::Refused { message },

@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 hidecore-core.workspace = true
+hidecore-platform.workspace = true
 hidecore-stream.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
@@ -27,7 +28,6 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-mu
 tokio-rustls.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-hidecore-platform.workspace = true
 hidecore-session.workspace = true
 rustix = { workspace = true, features = ["process", "stdio", "termios"] }
 

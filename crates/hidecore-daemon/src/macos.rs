@@ -3,7 +3,6 @@
 
 use std::io;
 use std::ops::RangeInclusive;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -12,6 +11,7 @@ use hidecore_core::config::Config;
 use hidecore_core::guest::{BootConfig, BootShare, ROSETTA_TAG};
 use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
+use hidecore_platform::ipc::BlockingStream;
 use hidecore_platform::macos::{
     Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState, usage, vm_process,
 };
@@ -235,7 +235,7 @@ pub struct VzMachine {
 }
 
 impl Machine for VzMachine {
-    fn connect(&self, port: u32) -> io::Result<UnixStream> {
+    fn connect(&self, port: u32) -> io::Result<BlockingStream> {
         self.vm.connect(port).map_err(io::Error::other)
     }
 

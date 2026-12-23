@@ -138,15 +138,8 @@ pub fn sources(docker_config: &Path, home: &Path, ours: &Path, used: Option<&str
         .collect()
 }
 
-#[cfg(unix)]
 fn listens(socket: &Path) -> bool {
-    std::os::unix::net::UnixStream::connect(socket).is_ok()
-}
-
-/// hideCore reaches no engine there yet.
-#[cfg(not(unix))]
-fn listens(_: &Path) -> bool {
-    false
+    hidecore_platform::ipc::BlockingStream::connect(socket).is_ok()
 }
 
 /// Bytes free on the disk that has `path`. `None` where nobody says.
