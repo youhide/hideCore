@@ -124,6 +124,18 @@ The window opens where it was, with the section, the widths and the sidebar it h
 main one. In these habits, its menus and its buttons the app is as hideTerm and hideGit
 are.
 
+Every page of the app that lists something is one `List` (`list.rs`), and a `Kind` says what is
+its own: `networks.rs` is the shortest that has all of it.
+
+- **What can be done to an item** is one list, `Kind::verbs`. Its buttons, its menu, the keys and the
+  line for several chosen items take it from there. `Kind::extras` adds to the menu.
+- **What the page makes** is `Kind::MAKES` and `Kind::Form` (`form.rs`): the **+**, and the button of
+  an empty page.
+- **Work that takes time** is a `Job` (`work.rs`), which runs in `hidecore_client::work`: its progress,
+  its output, stopping it, and why it failed.
+- **What nothing uses** is `Kind::UNUSED` (`unused.rs`), found and deleted by
+  `hidecore_client::unused`. It deletes what it showed, and not what Docker's `prune` would choose.
+
 Closing its window leaves the app in the menu bar, or in the tray of a Linux
 desktop that has one, unless the user turned that off; quitting the app leaves
 the daemon running. On Linux the window is then closed for good, since Wayland

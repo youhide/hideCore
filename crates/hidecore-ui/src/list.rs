@@ -7,23 +7,33 @@
 //! row and its pane, the first lines of its menu and the keyboard all take it
 //! from there.
 
+mod beside;
+mod doing;
+#[cfg(test)]
+mod tests;
+
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyView, App, ClickEvent, ClipboardItem, Context, DismissEvent, Entity, EventEmitter,
-    FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, PromptButton, PromptLevel, Render, SharedString, Subscription, Task,
-    UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
+    FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Modifiers, MouseButton,
+    MouseDownEvent, Pixels, Point, PromptButton, PromptLevel, Render, SharedString, Subscription,
+    Task, UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
 };
 use hidecore_client::live::Snapshot;
 use hidecore_client::show::Mood;
 
+use self::beside::Beside;
+pub use self::beside::{Away, Line, Page};
+use self::doing::OpenMenu;
+use crate::SelectAll;
+use crate::chosen::Chosen;
 use crate::engine;
-use crate::extra::{self, Asked, Does, Extra, Offer};
+use crate::extra::Extra;
 use crate::form::{Form, FormEvent};
 use crate::icons::Icon;
-use crate::menu::{self, Menu, MenuItem};
-use crate::pane::{self, Pane, PaneEvent};
+use crate::menu::Menu;
+use crate::pane::{Pane, PaneEvent};
 use crate::scroll_bar;
 use crate::shown;
 use crate::store::{Deed, Store};
@@ -51,14 +61,20 @@ const DELETE_KEYS: &str = if cfg!(target_os = "macos") {
 pub fn bind_keys(cx: &mut App) {
     let list = Some(KEY_CONTEXT);
     if cfg!(target_os = "macos") {
-        cx.bind_keys([KeyBinding::new("cmd-c", crate::Copy, list)]);
+        cx.bind_keys([
+            KeyBinding::new("cmd-c", crate::Copy, list),
+            KeyBinding::new("cmd-a", SelectAll, list),
+        ]);
     } else {
-        cx.bind_keys([KeyBinding::new("ctrl-c", crate::Copy, list)]);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-c", crate::Copy, list),
+            KeyBinding::new("ctrl-a", SelectAll, list),
+        ]);
     }
 }
 
-/// What the user can do to an item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the user can do to an item. With several chosen they are in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verb {
     Shell,
     Start,
@@ -97,6 +113,11 @@ impl Verb {
     /// Whether it loses something, so that [`Kind::question`] comes first.
     pub fn asks(self) -> bool {
         self == Self::Delete
+    }
+
+    /// Whether it makes sense for several items at once.
+    pub fn is_for_several(self) -> bool {
+        self != Self::Shell
     }
 
     /// While it is being done.
@@ -181,6 +202,8 @@ pub trait Kind: Sized + 'static {
     fn action(verb: Verb, item: &Self::Item) -> Deed;
     /// What to ask before a verb that [asks](Verb::asks), and what is lost.
     fn question(verb: Verb, item: &Self::Item) -> (String, String);
+    /// What is lost with several at once, after their names.
+    fn lost(verb: Verb, items: &[Self::Item]) -> String;
 
     /// Whether the list can be told, now. Those of Docker once it was asked.
     fn is_known(snapshot: &Snapshot) -> bool {
@@ -221,8 +244,11 @@ pub struct List<K: Kind> {
     sort: (K::Column, bool),
     /// What the table shows.
     shown: Vec<K::Item>,
-    selected: Option<String>,
+    /// The rows that are chosen. One alone is up close beside the list.
+    chosen: Chosen,
     beside: Option<Beside<K>>,
+    /// The item that is up close.
+    open: Option<String>,
     /// What makes one, while it is open or making.
     form: Option<(Entity<K::Form>, [Subscription; 2])>,
     /// What was made, to be opened once Docker has told of it.
@@ -238,46 +264,6 @@ pub struct List<K: Kind> {
     _news: Subscription,
 }
 
-/// What has a part of the width.
-enum Beside<K: Kind> {
-    /// The selected item, up close.
-    Item {
-        pane: Entity<K::Pane>,
-        _events: Subscription,
-    },
-    Form,
-    /// What nothing uses, before it is deleted.
-    Unused {
-        pane: Entity<UnusedPane>,
-        _events: Subscription,
-    },
-    /// Work of this page, under way or over.
-    Work {
-        work: Entity<Work>,
-        _events: Subscription,
-    },
-}
-
-/// Something that goes on, or went wrong, out of sight.
-pub struct Line {
-    pub text: String,
-    pub tone: Tone,
-    pub of: Away,
-}
-
-#[derive(Clone)]
-pub enum Away {
-    Form,
-    Work(Entity<Work>),
-}
-
-struct OpenMenu {
-    /// The item it is about, whose row is marked meanwhile.
-    of: String,
-    view: Entity<Menu>,
-    _closed: Subscription,
-}
-
 impl<K: Kind> EventEmitter<ListEvent> for List<K> {}
 
 impl<K: Kind> List<K> {
@@ -288,8 +274,9 @@ impl<K: Kind> List<K> {
             filter: String::new(),
             sort: K::order(),
             shown: Vec::new(),
-            selected: None,
+            chosen: Chosen::default(),
             beside: None,
+            open: None,
             form: None,
             awaited: None,
             on_screen: false,
@@ -299,17 +286,6 @@ impl<K: Kind> List<K> {
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
             _news: news,
-        }
-    }
-
-    /// What is open beside the list, for the window to put there. An item only while
-    /// there is a list to show.
-    pub fn pane(&self, cx: &gpui::App) -> Option<AnyView> {
-        match self.beside.as_ref()? {
-            Beside::Item { pane, .. } => self.instead(cx).is_none().then(|| pane.clone().into()),
-            Beside::Form => self.form.as_ref().map(|(form, _)| form.clone().into()),
-            Beside::Unused { pane, .. } => Some(pane.clone().into()),
-            Beside::Work { work, .. } => Some(work.clone().into()),
         }
     }
 
@@ -336,166 +312,6 @@ impl<K: Kind> List<K> {
         }
     }
 
-    /// Shows the form that makes an item, or how the one it makes goes, and returns it to
-    /// be filled in by who asked.
-    pub fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<K::Form> {
-        let form = match &self.form {
-            Some((form, _)) => form.clone(),
-            None => {
-                let store = self.store.clone();
-                let form = cx.new(|cx| K::Form::new(store, window, cx));
-                let events = shown::subscribe(&form, cx, Self::form_asked);
-                let news = cx.observe(&form, |_, _, cx| cx.notify());
-                self.form = Some((form.clone(), [events, news]));
-                form
-            }
-        };
-        self.put_beside(Some(Beside::Form), cx);
-        form.update(cx, |form, cx| form.focus(window, cx));
-        form
-    }
-
-    /// Puts something beside the list that is no item, or nothing.
-    fn put_beside(&mut self, what: Option<Beside<K>>, cx: &mut Context<Self>) {
-        self.selected = None;
-        self.beside = what;
-        cx.notify();
-    }
-
-    fn form_asked(
-        &mut self,
-        form: &Entity<K::Form>,
-        event: &FormEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // An item may have been opened meanwhile.
-        let in_its_place = matches!(self.beside, Some(Beside::Item { .. }));
-        match event {
-            FormEvent::Failed if in_its_place => return cx.notify(),
-            FormEvent::Failed => return self.put_beside(Some(Beside::Form), cx),
-            // What is being made goes on, and + shows it again.
-            FormEvent::Close if form.read(cx).making().is_some() => {}
-            FormEvent::Began(work) => {
-                self.form = None;
-                if !in_its_place {
-                    self.show_work(work.clone(), cx);
-                }
-                return cx.notify();
-            }
-            FormEvent::Close | FormEvent::Made(_) => self.form = None,
-        }
-        if in_its_place {
-            return cx.notify();
-        }
-        self.put_beside(None, cx);
-        if self.on_screen {
-            window.focus(&self.focus, cx);
-            if let FormEvent::Made(id) = event {
-                self.awaited = Some(id.clone());
-                self.open_awaited(cx);
-            }
-        }
-    }
-
-    /// Opens what was made, if it is in the list by now.
-    fn open_awaited(&mut self, cx: &mut Context<Self>) {
-        let is_there = |id: &String| K::get(self.store.read(cx).snapshot(), id).is_some();
-        if let Some(id) = self.awaited.take_if(|id| is_there(id)) {
-            let this = cx.weak_entity();
-            shown::in_window(cx, move |window, cx| {
-                let _ = this.update(cx, |this, cx| this.select(id, window, cx));
-            });
-        }
-    }
-
-    /// Asks Docker what nothing uses, and shows it.
-    fn show_unused(&mut self, cx: &mut Context<Self>) {
-        let Some(of) = K::UNUSED else {
-            return;
-        };
-        let store = self.store.clone();
-        let pane = cx.new(|cx| UnusedPane::new(store, K::NAME, of, cx));
-        let events = shown::subscribe(&pane, cx, Self::unused_asked);
-        self.put_beside(
-            Some(Beside::Unused {
-                pane,
-                _events: events,
-            }),
-            cx,
-        );
-    }
-
-    fn unused_asked(
-        &mut self,
-        _: &Entity<UnusedPane>,
-        event: &FormEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            FormEvent::Began(work) => self.show_work(work.clone(), cx),
-            _ => {
-                self.put_beside(None, cx);
-                window.focus(&self.focus, cx);
-            }
-        }
-    }
-
-    /// Begins work that takes time, and shows how it goes.
-    pub fn begin_work(&mut self, job: Job, cx: &mut Context<Self>) {
-        let work = self
-            .store
-            .update(cx, |store, cx| store.begin(K::NAME, job, cx));
-        self.show_work(work, cx);
-    }
-
-    /// Shows how work of this page goes, or went.
-    pub fn show_work(&mut self, work: Entity<Work>, cx: &mut Context<Self>) {
-        let events = shown::subscribe(&work, cx, Self::work_asked);
-        self.put_beside(
-            Some(Beside::Work {
-                work,
-                _events: events,
-            }),
-            cx,
-        );
-    }
-
-    fn work_asked(
-        &mut self,
-        work: &Entity<Work>,
-        event: &WorkEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let WorkEvent::Close = event;
-        // Why it failed was in sight.
-        work.update(cx, |work, cx| work.dismiss(cx));
-        self.put_beside(None, cx);
-        window.focus(&self.focus, cx);
-    }
-
-    /// What goes on or went wrong while it is out of sight, each in a line.
-    fn lines(&self, cx: &gpui::App) -> Vec<Line> {
-        let beside = self.beside.as_ref().filter(|_| self.on_screen);
-        let form = self.form.as_ref();
-        let form = form.filter(|_| !matches!(beside, Some(Beside::Form)));
-        let form = form.and_then(|(form, _)| Some((form.read(cx).line()?, Away::Form)));
-        let in_sight = match beside {
-            Some(Beside::Work { work, .. }) => Some(work),
-            _ => None,
-        };
-        let works = self.store.read(cx).works(K::NAME);
-        let works = works.filter(|work| in_sight != Some(*work));
-        let works =
-            works.filter_map(|work| Some((work.read(cx).line()?, Away::Work(work.clone()))));
-        form.into_iter()
-            .chain(works)
-            .map(|((text, tone), of)| Line { text, tone, of })
-            .collect()
-    }
-
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
         self.filter = filter.to_owned();
         self.refresh(cx);
@@ -505,8 +321,16 @@ impl<K: Kind> List<K> {
         let snapshot = self.store.read(cx).snapshot();
         let (column, descending) = self.sort;
         self.shown = K::find(snapshot, &self.filter, column, descending);
-        // The pane stays while its item exists, found or not.
-        if let Some(id) = &self.selected
+        // One stays while it exists, found or not. Of several only those in sight do:
+        // what is done to them must not reach one that nobody sees.
+        if self.chosen.is_several() {
+            let (shown, before) = (&self.shown, self.chosen.ids().len());
+            self.chosen
+                .keep(|id| shown.iter().any(|item| K::id(item) == id));
+            if self.chosen.ids().len() != before {
+                self.show_chosen(cx);
+            }
+        } else if let Some(id) = self.chosen.one()
             && K::is_known(snapshot)
             && K::get(snapshot, id).is_none()
         {
@@ -535,12 +359,33 @@ impl<K: Kind> List<K> {
         self.refresh(cx);
     }
 
-    /// Shows an item up close.
+    /// Chooses an item, and shows it up close.
     pub fn select(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.as_ref() == Some(&id) {
+        self.awaited = None;
+        self.chosen.only(&id);
+        self.show_chosen(cx);
+        window.focus(&self.focus, cx);
+    }
+
+    /// Goes by what is chosen now: the row in sight, and one alone up close. Several have
+    /// their buttons under the table.
+    fn show_chosen(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let at = self.chosen.at();
+        let at = at.and_then(|id| self.shown.iter().position(|item| K::id(item) == id));
+        if let Some(index) = at {
+            table::reveal(&self.scroll, index);
+        }
+        let Some(id) = self.chosen.one().cloned() else {
+            // A form or work under way is about none of them.
+            self.beside
+                .take_if(|beside| matches!(beside, Beside::Item { .. }));
+            self.open = None;
+            return;
+        };
+        if self.open.as_ref() == Some(&id) {
             return;
         }
-        self.awaited = None;
         match &self.beside {
             Some(Beside::Item { pane, .. }) => {
                 pane.update(cx, |pane, cx| pane.show(id.clone(), cx))
@@ -555,12 +400,38 @@ impl<K: Kind> List<K> {
                 });
             }
         }
-        if let Some(index) = self.shown.iter().position(|item| K::id(item) == id) {
-            table::reveal(&self.scroll, index);
+        self.open = Some(id);
+    }
+
+    /// Chooses a row as it was pressed: alone, one more or one less, or all up to it.
+    fn press(&mut self, id: &str, held: Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        if held.shift {
+            self.choose_through(id);
+        } else if held.secondary(cx) {
+            self.chosen.toggle(id);
+        } else {
+            return self.select(id.to_owned(), window, cx);
         }
-        self.selected = Some(id);
+        self.awaited = None;
+        self.show_chosen(cx);
         window.focus(&self.focus, cx);
-        cx.notify();
+    }
+
+    fn choose_through(&mut self, id: &str) {
+        let rows: Vec<_> = self.shown.iter().map(K::id).collect();
+        self.chosen.through(id, &rows);
+    }
+
+    fn choose_all(&mut self, cx: &mut Context<Self>) {
+        let rows: Vec<_> = self.shown.iter().map(K::id).collect();
+        self.chosen.all(&rows);
+        self.show_chosen(cx);
+    }
+
+    fn choose_none(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.chosen.clear();
+        self.show_chosen(cx);
+        window.focus(&self.focus, cx);
     }
 
     fn pane_asked(
@@ -573,8 +444,8 @@ impl<K: Kind> List<K> {
         match event {
             PaneEvent::Close => self.close_pane(window, cx),
             PaneEvent::Do(verb) => {
-                if let Some(id) = self.selected.clone() {
-                    self.ask(*verb, &id, window, cx);
+                if let Some(id) = self.chosen.one().cloned() {
+                    self.ask(*verb, &[id], window, cx);
                 }
             }
             PaneEvent::ShowContainer(id) => cx.emit(ListEvent::Container(id.clone())),
@@ -587,230 +458,34 @@ impl<K: Kind> List<K> {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let index = self
-            .shown
-            .iter()
-            .position(|item| self.selected.as_deref() == Some(K::id(item)));
-        if let Some(index) = table::moved(event, index, self.shown.len()) {
-            self.select(K::id(&self.shown[index]).to_owned(), window, cx);
-        } else {
-            let shift = event.keystroke.modifiers.shift;
-            match (event.keystroke.key.as_str(), self.selected.clone()) {
-                ("menu", Some(id)) => self.open_menu_by_key(id, window, cx),
-                ("f10", Some(id)) if shift => self.open_menu_by_key(id, window, cx),
-                ("escape", Some(_)) => self.close_pane(window, cx),
-                ("delete" | "backspace", Some(id)) => self.ask(Verb::Delete, &id, window, cx),
+        let mut shown = self.shown.iter();
+        let index = shown.position(|item| self.chosen.at() == Some(K::id(item)));
+        // Shift takes along what the keys go over.
+        let shift = event.keystroke.modifiers.shift;
+        let mut plain = event.clone();
+        plain.keystroke.modifiers.shift = false;
+        if let Some(index) = table::moved(&plain, index, self.shown.len()) {
+            let id = K::id(&self.shown[index]).to_owned();
+            if shift {
+                self.choose_through(&id);
+                self.show_chosen(cx);
+            } else {
+                self.select(id, window, cx);
+            }
+        } else if !self.chosen.ids().is_empty() {
+            let chosen = self.chosen.ids().to_vec();
+            match event.keystroke.key.as_str() {
+                "menu" => self.open_menu_by_key(chosen, window, cx),
+                "f10" if shift => self.open_menu_by_key(chosen, window, cx),
+                "escape" if chosen.len() == 1 => self.close_pane(window, cx),
+                "escape" => self.choose_none(window, cx),
+                "delete" | "backspace" => self.ask(Verb::Delete, &chosen, window, cx),
                 _ => return,
             }
+        } else {
+            return;
         }
         cx.stop_propagation();
-    }
-
-    /// Does what was asked, after a question when it cannot be undone.
-    fn ask(&mut self, verb: Verb, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = K::get(self.store.read(cx).snapshot(), id) else {
-            return;
-        };
-        let offered = K::verbs(&item).contains(&verb)
-            || extra::offered(&K::extras(&item, self.store.read(cx).snapshot()), verb);
-        if self.store.read(cx).doing(K::NAME, id).is_some() || !offered {
-            return;
-        }
-        if !verb.asks() {
-            self.act(verb, &item, cx);
-            return;
-        }
-        let (question, lost) = K::question(verb, &item);
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &question,
-            Some(&lost),
-            &[
-                PromptButton::ok(verb.name()),
-                PromptButton::cancel("Cancel"),
-            ],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if answer.await == Ok(0) {
-                let _ = this.update(cx, |this, cx| this.act(verb, &item, cx));
-            }
-        })
-        .detach();
-    }
-
-    fn act(&mut self, verb: Verb, item: &K::Item, cx: &mut Context<Self>) {
-        let what = format!("{} {}", verb.name().to_lowercase(), K::name(item));
-        let id = K::id(item).to_owned();
-        self.begin(id, verb.doing(), what, K::action(verb, item), cx);
-    }
-
-    /// Does `deed` to an item, and says what could not be done.
-    fn begin(
-        &mut self,
-        id: String,
-        doing: &'static str,
-        what: String,
-        deed: Deed,
-        cx: &mut Context<Self>,
-    ) {
-        let done = self
-            .store
-            .update(cx, |store, cx| store.act_on(K::NAME, id, doing, deed, cx));
-        self.problem = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = done.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    this.problem = Some(format!("Could not {what}: {error}").into());
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Opens the menu of an item at a point of the window.
-    fn open_menu(
-        &mut self,
-        id: String,
-        at: Point<Pixels>,
-        by_key: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let entries = self.menu_of(&id, cx);
-        if entries.is_empty() {
-            return;
-        }
-        let view = Menu::open(entries, at, by_key, window, cx);
-        let closed = cx.subscribe_in(&view, window, |this, view, _: &DismissEvent, window, cx| {
-            // Not from what took the keyboard, such as the search that was pressed.
-            if view.focus_handle(cx).contains_focused(window, cx) {
-                window.focus(&this.focus, cx);
-            }
-            this.menu = None;
-            cx.notify();
-        });
-        self.menu = Some(OpenMenu {
-            of: id,
-            view,
-            _closed: closed,
-        });
-        cx.notify();
-    }
-
-    /// Under the row of the item, as nothing points anywhere.
-    fn open_menu_by_key(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let index = self.shown.iter().position(|item| K::id(item) == id);
-        let at = table::under(&self.scroll, index.unwrap_or_default());
-        self.open_menu(id, at + point(px(24.), px(0.)), true, window, cx);
-    }
-
-    /// Everything that can be done to an item: its verbs as its buttons have them, what
-    /// else its kind offers, and what can be copied.
-    fn menu_of(&self, id: &str, cx: &mut Context<Self>) -> Vec<menu::Entry> {
-        let store = self.store.read(cx);
-        let Some(item) = K::get(store.snapshot(), id) else {
-            return Vec::new();
-        };
-        let busy = store.doing(K::NAME, id).map(SharedString::from);
-        let refused = K::refused(&item).into_iter();
-        let refused = refused.map(|(verb, why)| (verb, Some(why.into())));
-        let verbs = K::verbs(&item).into_iter().map(|verb| (verb, None));
-        let verbs = verbs.chain(refused).map(|(verb, off)| Offer {
-            off,
-            ..Offer::verb(verb)
-        });
-        let verbs: Vec<_> = verbs.map(Extra::Item).collect();
-        let name = K::name(&item);
-        let mut copies = vec![Extra::Item(Offer {
-            keys: Some(COPY_KEYS),
-            ..Offer::copy("Copy Name", name.clone())
-        })];
-        if id != name {
-            copies.push(Offer::copy("Copy ID", id.to_owned()).into());
-        }
-        let extras = K::extras(&item, store.snapshot());
-        let mut groups = vec![&verbs[..]];
-        groups.extend(extras.split(|extra| matches!(extra, Extra::Rule)));
-        groups.push(&copies);
-        groups.retain(|group| !group.is_empty());
-        let entries = groups.join(&Extra::Rule);
-        self.menu_entries(id, &entries, busy.as_ref(), cx)
-    }
-
-    /// `busy` is what is being done to the item: nothing else can be asked of it then.
-    fn menu_entries(
-        &self,
-        id: &str,
-        extras: &[Extra],
-        busy: Option<&SharedString>,
-        cx: &mut Context<Self>,
-    ) -> Vec<menu::Entry> {
-        let mut entries = Vec::new();
-        for extra in extras {
-            entries.push(match extra {
-                Extra::Rule => menu::Entry::Rule,
-                Extra::Item(offer) => menu::Entry::Item(self.menu_item(id, offer, busy, cx)),
-            });
-        }
-        entries
-    }
-
-    fn menu_item(
-        &self,
-        id: &str,
-        offer: &Offer,
-        busy: Option<&SharedString>,
-        cx: &mut Context<Self>,
-    ) -> MenuItem {
-        let label = offer.label.clone();
-        let (this, id) = (cx.weak_entity(), id.to_owned());
-        let asks = matches!(offer.does, Does::Verb(_) | Does::Ask(_));
-        let busy_with = busy.filter(|_| asks).cloned();
-        let loses = matches!(offer.does, Does::Verb(verb) if verb.asks());
-        let item = match offer.does.clone() {
-            Does::Verb(verb) => MenuItem::new(label, move |window, cx| {
-                let _ = this.update(cx, |this, cx| this.ask(verb, &id, window, cx));
-            }),
-            Does::Ask(asked) => MenuItem::new(label, move |_, cx| {
-                let _ = this.update(cx, |this, cx| this.begin_asked(&id, &asked, cx));
-            }),
-            Does::Work(job) => MenuItem::new(label, move |_, cx| {
-                let _ = this.update(cx, |this, cx| this.begin_work(job(), cx));
-            }),
-            Does::Tell(event) => MenuItem::new(label, move |_, cx| {
-                let _ = this.update(cx, |_, cx| cx.emit(event.clone()));
-            }),
-            Does::Call(call) => {
-                let store = self.store.clone();
-                MenuItem::new(label, move |window, cx| call(&store, window, cx))
-            }
-            Does::Open(extras) => {
-                MenuItem::submenu(label, self.menu_entries(&id, &extras, busy, cx))
-            }
-        };
-        item.icon(offer.icon)
-            .keys(offer.keys)
-            .danger(loses)
-            .off(offer.off.clone().or(busy_with))
-    }
-
-    fn begin_asked(&mut self, id: &str, asked: &Asked, cx: &mut Context<Self>) {
-        if self.store.read(cx).doing(K::NAME, id).is_none() {
-            let (what, deed) = (asked.what.clone(), asked.deed());
-            self.begin(id.to_owned(), asked.doing, what, deed, cx);
-        }
-    }
-
-    fn copy_name(&mut self, _: &crate::Copy, _: &mut Window, cx: &mut Context<Self>) {
-        let id = self.selected.as_deref();
-        let item = id.and_then(|id| K::get(self.store.read(cx).snapshot(), id));
-        if let Some(item) = item {
-            cx.write_to_clipboard(ClipboardItem::new_string(K::name(&item)));
-        }
     }
 
     fn row(
@@ -826,7 +501,7 @@ impl<K: Kind> List<K> {
         let name = K::name(item);
         let id = K::id(item).to_owned();
         let busy = self.store.read(cx).doing(K::NAME, &id);
-        let selected = self.selected.as_ref() == Some(&id);
+        let selected = self.chosen.has(&id);
         // What a screen reader says: the whole row.
         let mut label = Vec::new();
         let cells: Vec<_> = columns
@@ -888,7 +563,7 @@ impl<K: Kind> List<K> {
                     .tab_stop(false)
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        this.ask(verb, &id, window, cx);
+                        this.ask(verb, std::slice::from_ref(&id), window, cx);
                     }))
             })
             .collect();
@@ -902,20 +577,25 @@ impl<K: Kind> List<K> {
                     .children(buttons),
             )
             .when(
-                self.menu.as_ref().is_some_and(|menu| menu.of == id),
                 // It may be another one than the chosen.
+                !selected && self.menu.as_ref().is_some_and(|menu| menu.of.contains(&id)),
                 |row| row.bg(colors.hover),
             )
             .on_mouse_down(MouseButton::Right, {
                 let id = id.clone();
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_menu(id.clone(), event.position, false, window, cx);
+                    // Of all that are chosen, if it is one of them.
+                    let of = if this.chosen.has(&id) {
+                        this.chosen.ids().to_vec()
+                    } else {
+                        vec![id.clone()]
+                    };
+                    this.open_menu(of, event.position, false, window, cx);
                 })
             })
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.select(id.clone(), window, cx);
-                window.focus(&this.focus, cx);
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.press(&id, event.modifiers(), window, cx);
             }))
     }
 
@@ -964,17 +644,6 @@ impl<K: Kind> List<K> {
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.make(window, cx);
             }))
-    }
-
-    /// The line under the table: how many there are, and what can be done to all.
-    fn render_foot(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        K::UNUSED?;
-        let colors = Colors::get(cx);
-        let clean = button("unused", "Delete Unused…", colors)
-            .debug_selector(|| "unused".into())
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_unused(cx)));
-        let count = count(K::NAME, self.shown.len());
-        Some(pane::bar(colors).child(count).child(clean))
     }
 
     fn render_table(&self, cx: &mut Context<Self>) -> impl IntoElement + use<K> {
@@ -1035,7 +704,14 @@ impl<K: Kind> List<K> {
             .child(
                 table::body("table", K::NAME, count, &self.focus, colors)
                     .key_context(KEY_CONTEXT)
-                    .on_action(cx.listener(Self::copy_name))
+                    .on_action(cx.listener(Self::copy_names))
+                    .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.choose_all(cx)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            this.open_menu(Vec::new(), event.position, false, window, cx);
+                        }),
+                    )
                     .on_key_down(cx.listener(Self::on_key))
                     .map(|body| match empty {
                         Some(empty) => body.child(empty),
@@ -1060,55 +736,6 @@ pub fn names(all: &[&str]) -> String {
     match all.len().checked_sub(MOST) {
         None | Some(0) => all.join(", "),
         Some(more) => format!("{} and {more} more", all[..MOST].join(", ")),
-    }
-}
-
-/// What the window asks of a list, whatever is in it.
-pub trait Page {
-    /// The list, and what is open beside it.
-    fn views(&self, cx: &App) -> (AnyView, Option<AnyView>);
-    /// What its **+** says.
-    fn makes(&self) -> Option<&'static str>;
-    fn make(&self, window: &mut Window, cx: &mut App);
-    fn lines(&self, cx: &App) -> Vec<Line>;
-    /// Shows what a line is of.
-    fn show(&self, away: Away, window: &mut Window, cx: &mut App);
-    fn set_on_screen(&self, on_screen: bool, cx: &mut App);
-    fn set_filter(&self, filter: &str, cx: &mut App);
-}
-
-impl<K: Kind> Page for Entity<List<K>> {
-    fn views(&self, cx: &App) -> (AnyView, Option<AnyView>) {
-        (self.clone().into(), self.read(cx).pane(cx))
-    }
-
-    fn makes(&self) -> Option<&'static str> {
-        K::MAKES
-    }
-
-    fn make(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |list, cx| {
-            list.make(window, cx);
-        });
-    }
-
-    fn lines(&self, cx: &App) -> Vec<Line> {
-        self.read(cx).lines(cx)
-    }
-
-    fn show(&self, away: Away, window: &mut Window, cx: &mut App) {
-        match away {
-            Away::Form => self.make(window, cx),
-            Away::Work(work) => self.update(cx, |list, cx| list.show_work(work, cx)),
-        }
-    }
-
-    fn set_on_screen(&self, on_screen: bool, cx: &mut App) {
-        self.update(cx, |list, cx| list.set_on_screen(on_screen, cx));
-    }
-
-    fn set_filter(&self, filter: &str, cx: &mut App) {
-        self.update(cx, |list, cx| list.set_filter(filter, cx));
     }
 }
 
@@ -1153,6 +780,3 @@ impl<K: Kind> Render for List<K> {
             .children(self.menu.as_ref().map(|menu| menu.view.clone()))
     }
 }
-
-#[cfg(test)]
-mod tests;

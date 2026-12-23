@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::docker::{Body, Stopper};
+use crate::docker::Body;
 use crate::logs::{Lines, LogLine};
 
 /// Between two words about how much is done.
@@ -69,17 +69,11 @@ struct Shared {
 #[derive(Default)]
 struct State {
     stopped: bool,
-    /// What ends that it waits for now.
-    waits: Vec<Wait>,
+    /// Ends what it waits for now.
+    end: Option<End>,
 }
 
-enum Wait {
-    /// Dropped, the answer ends.
-    Answer {
-        _stopper: Stopper,
-    },
-    Program(Arc<Mutex<Program>>),
-}
+type End = Box<dyn FnOnce() + Send>;
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
@@ -91,38 +85,21 @@ impl Shared {
         if std::mem::replace(&mut state.stopped, true) {
             return;
         }
-        for wait in state.waits.drain(..) {
-            wait.end();
+        if let Some(end) = state.end.take() {
+            end();
         }
     }
 
     /// Notes what a stop has to end, unless there was one already.
-    fn wait_for(&self, wait: Wait) -> io::Result<()> {
+    fn wait_for(&self, end: End) -> io::Result<()> {
         let mut state = self.state();
         if state.stopped {
-            wait.end();
+            end();
             return Err(io::ErrorKind::Interrupted.into());
         }
         // One after the other: what it waited for before has ended.
-        state.waits = vec![wait];
+        state.end = Some(end);
         Ok(())
-    }
-}
-
-impl Wait {
-    fn end(self) {
-        let Self::Program(program) = self else {
-            return;
-        };
-        program.lock().expect("never poisoned").ask_to_stop();
-        thread::spawn(move || {
-            let deadline = Instant::now() + GRACE;
-            while !program.lock().expect("never poisoned").is_over() && Instant::now() < deadline {
-                thread::sleep(LOOK);
-            }
-            // Also what it left behind, which may hold its output open for ever.
-            program.lock().expect("never poisoned").kill();
-        });
     }
 }
 
@@ -134,6 +111,19 @@ struct Program {
 }
 
 impl Program {
+    /// Asks it to stop, and sees to it that it does.
+    fn end(program: Arc<Mutex<Self>>) {
+        program.lock().expect("never poisoned").ask_to_stop();
+        thread::spawn(move || {
+            let deadline = Instant::now() + GRACE;
+            while !program.lock().expect("never poisoned").is_over() && Instant::now() < deadline {
+                thread::sleep(LOOK);
+            }
+            // Also what it left behind, which may hold its output open for ever.
+            program.lock().expect("never poisoned").kill();
+        });
+    }
+
     fn wait(program: &Mutex<Self>) -> io::Result<ExitStatus> {
         loop {
             // Not held while waiting: a stop needs it.
@@ -278,7 +268,11 @@ impl Worker {
             child,
             is_gone: false,
         }));
-        let waits = self.shared.wait_for(Wait::Program(program.clone()));
+        let waits = {
+            let program = program.clone();
+            self.shared
+                .wait_for(Box::new(move || Program::end(program)))
+        };
         let last = thread::scope(|scope| {
             let errors = scope.spawn(|| self.read(errors, true));
             let _ = self.read(out, false);
@@ -323,8 +317,8 @@ impl Worker {
     /// a push and a load do: how much of all layers is there, and what else it says as
     /// output. A stop ends the connection, and Docker gives up with it.
     pub fn follow(&self, answer: Body) -> io::Result<()> {
-        let _stopper = answer.stopper()?;
-        self.shared.wait_for(Wait::Answer { _stopper })?;
+        let stopper = answer.stopper()?;
+        self.shared.wait_for(Box::new(move || drop(stopper)))?;
         let mut layers = Layers::default();
         for line in BufReader::new(answer).lines() {
             let line = line?;

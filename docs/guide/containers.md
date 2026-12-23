@@ -15,6 +15,12 @@ is at the top: ⌘F on a Mac, Ctrl+F on Linux.
 
 The buttons at the end of each line do that, and so do those of an open container.
 
+A click with the right button opens a menu with the same and more, such as **Copy Name** and **Copy ID**. The
+menu key and Shift+F10 open it for the line you are at. What cannot be done now says why.
+
+For several at once, press more lines with ⌘ on a Mac or Ctrl on Linux, or up to one with Shift. What can be
+done to them is under the list, and in the menu.
+
 Deleting a container loses what it wrote outside its volumes. The volumes and the image stay.
 
 ## Work with a Compose project

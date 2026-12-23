@@ -282,7 +282,7 @@ Every page of the app can be worked in, without a terminal. What an item can do 
 buttons, in a menu under the right mouse button and by the keyboard; what a page can make is
 behind its **+**, and in the middle of the page while it is empty.
 
-- [ ] **What all pages share:** the context menu, as hideGit's; the **+** and its form, as
+- [x] **What all pages share:** the context menu, as hideGit's; the **+** and its form, as
       Machines has them; work that takes time shown while it goes, with its output, and
       stopped by the user; *Copy name* and *Copy ID* everywhere; several items chosen at
       once; *Delete unused…*, which first says what goes and how much space comes back.
@@ -296,7 +296,7 @@ behind its **+**, and in the middle of the page while it is empty.
       to a file, load from one, what uses it.
 - [ ] **Volumes.** + makes one. Menu: its files, duplicate, export to a file, import from one,
       what uses it.
-- [ ] **Networks.** + makes one: name, subnet, whether it reaches outside. Menu: connect and
+- [x] **Networks.** + makes one: name, subnet, whether it reaches outside. Menu: connect and
       disconnect containers.
 - [ ] **Builds.** + builds a folder: Dockerfile, tag, processors, arguments. Menu: build
       again, the image it made, its folder, its output; the cache's size, and clearing it.

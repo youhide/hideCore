@@ -10,6 +10,7 @@ mod activity;
 mod at_login;
 mod builds;
 mod choices;
+mod chosen;
 mod chrome;
 mod commands;
 mod container;

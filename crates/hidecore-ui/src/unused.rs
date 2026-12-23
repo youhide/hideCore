@@ -25,8 +25,6 @@ pub struct Leftovers {
     pub what: What,
     /// What makes them unused.
     pub about: &'static str,
-    /// What deleting them loses.
-    pub lost: &'static str,
 }
 
 pub struct UnusedPane {
@@ -34,6 +32,8 @@ pub struct UnusedPane {
     /// The page's items, in lower case and plural.
     name: &'static str,
     of: &'static Leftovers,
+    /// What deleting them loses.
+    lost: String,
     found: Option<Result<Vec<Unused>, SharedString>>,
     /// Those to delete, by ID.
     chosen: BTreeSet<String>,
@@ -47,6 +47,7 @@ impl UnusedPane {
         store: Entity<Store>,
         name: &'static str,
         of: &'static Leftovers,
+        lost: String,
         cx: &mut Context<Self>,
     ) -> Self {
         let found = store
@@ -60,6 +61,7 @@ impl UnusedPane {
             store,
             name,
             of,
+            lost,
             found: None,
             chosen: BTreeSet::new(),
             _reading: reading,
@@ -122,7 +124,7 @@ impl UnusedPane {
             return self.begin(chosen, cx);
         }
         let question = format!("Delete {} with their data?", count(self.name, chosen.len()));
-        let lost = format!("{}. {}", names(&precious), self.of.lost);
+        let lost = format!("{}. {}", names(&precious), self.lost);
         let answer = window.prompt(
             PromptLevel::Warning,
             &question,
@@ -226,14 +228,17 @@ impl UnusedPane {
             .iter()
             .map(|one| self.render_one(one, cx))
             .collect();
-        let word = |text: &'static str| div().text_xs().text_color(colors.muted).child(text);
+        let word = |text: &str| {
+            let text = text.to_owned();
+            div().text_xs().text_color(colors.muted).child(text)
+        };
         vec![
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .child(word(self.of.about))
-                .child(word(self.of.lost)),
+                .child(word(&self.lost)),
             head,
             div().flex().flex_col().mx(px(-8.)).children(rows),
         ]

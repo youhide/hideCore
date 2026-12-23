@@ -1,0 +1,414 @@
+//! What a list does to its items: from the buttons of a row, its menu, the keys, and the
+//! line under the table while several are chosen. All of them come through
+//! [`List::ask`].
+
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::extra::{self, Asked, Does, Offer};
+use crate::menu::{self, MenuItem};
+use crate::pane;
+
+/// The most that is said of what went wrong with several.
+const MOST_PROBLEMS: usize = 4;
+
+pub(super) struct OpenMenu {
+    /// The items it is about, whose rows are marked meanwhile. None for that of the page.
+    pub of: Vec<String>,
+    pub view: Entity<Menu>,
+    _closed: Subscription,
+}
+
+/// One thing to do, to one item.
+struct Task {
+    id: String,
+    doing: &'static str,
+    /// What could not be done, if it cannot, such as `stop web`.
+    what: String,
+    deed: Deed,
+}
+
+impl<K: Kind> List<K> {
+    /// The items of these IDs that are still there.
+    fn items(&self, ids: &[String], cx: &App) -> Vec<K::Item> {
+        let snapshot = self.store.read(cx).snapshot();
+        let mut all = K::find(snapshot, "", K::COLUMNS[0].0, false);
+        all.retain(|item| ids.iter().any(|id| id == K::id(item)));
+        all
+    }
+
+    /// Whether `verb` can be done to an item now.
+    fn can(&self, verb: Verb, item: &K::Item, cx: &App) -> bool {
+        let store = self.store.read(cx);
+        store.doing(K::NAME, K::id(item)).is_none()
+            && (K::verbs(item).contains(&verb)
+                || extra::offered(&K::extras(item, store.snapshot()), verb))
+    }
+
+    /// Does what was asked to those of the items it can be done to, after a question when
+    /// it cannot be undone.
+    pub(super) fn ask(
+        &mut self,
+        verb: Verb,
+        ids: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut items = self.items(ids, cx);
+        items.retain(|item| self.can(verb, item, cx));
+        if items.is_empty() {
+            return;
+        }
+        if !verb.asks() {
+            return self.act(verb, &items, cx);
+        }
+        let (question, lost) = match &items[..] {
+            [item] => K::question(verb, item),
+            items => {
+                let all: Vec<_> = items.iter().map(K::name).collect();
+                let all: Vec<_> = all.iter().map(String::as_str).collect();
+                (
+                    format!("{} {}?", verb.name(), count(K::NAME, items.len())),
+                    format!("{}. {}", names(&all), K::lost(verb, items)),
+                )
+            }
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &question,
+            Some(&lost),
+            &[
+                PromptButton::ok(verb.name()),
+                PromptButton::cancel("Cancel"),
+            ],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |this, cx| this.act(verb, &items, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn act(&mut self, verb: Verb, items: &[K::Item], cx: &mut Context<Self>) {
+        let tasks = items.iter().map(|item| Task {
+            id: K::id(item).to_owned(),
+            doing: verb.doing(),
+            what: format!("{} {}", verb.name().to_lowercase(), K::name(item)),
+            deed: K::action(verb, item),
+        });
+        self.begin(tasks.collect(), cx);
+    }
+
+    /// Does all of it at once, and says what could not be done.
+    fn begin(&mut self, tasks: Vec<Task>, cx: &mut Context<Self>) {
+        let done = tasks.into_iter().map(|task| {
+            let done = self.store.update(cx, |store, cx| {
+                store.act_on(K::NAME, task.id, task.doing, task.deed, cx)
+            });
+            (task.what, done)
+        });
+        let done: Vec<_> = done.collect();
+        self.problem = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let mut problems = Vec::new();
+            for (what, done) in done {
+                if let Err(error) = done.await {
+                    problems.push(format!("Could not {what}: {error}"));
+                }
+            }
+            let more = problems.len().saturating_sub(MOST_PROBLEMS);
+            if more > 0 {
+                problems.truncate(MOST_PROBLEMS);
+                problems.push(format!("And {more} more."));
+            }
+            let _ = this.update(cx, |this, cx| {
+                if !problems.is_empty() {
+                    this.problem = Some(problems.join("\n").into());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn begin_asked(&mut self, id: &str, asked: &Asked, cx: &mut Context<Self>) {
+        if self.store.read(cx).doing(K::NAME, id).is_none() {
+            let task = Task {
+                id: id.to_owned(),
+                doing: asked.doing,
+                what: asked.what.clone(),
+                deed: asked.deed(),
+            };
+            self.begin(vec![task], cx);
+        }
+    }
+
+    /// Opens the menu of items at a point of the window, or without any that of the page.
+    pub(super) fn open_menu(
+        &mut self,
+        ids: Vec<String>,
+        at: Point<Pixels>,
+        by_key: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = match &ids[..] {
+            [] => self.menu_of_page(cx),
+            [id] => self.menu_of(id, cx),
+            ids => self.menu_of_several(ids, cx),
+        };
+        if entries.is_empty() {
+            return;
+        }
+        let view = Menu::open(entries, at, by_key, window, cx);
+        let closed = cx.subscribe_in(&view, window, |this, view, _: &DismissEvent, window, cx| {
+            // Not from what took the keyboard, such as the search that was pressed.
+            if view.focus_handle(cx).contains_focused(window, cx) {
+                window.focus(&this.focus, cx);
+            }
+            this.menu = None;
+            cx.notify();
+        });
+        self.menu = Some(OpenMenu {
+            of: ids,
+            view,
+            _closed: closed,
+        });
+        cx.notify();
+    }
+
+    /// Under the row the keyboard is at, as nothing points anywhere.
+    pub(super) fn open_menu_by_key(
+        &mut self,
+        ids: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut shown = self.shown.iter();
+        let index = shown.position(|item| self.chosen.at() == Some(K::id(item)));
+        let at = table::under(&self.scroll, index.unwrap_or_default());
+        self.open_menu(ids, at + point(px(24.), px(0.)), true, window, cx);
+    }
+
+    /// Everything that can be done to an item: its verbs as its buttons have them, what
+    /// else its kind offers, and what can be copied.
+    fn menu_of(&self, id: &String, cx: &mut Context<Self>) -> Vec<menu::Entry> {
+        let store = self.store.read(cx);
+        let Some(item) = K::get(store.snapshot(), id) else {
+            return Vec::new();
+        };
+        let busy = store.doing(K::NAME, id).map(SharedString::from);
+        let refused = K::refused(&item).into_iter();
+        let refused = refused.map(|(verb, why)| (verb, Some(why.into())));
+        let verbs = K::verbs(&item).into_iter().map(|verb| (verb, None));
+        let verbs = verbs.chain(refused).map(|(verb, off)| Offer {
+            off,
+            ..Offer::verb(verb)
+        });
+        let verbs: Vec<_> = verbs.map(Extra::Item).collect();
+        let extras = K::extras(&item, store.snapshot());
+        let copies = copies(&[K::name(&item)], std::slice::from_ref(id));
+        let mut groups = vec![&verbs[..]];
+        groups.extend(extras.split(|extra| matches!(extra, Extra::Rule)));
+        groups.push(&copies);
+        groups.retain(|group| !group.is_empty());
+        let entries = groups.join(&Extra::Rule);
+        self.menu_entries(std::slice::from_ref(id), &entries, busy.as_ref(), cx)
+    }
+
+    /// The verbs that can be done to some of these items, and to how many.
+    fn verbs_of_several(&self, ids: &[String], cx: &App) -> Vec<(Verb, usize)> {
+        let store = self.store.read(cx);
+        let mut verbs = BTreeMap::new();
+        for item in self.items(ids, cx) {
+            if store.doing(K::NAME, K::id(&item)).is_some() {
+                continue;
+            }
+            for verb in K::verbs(&item) {
+                *verbs.entry(verb).or_default() += 1;
+            }
+        }
+        verbs.retain(|verb, _| verb.is_for_several());
+        verbs.into_iter().collect()
+    }
+
+    fn menu_of_several(&self, ids: &[String], cx: &mut Context<Self>) -> Vec<menu::Entry> {
+        let verbs = self.verbs_of_several(ids, cx);
+        let mut entries: Vec<_> = verbs
+            .into_iter()
+            .map(|(verb, count)| {
+                Extra::Item(Offer {
+                    label: of_several(verb, count).into(),
+                    ..Offer::verb(verb)
+                })
+            })
+            .collect();
+        if !entries.is_empty() {
+            entries.push(Extra::Rule);
+        }
+        let items = self.items(ids, cx);
+        let ids: Vec<_> = items.iter().map(|item| K::id(item).to_owned()).collect();
+        entries.extend(copies(&items.iter().map(K::name).collect::<Vec<_>>(), &ids));
+        self.menu_entries(&ids, &entries, None, cx)
+    }
+
+    /// Where no row is: what the page makes, and what can be done to all.
+    fn menu_of_page(&self, cx: &mut Context<Self>) -> Vec<menu::Entry> {
+        let this = cx.weak_entity();
+        let item = |label: &'static str, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let this = this.clone();
+            menu::Entry::Item(MenuItem::new(label, move |window, cx| {
+                let _ = this.update(cx, |this, cx| act(this, window, cx));
+            }))
+        };
+        let mut entries = Vec::new();
+        entries.extend(K::MAKES.map(|label| {
+            item(label, |this, window, cx| {
+                this.make(window, cx);
+            })
+        }));
+        entries.extend(K::UNUSED.map(|_| item(DELETE_UNUSED, |this, _, cx| this.show_unused(cx))));
+        if !self.shown.is_empty() {
+            entries.push(item("Select All", |this, _, cx| this.choose_all(cx)));
+        }
+        entries
+    }
+
+    /// `busy` is what is being done to the item: nothing else can be asked of it then.
+    fn menu_entries(
+        &self,
+        ids: &[String],
+        extras: &[Extra],
+        busy: Option<&SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Vec<menu::Entry> {
+        let mut entries = Vec::new();
+        for extra in extras {
+            entries.push(match extra {
+                Extra::Rule => menu::Entry::Rule,
+                Extra::Item(offer) => menu::Entry::Item(self.menu_item(ids, offer, busy, cx)),
+            });
+        }
+        entries
+    }
+
+    fn menu_item(
+        &self,
+        ids: &[String],
+        offer: &Offer,
+        busy: Option<&SharedString>,
+        cx: &mut Context<Self>,
+    ) -> MenuItem {
+        let label = offer.label.clone();
+        let (this, ids) = (cx.weak_entity(), ids.to_vec());
+        let asks = matches!(offer.does, Does::Verb(_) | Does::Ask(_));
+        let busy_with = busy.filter(|_| asks).cloned();
+        let loses = matches!(offer.does, Does::Verb(verb) if verb.asks());
+        let item = match offer.does.clone() {
+            Does::Verb(verb) => MenuItem::new(label, move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.ask(verb, &ids, window, cx));
+            }),
+            Does::Ask(asked) => MenuItem::new(label, move |_, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    for id in &ids {
+                        this.begin_asked(id, &asked, cx);
+                    }
+                });
+            }),
+            Does::Work(job) => MenuItem::new(label, move |_, cx| {
+                let _ = this.update(cx, |this, cx| this.begin_work(job(), cx));
+            }),
+            Does::Tell(event) => MenuItem::new(label, move |_, cx| {
+                let _ = this.update(cx, |_, cx| cx.emit(event.clone()));
+            }),
+            Does::Call(call) => {
+                let store = self.store.clone();
+                MenuItem::new(label, move |window, cx| call(&store, window, cx))
+            }
+            Does::Open(extras) => {
+                MenuItem::submenu(label, self.menu_entries(&ids, &extras, busy, cx))
+            }
+        };
+        item.icon(offer.icon)
+            .keys(offer.keys)
+            .danger(loses)
+            .off(offer.off.clone().or(busy_with))
+    }
+
+    pub(super) fn copy_names(&mut self, _: &crate::Copy, _: &mut Window, cx: &mut Context<Self>) {
+        let items = self.items(self.chosen.ids(), cx);
+        if !items.is_empty() {
+            let names: Vec<_> = items.iter().map(K::name).collect();
+            cx.write_to_clipboard(ClipboardItem::new_string(names.join("\n")));
+        }
+    }
+
+    /// The line under the table: what can be done to the several that are chosen, and
+    /// otherwise how many there are and what can be done to all.
+    pub(super) fn render_foot(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let colors = Colors::get(cx);
+        if self.chosen.is_several() {
+            let ids = self.chosen.ids();
+            let verbs = self.verbs_of_several(ids, cx).into_iter();
+            let buttons = verbs.map(|(verb, count)| {
+                let ask = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    let ids = this.chosen.ids().to_vec();
+                    this.ask(verb, &ids, window, cx);
+                });
+                button(verb.name(), of_several(verb, count), colors)
+                    .debug_selector(|| format!("several: {}", verb.name()))
+                    .on_click(ask)
+            });
+            let buttons: Vec<_> = buttons.collect();
+            let none = cx.listener(|this, _: &ClickEvent, window, cx| this.choose_none(window, cx));
+            let none = icon_button("none", Icon::Close, "Choose none", colors).on_click(none);
+            let count = format!("{} chosen", self.chosen.ids().len());
+            return Some(
+                pane::bar(colors).gap_3().pr_2().child(count).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .children(buttons)
+                        .child(none),
+                ),
+            );
+        }
+        K::UNUSED?;
+        let clean = button("unused", DELETE_UNUSED, colors)
+            .debug_selector(|| "unused".into())
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_unused(cx)));
+        let count = count(K::NAME, self.shown.len());
+        Some(pane::bar(colors).child(count).child(clean))
+    }
+}
+
+const DELETE_UNUSED: &str = "Delete Unused…";
+
+/// `Stop 2`, or `Delete 3…`.
+fn of_several(verb: Verb, count: usize) -> String {
+    let more = if verb.asks() { "…" } else { "" };
+    format!("{} {count}{more}", verb.name())
+}
+
+/// What can be copied: the names, and the IDs where those are something else. Of
+/// several, each on a line.
+fn copies(names: &[String], ids: &[String]) -> Vec<Extra> {
+    let several = names.len() > 1;
+    let (name, id) = if several {
+        ("Copy Names", "Copy IDs")
+    } else {
+        ("Copy Name", "Copy ID")
+    };
+    let mut copies = vec![Extra::Item(Offer {
+        keys: Some(COPY_KEYS),
+        ..Offer::copy(name, names.join("\n"))
+    })];
+    if names != ids {
+        copies.push(Offer::copy(id, ids.join("\n")).into());
+    }
+    copies
+}

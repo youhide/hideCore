@@ -102,6 +102,10 @@ impl Kind for Builds {
             "Its steps and their output go. The image it made and the build cache stay.".to_owned(),
         )
     }
+
+    fn lost(_: Verb, _: &[Build]) -> String {
+        "Their steps and output go. The images they made and the build cache stay.".to_owned()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -39,7 +39,6 @@ impl Kind for Volumes {
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Volumes,
         about: "No container has these, running or not. A project that was taken down may still have its data here, so those with a name are only deleted if you choose them.",
-        lost: "Everything in them is lost, and cannot be brought back.",
     });
     const VERBS: usize = 1;
     const HINT: &'static str = "Try: docker volume create data";
@@ -91,6 +90,10 @@ impl Kind for Volumes {
             format!("Delete the volume {}?", used.item.name),
             format!("{users}Everything in it is lost, and cannot be brought back."),
         )
+    }
+
+    fn lost(_: Verb, _: &[Used<Volume>]) -> String {
+        "Everything in them is lost, and cannot be brought back.".to_owned()
     }
 
     fn opened(store: &Store) {
