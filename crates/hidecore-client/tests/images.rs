@@ -176,7 +176,7 @@ fn an_image_goes_to_a_registry_and_comes_back() {
     let address = port.local_addr().unwrap().to_string();
     drop(port);
     let listen = format!("REGISTRY_HTTP_ADDR={address}");
-    docker.docker(&["pull", "-q", REGISTRY]);
+    docker.have(REGISTRY);
     let run_it = ["run", "-d", "--name", "registry", "--network", "host"];
     let quiet = [
         "-e",
