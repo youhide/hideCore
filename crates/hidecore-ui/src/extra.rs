@@ -52,10 +52,6 @@ pub enum Does {
     /// Asks the engine for something, and shows that as it does for a verb.
     Ask(Asked),
     /// Begins work that takes time, and shows how it goes.
-    #[allow(
-        dead_code,
-        reason = "for the pages that pull, build and start projects"
-    )]
     Work(Rc<dyn Fn() -> Job>),
     /// Opens the item beside the list, at the tab of this title.
     Look(&'static str),
@@ -143,10 +139,6 @@ impl Offer {
     }
 
     /// Begins work that takes time.
-    #[allow(
-        dead_code,
-        reason = "for the pages that pull, build and start projects"
-    )]
     pub fn work(label: impl Into<SharedString>, job: impl Fn() -> Job + 'static) -> Self {
         Self::new(label, Does::Work(Rc::new(job)))
     }
