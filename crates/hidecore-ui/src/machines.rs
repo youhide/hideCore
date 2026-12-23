@@ -8,6 +8,7 @@ use hidecore_core::machine::Machine;
 
 use crate::list::{Cell, Kind, Verb};
 use crate::machine::MachinePane;
+use crate::new_machine::NewMachine;
 use crate::store::Deed;
 use crate::table::Width;
 
@@ -24,6 +25,7 @@ impl Kind for Machines {
     type Item = Machine;
     type Column = Column;
     type Pane = MachinePane;
+    type Form = NewMachine;
 
     const NAME: &'static str = "machines";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[
@@ -33,9 +35,10 @@ impl Kind for Machines {
         (Column::Use, "In use by", Width::Fixed(130.)),
         (Column::Ports, "Ports", Width::Fixed(130.)),
     ];
+    const MAKES: Option<&'static str> = Some("New Machine");
     const VERBS: usize = 4;
     const SHELL: bool = true;
-    const HINT: &'static str = "The + above makes one: a Linux system of its own, with your files.";
+    const HINT: &'static str = "Each is a Linux system of its own, with your files.";
 
     fn find(snapshot: &Snapshot, filter: &str, column: Column, descending: bool) -> Vec<Machine> {
         show::machines(&snapshot.machines, filter, column, descending)

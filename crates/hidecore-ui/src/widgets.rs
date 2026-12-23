@@ -82,6 +82,7 @@ pub fn button(id: impl Into<ElementId>, label: &'static str, colors: Colors) -> 
 /// The button that goes on, of which a view has one at most.
 pub fn main_button(id: &'static str, label: &'static str, colors: Colors) -> Stateful<Div> {
     worded(id, label, colors)
+        .debug_selector(|| id.into())
         .px_4()
         .h(px(32.))
         .text_sm()
@@ -191,7 +192,7 @@ pub enum Tone {
 
 /// A line of news under the sections, with what can be done about it.
 pub fn strip(
-    id: &'static str,
+    id: impl Into<ElementId>,
     text: String,
     tone: Tone,
     actions: Vec<AnyElement>,

@@ -12,6 +12,7 @@ use hidecore_client::show::{self, BuildColumn as Column, Mood};
 use hidecore_client::time::Time;
 
 use crate::engine;
+use crate::form::NoForm;
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{self, LINE_HEIGHT, Pane, PaneEvent, code_line, group, pair};
 use crate::scroll_bar;
@@ -29,6 +30,7 @@ impl Kind for Builds {
     type Item = Build;
     type Column = Column;
     type Pane = BuildPane;
+    type Form = NoForm;
 
     const NAME: &'static str = "builds";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[

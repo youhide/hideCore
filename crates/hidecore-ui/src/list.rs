@@ -20,6 +20,7 @@ use hidecore_client::show::Mood;
 
 use crate::engine;
 use crate::extra::{self, Asked, Does, Extra, Offer};
+use crate::form::{Form, FormEvent};
 use crate::icons::Icon;
 use crate::menu::{self, Menu, MenuItem};
 use crate::pane::{Pane, PaneEvent};
@@ -28,7 +29,7 @@ use crate::shown;
 use crate::store::{Deed, Store};
 use crate::table::{self, Width};
 use crate::theme::Colors;
-use crate::widgets::{dot, icon_button, problem_bar};
+use crate::widgets::{Tone, dot, icon_button, main_button, problem_bar};
 
 const KEY_CONTEXT: &str = "List";
 
@@ -134,12 +135,16 @@ pub trait Kind: Sized + 'static {
     type Item: Clone + 'static;
     type Column: Copy + PartialEq + 'static;
     type Pane: Pane;
+    /// Makes one: [`NoForm`](crate::form::NoForm) where [`Self::MAKES`] is nothing.
+    type Form: Form;
 
     /// In lower case and plural, such as `containers`.
     const NAME: &'static str;
     const COLUMNS: &'static [(Self::Column, &'static str, Width)];
     /// How many of the columns stay next to the open pane.
     const BESIDE: usize = 2;
+    /// What its **+** says, such as `New Network`, for a page that makes something.
+    const MAKES: Option<&'static str> = None;
     /// The most verbs an item can have at once.
     const VERBS: usize;
     /// Whether a shell is one of them. Beside the open pane, which has it
@@ -204,8 +209,6 @@ pub enum ListEvent {
     Container(String),
     /// To show a machine, by name.
     Machine(String),
-    /// To show what is being made.
-    New,
 }
 
 pub struct List<K: Kind> {
@@ -215,11 +218,13 @@ pub struct List<K: Kind> {
     /// What the table shows.
     shown: Vec<K::Item>,
     selected: Option<String>,
-    pane: Option<(Entity<K::Pane>, Subscription)>,
-    /// Whether the window has something of its own beside the list.
-    beside: bool,
-    /// What is being made, by name: an item once it is there.
-    new: Option<SharedString>,
+    beside: Option<Beside<K>>,
+    /// What makes one, while it is open or making.
+    form: Option<(Entity<K::Form>, [Subscription; 2])>,
+    /// What was made, to be opened once Docker has told of it.
+    awaited: Option<String>,
+    /// Whether its section shows.
+    on_screen: bool,
     problem: Option<SharedString>,
     menu: Option<OpenMenu>,
     /// Draws the table again every second, while it moves.
@@ -227,6 +232,16 @@ pub struct List<K: Kind> {
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     _news: Subscription,
+}
+
+/// What has a part of the width.
+enum Beside<K: Kind> {
+    /// The selected item, up close.
+    Item {
+        pane: Entity<K::Pane>,
+        _events: Subscription,
+    },
+    Form,
 }
 
 struct OpenMenu {
@@ -247,9 +262,10 @@ impl<K: Kind> List<K> {
             sort: K::order(),
             shown: Vec::new(),
             selected: None,
-            pane: None,
-            beside: false,
-            new: None,
+            beside: None,
+            form: None,
+            awaited: None,
+            on_screen: false,
             problem: None,
             menu: None,
             clock: None,
@@ -259,11 +275,13 @@ impl<K: Kind> List<K> {
         }
     }
 
-    /// The open item up close, for the window to put beside the list. `None`
-    /// also while there is no list to show.
+    /// What is open beside the list, for the window to put there. An item only while
+    /// there is a list to show.
     pub fn pane(&self, cx: &gpui::App) -> Option<AnyView> {
-        let (pane, _) = self.pane.as_ref()?;
-        self.instead(cx).is_none().then(|| pane.clone().into())
+        match self.beside.as_ref()? {
+            Beside::Item { pane, .. } => self.instead(cx).is_none().then(|| pane.clone().into()),
+            Beside::Form => self.form.as_ref().map(|(form, _)| form.clone().into()),
+        }
     }
 
     /// What shows while there is no list to show.
@@ -274,32 +292,92 @@ impl<K: Kind> List<K> {
         engine::instead_of_list(&self.store, cx)
     }
 
-    /// Makes room for something of the window's beside the list, in the place
-    /// of the open item, or takes it back.
-    pub fn make_room(&mut self, room: bool, cx: &mut Context<Self>) {
-        self.beside = room;
-        if room {
-            self.selected = None;
-            self.pane = None;
+    /// Whether the list has only part of the width.
+    fn is_narrow(&self) -> bool {
+        self.beside.is_some()
+    }
+
+    /// Its section shows, or does no longer.
+    pub fn set_on_screen(&mut self, on_screen: bool, cx: &mut Context<Self>) {
+        self.on_screen = on_screen;
+        if on_screen {
+            K::opened(self.store.read(cx));
+        } else {
+            self.menu = None;
         }
+    }
+
+    /// Shows the form that makes an item, or how the one it makes goes, and returns it to
+    /// be filled in by who asked.
+    pub fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<K::Form> {
+        let form = match &self.form {
+            Some((form, _)) => form.clone(),
+            None => {
+                let store = self.store.clone();
+                let form = cx.new(|cx| K::Form::new(store, window, cx));
+                let events = shown::subscribe(&form, cx, Self::form_asked);
+                let news = cx.observe(&form, |_, _, cx| cx.notify());
+                self.form = Some((form.clone(), [events, news]));
+                form
+            }
+        };
+        self.put_beside(Some(Beside::Form), cx);
+        form.update(cx, |form, cx| form.focus(window, cx));
+        form
+    }
+
+    /// Puts something beside the list that is no item, or nothing.
+    fn put_beside(&mut self, what: Option<Beside<K>>, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.beside = what;
         cx.notify();
     }
 
-    /// What is being made has its own row until it is there.
-    pub fn set_new(&mut self, name: Option<SharedString>, cx: &mut Context<Self>) {
-        if self.new != name {
-            self.new = name;
-            cx.notify();
+    fn form_asked(
+        &mut self,
+        form: &Entity<K::Form>,
+        event: &FormEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // An item may have been opened meanwhile.
+        let in_its_place = matches!(self.beside, Some(Beside::Item { .. }));
+        match event {
+            FormEvent::Failed if in_its_place => return cx.notify(),
+            FormEvent::Failed => return self.put_beside(Some(Beside::Form), cx),
+            // What is being made goes on, and + shows it again.
+            FormEvent::Close if form.read(cx).making().is_some() => {}
+            FormEvent::Close | FormEvent::Made(_) => self.form = None,
+        }
+        if in_its_place {
+            return cx.notify();
+        }
+        self.put_beside(None, cx);
+        if self.on_screen {
+            window.focus(&self.focus, cx);
+            if let FormEvent::Made(id) = event {
+                self.awaited = Some(id.clone());
+                self.open_awaited(cx);
+            }
         }
     }
 
-    /// Whether the list has only part of the width.
-    fn is_narrow(&self) -> bool {
-        self.beside || self.pane.is_some()
+    /// Opens what was made, if it is in the list by now.
+    fn open_awaited(&mut self, cx: &mut Context<Self>) {
+        let is_there = |id: &String| K::get(self.store.read(cx).snapshot(), id).is_some();
+        if let Some(id) = self.awaited.take_if(|id| is_there(id)) {
+            let this = cx.weak_entity();
+            shown::in_window(cx, move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.select(id, window, cx));
+            });
+        }
     }
 
-    pub fn opened(&mut self, cx: &mut Context<Self>) {
-        K::opened(self.store.read(cx));
+    /// How the making goes, in a line, while the form is out of sight.
+    pub fn line(&self, cx: &gpui::App) -> Option<(String, Tone)> {
+        let (form, _) = self.form.as_ref()?;
+        let in_sight = self.on_screen && matches!(self.beside, Some(Beside::Form));
+        form.read(cx).line().filter(|_| !in_sight)
     }
 
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
@@ -316,9 +394,10 @@ impl<K: Kind> List<K> {
             && K::is_known(snapshot)
             && K::get(snapshot, id).is_none()
         {
-            self.selected = None;
-            self.pane = None;
+            self.put_beside(None, cx);
         }
+        self.open_awaited(cx);
+        let snapshot = self.store.read(cx).snapshot();
         if !K::moves(snapshot) {
             self.clock = None;
         } else if self.clock.is_none() {
@@ -345,13 +424,19 @@ impl<K: Kind> List<K> {
         if self.selected.as_ref() == Some(&id) {
             return;
         }
-        match &self.pane {
-            Some((pane, _)) => pane.update(cx, |pane, cx| pane.show(id.clone(), cx)),
-            None => {
+        self.awaited = None;
+        match &self.beside {
+            Some(Beside::Item { pane, .. }) => {
+                pane.update(cx, |pane, cx| pane.show(id.clone(), cx))
+            }
+            _ => {
                 let store = self.store.clone();
                 let pane = cx.new(|cx| K::Pane::new(store, id.clone(), cx));
                 let events = shown::subscribe(&pane, cx, Self::pane_asked);
-                self.pane = Some((pane, events));
+                self.beside = Some(Beside::Item {
+                    pane,
+                    _events: events,
+                });
             }
         }
         if let Some(index) = self.shown.iter().position(|item| K::id(item) == id) {
@@ -381,10 +466,8 @@ impl<K: Kind> List<K> {
     }
 
     fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = None;
-        self.pane = None;
+        self.put_beside(None, cx);
         window.focus(&self.focus, cx);
-        cx.notify();
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -717,6 +800,20 @@ impl<K: Kind> List<K> {
             }))
     }
 
+    /// What an empty page says, and the button that makes the first one.
+    fn render_nothing(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let colors = Colors::get(cx);
+        let message = engine::message(format!("No {} yet", K::NAME), K::HINT, colors);
+        message.children(K::MAKES.map(|label| {
+            let make = cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.make(window, cx);
+            });
+            main_button("make-first", label, colors)
+                .mt_2()
+                .on_click(make)
+        }))
+    }
+
     /// The row of what is being made, which opens how that goes.
     fn new_row(
         &self,
@@ -745,7 +842,9 @@ impl<K: Kind> List<K> {
             .flex_none()
             .children(cells)
             .child(table::cell(K::actions(self.is_narrow())).pr_0())
-            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ListEvent::New)))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.make(window, cx);
+            }))
     }
 
     fn render_table(&self, cx: &mut Context<Self>) -> impl IntoElement + use<K> {
@@ -784,9 +883,11 @@ impl<K: Kind> List<K> {
         .track_scroll(&self.scroll)
         .size_full();
         let rows = scroll_bar::list("rows", "Rows", &self.scroll, rows).without_keys();
-        let empty = (count == 0 && self.new.is_none()).then(|| {
+        let new = self.form.as_ref();
+        let new = new.and_then(|(form, _)| form.read(cx).making());
+        let empty = (count == 0 && new.is_none()).then(|| {
             if self.filter.trim().is_empty() {
-                engine::message(format!("No {} yet", K::NAME), K::HINT, colors)
+                self.render_nothing(cx)
             } else {
                 engine::message("Nothing found", "Nothing here matches the search.", colors)
             }
@@ -800,11 +901,7 @@ impl<K: Kind> List<K> {
                     .children(headers)
                     .child(table::cell(K::actions(self.is_narrow())).pr_0()),
             )
-            .children(
-                self.new
-                    .as_ref()
-                    .map(|name| self.new_row(name, columns, cx)),
-            )
+            .children(new.as_ref().map(|name| self.new_row(name, columns, cx)))
             .child(
                 table::body("table", K::NAME, count, &self.focus, colors)
                     .key_context(KEY_CONTEXT)
@@ -815,6 +912,46 @@ impl<K: Kind> List<K> {
                         None => body.child(rows),
                     }),
             )
+    }
+}
+
+/// What the window asks of a list, whatever is in it.
+pub trait Page {
+    /// The list, and what is open beside it.
+    fn views(&self, cx: &App) -> (AnyView, Option<AnyView>);
+    /// What its **+** says.
+    fn makes(&self) -> Option<&'static str>;
+    fn make(&self, window: &mut Window, cx: &mut App);
+    fn line(&self, cx: &App) -> Option<(String, Tone)>;
+    fn set_on_screen(&self, on_screen: bool, cx: &mut App);
+    fn set_filter(&self, filter: &str, cx: &mut App);
+}
+
+impl<K: Kind> Page for Entity<List<K>> {
+    fn views(&self, cx: &App) -> (AnyView, Option<AnyView>) {
+        (self.clone().into(), self.read(cx).pane(cx))
+    }
+
+    fn makes(&self) -> Option<&'static str> {
+        K::MAKES
+    }
+
+    fn make(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |list, cx| {
+            list.make(window, cx);
+        });
+    }
+
+    fn line(&self, cx: &App) -> Option<(String, Tone)> {
+        self.read(cx).line(cx)
+    }
+
+    fn set_on_screen(&self, on_screen: bool, cx: &mut App) {
+        self.update(cx, |list, cx| list.set_on_screen(on_screen, cx));
+    }
+
+    fn set_filter(&self, filter: &str, cx: &mut App) {
+        self.update(cx, |list, cx| list.set_filter(filter, cx));
     }
 }
 

@@ -5,6 +5,7 @@ use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::Volume;
 use hidecore_client::show::{self, Size, Used, VolumeColumn as Column};
 
+use crate::form::NoForm;
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{Facts, FactsPane, HasFacts, moment};
 use crate::store::{Deed, Store};
@@ -24,6 +25,7 @@ impl Kind for Volumes {
     type Item = Used<Volume>;
     type Column = Column;
     type Pane = FactsPane<Self>;
+    type Form = NoForm;
 
     const NAME: &'static str = "volumes";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[

@@ -24,14 +24,13 @@ use crate::engine;
 use crate::icons::{Icon, icon};
 use crate::images::Images;
 use crate::layout::{Layout, Split, Splits};
-use crate::list::{List, ListEvent};
+use crate::list::{Kind, List, ListEvent, Page};
 use crate::machines::Machines;
 #[cfg(target_os = "linux")]
 use crate::menu_bar::Early;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
-use crate::new_machine::{NewMachine, NewMachineEvent};
 use crate::placement::Placement;
 use crate::projects::Projects;
 use crate::remembered::Remembered;
@@ -165,10 +164,6 @@ pub struct MainWindow {
     networks: Entity<List<Networks>>,
     builds: Entity<List<Builds>>,
     machines: Entity<List<Machines>>,
-    /// The form that makes one, while it is open or making.
-    new_machine: Option<(Entity<NewMachine>, [Subscription; 2])>,
-    /// Whether it is out of sight, while it makes one.
-    new_machine_away: bool,
     activity: Entity<Activity>,
     commands: Entity<Commands>,
     settings: Entity<Settings>,
@@ -290,6 +285,15 @@ impl MainWindow {
         let settings = cx.new(|cx| Settings::new(&store, updates.clone(), window, cx));
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         menu_bar.update(cx, |_, cx| MenuBar::follow(&settings, cx));
+        let lists = [
+            Self::follow(&projects, cx),
+            Self::follow(&containers, cx),
+            Self::follow(&images, cx),
+            Self::follow(&volumes, cx),
+            Self::follow(&networks, cx),
+            Self::follow(&builds, cx),
+            Self::follow(&machines, cx),
+        ];
         let mut this = Self {
             section,
             sidebar,
@@ -329,14 +333,7 @@ impl MainWindow {
                     })
                 }),
                 shown::subscribe(&search, cx, Self::search_changed),
-                shown::subscribe(&projects, cx, Self::show_in_place),
-                shown::subscribe(&containers, cx, Self::show_in_place),
-                shown::subscribe(&images, cx, Self::show_in_place),
-                shown::subscribe(&volumes, cx, Self::show_in_place),
-                shown::subscribe(&networks, cx, Self::show_in_place),
-                shown::subscribe(&builds, cx, Self::show_in_place),
                 shown::subscribe(&activity, cx, Self::show_in_place),
-                shown::subscribe(&machines, cx, Self::show_in_place),
                 shown::subscribe(&welcome, cx, |this, _, event, window, cx| {
                     this.welcome(*event == WelcomeEvent::Show, window, cx);
                 }),
@@ -365,8 +362,6 @@ impl MainWindow {
             networks,
             builds,
             machines,
-            new_machine: None,
-            new_machine_away: false,
             activity,
             commands,
             settings,
@@ -379,12 +374,11 @@ impl MainWindow {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             menu_bar,
         };
+        this._subscriptions.extend(lists.into_iter().flatten());
         // Where the user was the last time.
         let last = Remembered::get(cx).section.as_deref();
         let last = Section::numbered().find(|(_, section)| Some(section.title()) == last);
-        if let Some((_, section)) = last {
-            this.select(section, cx);
-        }
+        this.select(last.map_or(section, |(_, section)| section), cx);
         this.show_in(window, cx);
         #[cfg(feature = "pictures")]
         pictures::take(window, cx);
@@ -393,6 +387,28 @@ impl MainWindow {
             this.welcome(true, window, cx);
         }
         this
+    }
+
+    /// Hears what a list asks for, and shows how what it makes goes.
+    fn follow<K: Kind>(list: &Entity<List<K>>, cx: &mut Context<Self>) -> [Subscription; 2] {
+        [
+            shown::subscribe(list, cx, Self::show_in_place),
+            cx.observe(list, |_, _, cx| cx.notify()),
+        ]
+    }
+
+    /// The list of a section that is one.
+    fn list(&self, section: Section) -> Option<&dyn Page> {
+        Some(match section {
+            Section::Projects => &self.projects,
+            Section::Containers => &self.containers,
+            Section::Images => &self.images,
+            Section::Volumes => &self.volumes,
+            Section::Networks => &self.networks,
+            Section::Builds => &self.builds,
+            Section::Machines => &self.machines,
+            Section::Activity | Section::Commands | Section::Settings => return None,
+        })
     }
 
     /// Makes `window` its own: the first, and on Linux each that comes after it.
@@ -492,17 +508,12 @@ impl MainWindow {
                             .update(cx, |view, cx| view.set_filter(&filter, cx))
                     };
                 }
-                match self.section {
-                    Section::Projects => filter!(projects),
-                    Section::Containers => filter!(containers),
-                    Section::Images => filter!(images),
-                    Section::Volumes => filter!(volumes),
-                    Section::Networks => filter!(networks),
-                    Section::Builds => filter!(builds),
-                    Section::Machines => filter!(machines),
-                    Section::Activity => filter!(activity),
-                    Section::Commands => filter!(commands),
-                    Section::Settings => filter!(settings),
+                match (self.section, self.list(self.section)) {
+                    (_, Some(list)) => list.set_filter(&filter, cx),
+                    (Section::Activity, _) => filter!(activity),
+                    (Section::Commands, _) => filter!(commands),
+                    (Section::Settings, _) => filter!(settings),
+                    _ => {}
                 }
             }
             TextFieldEvent::Cancelled => {
@@ -519,7 +530,13 @@ impl MainWindow {
             search.clear(cx);
             search.set_placeholder(section.search_hint());
         });
+        if let Some(list) = self.list(self.section).filter(|_| section != self.section) {
+            list.set_on_screen(false, cx);
+        }
         self.section = section;
+        if let Some(list) = self.list(section) {
+            list.set_on_screen(true, cx);
+        }
         let title = section.title();
         if section != Section::Settings && Remembered::get(cx).section.as_deref() != Some(title) {
             Remembered::change(cx, |remembered| remembered.section = Some(title.into()));
@@ -535,72 +552,10 @@ impl MainWindow {
             activity.set_open(section == Section::Activity, cx);
         });
         match section {
-            Section::Volumes => self.volumes.update(cx, |volumes, cx| volumes.opened(cx)),
             Section::Settings => self.settings.update(cx, |settings, cx| settings.opened(cx)),
             Section::Commands => scroll_bar::to_top(self.commands.read(cx).scroll()),
             _ => {}
         }
-        cx.notify();
-    }
-
-    /// Shows the form that makes a machine, or how the one it makes goes.
-    fn make_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.new_machine.is_none() {
-            let store = self.store.clone();
-            let form = cx.new(|cx| NewMachine::new(store, window, cx));
-            let events = shown::subscribe(&form, cx, Self::form_asked);
-            // The list has a row for what it makes, and other sections a line.
-            let news = cx.observe(&form, |this: &mut Self, form, cx| {
-                let making = form.read(cx).making();
-                this.machines
-                    .update(cx, |machines, cx| machines.set_new(making, cx));
-                cx.notify();
-            });
-            self.new_machine = Some((form, [events, news]));
-        }
-        self.new_machine_away = false;
-        // An open machine gives its place to it.
-        self.machines
-            .update(cx, |machines, cx| machines.make_room(true, cx));
-        if let Some((form, _)) = &self.new_machine {
-            form.update(cx, |form, cx| form.focus(window, cx));
-        }
-        cx.notify();
-    }
-
-    fn form_asked(
-        &mut self,
-        form: &Entity<NewMachine>,
-        event: &NewMachineEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Something else may have been opened meanwhile.
-        let in_its_place = self.machines.read(cx).pane(cx).is_some();
-        match event {
-            // What is being made goes on, and + shows it again.
-            NewMachineEvent::Close if form.read(cx).is_making() => self.new_machine_away = true,
-            NewMachineEvent::Close => self.new_machine = None,
-            NewMachineEvent::Failed if in_its_place => return,
-            NewMachineEvent::Failed => {
-                self.new_machine_away = false;
-                self.machines
-                    .update(cx, |machines, cx| machines.make_room(true, cx));
-                return cx.notify();
-            }
-            NewMachineEvent::Made(name) => {
-                self.new_machine = None;
-                self.machines
-                    .update(cx, |machines, cx| machines.set_new(None, cx));
-                if !in_its_place && self.section == Section::Machines {
-                    self.machines.update(cx, |machines, cx| {
-                        machines.select(name.clone(), window, cx);
-                    });
-                }
-            }
-        }
-        self.machines
-            .update(cx, |machines, cx| machines.make_room(false, cx));
         cx.notify();
     }
 
@@ -624,32 +579,34 @@ impl MainWindow {
                 self.machines
                     .update(cx, |machines, cx| machines.select(name.clone(), window, cx));
             }
-            ListEvent::New => self.make_machine(window, cx),
         }
     }
 
-    /// How the machine that is being made goes, while its own place does not show it.
-    fn render_making(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (form, _) = self.new_machine.as_ref()?;
-        let open = self.machines.read(cx).pane(cx).is_some();
-        if self.section == Section::Machines && !self.new_machine_away && !open {
-            return None;
-        }
-        let (text, tone) = form.read(cx).line()?;
+    /// How what is being made goes, while its own place does not show it.
+    fn render_making(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement + use<>> {
         let colors = Colors::get(cx);
-        let show = button("show-making", "Show", colors).on_click(cx.listener(
-            |this, _: &ClickEvent, window, cx| {
-                this.select(Section::Machines, cx);
-                this.make_machine(window, cx);
-            },
-        ));
-        Some(strip(
-            "making",
-            text,
-            tone,
-            vec![show.into_any_element()],
-            colors,
-        ))
+        let lines = Section::numbered().filter_map(|(at, section)| {
+            let (text, tone) = self.list(section)?.line(cx)?;
+            Some((at, section, text, tone))
+        });
+        let lines: Vec<_> = lines.collect();
+        let lines = lines.into_iter().map(|(at, section, text, tone)| {
+            let show = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.select(section, cx);
+                if let Some(list) = this.list(section) {
+                    list.make(window, cx);
+                }
+            });
+            let show = button("show-making", "Show", colors).on_click(show);
+            strip(
+                ("making", at),
+                text,
+                tone,
+                vec![show.into_any_element()],
+                colors,
+            )
+        });
+        lines.collect()
     }
 
     fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -776,13 +733,17 @@ impl MainWindow {
         } else {
             0.
         };
-        let making = self.section == Section::Machines && self.store.read(cx).live().is_some();
-        let new = making.then(|| {
-            chrome::controls().pl_2().child(
-                icon_button("new-machine", Icon::Plus, "New machine", colors).on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| this.make_machine(window, cx)),
-                ),
-            )
+        let makes = self.list(self.section).and_then(|list| list.makes());
+        let makes = makes.filter(|_| self.store.read(cx).live().is_some());
+        let new = makes.map(|label| {
+            let make = cx.listener(|this, _: &ClickEvent, window, cx| {
+                if let Some(list) = this.list(this.section) {
+                    list.make(window, cx);
+                }
+            });
+            chrome::controls()
+                .pl_2()
+                .child(icon_button("new", Icon::Plus, label, colors).on_click(make))
         });
         let button = (!self.sidebar.shows()).then(|| self.render_sidebar_button(window, cx));
         let left = if button.is_some() { 10. } else { 16. };
@@ -828,26 +789,13 @@ impl MainWindow {
 
     /// The section's view, and the item open in it.
     fn content(&self, cx: &App) -> (AnyView, Option<AnyView>) {
-        macro_rules! list {
-            ($view:ident) => {
-                (self.$view.clone().into(), self.$view.read(cx).pane(cx))
-            };
+        if let Some(list) = self.list(self.section) {
+            return list.views(cx);
         }
         match self.section {
-            Section::Projects => list!(projects),
-            Section::Containers => list!(containers),
-            Section::Images => list!(images),
-            Section::Volumes => list!(volumes),
-            Section::Networks => list!(networks),
-            Section::Builds => list!(builds),
-            Section::Machines => {
-                let (list, pane) = list!(machines);
-                let form = self.new_machine.as_ref().filter(|_| !self.new_machine_away);
-                (list, pane.or(form.map(|(form, _)| form.clone().into())))
-            }
             Section::Activity => (self.activity.clone().into(), None),
             Section::Commands => (self.commands.clone().into(), None),
-            Section::Settings => (self.settings.clone().into(), None),
+            _ => (self.settings.clone().into(), None),
         }
     }
 }

@@ -17,6 +17,7 @@ fn network(name: &str) -> Network {
         name: name.into(),
         driver: "bridge".into(),
         subnets: Vec::new(),
+        internal: false,
         labels: Default::default(),
     }
 }
@@ -38,30 +39,60 @@ fn container(name: &str, networks: &[&str]) -> Container {
     }
 }
 
+fn snapshot(networks: &[&str]) -> Snapshot {
+    let networks: Vec<_> = networks.iter().map(|name| network(name)).collect();
+    let containers = [container("web", &["one"]), container("db", &["bridge"])];
+    Snapshot {
+        engine: Some(EngineState::Running),
+        loaded: true,
+        networks: Arc::new(networks),
+        containers: Arc::new(containers.into()),
+        ..Snapshot::default()
+    }
+}
+
 /// `bridge`, `one`, `three` and `two`, in this order, with `web` in `one`.
 fn show(cx: &mut TestAppContext) -> (Entity<List<Networks>>, &mut VisualTestContext) {
+    show_these(&["bridge", "one", "three", "two"], cx)
+}
+
+fn show_these<'a>(
+    networks: &[&str],
+    cx: &'a mut TestAppContext,
+) -> (Entity<List<Networks>>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         cx.set_global(Colors::of(WindowAppearance::Dark));
         crate::menu::bind_keys(cx);
         bind_keys(cx);
     });
-    let networks = ["bridge", "one", "three", "two"].map(network);
-    let containers = [container("web", &["one"]), container("db", &["bridge"])];
-    let snapshot = Snapshot {
-        engine: Some(EngineState::Running),
-        loaded: true,
-        networks: Arc::new(networks.into()),
-        containers: Arc::new(containers.into()),
-        ..Snapshot::default()
-    };
-    let store = cx.new(|cx| Store::for_a_test(snapshot, cx));
-    let (list, cx) = cx.add_window_view(|_, cx| {
-        let mut list = List::new(store, cx);
-        list.refresh(cx);
-        list
+    let store = cx.new(|cx| Store::for_a_test(snapshot(networks), cx));
+    let (window, cx) = cx.add_window_view(|window, cx| {
+        shown::set(window, cx);
+        let list = cx.new(|cx| {
+            let mut list = List::new(store, cx);
+            list.refresh(cx);
+            list.set_on_screen(true, cx);
+            list
+        });
+        Shown(list)
     });
+    let list = window.read_with(cx, |window, _| window.0.clone());
     cx.simulate_resize(size(px(WINDOW.0), px(WINDOW.1)));
     (list, cx)
+}
+
+/// The list with what is beside it, as the window has them.
+struct Shown(Entity<List<Networks>>);
+
+impl Render for Shown {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (list, beside) = self.0.views(cx);
+        div()
+            .size_full()
+            .flex()
+            .child(div().flex_1().min_w_0().h_full().child(list))
+            .children(beside.map(|beside| div().w(px(320.)).h_full().child(beside)))
+    }
 }
 
 /// The middle of a row, counted from 0.
@@ -223,4 +254,60 @@ fn it_stays_inside_the_window(cx: &mut TestAppContext) {
     );
     cx.simulate_keystrokes("end enter");
     assert_eq!(copied(cx).as_deref(), Some("one-id"));
+}
+
+#[gpui::test]
+fn an_empty_page_makes_the_first_one(cx: &mut TestAppContext) {
+    let (list, cx) = show_these(&[], cx);
+    let button = cx
+        .debug_bounds("make-first")
+        .expect("the button in the middle");
+    press(button.center(), MouseButton::Left, cx);
+    let form = |cx: &VisualTestContext| {
+        list.read_with(cx, |list, _| {
+            list.form.as_ref().map(|(form, _)| form.clone())
+        })
+    };
+    let making = form(cx).expect("the form");
+    // The keyboard is in its first field, and Enter goes on.
+    cx.simulate_input("shared");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let problem = making.read_with(cx, |form, _| form.problem().unwrap_or_default());
+    assert!(problem.starts_with("Could not create it: "), "{problem}");
+    assert_eq!(form(cx), Some(making.clone()), "what was typed stays");
+
+    // Made, it opens as soon as Docker tells of it, and not before.
+    making.update(cx, |_, cx| cx.emit(FormEvent::Made("shared-id".into())));
+    cx.run_until_parked();
+    let selected = |cx: &VisualTestContext| list.read_with(cx, |list, _| list.selected.clone());
+    assert!(form(cx).is_none() && selected(cx).is_none());
+    let store = list.read_with(cx, |list, _| list.store.clone());
+    store.update(cx, |store, cx| {
+        store.hear_for_a_test(snapshot(&["shared"]), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(selected(cx).as_deref(), Some("shared-id"));
+}
+
+#[gpui::test]
+fn a_form_gives_way_to_an_item_and_comes_back(cx: &mut TestAppContext) {
+    let (list, cx) = show(cx);
+    let make = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| list.update(cx, |list, cx| list.make(window, cx)))
+    };
+    let form = make(cx);
+    cx.simulate_input("half a na");
+    press(row(1), MouseButton::Left, cx);
+    assert!(list.read_with(cx, |list, _| matches!(
+        list.beside,
+        Some(Beside::Item { .. })
+    )));
+    assert_eq!(make(cx), form);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    assert!(list.read_with(cx, |list, _| list.form.is_none() && list.beside.is_none()));
+    // The arrows are the list's.
+    cx.simulate_keystrokes("down");
+    assert!(list.read_with(cx, |list, _| list.selected.is_some()));
 }
