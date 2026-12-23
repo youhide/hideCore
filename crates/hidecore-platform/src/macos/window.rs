@@ -25,6 +25,13 @@ impl AppWindow {
         window.map(Self)
     }
 
+    /// Whether a question is on it. macOS does not quit the app until it is answered.
+    pub fn is_asking(&self) -> bool {
+        // SAFETY: an `NSWindow`, held here, on the main thread, which it cannot leave.
+        let sheet: Option<Retained<AnyObject>> = unsafe { msg_send![&self.0, attachedSheet] };
+        sheet.is_some()
+    }
+
     /// Takes the window off the screen and its views out of the keyboard
     /// focus, before it is closed.
     ///

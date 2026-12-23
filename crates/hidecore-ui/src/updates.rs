@@ -14,8 +14,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, IntoElement, PromptButton, PromptLevel, Render,
-    SharedString, Stateful, Subscription, Task, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, Context, Div, Entity, IntoElement, PromptButton, PromptLevel,
+    Render, SharedString, Stateful, Subscription, Task, Window, div, prelude::*,
 };
 use hidecore_client::config;
 use hidecore_client::show::{self, Size};
@@ -286,9 +286,14 @@ impl Updates {
             let result = applied.await;
             if result.is_ok() {
                 // The new one is open, or opens once this one is gone. macOS refuses to
-                // quit while a question is on the screen, and does not say so.
+                // quit while a question is on the screen, and does not say so. The one on
+                // the window is waited for; another, such as for a folder, is not seen.
                 for _ in 0..QUITS {
-                    cx.update(|cx| cx.quit());
+                    cx.update(|cx| {
+                        if !is_asking(cx) {
+                            cx.quit();
+                        }
+                    });
                     cx.background_executor().timer(QUIT_AGAIN).await;
                 }
                 log::error!("hideCore was updated and did not quit");
@@ -451,4 +456,16 @@ fn updater() -> Option<Updater> {
     let server = Box::leak(Box::new(Server::start()));
     server.publish("0.2.0", 40_000_000);
     Some(updater(&folder, "0.1.0", server.feed(), &Fake::default()))
+}
+/// Whether a question on the window keeps the app from quitting.
+fn is_asking(cx: &mut App) -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some(window) = crate::shown::window(cx) {
+        let asks = window.update(cx, |_, window, _| {
+            hidecore_platform::macos::AppWindow::of(window).is_some_and(|window| window.is_asking())
+        });
+        return asks.unwrap_or(false);
+    }
+    let _ = cx;
+    false
 }
