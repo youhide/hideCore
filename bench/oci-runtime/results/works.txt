@@ -1,0 +1,277 @@
+# works.sh in the guest, by trial.sh (ADR 0036). The results of one check are left
+# out for all three: what it found in one of them goes to its maintainers first.
+# exec-terminal stopped at a command that the guest has not (script). works.sh now
+# leaves that part out there; by hand, on engine.sh's dockerd, all three did it.
+
+== runc, works
+PASS run
+PASS exit-code
+PASS no-such-program
+PASS not-executable
+PASS no-such-folder
+PASS user-and-groups
+PASS environment-and-host
+PASS capabilities
+PASS no-new-privileges
+PASS sysctl-and-ulimit
+PASS oom-score
+PASS masked-paths
+PASS limit-memory
+PASS limit-cpus
+PASS limit-pids
+PASS limit-cpuset
+PASS limit-io
+PASS out-of-memory
+PASS update
+PASS update-restart-policy
+PASS init
+PASS init-reaps
+PASS stop-and-kill
+PASS privileged
+PASS cgroup-is-read-only
+PASS privileged-cgroup-writes
+PASS device
+PASS device-rule
+PASS default-devices
+PASS healthcheck
+PASS restart-on-failure
+PASS restart
+PASS pause
+PASS tmpfs
+PASS read-only
+PASS volume
+PASS volume-below
+PASS read-only-below
+PASS image-mount
+PASS propagation
+PASS file-mount
+PASS copy
+PASS exec
+PASS exec-stdin
+FAIL exec-terminal: terminal
+PASS exec-privileged
+PASS exec-many
+PASS terminal
+PASS attach-and-logs
+PASS top-and-stats
+PASS many-at-once
+PASS share-pid
+PASS share-network-and-ipc
+PASS host-namespaces
+PASS network
+PASS seccomp-default
+PASS seccomp-own
+PASS seccomp-off
+PASS info
+PASS build
+PASS build-fails
+PASS build-limits
+PASS compose
+PASS systemd-privileged
+PASS systemd-writable-cgroups
+PASS hybrid-folders
+PASS checkpoint-and-restore
+
+== crun, works
+PASS run
+PASS exit-code
+FAIL no-such-program: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: executable file `/nothing-here` not found: No such file or directory  Run 'docker run --help' for more information exit code 125, not 127
+FAIL not-executable: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: the path `/etc/passwd` exists but it is not executable: Operation not permitted  Run 'docker run --help' for more information exit code 125, not 126
+PASS no-such-folder
+PASS user-and-groups
+PASS environment-and-host
+PASS capabilities
+PASS no-new-privileges
+PASS sysctl-and-ulimit
+PASS oom-score
+PASS masked-paths
+PASS limit-memory
+PASS limit-cpus
+PASS limit-pids
+PASS limit-cpuset
+PASS limit-io
+PASS out-of-memory
+FAIL update: Error response from daemon: Cannot update container ID: /usr/local/bin/hidecore-runtime did not terminate successfully: exit status 1: open `/dev/stdin`: No such file or directory
+FAIL update-restart-policy: Error response from daemon: Cannot update container ID: /usr/local/bin/hidecore-runtime did not terminate successfully: exit status 1: open `/dev/stdin`: No such file or directory a-u waited in vain: [ "$(hex {{.RestartCount}} a-u)" -ge 0 ] && [ "$(hex {{.State.Running}} a-u)" = true ]
+PASS init
+PASS init-reaps
+PASS stop-and-kill
+PASS privileged
+PASS cgroup-is-read-only
+PASS privileged-cgroup-writes
+PASS device
+PASS device-rule
+PASS default-devices
+PASS healthcheck
+PASS restart-on-failure
+PASS restart
+PASS pause
+PASS tmpfs
+PASS read-only
+PASS volume
+PASS volume-below
+PASS read-only-below
+PASS image-mount
+PASS propagation
+PASS file-mount
+PASS copy
+FAIL exec: 1 /tmp 1000 OCI runtime exec failed: executable file `/nothing-here` not found: No such file or directory
+PASS exec-stdin
+FAIL exec-terminal: terminal
+PASS exec-privileged
+PASS exec-many
+PASS terminal
+PASS attach-and-logs
+PASS top-and-stats
+PASS many-at-once
+PASS share-pid
+PASS share-network-and-ipc
+PASS host-namespaces
+PASS network
+PASS seccomp-default
+PASS seccomp-own
+PASS seccomp-off
+PASS info
+PASS build
+PASS build-fails
+PASS build-limits
+PASS compose
+PASS systemd-privileged
+PASS systemd-writable-cgroups
+PASS hybrid-folders
+PASS checkpoint-and-restore
+
+== youki, works
+PASS run
+PASS exit-code
+FAIL no-such-program: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: error in executing command: failed to create container: exec process failed with error executable '/nothing-here' not found in $PATH  Run 'docker run --help' for more information exit code 125, not 127
+FAIL not-executable: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: error in executing command: failed to create container: exec process failed with error executable '/etc/passwd' at path '"/etc/passwd"' does not have correct permissions  Run 'docker run --help' for more information exit code 125, not 126
+PASS no-such-folder
+PASS user-and-groups
+PASS environment-and-host
+PASS capabilities
+PASS no-new-privileges
+PASS sysctl-and-ulimit
+PASS oom-score
+PASS masked-paths
+PASS limit-memory
+PASS limit-cpus
+PASS limit-pids
+PASS limit-cpuset
+PASS limit-io
+PASS out-of-memory
+PASS update
+PASS update-restart-policy
+PASS init
+PASS init-reaps
+PASS stop-and-kill
+PASS privileged
+PASS cgroup-is-read-only
+PASS privileged-cgroup-writes
+PASS device
+PASS device-rule
+PASS default-devices
+PASS healthcheck
+PASS restart-on-failure
+PASS restart
+PASS pause
+PASS tmpfs
+PASS read-only
+PASS volume
+PASS volume-below
+PASS read-only-below
+PASS image-mount
+PASS propagation
+PASS file-mount
+PASS copy
+FAIL exec: 1 /tmp 1000 OCI runtime exec failed: error in executing command: failed to create container: exec process failed with error executable '/nothing-here' not found in $PATH
+PASS exec-stdin
+FAIL exec-terminal: terminal
+PASS exec-privileged
+PASS exec-many
+PASS terminal
+PASS attach-and-logs
+PASS top-and-stats
+PASS many-at-once
+PASS share-pid
+PASS share-network-and-ipc
+PASS host-namespaces
+PASS network
+PASS seccomp-default
+PASS seccomp-own
+PASS seccomp-off
+PASS info
+PASS build
+PASS build-fails
+PASS build-limits
+PASS compose
+PASS systemd-privileged
+PASS systemd-writable-cgroups
+PASS hybrid-folders
+PASS checkpoint-and-restore
+
+== runc, remap
+PASS run
+PASS limit-memory
+PASS limit-cpus
+PASS update
+FAIL privileged: docker: Error response from daemon: privileged mode is incompatible with user namespaces.  You must run the container in the host namespace when running privileged mode  Run 'docker run --help' for more information
+PASS healthcheck
+PASS pause
+PASS exec
+PASS seccomp-default
+PASS build
+
+== crun, remap
+PASS run
+PASS limit-memory
+PASS limit-cpus
+FAIL update: Error response from daemon: Cannot update container ID: /usr/local/bin/hidecore-runtime did not terminate successfully: exit status 1: open `/dev/stdin`: No such file or directory
+FAIL privileged: docker: Error response from daemon: privileged mode is incompatible with user namespaces.  You must run the container in the host namespace when running privileged mode  Run 'docker run --help' for more information
+PASS healthcheck
+PASS pause
+FAIL exec: 1 /tmp 1000 OCI runtime exec failed: executable file `/nothing-here` not found: No such file or directory
+PASS seccomp-default
+PASS build
+
+== youki, remap
+PASS run
+PASS limit-memory
+PASS limit-cpus
+PASS update
+FAIL privileged: docker: Error response from daemon: privileged mode is incompatible with user namespaces.  You must run the container in the host namespace when running privileged mode  Run 'docker run --help' for more information
+PASS healthcheck
+PASS pause
+FAIL exec: 1 /tmp 1000 OCI runtime exec failed: error in executing command: failed to create container: exec process failed with error executable '/nothing-here' not found in $PATH
+PASS seccomp-default
+PASS build
+
+== runc, box
+PASS run
+PASS limit-memory
+PASS limit-cpus
+PASS update
+PASS privileged
+PASS healthcheck
+PASS exec
+PASS build
+
+== crun, box
+FAIL run: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: controller `io` is not available under /sys/fs/cgroup/docker/ID/cgroup.controllers  Run 'docker run --help' for more information
+FAIL limit-memory: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: controller `io` is not available under /sys/fs/cgroup/docker/ID/cgroup.controllers  Run 'docker run --help' for more information
+FAIL limit-cpus: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: controller `io` is not available under /sys/fs/cgroup/docker/ID/cgroup.controllers  Run 'docker run --help' for more information
+FAIL update: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: controller `io` is not available under /sys/fs/cgroup/docker/ID/cgroup.controllers  Run 'docker run --help' for more information a-u Error response from daemon: container ID is not running
+FAIL privileged: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: controller `io` is not available under /sys/fs/cgroup/docker/ID/cgroup.controllers  Run 'docker run --help' for more information
+FAIL healthcheck: sh: unhealthy: unknown operand template parsing error: template: :1:8: executing "" at <.State.Health.Status>: map has no entry for key "Health" sh: unhealthy: unknown operand template parsing error: template: :1:8: executing "" at <.State.Health.Status>: map has no entry for key "Health" sh: unhealthy: unknown operand template parsing error: template: :1:8: executing "" at <.State.Health.Status>: m
+FAIL exec: Run 'docker run --help' for more information Error response from daemon: container ID is not running Error response from daemon: container ID is not running exit code 1, not 9 Error response from daemon: container ID is not running exit code 1, not 127 Error response from daemon: container ID is not running exit code 1, not 126
+PASS build
+
+== youki, box
+FAIL run: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: error in executing command: failed to create container: intermediate process error cgroup error: bpf error: Operation not permitted  Run 'docker run --help' for more information
+FAIL limit-memory: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: error in executing command: failed to create container: intermediate process error cgroup error: bpf error: Operation not permitted  Run 'docker run --help' for more information
+FAIL limit-cpus: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: error in executing command: failed to create container: intermediate process error cgroup error: bpf error: Operation not permitted  Run 'docker run --help' for more information
+FAIL update: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: error in executing command: failed to create container: intermediate process error cgroup error: bpf error: Operation not permitted  Run 'docker run --help' for more information a-u Error response from daemon: container ID is not running
+FAIL privileged: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: error in executing command: failed to create container: intermediate process error cgroup error: bpf error: Operation not permitted  Run 'docker run --help' for more information
+FAIL healthcheck: sh: unhealthy: unknown operand template parsing error: template: :1:8: executing "" at <.State.Health.Status>: map has no entry for key "Health" sh: unhealthy: unknown operand template parsing error: template: :1:8: executing "" at <.State.Health.Status>: map has no entry for key "Health" sh: unhealthy: unknown operand template parsing error: template: :1:8: executing "" at <.State.Health.Status>: m
+FAIL exec: Run 'docker run --help' for more information Error response from daemon: container ID is not running Error response from daemon: container ID is not running exit code 1, not 9 Error response from daemon: container ID is not running exit code 1, not 127 Error response from daemon: container ID is not running exit code 1, not 126
+FAIL build:    4 |     RUN --network=none ! ping -c1 1.1.1.1 -------------------- ERROR: failed to build: failed to solve: process "/bin/sh -c echo built > /f && test \"$(id -u)\" = 0" did not complete successfully: exit code: 255 Unable to find image 'built:latest' locally docker: Error response from daemon: failed to resolve reference "docker.io/library/built:latest": failed to do request: Head "https://registry-1.
