@@ -233,6 +233,58 @@ pub fn become_user(id: u32) -> io::Result<()> {
     }
 }
 
+/// A system call of a 32-bit program, which a 64-bit one can make, too.
+///
+/// # Safety
+///
+/// As with every system call, by what it does with its arguments.
+#[cfg(target_arch = "x86_64")]
+unsafe fn old(number: i32, first: i32, second: i32) -> io::Result<libc::c_long> {
+    let mut result = number;
+    // SAFETY: `int 0x80` keeps all registers but the one with its result. The one that Rust
+    // does not lend out is put back.
+    unsafe {
+        std::arch::asm!(
+            "xchg rbx, {first:r}",
+            "int 0x80",
+            "xchg rbx, {first:r}",
+            first = inout(reg) i64::from(first) => _,
+            inout("eax") result,
+            in("ecx") second,
+            in("edx") 0,
+        );
+    }
+    if result < 0 {
+        return Err(io::Error::from_raw_os_error(-result));
+    }
+    Ok(result.into())
+}
+
+/// Tries each way to the kernel's log that there is without a file, for [`crate::seal`]: it
+/// asks how long that is.
+#[cfg(test)]
+pub fn log_ways() -> Vec<(&'static str, io::Result<()>)> {
+    const SIZE: i32 = 10;
+    let said = |result: libc::c_long| match result {
+        0.. => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    };
+    // SAFETY: for the size, the kernel looks at no pointer.
+    unsafe {
+        #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
+        let mut ways = vec![("syslog", said(libc::syscall(libc::SYS_syslog, SIZE, 0, 0)))];
+        #[cfg(target_arch = "x86_64")]
+        ways.extend([
+            ("32-bit syslog", old(103, SIZE, 0).map(drop)),
+            (
+                "x32 syslog",
+                said(libc::syscall(0x4000_0000 | 103, SIZE, 0, 0)),
+            ),
+        ]);
+        ways
+    }
+}
+
 /// Tries each way to a socket of vsock that there is, for [`crate::seal`].
 pub fn vsock_ways() -> Vec<(&'static str, io::Result<()>)> {
     /// Closes what a way made.
@@ -282,28 +334,10 @@ pub fn vsock_ways() -> Vec<(&'static str, io::Result<()>)> {
         ];
         #[cfg(target_arch = "x86_64")]
         {
-            /// A system call of a 32-bit program, which a 64-bit one can make, too.
-            unsafe fn old(number: i32, first: i32, second: i32) -> io::Result<()> {
-                let mut result = number;
-                // SAFETY: `int 0x80` keeps all registers but the one with its result. The
-                // one that Rust does not lend out is put back.
-                unsafe {
-                    std::arch::asm!(
-                        "xchg rbx, {first:r}",
-                        "int 0x80",
-                        "xchg rbx, {first:r}",
-                        first = inout(reg) i64::from(first) => _,
-                        inout("eax") result,
-                        in("ecx") second,
-                        in("edx") 0,
-                    );
-                }
-                if result < 0 {
-                    return Err(io::Error::from_raw_os_error(-result));
-                }
-                made(libc::c_long::from(result))
-            }
-            ways.push(("32-bit socket", old(359, libc::AF_VSOCK, libc::SOCK_STREAM)));
+            ways.push((
+                "32-bit socket",
+                old(359, libc::AF_VSOCK, libc::SOCK_STREAM).and_then(made),
+            ));
             // Its arguments are behind a pointer, which has to be a short one.
             let page = libc::mmap(
                 std::ptr::null_mut(),
@@ -316,7 +350,10 @@ pub fn vsock_ways() -> Vec<(&'static str, io::Result<()>)> {
             if page != libc::MAP_FAILED {
                 page.cast::<[i32; 3]>()
                     .write([libc::AF_VSOCK, libc::SOCK_STREAM, 0]);
-                ways.push(("32-bit socketcall", old(102, 1, page as usize as i32)));
+                ways.push((
+                    "32-bit socketcall",
+                    old(102, 1, page as usize as i32).and_then(made),
+                ));
                 libc::munmap(page, 4096);
             }
             ways.push((

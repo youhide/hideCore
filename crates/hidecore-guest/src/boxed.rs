@@ -533,7 +533,8 @@ pub fn init(spec: &Spec) -> io::Result<ExitCode> {
     rustix::process::umask(Mode::from_raw_mode(0o022));
     if spec.sealed {
         // From here on, and for all that the agent starts.
-        sys::filter_calls(&seal::filter(), false).map_err(|error| failed("its filter", error))?;
+        sys::filter_calls(&seal::against_vsock(), false)
+            .map_err(|error| failed("its filter", error))?;
     }
     let error = Command::new(AGENT)
         .arg("agent")

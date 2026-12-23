@@ -1,4 +1,6 @@
-//! The filter that keeps the box in WSL from making a socket of vsock (ADR 0033, 1).
+//! What the kernel refuses to programs whatever their rights: a filter that keeps the box in
+//! WSL from making a socket of vsock (ADR 0033, 1), and one that keeps the kernel's log from
+//! machines.
 //!
 //! WSL serves the user's drives to its VM over vsock, and a container with `--privileged`
 //! could connect there, around everything that says which folders are shared: namespaces do
@@ -38,6 +40,8 @@ struct Kind {
     /// `socketcall`, if it has that.
     socketcall: Option<u32>,
     io_uring_setup: u32,
+    /// `syslog`, which reads the kernel's log. The C library's is another one.
+    syslog: u32,
     /// The bit that the x32 kind has in its numbers, which are x86-64's otherwise.
     x32: bool,
 }
@@ -47,6 +51,7 @@ const X86_64: Kind = Kind {
     sockets: [41, 53],
     socketcall: None,
     io_uring_setup: 425,
+    syslog: 103,
     x32: true,
 };
 const I386: Kind = Kind {
@@ -54,6 +59,7 @@ const I386: Kind = Kind {
     sockets: [359, 360],
     socketcall: Some(102),
     io_uring_setup: 425,
+    syslog: 103,
     x32: false,
 };
 const AARCH64: Kind = Kind {
@@ -61,6 +67,7 @@ const AARCH64: Kind = Kind {
     sockets: [198, 199],
     socketcall: None,
     io_uring_setup: 425,
+    syslog: 116,
     x32: false,
 };
 const ARM: Kind = Kind {
@@ -68,6 +75,7 @@ const ARM: Kind = Kind {
     sockets: [281, 288],
     socketcall: None,
     io_uring_setup: 425,
+    syslog: 103,
     x32: false,
 };
 
@@ -113,7 +121,8 @@ fn when(k: u32, body: Vec<sock_filter>) -> Vec<sock_filter> {
 }
 
 impl Kind {
-    fn filter(&self) -> Vec<sock_filter> {
+    /// What this kind may not do goes before the rest, which it may.
+    fn filter(&self, refused: Vec<sock_filter>) -> Vec<sock_filter> {
         let mut all = Vec::new();
         if self.x32 {
             all.push(load(NUMBER));
@@ -121,7 +130,13 @@ impl Kind {
             all.extend(when(X32, vec![refuse(libc::ENOSYS)]));
         }
         all.push(load(NUMBER));
-        all.extend(when(self.io_uring_setup, vec![refuse(libc::ENOSYS)]));
+        all.extend(refused);
+        all.push(answer(SECCOMP_RET_ALLOW));
+        all
+    }
+
+    fn vsock(&self) -> Vec<sock_filter> {
+        let mut all = when(self.io_uring_setup, vec![refuse(libc::ENOSYS)]);
         let allow = answer(SECCOMP_RET_ALLOW);
         for socket in self.sockets {
             let mut body = vec![load(FIRST)];
@@ -137,13 +152,16 @@ impl Kind {
             body.push(allow);
             all.extend(when(socketcall, body));
         }
-        all.push(allow);
         all
+    }
+
+    fn syslog(&self) -> Vec<sock_filter> {
+        when(self.syslog, vec![refuse(libc::EPERM)])
     }
 }
 
-/// The filter for the programs that this processor runs.
-pub fn filter() -> Vec<sock_filter> {
+/// A filter for the programs that this processor runs, of what each kind is refused.
+fn filter(refused: fn(&Kind) -> Vec<sock_filter>) -> Vec<sock_filter> {
     let kinds = if cfg!(target_arch = "x86_64") {
         [X86_64, I386]
     } else {
@@ -152,11 +170,22 @@ pub fn filter() -> Vec<sock_filter> {
     let mut all = Vec::new();
     for kind in kinds {
         all.push(load(KIND));
-        all.extend(when(kind.is, kind.filter()));
+        all.extend(when(kind.is, kind.filter(refused(&kind))));
     }
     // There are no others.
     all.push(refuse(libc::ENOSYS));
     all
+}
+
+/// The box's, against vsock.
+pub fn against_vsock() -> Vec<sock_filter> {
+    filter(Kind::vsock)
+}
+
+/// A machine's, against the kernel's log, as Docker has one for containers. The kernel is
+/// not the machine's own, and where `dmesg_restrict` is off it shows its log to everybody.
+pub fn against_log() -> Vec<sock_filter> {
+    filter(Kind::syslog)
 }
 
 /// The ways to a socket of vsock that are open to this program, which is to be none in the
@@ -183,7 +212,7 @@ mod tests {
     fn no_way_leads_to_vsock() {
         // The filter holds for this thread and those it starts, for good.
         let tried = std::thread::spawn(|| {
-            crate::sys::filter_calls(&filter(), true).expect("filters");
+            crate::sys::filter_calls(&against_vsock(), true).expect("filters");
             let others = std::net::TcpListener::bind("127.0.0.1:0").is_ok()
                 && std::os::unix::net::UnixStream::pair().is_ok();
             (crate::sys::vsock_ways(), others)
@@ -196,8 +225,25 @@ mod tests {
     }
 
     #[test]
+    fn no_way_leads_to_the_log() {
+        let tried = std::thread::spawn(|| {
+            crate::sys::filter_calls(&against_log(), true).expect("filters");
+            crate::sys::log_ways()
+        });
+        for (way, result) in tried.join().expect("runs") {
+            let error = result.expect_err(way).raw_os_error();
+            // Where the kernel has no 32-bit programs, or no x32, it says so itself.
+            assert!(
+                matches!(error, Some(libc::EPERM | libc::ENOSYS)),
+                "{way}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
     fn it_is_short_enough() {
         // A jump is a byte, and the kernel takes 4,096.
-        assert!(filter().len() < 100);
+        assert!(against_vsock().len() < 100);
+        assert!(against_log().len() < 100);
     }
 }

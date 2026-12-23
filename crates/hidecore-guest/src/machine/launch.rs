@@ -35,7 +35,7 @@ use super::gifts::{Gift, Table};
 use super::net::{Address, allow_ping, interface};
 use super::{CGROUPS, HELPERS, PATH, STATE, asks, ssh};
 use crate::init::{AGENT, HOST, NETWORK, boxed, mount_fs};
-use crate::sys;
+use crate::{seal, sys};
 use hidecore_guest::ids::{self, Ids};
 
 /// What outside ends with when the machine asked to be started again.
@@ -437,6 +437,8 @@ pub fn init(args: &[String]) -> io::Result<u8> {
     // The machine's cgroup, whose root an init takes for its own.
     fs::write("/sys/fs/cgroup/cgroup.procs", "0")?;
 
+    // From here on, and for all that it starts.
+    sys::filter_calls(&seal::against_log(), false)?;
     let mut command = match &launch.system {
         Some(id) => {
             let mut command = Command::new("/sbin/init");
@@ -516,6 +518,7 @@ pub fn enter(args: &[String]) -> io::Result<u8> {
             | ThreadNameSpaceType::NETWORK
             | ThreadNameSpaceType::CONTROL_GROUP,
     )?;
+    sys::filter_calls(&seal::against_log(), false)?;
     let mut command = Command::new(program);
     command
         .args(args)
