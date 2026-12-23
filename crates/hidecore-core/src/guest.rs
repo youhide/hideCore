@@ -31,7 +31,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 15;
+pub const GUEST_PROTOCOL_VERSION: u32 = 16;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -109,6 +109,11 @@ pub enum HostMessage {
         mib: u64,
     },
     Free,
+    /// The certificates that the engine trusts beyond its own, each as PEM (ADR 0032).
+    /// Docker waits for it where [`BootConfig::trust`] said that it comes.
+    Trust {
+        certificates: Vec<String>,
+    },
     /// Drops the page cache, so the memory it held is free.
     DropCaches,
     /// Writes a file of `mib` MiB and syncs it.
@@ -343,6 +348,8 @@ pub struct BootConfig {
     /// Folders in the shares that containers keep on the data disk instead
     /// (ADR 0017), by their paths on the host.
     pub hybrid: Vec<String>,
+    /// [`HostMessage::Trust`] comes, before which Docker is not to start.
+    pub trust: bool,
 }
 
 /// The virtio-fs tag of Rosetta's share.
@@ -373,6 +380,9 @@ impl BootConfig {
         if self.rosetta {
             args.push("hidecore.rosetta=1".into());
         }
+        if self.trust {
+            args.push("hidecore.trust=1".into());
+        }
         for folder in &self.hybrid {
             args.push(format!("hidecore.hybrid={}", percent_encode(folder)));
         }
@@ -397,6 +407,8 @@ impl BootConfig {
                 config.hybrid.push(percent_decode(value));
             } else if arg == "hidecore.rosetta=1" {
                 config.rosetta = true;
+            } else if arg == "hidecore.trust=1" {
+                config.trust = true;
             }
         }
         config
@@ -526,11 +538,12 @@ mod tests {
             data_device: Some("/dev/vdc".into()),
             rosetta: true,
             hybrid: vec!["/Users/someone/my app/node_modules".into()],
+            trust: true,
         };
         let args = config.to_kernel_args();
         assert_eq!(
             args,
-            "hidecore.share=home:/Users/someone hidecore.share=volume:/Volumes/ROG%20STRIX%20Arion/Git hidecore.data=/dev/vdc hidecore.rosetta=1 hidecore.hybrid=/Users/someone/my%20app/node_modules"
+            "hidecore.share=home:/Users/someone hidecore.share=volume:/Volumes/ROG%20STRIX%20Arion/Git hidecore.data=/dev/vdc hidecore.rosetta=1 hidecore.trust=1 hidecore.hybrid=/Users/someone/my%20app/node_modules"
         );
         let cmdline = format!("console=hvc0 root=/dev/vda ro {args} quiet");
         assert_eq!(BootConfig::from_kernel_args(&cmdline), config);

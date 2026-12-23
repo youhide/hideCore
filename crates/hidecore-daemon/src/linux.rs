@@ -59,6 +59,7 @@ impl Host {
             hybrid: config.hybrid_folders(paths, |project| {
                 log!("hybrid folders of {project}: not a folder, left out");
             }),
+            trust: config.certificates.from_computer,
             ..BootConfig::default()
         };
         for path in &config.shares.paths {

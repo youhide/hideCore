@@ -31,6 +31,7 @@ mod os;
 mod ports;
 mod returns;
 mod ssh;
+mod trust;
 mod web;
 
 use std::path::PathBuf;
@@ -90,7 +91,8 @@ mod run {
     use crate::machines::ForMachines;
     use crate::ssh::Ssh;
     use crate::{
-        Args, commands, control, docker, files, https, machines, os, ports, returns, ssh, web,
+        Args, commands, control, docker, files, https, machines, os, ports, returns, ssh, trust,
+        web,
     };
 
     pub async fn run(args: Args) -> io::Result<()> {
@@ -123,6 +125,9 @@ mod run {
         let host = hidecore_platform::detect();
         let engine = Engine::new(Host::new(&config, &paths, &guest, host.memory)?);
         let _ = engine.config.set(text);
+        if config.certificates.from_computer {
+            let _ = engine.trust.set(Arc::new(trust::added));
+        }
         let commands = Commands::load(paths.data_dir.join("commands.json"));
         let _ = engine.commands.set(commands);
         let docker_socket = Listener::bind(&paths.docker_socket)?;

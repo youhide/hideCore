@@ -16,7 +16,7 @@ use hidecore_client::activity;
 use hidecore_client::config::TEMPLATE;
 use hidecore_client::context;
 use hidecore_client::migrate::{Side, find_source};
-use hidecore_client::show::{Size, why_lost};
+use hidecore_client::show::{Size, trusted, why_lost};
 use hidecore_client::terminal::{self, Found};
 
 use crate::{Command, migrate, service, tools};
@@ -233,6 +233,17 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     }
     for lost in &status.lost_ports {
         println!("{}", why_lost(lost));
+    }
+    if let Some(certificates) = &status.certificates {
+        if let Some(text) = trusted(certificates) {
+            println!("{text}");
+        }
+        if certificates.changed {
+            println!(
+                "The certificates of this computer have changed since the engine started. It takes \
+                 them after `hidecore stop && hidecore start`."
+            );
+        }
     }
     let docker_config = context::docker_config(home);
     println!("Docker socket: {}", paths.docker_socket.display());

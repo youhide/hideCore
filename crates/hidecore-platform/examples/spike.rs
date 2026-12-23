@@ -122,6 +122,7 @@ mod spike {
                     data_device: None,
                     rosetta: false,
                     hybrid: Vec::new(),
+                    trust: false,
                 }
                 .to_kernel_args(),
                 std::env::var("SPIKE_KERNEL_ARGS").unwrap_or_default()
