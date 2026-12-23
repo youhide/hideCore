@@ -263,7 +263,9 @@ impl Work {
             None => String::new(),
         };
         let said = [self.step.as_ref(), &part].into_iter();
-        let said: Vec<_> = said.filter(|said| !said.is_empty()).collect();
+        // The title may say it already.
+        let is_news = |said: &&str| !said.is_empty() && *said != self.doing.as_ref();
+        let said: Vec<_> = said.filter(is_news).collect();
         said.join(", ")
     }
 

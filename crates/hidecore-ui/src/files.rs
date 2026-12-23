@@ -73,6 +73,13 @@ struct Saving {
     _follow: Task<()>,
 }
 
+/// Where a file goes that the user saves, before they say where.
+pub fn for_copies() -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    let downloads = home.join("Downloads");
+    if downloads.is_dir() { downloads } else { home }
+}
+
 impl Browser {
     pub fn new(store: Entity<Store>, place: Place, name: String, cx: &mut Context<Self>) -> Self {
         let mut browser = Self {
@@ -268,10 +275,7 @@ impl Browser {
     /// Asks where, and saves a copy there.
     fn save(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (path, name) = self.target();
-        let home = std::env::home_dir().unwrap_or_default();
-        let downloads = home.join("Downloads");
-        let folder = if downloads.is_dir() { downloads } else { home };
-        let picked = cx.prompt_for_new_path(&folder, Some(&name));
+        let picked = cx.prompt_for_new_path(&for_copies(), Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(picked) = picked.await else { return };
             let _ = this.update(cx, |this, cx| match picked {

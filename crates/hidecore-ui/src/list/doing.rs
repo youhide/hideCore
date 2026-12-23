@@ -264,6 +264,9 @@ impl<K: Kind> List<K> {
                 this.make(window, cx);
             })
         }));
+        for offer in K::of_page() {
+            entries.push(menu::Entry::Item(self.menu_item(&[], &offer, None, cx)));
+        }
         entries.extend(K::UNUSED.map(|_| item(DELETE_UNUSED, |this, _, cx| this.show_unused(cx))));
         if !self.shown.is_empty() {
             entries.push(item("Select All", |this, _, cx| this.choose_all(cx)));
@@ -384,12 +387,44 @@ impl<K: Kind> List<K> {
                 ),
             );
         }
-        K::UNUSED?;
-        let clean = button("unused", DELETE_UNUSED, colors)
-            .debug_selector(|| "unused".into())
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_unused(cx)));
-        let count = count(K::NAME, self.shown.len());
-        Some(pane::bar(colors).child(count).child(clean))
+        let offers = K::of_page().into_iter().map(|offer| {
+            let name = offer.label.clone();
+            button(name.clone(), name.clone(), colors)
+                .debug_selector(|| format!("page: {name}"))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.do_on_page(&offer.does, window, cx);
+                }))
+        });
+        let mut buttons: Vec<_> = offers.collect();
+        buttons.extend(K::UNUSED.map(|_| {
+            button("unused", DELETE_UNUSED, colors)
+                .debug_selector(|| "unused".into())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_unused(cx)))
+        }));
+        if buttons.is_empty() {
+            return None;
+        }
+        let count = div()
+            .min_w_0()
+            .truncate()
+            .child(count(K::NAME, self.shown.len()));
+        let buttons = div().flex().flex_none().gap_2().children(buttons);
+        Some(pane::bar(colors).gap_3().child(count).child(buttons))
+    }
+
+    /// As the menu does it, once that has closed.
+    fn do_on_page(&mut self, does: &Does, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        match does.clone() {
+            Does::Call(call) => window.defer(cx, move |window, cx| call(&store, window, cx)),
+            Does::Edit(edit) => {
+                let form = edit(&store, window, cx);
+                self.show_edit(form, cx);
+            }
+            Does::Work(job) => self.begin_work(job(), cx),
+            // The others are about an item.
+            _ => {}
+        }
     }
 }
 

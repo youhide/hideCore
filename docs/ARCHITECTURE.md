@@ -133,6 +133,8 @@ its own: `networks.rs` is the shortest that has all of it.
   line for several chosen items take it from there. `Kind::extras` adds to the menu.
 - **What the page makes** is `Kind::MAKES` and `Kind::Form` (`form.rs`): the **+**, and the button of
   an empty page.
+- **What the page can do besides**, to none of its items, is `Kind::of_page`: buttons under the table,
+  and its own menu beside the rows.
 - **Work that takes time** is a `Job` (`work.rs`), which runs in `hidecore_client::work`: its progress,
   its output, stopping it, and why it failed.
 - **What nothing uses** is `Kind::UNUSED` (`unused.rs`), found and deleted by

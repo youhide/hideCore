@@ -576,6 +576,13 @@ impl MainWindow {
                 self.images
                     .update(cx, |images, cx| images.select(id.clone(), window, cx));
             }
+            ListEvent::Run(image) => {
+                self.select(Section::Containers, cx);
+                self.containers.update(cx, |containers, cx| {
+                    let form = containers.make(window, cx);
+                    form.update(cx, |form, cx| form.run_image(image, cx));
+                });
+            }
             ListEvent::Project(name) => {
                 self.select(Section::Projects, cx);
                 self.projects
