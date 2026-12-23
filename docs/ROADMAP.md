@@ -295,7 +295,7 @@ behind its **+**, and in the middle of the page while it is empty.
       keyboard; the **+** and its form, for every page that makes something; *Copy Name* and
       *Copy ID* everywhere.
 - [x] **The icon in the menu bar or the tray** moves while hideCore starts or works, and tells
-      when a container came up or failed. On Windows with the tray there (M8).
+      when a container came up or failed. On Windows it has the taskbar's color and size.
 - [x] **What all pages share, second part:** work that takes time shown while it goes, with its
       output, and stopped by the user; *Delete Unused…*, which first says what goes and how much
       space comes back.

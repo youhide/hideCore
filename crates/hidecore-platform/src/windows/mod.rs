@@ -6,10 +6,12 @@
 
 #![allow(unsafe_code)]
 
+mod desktop;
 mod handle;
 pub mod pipe;
 mod process;
 mod user;
 pub mod vsock;
 
+pub use desktop::{Changes, Taskbar, reduces_motion};
 pub use process::{hold_alone, start_apart, tell_of_environment, write_errors_to};
