@@ -14,6 +14,7 @@
 //! - [`networks`]: making a network, and who is in it;
 //! - [`work`]: what takes time, with its progress and its output, until it is stopped;
 //! - [`unused`]: what nothing uses, and deleting it;
+//! - [`volumes`]: making, duplicating, exporting and importing volumes;
 //! - [`live`]: what runs now, kept up to date without keeping the VM awake
 //!   (ADR 0018).
 
@@ -41,5 +42,6 @@ pub mod terminal;
 pub mod testing;
 pub mod time;
 pub mod unused;
+pub mod volumes;
 pub mod welcome;
 pub mod work;
