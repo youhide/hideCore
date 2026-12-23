@@ -6,6 +6,8 @@ use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::path::{Path, PathBuf};
 
+use hidecore_platform::files::set_mode;
+
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
 use crate::control::Client;
@@ -131,7 +133,7 @@ impl Config {
         let folder = self.file.parent().expect("in ~/.ssh");
         if !folder.exists() {
             fs::create_dir_all(folder)?;
-            private(folder, 0o700)?;
+            set_mode(folder, 0o700)?;
         }
         // It may be a link to where the user keeps such files: that one changes.
         let file = match self.file.canonicalize() {
@@ -162,7 +164,7 @@ impl Config {
             fs::write(&new, &text)?;
             match old {
                 Some(_) => fs::set_permissions(&new, fs::metadata(&file)?.permissions())?,
-                None => private(&new, 0o600)?,
+                None => set_mode(&new, 0o600)?,
             }
             fs::rename(&new, &file)
         })();
@@ -188,17 +190,6 @@ fn paths_in(text: &str) -> impl Iterator<Item = &str> {
         rest = after;
         Some(path)
     })
-}
-
-#[cfg(unix)]
-fn private(path: &Path, mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-}
-
-#[cfg(not(unix))]
-fn private(_: &Path, _: u32) -> io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]
@@ -255,7 +246,7 @@ mod tests {
         // Not all of it is UTF-8.
         let old = b"# caf\xe9\nHost work\n  User ana\n".to_vec();
         fs::write(&real, &old).unwrap();
-        private(&real, 0o640).unwrap();
+        set_mode(&real, 0o640).unwrap();
         std::os::unix::fs::symlink(&real, &config.file).unwrap();
         for _ in 0..2 {
             config.set_up().unwrap();

@@ -4,7 +4,6 @@
 use std::fs;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -16,6 +15,7 @@ use hidecore_core::costs::held;
 use hidecore_core::guest::{AGENT_PORT, BootConfig, BootShare};
 use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
+use hidecore_platform::ipc::BlockingStream;
 
 use crate::engine::{Backend, Machine};
 
@@ -59,6 +59,7 @@ impl Host {
             hybrid: config.hybrid_folders(paths, |project| {
                 log!("hybrid folders of {project}: not a folder, left out");
             }),
+            trust: config.certificates.from_computer,
             ..BootConfig::default()
         };
         for path in &config.shares.paths {
@@ -298,8 +299,8 @@ pub struct Box {
 }
 
 impl Machine for Box {
-    fn connect(&self, port: u32) -> io::Result<UnixStream> {
-        UnixStream::connect(boxed::socket(&self.door, port))
+    fn connect(&self, port: u32) -> io::Result<BlockingStream> {
+        BlockingStream::connect(boxed::socket(&self.door, port))
     }
 
     fn running(&self) -> bool {

@@ -23,6 +23,7 @@ pub struct Config {
     pub shares: SharesConfig,
     pub hybrid: HybridConfig,
     pub domains: DomainsConfig,
+    pub certificates: CertificatesConfig,
     pub machines: MachinesConfig,
     pub updates: UpdatesConfig,
     pub app: AppConfig,
@@ -88,6 +89,22 @@ impl Default for DomainsConfig {
             enabled: true,
             port: None,
             https: None,
+        }
+    }
+}
+
+/// Whom the engine trusts beyond its own list (ADR 0032).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CertificatesConfig {
+    /// The certificates that were added to this computer.
+    pub from_computer: bool,
+}
+
+impl Default for CertificatesConfig {
+    fn default() -> Self {
+        Self {
+            from_computer: true,
         }
     }
 }

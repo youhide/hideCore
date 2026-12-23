@@ -9,9 +9,9 @@ use hidecore_core::model::Status;
 use hidecore_core::protocol::{
     ClientMessage, FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode,
 };
+use hidecore_platform::ipc::BlockingStream as Socket;
 
 use crate::docker::Stopper;
-use crate::socket::Socket;
 
 pub struct Client {
     /// Something else than requests goes here once one made it so.

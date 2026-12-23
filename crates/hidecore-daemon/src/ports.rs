@@ -47,6 +47,7 @@ use crate::agent::Agent;
 use crate::engine::{Backend, Engine};
 use crate::files::Mounts;
 use crate::machines::{ForMachines, start_kept};
+use crate::os;
 use crate::web::Web;
 
 /// Keeps the Mac's listeners in step with the guest's published ports, for
@@ -391,8 +392,7 @@ fn is_free(port: PublishedPort) -> bool {
             socket.set_only_v6(true)?;
         }
         if port.protocol == Protocol::Tcp {
-            // Connections that ended a moment ago are not in the way.
-            socket.set_reuse_address(true)?;
+            os::claim(&socket)?;
         }
         socket.bind(&address.into())
     };
@@ -428,7 +428,7 @@ fn bind(address: SocketAddr, kind: Type) -> io::Result<Socket> {
         socket.set_only_v6(true)?;
     }
     if kind == Type::STREAM {
-        socket.set_reuse_address(true)?;
+        os::claim(&socket)?;
     }
     socket.set_nonblocking(true)?;
     #[cfg(target_os = "macos")]
@@ -590,7 +590,7 @@ async fn flow<B: Backend>(
     guest
         .write_all(&encode(&target).map_err(io::Error::other)?)
         .await?;
-    let (mut reader, mut writer) = guest.split();
+    let (mut reader, mut writer) = tokio::io::split(guest);
     let last_reply = Mutex::new(Instant::now());
     // Each loop runs to its end: neither is cancelled halfway through a
     // datagram.
@@ -687,6 +687,30 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod held {
+    use super::*;
+
+    /// Two programs may have one port on Windows if both say so, and the second gets the
+    /// connections.
+    #[tokio::test]
+    async fn a_port_of_ours_is_nobody_elses() {
+        let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = listener.local_addr().unwrap();
+        let other = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        other.set_reuse_address(true).unwrap();
+        assert!(other.bind(&address.into()).is_err());
+        let port = PublishedPort {
+            port: address.port(),
+            protocol: Protocol::Tcp,
+            exposure: Exposure::Loopback,
+        };
+        assert!(!is_free(port));
+        drop(listener);
+        assert!(is_free(port));
     }
 }
 

@@ -11,10 +11,20 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use hidecore_core::paths::docker_host;
+use hidecore_platform::ipc::BlockingStream;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
 pub const NAME: &str = "hidecore";
+
+/// Where Docker's own context `default` leads: on Linux to the Docker that a
+/// distribution's or Docker's own packages install.
+pub const DEFAULT: &str = if cfg!(windows) {
+    r"\\.\pipe\docker_engine"
+} else {
+    "/var/run/docker.sock"
+};
 
 /// Docker's configuration folder.
 pub fn docker_config(home: &Path) -> PathBuf {
@@ -37,7 +47,7 @@ pub fn install(docker_config: &Path, socket: &Path) -> io::Result<bool> {
         "Metadata": { "Description": "hideCore" },
         "Endpoints": {
             "docker": {
-                "Host": format!("unix://{}", socket.display()),
+                "Host": docker_host(socket),
                 "SkipTLSVerify": false,
             }
         }
@@ -127,6 +137,19 @@ pub fn current(docker_config: &Path) -> Option<String> {
 /// Does what `docker context use` does, also where there is no `docker`:
 /// `None` is the default context. The rest of the configuration stays.
 pub fn switch_to(docker_config: &Path, name: Option<&str>) -> io::Result<()> {
+    change(docker_config, |config| {
+        match name {
+            Some(name) => config.insert("currentContext".to_owned(), name.into()),
+            None => config.remove("currentContext"),
+        };
+    })
+}
+
+/// Changes something in Docker's configuration. The rest of it stays.
+pub fn change(
+    docker_config: &Path,
+    change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+) -> io::Result<()> {
     let file = docker_config.join("config.json");
     let mut config: serde_json::Map<String, serde_json::Value> = match fs::read_to_string(&file) {
         // Docker takes an empty file, too.
@@ -138,10 +161,7 @@ pub fn switch_to(docker_config: &Path, name: Option<&str>) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => serde_json::Map::new(),
         Err(error) => return Err(error),
     };
-    match name {
-        Some(name) => config.insert("currentContext".to_owned(), name.into()),
-        None => config.remove("currentContext"),
-    };
+    change(&mut config);
     // Indented with tabs, as Docker writes it.
     let mut text = Vec::new();
     let tabs = serde_json::ser::PrettyFormatter::with_indent(b"\t");
@@ -238,7 +258,9 @@ pub fn others(docker_config: &Path, data_dir: &Path) -> Option<String> {
 pub fn has_other(docker_config: &Path, data_dir: &Path) -> bool {
     before(data_dir).is_some_and(|before| match before.context {
         Some(name) => matches!(host(docker_config, &name), Ok(Some(_))),
-        None => Path::new("/var/run/docker.sock").exists(),
+        // A pipe is there while somebody listens, and no file.
+        None if cfg!(windows) => BlockingStream::connect(DEFAULT).is_ok(),
+        None => Path::new(DEFAULT).exists(),
     })
 }
 
@@ -332,6 +354,12 @@ mod tests {
             "unix:///Users/ana/.hidecore/run/docker.sock"
         );
         assert!(!install(dir.path(), socket).unwrap(), "nothing to change");
+        let pipe = Path::new(r"\\.\pipe\hidecore-docker-ana");
+        assert!(install(dir.path(), pipe).unwrap());
+        assert_eq!(
+            host(dir.path(), NAME).unwrap().as_deref(),
+            Some("npipe:////./pipe/hidecore-docker-ana")
+        );
         assert_eq!(names(dir.path()), Vec::<String>::new());
         assert!(remove(dir.path()).unwrap());
         assert!(!remove(dir.path()).unwrap());

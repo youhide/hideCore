@@ -1,7 +1,7 @@
 //! The commands about the engine as a whole: starting it, stopping it, how it is.
 
 use std::fs;
-use std::io::{self, BufRead, Read, Seek, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -15,22 +15,38 @@ use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_client::activity;
 use hidecore_client::config::TEMPLATE;
 use hidecore_client::context;
+#[cfg(unix)]
 use hidecore_client::migrate::{Side, find_source};
-use hidecore_client::show::{Size, why_lost};
-use hidecore_client::terminal::{self, Found};
+use hidecore_client::show::{Size, trusted, why_lost};
+#[cfg(unix)]
+use hidecore_client::terminal;
+use hidecore_client::terminal::Found;
 
-use crate::{Command, migrate, service, tools};
+#[cfg(unix)]
+use crate::migrate;
+use crate::{Command, service, tools};
 
 pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
     match command {
-        Command::Start => start(paths, home),
+        #[cfg(windows)]
+        Command::Start { at_login: true } => service::start(paths, &service::app()?),
+        Command::Start { .. } => start(paths, home),
         Command::SetUp => set_up(paths, home),
-        Command::Stop => stop(paths),
+        #[cfg(windows)]
+        Command::Stop { for_update: true } => {
+            if !service::stop_for_update(paths)? {
+                std::process::exit(service::NOTHING_RAN);
+            }
+            Ok(())
+        }
+        Command::Stop { .. } => stop(paths),
         Command::Status { memory } => status(paths, home, memory),
         Command::Logs { follow, console } => logs(paths, follow, console),
         Command::Config => config(paths),
+        #[cfg(unix)]
         Command::Delete { yes } => delete(paths, home, yes),
         Command::Leave => leave(paths, home),
+        #[cfg(unix)]
         Command::Migrate {
             from,
             dry_run,
@@ -46,6 +62,7 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
             let target = Side::connect("hideCore", &paths.docker_socket)?;
             migrate::run(&source, &target, dry_run, anonymous_volumes)
         }
+        #[cfg(unix)]
         Command::Machine(_)
         | Command::Shell { .. }
         | Command::Ssh(_)
@@ -88,7 +105,7 @@ fn start(paths: &Paths, home: &Path) -> io::Result<()> {
         Found::No => println!(
             "Terminals on this {} find no docker command: add {} to your PATH for hideCore's.",
             service::COMPUTER,
-            terminal::folder(&paths.data_dir).display()
+            tools::folder(&app, &paths.data_dir).display()
         ),
         Found::Ours { new: false } | Found::Already => {}
     }
@@ -126,8 +143,7 @@ fn offer_commands(
     let docker_config = context::docker_config(home);
     let plugins = tools::offer(&bundled, &docker_config, &paths.data_dir);
     // Also where Docker's plugins could not be had: `docker` works without them.
-    let commands = terminal::commands(&paths.data_dir);
-    let found = terminal::offer(&paths.data_dir, home, &commands);
+    let found = tools::offer_to_terminals(app, &paths.data_dir, home);
     Ok((plugins?, found))
 }
 
@@ -230,6 +246,17 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     for lost in &status.lost_ports {
         println!("{}", why_lost(lost));
     }
+    if let Some(certificates) = &status.certificates {
+        if let Some(text) = trusted(certificates) {
+            println!("{text}");
+        }
+        if certificates.changed {
+            println!(
+                "The certificates of this computer have changed since the engine started. It takes \
+                 them after `hidecore stop && hidecore start`."
+            );
+        }
+    }
     let docker_config = context::docker_config(home);
     println!("Docker socket: {}", paths.docker_socket.display());
     println!(
@@ -289,13 +316,7 @@ fn config(paths: &Paths) -> io::Result<()> {
         .ok()
         .filter(|editor| !editor.trim().is_empty());
     let status = match editor {
-        // Through the shell, since editors are often set as `code --wait`.
-        Some(editor) => std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg(format!("{editor} \"$1\""))
-            .arg("sh")
-            .arg(file)
-            .status()?,
+        Some(editor) => service::in_shell(&editor, file).status()?,
         None => service::editor().arg(file).status()?,
     };
     if !status.success() {
@@ -317,20 +338,25 @@ fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
     if !service::is_ours(&service::app()?) {
         return Ok(());
     }
-    service::stop(paths)?;
-    #[cfg(target_os = "linux")]
-    service::close_app();
-    withdraw(paths, &context::docker_config(home))?;
-    service::tidy(paths)
+    // Each also where another fails: the program goes in any case.
+    let stopped = service::stop(paths);
+    #[cfg(not(target_os = "macos"))]
+    service::close_app(paths);
+    let withdrawn = withdraw(paths, &context::docker_config(home));
+    let tidied = service::tidy(paths);
+    stopped.and(withdrawn).and(tidied)
 }
 
 /// Takes the context and the links back from Docker's configuration.
 fn withdraw(paths: &Paths, docker_config: &Path) -> io::Result<()> {
-    context::withdraw(docker_config, &paths.data_dir)?;
-    terminal::withdraw(&paths.data_dir)?;
-    tools::withdraw(docker_config, &paths.data_dir)
+    let docker = context::withdraw(docker_config, &paths.data_dir);
+    #[cfg(unix)]
+    let docker = docker.and(terminal::withdraw(&paths.data_dir));
+    let tools = tools::withdraw(docker_config, &paths.data_dir);
+    docker.and(tools)
 }
 
+#[cfg(unix)]
 fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
     if !yes {
         print!(
@@ -340,7 +366,7 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
         );
         io::stdout().flush()?;
         let mut answer = String::new();
-        io::stdin().lock().read_line(&mut answer)?;
+        io::stdin().read_line(&mut answer)?;
         if answer.trim() != "delete" {
             println!("Nothing deleted.");
             return Ok(());
@@ -353,7 +379,7 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -383,6 +409,8 @@ mod tests {
         assert!(context::host(&docker, context::NAME).unwrap().is_some());
     }
 
+    /// The tools' own part is with them on Windows.
+    #[cfg(unix)]
     #[test]
     fn leaving_takes_back_what_is_ours_and_no_more() {
         let home = tempfile::tempdir().unwrap();

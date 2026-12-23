@@ -50,6 +50,16 @@ and whenever `config.toml` changes, whoever changes it, and nothing that runs is
    Without a tray, as in GNOME without an extension, it ends. So it does if the tray goes before a
    window was opened, if another hideCore is open, and if the setting or its item is off.
 
+**On Windows** the app decides, as nothing else starts the daemon there (ADR 0033). The entry is a
+value in the user's own `Run` key, with the installed app's full path and `--at-login`.
+
+1. The daemon keeps it to the setting, as on Linux: at its start and whenever `config.toml` changes.
+   `hidecore stop` takes it away, and so does removing hideCore. Only an installed hideCore writes one,
+   never a build that Cargo made.
+2. At login the app starts the daemon, waits for it and has its item in the tray, without a
+   window. With the item turned off it starts the daemon all the same, and ends.
+3. A value that the user changed or deleted is theirs, as the file is on Linux.
+
 ## Alternatives considered
 
 - **The app as a login item of its own** (`SMAppService.mainApp`): macOS opens it as if the user

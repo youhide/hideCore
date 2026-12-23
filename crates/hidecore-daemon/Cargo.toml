@@ -12,8 +12,10 @@ name = "hidecored"
 path = "src/main.rs"
 
 [dependencies]
+base64.workspace = true
 clap.workspace = true
 hidecore-core.workspace = true
+hidecore-platform.workspace = true
 hidecore-stream.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
@@ -25,9 +27,9 @@ socket2.workspace = true
 ssh-key.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls.workspace = true
+x509-parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-hidecore-platform.workspace = true
 hidecore-session.workspace = true
 rustix = { workspace = true, features = ["process", "stdio", "termios"] }
 
@@ -38,7 +40,11 @@ tar.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { workspace = true, features = ["net"] }
 
+[target.'cfg(windows)'.dependencies]
+hidecore-wsl.workspace = true
+
 [dev-dependencies]
+hidecore-client.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

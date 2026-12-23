@@ -5,25 +5,26 @@
 //! up at each command. The guest is told nothing of it and cannot say otherwise.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::ffi::OsString;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hidecore_core::asks::{ADDRESSES_A_MINUTE, Answer, Ask, web_address};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, StreamTarget};
-use hidecore_core::machine::{Machine, Share, Terminal};
+use hidecore_core::machine::Machine;
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::encode;
-use hidecore_session::own;
+use hidecore_platform::ipc::{self, BlockingStream, Stream};
 use tokio::io::AsyncWriteExt;
-use tokio::net::UnixStream;
 use tokio::sync::watch;
 
 use crate::agent::Agent;
 use crate::engine::{Backend, Engine};
 use crate::machines::ForMachines;
+use crate::os::{self, Folder};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -33,10 +34,10 @@ pub struct Commands {
     allowed: watch::Sender<BTreeSet<String>>,
     /// When each machine had an address opened, for the last minute.
     opened: Mutex<HashMap<String, VecDeque<Instant>>>,
-    /// Starts this very program, for [`own::enter`].
+    /// Starts this very program, for [`os::begin`].
     ours: fn() -> io::Result<Command>,
-    /// Opens a web address in the user's browser.
-    browser: PathBuf,
+    /// Opens a web address in the user's browser, given it as its last word.
+    browser: Vec<OsString>,
 }
 
 impl Commands {
@@ -58,7 +59,7 @@ impl Commands {
             allowed: watch::Sender::new(allowed),
             opened: Mutex::default(),
             ours: || Ok(Command::new(std::env::current_exe()?)),
-            browser: browser(),
+            browser: os::browser(),
         }
     }
 
@@ -128,7 +129,9 @@ impl Commands {
         times.push_back(now);
         drop(opened);
         // It begins with http, so it is no option, and no file from there.
-        let opened = Command::new(&self.browser)
+        let (program, args) = self.browser.split_first().expect("there is a program");
+        let opened = Command::new(program)
+            .args(args)
             .arg(address)
             .current_dir("/")
             .stdin(Stdio::null())
@@ -140,14 +143,6 @@ impl Commands {
             Ok(status) => Err(format!("the browser could not be opened ({status})")),
             Err(error) => Err(format!("the browser could not be opened: {error}")),
         }
-    }
-}
-
-fn browser() -> PathBuf {
-    if cfg!(target_os = "macos") {
-        "/usr/bin/open".into()
-    } else {
-        "/usr/bin/xdg-open".into()
     }
 }
 
@@ -256,23 +251,26 @@ async fn one<B: Backend>(
         .find(|one| one.name == machine)
         .and_then(|one| one.choices.shares.clone())
         .unwrap_or_else(|| host.shares.clone());
-    let folder = folder_here(folder.as_deref(), &shares, &host.hidden);
+    let folder = Folder {
+        there: folder.as_deref(),
+        shares: &shares,
+        hidden: &host.hidden,
+    };
     // What it was given may be a secret: only its name.
     let name = command.first().map_or("a shell", String::as_str);
     log!(
         "machine {machine} runs a command here: {}",
         name.escape_debug()
     );
-    let (program, leader) = match run(commands, command, &folder, terminal.as_ref()) {
-        Ok(started) => started,
+    let ours = (commands.ours)();
+    let program = match ours.and_then(|ours| os::run(ours, command, &folder, terminal.as_ref())) {
+        Ok(program) => program,
         Err(error) => return say(&mut guest, Err(error.to_string())).await,
     };
     let _activity = engine.activity();
-    let (ours, theirs) = UnixStream::pair()?;
-    let theirs = theirs.into_std()?;
-    theirs.set_nonblocking(false)?;
-    let carrying =
-        tokio::task::spawn_blocking(move || program.carry(theirs, |times| leader.end(times)));
+    let (ours, theirs) = BlockingStream::pair()?;
+    let ours = ipc::adopt(ours)?;
+    let carrying = tokio::task::spawn_blocking(move || program.carry(theirs));
     let mut state = engine.state();
     let carried = async {
         say(&mut guest, Ok(())).await?;
@@ -301,7 +299,7 @@ async fn one<B: Backend>(
     carried
 }
 
-async fn say(guest: &mut UnixStream, result: Result<(), String>) -> io::Result<()> {
+async fn say(guest: &mut Stream, result: Result<(), String>) -> io::Result<()> {
     let answer = match result {
         Ok(()) => Answer::Done,
         Err(message) => Answer::Refused { message },
@@ -311,71 +309,9 @@ async fn say(guest: &mut UnixStream, result: Result<(), String>) -> io::Result<(
         .await
 }
 
-/// The folder here for a command from a folder there: the same, if the machine
-/// has it from here. `/etc` there is another than here.
-fn folder_here(folder: Option<&str>, shares: &[Share], hidden: &[String]) -> PathBuf {
-    let is_plain = |path: &Path| {
-        path.is_absolute()
-            && path
-                .components()
-                .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
-    };
-    folder
-        .map(Path::new)
-        .filter(|path| is_plain(path))
-        .filter(|path| shares.iter().any(|share| path.starts_with(&share.path)))
-        .filter(|path| !hidden.iter().any(|hidden| path.starts_with(hidden)))
-        .filter(|path| path.is_dir())
-        .map(Path::to_owned)
-        .or_else(std::env::home_dir)
-        .unwrap_or_else(|| "/".into())
-}
-
-/// Starts a command as this process's user, which is never root, through the
-/// user's shell, for the PATH a login has.
-fn run(
-    commands: &Commands,
-    command: Vec<String>,
-    folder: &Path,
-    terminal: Option<&Terminal>,
-) -> io::Result<(hidecore_session::Program, own::Leader)> {
-    if rustix::process::geteuid().is_root() {
-        return Err(io::Error::other(
-            "hideCore runs as root, and no command does",
-        ));
-    }
-    let shell = std::env::var_os("SHELL").map(PathBuf::from);
-    let shell = shell.filter(|shell| shell.is_absolute() && shell.is_file());
-    let shell = shell.unwrap_or_else(|| "/bin/sh".into());
-    let (shell, args) = through(&shell, command);
-    own::start((commands.ours)()?, &shell, args, folder, terminal)
-}
-
-/// How a login shell is had to run `command`, each of its words as it is.
-fn through(shell: &Path, command: Vec<String>) -> (PathBuf, Vec<String>) {
-    let name = shell.file_name().unwrap_or_default().to_string_lossy();
-    let mut args = vec!["-l".to_owned()];
-    if command.is_empty() {
-        return (shell.to_owned(), args);
-    }
-    let (shell, name) = match &*name {
-        "sh" | "bash" | "zsh" | "ksh" | "dash" | "fish" => (shell.to_owned(), name.into_owned()),
-        // One whose language is not known.
-        _ => ("/bin/sh".into(), "sh".to_owned()),
-    };
-    args.push("-c".to_owned());
-    if name == "fish" {
-        args.push("exec $argv".to_owned());
-    } else {
-        args.extend(["exec \"$@\"".to_owned(), name]);
-    }
-    args.extend(command);
-    (shell, args)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     use super::*;
 
@@ -429,16 +365,18 @@ mod tests {
         assert!(!commands.allows("dev"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_few_addresses_a_minute() {
         let folder = tempfile::tempdir().unwrap();
         let mut commands = commands(folder.path());
         let seen = folder.path().join("seen");
-        commands.browser = folder.path().join("browser");
+        let browser = folder.path().join("browser");
+        commands.browser = vec![browser.clone().into()];
         let script = format!("#!/bin/sh\necho \"$# $1\" >> {}\n", seen.display());
-        std::fs::write(&commands.browser, script).unwrap();
-        let mode = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&commands.browser, mode).unwrap();
+        std::fs::write(&browser, script).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&browser, mode).unwrap();
 
         let now = Instant::now();
         let open = |machine, address, after| {
@@ -456,58 +394,5 @@ mod tests {
         let mut expected = vec!["1 https://example.com/a?b"; ADDRESSES_A_MINUTE];
         expected.extend(["1 https://example.com/other", "1 https://example.com/later"]);
         assert_eq!(seen.lines().collect::<Vec<_>>(), expected);
-    }
-
-    #[test]
-    fn the_same_folder_only_where_it_is_the_same() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().to_str().unwrap();
-        std::fs::create_dir_all(folder.path().join("home/.hidecore/x")).unwrap();
-        std::fs::create_dir_all(folder.path().join("home/Git")).unwrap();
-        let shares = [Share {
-            path: format!("{path}/home"),
-            read_only: false,
-        }];
-        let hidden = [format!("{path}/home/.hidecore")];
-        let here = |folder: &str| folder_here(Some(folder), &shares, &hidden);
-        let git = format!("{path}/home/Git");
-        assert_eq!(here(&git), Path::new(&git));
-        let home = std::env::home_dir().unwrap();
-        for other in [
-            "/etc",
-            "Git",
-            &format!("{path}/home/none"),
-            &format!("{path}/home/Git/../../home"),
-            &format!("{path}/homes"),
-            &format!("{path}/home/.hidecore/x"),
-        ] {
-            assert_eq!(here(other), home, "{other}");
-        }
-        assert_eq!(folder_here(None, &shares, &hidden), home);
-    }
-
-    #[test]
-    fn the_words_of_a_command_stay_as_they_are() {
-        let folder = tempfile::tempdir().unwrap();
-        let hostile = ["a b", "$(id)", "`id`", "'\"\\", "-c", "", ";id", "*"];
-        let mut command = vec!["printf".to_owned(), "%s\n".to_owned()];
-        command.extend(hostile.map(str::to_owned));
-        for shell in ["/bin/sh", "/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"] {
-            if !Path::new(shell).exists() {
-                continue;
-            }
-            let (shell, args) = through(Path::new(shell), command.clone());
-            let output = Command::new(&shell)
-                .args(args)
-                .env("HOME", folder.path())
-                .output()
-                .unwrap();
-            let said = String::from_utf8(output.stdout).unwrap();
-            assert_eq!(said, hostile.map(|word| format!("{word}\n")).concat());
-        }
-        let csh = through(Path::new("/bin/tcsh"), command);
-        assert_eq!(csh.0, Path::new("/bin/sh"));
-        let shell = through(Path::new("/bin/tcsh"), Vec::new());
-        assert_eq!(shell, ("/bin/tcsh".into(), vec!["-l".to_owned()]));
     }
 }

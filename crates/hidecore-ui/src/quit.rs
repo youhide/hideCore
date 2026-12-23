@@ -36,7 +36,6 @@ pub fn quit(cx: &mut App) {
         return cx.quit();
     }
     // It may be away, and asked by its icon.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     crate::menu_bar::show_window(cx);
     if std::mem::replace(&mut cx.default_global::<Asking>().0, true) {
         return;

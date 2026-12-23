@@ -1,0 +1,17 @@
+The sources of what hideCore for Windows carries under licenses that ask for them,
+for the version in this archive's name. hideCore's own are at
+https://github.com/youhide/hideCore, at the tag of the same version.
+
+alpine/     Alpine Linux's packages in the system that Docker runs in: for each,
+            the recipe it was built with (APKBUILD) and every file the recipe
+            names. `abuild -r` builds one on Alpine.
+pasta/      passt, which pasta is part of. guest/build-pasta.sh in hideCore's own
+            sources builds it.
+go/         The Go modules under such licenses, in Docker's programs for Windows.
+            Each is a zip as proxy.golang.org has it, named after its path and
+            version.
+crates/     The Rust crates in hideCore's programs under such licenses, as
+            crates.io has them.
+
+Which program is under which license, with every text, is in the app: Settings,
+Help, Acknowledgements.

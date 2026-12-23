@@ -3,7 +3,6 @@
 
 use std::io;
 use std::ops::RangeInclusive;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -12,6 +11,7 @@ use hidecore_core::config::Config;
 use hidecore_core::guest::{BootConfig, BootShare, ROSETTA_TAG};
 use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
+use hidecore_platform::ipc::BlockingStream;
 use hidecore_platform::macos::{
     Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState, usage, vm_process,
 };
@@ -51,7 +51,10 @@ impl Host {
         make_data_disk(&data, config.vm.disk.0)?;
 
         let mut shares = Vec::new();
-        let mut boot = BootConfig::default();
+        let mut boot = BootConfig {
+            trust: config.certificates.from_computer,
+            ..BootConfig::default()
+        };
         for (index, path) in config.shares.paths.iter().enumerate() {
             // The guest sees the folder at the path as written (`/tmp`);
             // the framework shares what it points to (`/private/tmp`).
@@ -235,7 +238,7 @@ pub struct VzMachine {
 }
 
 impl Machine for VzMachine {
-    fn connect(&self, port: u32) -> io::Result<UnixStream> {
+    fn connect(&self, port: u32) -> io::Result<BlockingStream> {
         self.vm.connect(port).map_err(io::Error::other)
     }
 

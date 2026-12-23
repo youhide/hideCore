@@ -10,12 +10,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
+use hidecore_platform::files::Stamp;
+use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
@@ -95,7 +96,7 @@ pub async fn forward<B: Backend>(engine: Arc<Engine<B>>) {
                 }
                 sent.retain(|_, sent| sent.at.elapsed() < ECHO);
                 let asked = |path: &Path| !followed.asked(path).is_empty();
-                let changed = real_changes(&batch, &mut sent, asked, stamp);
+                let changed = real_changes(&batch, &mut sent, asked, Stamp::of);
                 let paths = map_back(&changed, &followed);
                 if paths.is_empty() {
                     continue;
@@ -190,27 +191,6 @@ fn watches(followed: &Followed) -> BTreeMap<PathBuf, bool> {
     tops
 }
 
-/// What a path is like on the Mac: what an edit, a `chmod`, a `touch`, a
-/// removal or a rename changes. Not its change time, which the guest's own
-/// `chmod` moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
-    modified: (i64, i64),
-    size: u64,
-    inode: u64,
-    mode: u32,
-}
-
-fn stamp(path: &Path) -> Option<Stamp> {
-    let metadata = std::fs::symlink_metadata(path).ok()?;
-    Some(Stamp {
-        modified: (metadata.mtime(), metadata.mtime_nsec()),
-        size: metadata.size(),
-        inode: metadata.ino(),
-        mode: metadata.mode(),
-    })
-}
-
 /// What a path was like when it was last sent.
 struct Sent {
     stamp: Option<Stamp>,
@@ -228,7 +208,7 @@ fn real_changes(
 ) -> BTreeSet<PathBuf> {
     let mut paths = BTreeSet::new();
     for event in events {
-        if matches!(event.kind, EventKind::Access(_)) {
+        if matches!(event.kind, EventKind::Access(_)) || is_of_what_is_in_it(event) {
             continue;
         }
         for path in &event.paths {
@@ -253,6 +233,15 @@ fn real_changes(
     paths
 }
 
+/// Windows says of a folder that it changed whenever something in it did, which is told by
+/// itself. The folder's own event comes together with the file's, and chokidar 6 then misses
+/// some of the file's, as seen in trials and not traced in chokidar.
+fn is_of_what_is_in_it(event: &Event) -> bool {
+    cfg!(windows)
+        && event.kind == EventKind::Modify(ModifyKind::Any)
+        && event.paths.iter().all(|path| path.is_dir())
+}
+
 impl Followed {
     /// A path of the Mac's as the containers mounted it, and as the machines
     /// have it; none if nobody follows it.
@@ -263,7 +252,13 @@ impl Followed {
         }
         let below = |source: &str, rest: &Path| {
             let inside = Path::new(source).join(rest);
-            inside.to_string_lossy().into_owned()
+            let inside = inside.to_string_lossy();
+            // It is a path there, in Linux.
+            if cfg!(windows) {
+                inside.replace('\\', "/")
+            } else {
+                inside.into_owned()
+            }
         };
         if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
             && let Some(sources) = self.folders.get(parent)
@@ -319,7 +314,7 @@ async fn send<B: Backend>(engine: &Arc<Engine<B>>, paths: Vec<String>) -> io::Re
 mod tests {
     use std::cell::Cell;
 
-    use notify::event::{ModifyKind, RemoveKind};
+    use notify::event::RemoveKind;
 
     use super::*;
 
@@ -334,8 +329,8 @@ mod tests {
             (path != Path::new("/p/gone.js")).then(|| Stamp {
                 modified: (modified.get(), 0),
                 size: 1,
-                inode: 7,
-                mode: 0o100_644,
+                identity: 7,
+                kind: 0o100_644,
             })
         };
         let edit = [event(EventKind::Modify(ModifyKind::Any), "/p/a.js")];
@@ -370,6 +365,25 @@ mod tests {
             assert_eq!(watches(&mounts), BTreeMap::from([("/p".into(), true)]));
         }
         assert_eq!(watches(&[file]), BTreeMap::from([("/p".into(), false)]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_did_not_change_with_what_is_in_it() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("src");
+        let file = folder.join("a.js");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&file, "1").unwrap();
+        let told = |kind, path: &Path| {
+            let events = [Event::new(kind).add_path(path.to_owned())];
+            !real_changes(&events, &mut HashMap::new(), |_| true, Stamp::of).is_empty()
+        };
+        let modified = EventKind::Modify(ModifyKind::Any);
+        assert!(told(modified, &file));
+        assert!(!told(modified, &folder));
+        let made = EventKind::Create(notify::event::CreateKind::Any);
+        assert!(told(made, &folder));
     }
 
     #[test]

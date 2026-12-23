@@ -1,0 +1,151 @@
+//! What systems say of files each in its own way: who may open one, and what one is
+//! like. The only place that knows of modes and of Windows' attributes.
+//!
+//! On Windows what is made in a folder has that folder's rights, and in the user's own
+//! only they, the system and its administrators have any. hideCore's folder and its
+//! configuration are there, so nothing is asked for besides.
+
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io;
+use std::path::Path;
+
+fn private() -> DirBuilder {
+    #[allow(unused_mut)]
+    let mut folder = DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder
+}
+
+/// Makes a new folder that only the user enters. Fails if something is there.
+pub fn new_private_folder(path: &Path) -> io::Result<()> {
+    private().create(path)
+}
+
+/// Makes a folder that only the user enters, and those above it that are missing. One
+/// that is there stays as it is.
+pub fn make_private_folder(path: &Path) -> io::Result<()> {
+    private().recursive(true).create(path)
+}
+
+/// As [`make_private_folder`], and one that is there becomes so.
+pub fn private_folder(path: &Path) -> io::Result<()> {
+    make_private_folder(path)?;
+    set_mode(path, 0o700)
+}
+
+/// Makes a new file, to write to, that only the user opens.
+pub fn new_private_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.write(true).create_new(true).open(path)
+}
+
+/// Gives a file or folder this mode, where there are modes.
+pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    return fs::set_permissions(
+        path,
+        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(mode),
+    );
+    #[cfg(windows)]
+    {
+        let _ = mode;
+        fs::metadata(path).map(drop)
+    }
+}
+
+/// What a file is like: what an edit, a `chmod`, a `touch`, a removal or a rename
+/// changes. Not the time of its last change of any kind, which hideCore's own guest
+/// moves (ADR 0015).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    /// In the system's own units.
+    pub modified: (i64, i64),
+    pub size: u64,
+    /// Which file it is. Where that is not said, when it was made.
+    pub identity: u64,
+    /// Its mode or its attributes.
+    pub kind: u32,
+}
+
+impl Stamp {
+    /// `None` if nothing is there. Of a link, not of what it leads to.
+    pub fn of(path: &Path) -> Option<Self> {
+        let metadata = fs::symlink_metadata(path).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(Self {
+                modified: (metadata.mtime(), metadata.mtime_nsec()),
+                size: metadata.size(),
+                identity: metadata.ino(),
+                kind: metadata.mode(),
+            })
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            Some(Self {
+                modified: (metadata.last_write_time().cast_signed(), 0),
+                size: metadata.file_size(),
+                identity: metadata.creation_time(),
+                kind: metadata.file_attributes(),
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::time::{Duration, SystemTime};
+
+    use super::*;
+
+    #[test]
+    fn a_stamp_moves_with_what_is_done_to_a_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a");
+        assert_eq!(Stamp::of(&path), None);
+        let mut file = new_private_file(&path).unwrap();
+        // Not over one that is there.
+        assert!(new_private_file(&path).is_err());
+        let first = Stamp::of(&path).unwrap();
+        assert_eq!(Stamp::of(&path), Some(first));
+        file.write_all(b"text").unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+            .unwrap();
+        drop(file);
+        let written = Stamp::of(&path).unwrap();
+        assert!(written.size == 4 && written.modified != first.modified);
+        let mut read_only = fs::metadata(&path).unwrap().permissions();
+        read_only.set_readonly(true);
+        fs::set_permissions(&path, read_only).unwrap();
+        assert_ne!(Stamp::of(&path).unwrap().kind, written.kind);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_is_private_is_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let folder = home.path().join("one").join("two");
+        private_folder(&folder).unwrap();
+        assert_eq!(mode(&folder), 0o700);
+        assert_eq!(mode(folder.parent().unwrap()), 0o700);
+        set_mode(&folder, 0o755).unwrap();
+        make_private_folder(&folder).unwrap();
+        assert_eq!(mode(&folder), 0o755);
+        private_folder(&folder).unwrap();
+        assert_eq!(mode(&folder), 0o700);
+        assert!(new_private_folder(&folder).is_err());
+        new_private_folder(&folder.join("three")).unwrap();
+        assert_eq!(mode(&folder.join("three")), 0o700);
+        let file = folder.join("file");
+        new_private_file(&file).unwrap();
+        assert_eq!(mode(&file), 0o600);
+    }
+}

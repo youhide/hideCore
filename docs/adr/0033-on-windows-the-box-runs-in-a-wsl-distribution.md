@@ -10,10 +10,26 @@ runs all of a user's distributions in one VM that Microsoft builds, starts and
 updates. This ADR says how our engine would live in it: how it gets there and is
 updated, how Docker reaches it, and what of ports, folders and memory is ours to do.
 
-**Nothing here was tried.** There is no Windows computer in this work yet. What
-follows is marked: **[R1]** was read in the source that the list at the end gives
+**Nothing here was tried but the pipes of section 4**, in CI on Windows Server. There is
+no Windows computer in this work yet. What follows is marked: **[R1]** was read in the source that the list at the end gives
 under that number, on 2026-12-23. **(assumed)** is what we expect and nobody has seen.
 The code of WSL was read on its main branch, so a released version may differ.
+
+**Seen since,** once, on 2026-12-23, on Windows Server 2025 (build 26100, a hosted runner whose
+user is an administrator), with WSL 3.0.5.0 and its kernel 6.18.58.1. An Alpine of 3 MB
+was imported with `--version 2` in 4 s, and its first command answered 3.6 s after it was asked. In it:
+
+- `/sys/fs/cgroup` is version 2 with `cpuset cpu io memory hugetlb pids rdma`, and `/dev/vsock` is there.
+  `/dev/kvm` is not.
+- Drives are mounted over 9p (`cache=0x5`), with all files of user 0, and by themselves unless
+  `/etc/wsl.conf` says otherwise.
+- `wsl --list` ends with an error if there is no distribution. Where WSL is not installed, on Windows 11 on Arm,
+  `wsl --status` ended with 50 and `wsl --version` with 1: that is how `hidecore-wsl` tells it from
+  an old WSL, since the words are in the user's language.
+
+**And then on the owner's computer,** the same day: Windows 11 Pro 26H2 (build 26300), WSL 3.0.5.0,
+kernel 6.18.58.1, `networkingMode=mirrored`, an ordinary user, and beside an Ubuntu with a Docker that ran all the
+while. What was seen there is marked **[seen]** below.
 
 What was read, and matters most:
 
@@ -24,6 +40,8 @@ What was read, and matters most:
   VM 60 s after the last distribution. Both times are the user's settings [R3, R4].
 - Those settings, the VM's memory and processors, and how its network works are in one
   file for all distributions, `.wslconfig` in the user's folder [R3].
+- A distribution has a cgroup namespace of its own **[seen]**: its root is a `domain` of which it may
+  hand controllers on, where none are at first, and nothing of Ubuntu's shows in it.
 - Only the system and the user who runs the VM may connect to a socket in it from
   Windows (`AF_HYPERV`, vsock on the Linux side) [R5]. A program in the VM can say what
   the VM's ID is, `wslinfo --vm-id` [R6].
@@ -98,17 +116,21 @@ a disk to WSL by hand (`wsl --mount`) is for administrators [R24].
   While that program runs, the distribution does. Going to sleep (ADR 0010) is letting it end, and
   the distribution follows on its own.
 - **Talking to the agent:** over vsock, as in the VM on the Mac, which is `AF_HYPERV` on
-  Windows' side. In the box the agent listens on Unix sockets; the launcher, which is
+  Windows' side. From a program of an ordinary user, without an entry in the registry, the first connection took
+  2.3 ms, a byte there and back 68 µs, and 1,000 at once all worked. Each way ends by itself, and a
+  connection that nobody reads does not stop the others, as it does on a Mac (ADR 0019). At least 2.6 GB/s came
+  out of the VM and 0.8 GB/s went in, with Python at that end **[seen]**. In the box the agent listens on Unix sockets; the launcher, which is
   outside, passes one to the other, and accepts only connections from the host's address.
   All distributions share the VM's vsock ports, so the launcher takes free ones and prints
   them first, with the VM's ID: a program in another distribution cannot wait for us on a
-  known one. Hyper-V's documentation asks for
-  each such port to be written into the registry by an administrator [R12]. WSL opens its
-  own on ports that it does not register (assumed from its code), and we count on the
-  same.
-- **If that does not hold:** the same bytes over the standard input and output of
+  known one. Windows is CID 2, and a program in the VM reached no listener in the same VM, by CID 1 or
+  any other **[seen]**. A port where nobody listens is not refused: connecting hung for 30 s **[seen]**. So
+  the daemon learns from the launcher that it listens, and has a limit of 5 s. Hyper-V's documentation asks for
+  each such port to be written into the registry by an administrator [R12]. For WSL's VM that is not needed
+  **[seen]**.
+- **Not needed after all:** the same bytes over the standard input and output of
   `wsl.exe`, many streams in one, which needs `hidecore-stream` to carry more than one.
-  Slower, and it works wherever WSL does. **Not** TCP on `localhost`: any program of any
+  **Not** TCP on `localhost`: any program of any
   user of the computer could connect, and Docker is all that the user can do.
 - **At login:** an entry of the user's in the registry's `Run` key [R13], written by
   `hidecore start` and removed by `hidecore stop`, as the launch agent and the systemd
@@ -130,8 +152,13 @@ else than the user, and WSL's distributions belong to a user.
   folders where that is allowed.
 - **Messages, not bytes:** Docker's own pipes are in message mode, because a byte pipe
   cannot say "that was all my input" and stay open [R16]. `docker run -i` and copying into a
-  container depend on it. An empty message says it. `hidecore-stream` has to translate that
-  both ways.
+  container depend on it. An empty message says it. `hidecore_platform::ipc` makes of it the
+  end that a Unix socket has, so nothing else knows of messages.
+
+  *Tried, 2026-12-23:* `docker exec -i` of Docker's own command line at a pipe of ours, with
+  5 bytes and with 300,000. Such a pipe has to be read message by message: read as bytes, an
+  empty message that comes right behind others is taken with them and never seen, and the
+  reader waits for ever. Wine does not do that, and hid it.
 - **The context** `hidecore` is written as on the other systems, with the address
   `npipe:////./pipe/hidecore-docker-<user>` (ADR 0030). `docker.exe`, Compose and buildx come in the
   installer, and their folder goes into the user's `PATH`.
@@ -147,6 +174,15 @@ else than the user, and WSL's distributions belong to a user.
   This is the first time that it changes what passes through ([ADR 0003](0003-moby-in-the-guest.md)).
   Nothing in the guest can do it, as the engine refuses the request first. It is one function with tests, for
   `Binds`, `Mounts` and a local volume's `device`, and leaves everything else as it came.
+  Paths as Git's shell writes them, `/c/src`, are drives too. A share of another computer,
+  `\\server\share`, is none.
+
+  *Built, and tried 2026-12-23 on Linux,* with Docker 29.10.1 behind it, whose `/mnt/c` was a
+  folder: `docker run` with `-v` and `--mount`, `inspect`, `ps`, `exec -i` and `run -i` with
+  megabytes, `cp`, `save` and `load`, `build`, a volume that is a folder, `logs -f`, `events`, and
+  Compose, which finds its containers unchanged the second time. Not translated: Swarm's services.
+  A client that takes over a connection without saying `Upgrade` cannot send anything after that;
+  Docker's own say it.
 - **What the box sees:** the folders in `shares.paths`, the user's own by default, mounted by the
   launcher through WSL's `drvfs`, and nothing else of the drives. In the box a folder is where
   WSL's users look for it: `C:\Users\ana` is `/mnt/c/Users/ana`.
@@ -161,9 +197,35 @@ else than the user, and WSL's distributions belong to a user.
 - **File events** do not come through [R19]. The daemon watches the folders that containers mount, as
   on the Mac (ADR 0015); on Windows the `notify` crate uses `ReadDirectoryChangesW`, which
   drops events when many come at once and says so [R20]. The agent then raises the event by
-  setting a file's mode to the one it has. Whether Linux raises it on a `drvfs` mount, and
-  on the same file that the container watches, is the first thing to try: if it does not,
-  there is no hot reload from Windows folders without another idea.
+  setting a file's mode to the one it has: a *nudge*. **It works, on a mount with `cache=0x7` [seen]:**
+
+  | Mount | A nudge in a folder below the watched one | The rest |
+  |---|---|---|
+  | As WSL makes it, `cache=0x5` | never heard; only files directly in the mounted folder are | Sizes and contents always right |
+  | **`cache=0x7`** | heard, 40 of 40, by a watcher in namespaces of its own | Contents right. **Until its nudge a changed file has its old size,** for as long as was waited |
+  | `loose` (`0xf`) | not looked at further | The size stays the old one for good |
+
+  chokidar 6.0.1 on such a mount heard 20 of 20 changes below its folder, 3 ms (median) after the write on
+  Windows, without the daemon's own part of the way. 500 new files took 558 ms, and a file that an
+  editor replaces 12 ms. `metadata` changes nothing about it, and with it Windows hears of the first nudge of
+  each file; without it, of none. A nudge through another mount of the same folder is not heard.
+
+  So, for the folders that containers mount:
+
+  - **The launcher mounts them with `cache=0x7` and without `metadata`,** and the agent nudges on that very
+    mount. The number is in no documentation of `drvfs`: at each start the launcher tries it on a folder of
+    ours, and falls back to WSL's own mount. hideCore then says that containers hear of changes only in the
+    folder they mount, and not below.
+  - **A nudge that is lost now does harm:** a program that goes by the size, as `tar` does, gets the wrong one. After
+    an overflow of `ReadDirectoryChangesW`, and when a container starts on a folder that nobody watched until
+    then, the daemon reads the folder on Windows, with sizes and times, and the agent nudges what it sees
+    otherwise. Asking every file for a nudge instead would take the longer the larger `node_modules` is.
+  - **Machines get WSL's own mount,** not this one. They see the user's whole home, which nobody can watch, and a
+    wrong size in it would be hideCore's doing. Programs in a machine then hear of changes only at the top
+    of the folder they watch. Who needs more has the files in the machine, where they are faster, too.
+
+  Not known yet: whether a wrong size heals without its own nudge, and what `0x7` does to the speed of a
+  large folder. The answers may change the last two points.
 
 ### 6. Ports and names
 
@@ -200,12 +262,30 @@ What this design adds:
 
 - WSL missing or too old is said in the app, not in the installer, with the one command that
   helps: `wsl --install --no-distribution` or `wsl --update`. The first needs an administrator and a
-  restart [R23].
+  restart [R23]. The installer says it too where WSL is missing, on its last page, and turns
+  nothing on.
 - The oldest WSL that will do is the first with a kernel of 6.7 or newer, for programs of other
   processors in a user namespace, and with `wslinfo --vm-id`. Which release that is has to be
   looked up on a computer.
-- Closing the daemon before its files are replaced goes through `hidecore stop`, which ends the
-  distribution as well.
+- Closing the daemon before its files are replaced goes through `hidecore stop --for-update`, which
+  ends the distribution as well, and the app. The entry at login stays, and what ran runs again
+  after an update without questions.
+- Removing hideCore runs `hidecore leave`: it stops, and takes back the entry at login, its
+  folders in the `PATH`, the context and what Docker was told of Compose and buildx. The data
+  stays: the distribution, `~/.hidecore` and `config.toml`.
+- It is not for Windows on Arm. The programs would run there, but WSL's Linux is for that
+  processor, and the guest in the package is not.
+- `scripts/package-windows.ps1` builds it, and the sources that go with it (ADR 0025), from the
+  guest that the Guest workflow made.
+
+*Tried, 2026-12-23*, for a user of its own on a computer with WSL 3: installing, opening, a newer one
+over it, and removing it, with the app open and a container running. Nothing asked for an
+administrator. Docker answered some seconds after the app opened for the first time. During an
+update a container's site was away for 8.7 s and came back by itself. After the removal only the data was
+there, Docker's `config.json` was what it had been to the letter, and installing again brought the
+container back. Without a signature Windows says of a downloaded one that its publisher
+could not be verified. What SmartScreen shows in Explorer and in browsers was not seen, nor a
+computer without WSL: only the page that tells of it.
 
 ## What only a real Windows computer can tell
 
@@ -222,8 +302,8 @@ scripts, before any code of ours:
 5. **Memory:** what `vmmem` holds a minute after a build ended, with the box up and gone.
 6. Whether importing asks for anything, shows a window or leaves entries behind.
 7. Time from nothing to Docker's first answer: the VM off, the VM on, the box asleep.
-8. The end of input over a pipe: `docker run -i`, `docker cp`, `docker load`, Compose's
-   `watch`, from PowerShell and `cmd`.
+8. The end of input over a pipe with a real engine behind it: `docker run -i`, `docker cp`,
+   `docker load`, Compose's `watch`, from PowerShell and `cmd`.
 9. Files: `npm install` and `git status` in a Windows folder, with and without a hybrid folder;
    names that differ only in case; long paths; links.
 10. Hibernation, a changed network, a VPN, Windows on Arm, and Windows 10.
@@ -238,9 +318,9 @@ hibernation need the real thing.
 - The agent, its environments, machines, names, builds and files are the Linux ones. New are a
   `Backend` that starts `wsl.exe`, sockets of two more kinds, the translation of paths, the
   login entry and the installer.
-- The daemon and the control protocol are written for Unix sockets today
-  (`#[cfg(unix)]` in most of their modules). Taking that apart is the largest piece of work and can
-  begin before there is a Windows computer, since CI compiles and tests there.
+- The daemon and the control protocol were written for Unix sockets. They compile and pass
+  their tests on Windows now, with an engine that is not there
+  ([ARCHITECTURE.md](../ARCHITECTURE.md), Windows host, has what is left).
 - We depend on a VM that somebody else updates and that `wsl --shutdown` ends at any time. The daemon has
   to take that for what it is, a stop, and start again at the next use.
 - A hole in the kernel's user namespaces leads into the user's other distributions and drives.

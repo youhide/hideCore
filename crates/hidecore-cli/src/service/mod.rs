@@ -1,28 +1,49 @@
 //! What runs `hidecored`: launchd on macOS (ADR 0013), the user's systemd on
-//! Linux (ADR 0028).
+//! Linux (ADR 0028), and nobody on Windows: there it is a program of the user's that the
+//! app starts at login (ADR 0033).
 
 use std::io;
+use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use hidecore_client::control::Client;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::ClientMessage;
 
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod system;
-#[cfg(not(target_os = "macos"))]
-#[path = "linux.rs"]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod system;
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 pub use system::close_app;
-pub use system::{
-    COMPUTER, HOST, TOOLS, app, editor, is_due, is_ours, remove_data, start, stop, tidy,
-};
-
-#[cfg(not(target_os = "macos"))]
+#[cfg(unix)]
+pub use system::remove_data;
+#[cfg(target_os = "linux")]
 pub use system::set_ids_aside;
+pub use system::{COMPUTER, HOST, TOOLS, app, editor, is_due, is_ours, start, stop, tidy};
+#[cfg(windows)]
+pub use system::{NOTHING_RAN, stop_for_update};
+
+/// An editor that the user named, through the shell, since many are set as `code --wait`.
+pub fn in_shell(editor: &str, file: &Path) -> Command {
+    #[cfg(unix)]
+    {
+        let mut command = Command::new("/bin/sh");
+        command.arg("-c").arg(format!("{editor} \"$1\""));
+        command.arg("sh").arg(file);
+        command
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut command = Command::new("cmd.exe");
+        // It takes the first and the last quote of the line away, and leaves the rest.
+        command.raw_arg(format!("/D /S /C \"{editor} \"{}\"\"", file.display()));
+        command
+    }
+}
 
 /// Waits for an unregistered daemon to exit: it was only
 /// signaled, and it powers the engine's host off first.

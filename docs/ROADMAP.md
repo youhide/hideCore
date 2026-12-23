@@ -205,6 +205,10 @@ The sidebar, grouped:
       VM's memory goes to ([ADR 0026](adr/0026-memory-is-shown-by-who-holds-it.md)).
       *In Activity and in `hidecore status --memory`; compared with the VM's
       process on the Intel Mac.*
+- [x] Networks that replace certificates: the engine trusts what was added to the computer, and
+      has the files of `~/.docker/certs.d`
+      ([ADR 0032](adr/0032-the-engine-trusts-what-the-user-added.md)). *Tried on Linux; to be
+      tried on a Mac.*
 - [ ] VPN compatibility: measure the NAT attachment against common VPNs; build
       the userspace network stack if it fails.
 - [ ] Lazy copy of hybrid-storage folders back to the Mac, for editors.
@@ -272,13 +276,14 @@ file events, how current shared files are, and all that the app needs there.*
       agent and environments.
 - [ ] Docker on a named pipe; Docker context set up.
 - [ ] Ports, shares and file events measured and fixed where WSL2 falls short.
-- [ ] An installer, `hideCore-<version>-windows-x86_64-setup.exe`, as
+- [x] An installer, `hideCore-<version>-windows-x86_64-setup.exe`, as
       hideTerm's: Inno Setup, for the current user, with no administrator
       prompt of its own, in the Start menu, with a stable download name. A newer
-      one upgrades an installed copy, and the app updates itself in place. It
+      one upgrades an installed copy. It
       says so where WSL2 is missing: turning that on does need an administrator.
-      Removing it stops hideCore and keeps its data, as on macOS. The Release
-      workflow builds it. It needs a signature, or SmartScreen warns.
+      Removing it stops hideCore and keeps its data, as on macOS.
+- [ ] The app updates itself in place, with the installer, and the Release workflow builds that.
+      It needs a signature, or SmartScreen warns.
 
 ## M9: The app does, and not only shows
 
@@ -290,7 +295,7 @@ behind its **+**, and in the middle of the page while it is empty.
       keyboard; the **+** and its form, for every page that makes something; *Copy Name* and
       *Copy ID* everywhere.
 - [x] **The icon in the menu bar or the tray** moves while hideCore starts or works, and tells
-      when a container came up or failed. On Windows with the tray there (M8).
+      when a container came up or failed. On Windows it has the taskbar's color and size.
 - [x] **What all pages share, second part:** work that takes time shown while it goes, with its
       output, and stopped by the user; *Delete Unused…*, which first says what goes and how much
       space comes back.

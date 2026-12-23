@@ -1,0 +1,19 @@
+//! What Windows alone has: named pipes, sockets into a VM, and the few other calls that Rust's library
+//! and tokio do not make.
+//!
+//! Allowed `unsafe`, as `macos` and the guest's `sys.rs` are: every call here is C.
+//! Nothing of it leaves the folder: what others see is safe.
+
+#![allow(unsafe_code)]
+
+mod desktop;
+mod handle;
+mod job;
+pub mod pipe;
+mod process;
+mod user;
+pub mod vsock;
+
+pub use desktop::{Changes, Taskbar, reduces_motion};
+pub use job::Job;
+pub use process::{hold_alone, start_apart, tell_of_environment, write_errors_to};

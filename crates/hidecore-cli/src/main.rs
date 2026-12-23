@@ -18,22 +18,20 @@
 
 /// `println!` for a reader that may leave, as `hidecore status | head -1` does:
 /// it ends the program then, as the system's own commands end.
-#[cfg(unix)]
 macro_rules! println {
     ($($arg:tt)*) => {
         $crate::print_line(format_args!($($arg)*))
     };
 }
 
-#[cfg(unix)]
 mod engine;
+// Still to come on Windows (ADR 0033).
 #[cfg(unix)]
 mod machines;
 #[cfg(unix)]
 mod migrate;
-#[cfg(unix)]
 mod service;
-#[cfg(unix)]
+#[cfg_attr(windows, path = "tools/windows.rs")]
 mod tools;
 
 use std::process::ExitCode;
@@ -51,22 +49,32 @@ struct Args {
     command: Command,
 }
 
-/// On Linux there is no VM (ADR 0028). Each system takes the other's name too.
-const CONSOLE: [&str; 2] = if cfg!(target_os = "linux") {
-    ["engine", "vm"]
-} else {
+/// Only a Mac has a VM of hideCore's (ADR 0028, ADR 0033). Each system takes the other's
+/// name too.
+const CONSOLE: [&str; 2] = if cfg!(target_os = "macos") {
     ["vm", "engine"]
+} else {
+    ["engine", "vm"]
 };
 
-/// What is said of a command, on Linux or where there is a VM.
-const fn by_system(linux: &'static str, vm: &'static str) -> &'static str {
-    if cfg!(target_os = "linux") { linux } else { vm }
+/// What is said of a command, on Linux and Windows or where there is a VM.
+const fn by_system(engine: &'static str, vm: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        vm
+    } else {
+        engine
+    }
 }
 
 #[derive(Subcommand)]
 enum Command {
     /// Starts hideCore, and again at every login.
-    Start,
+    Start {
+        /// Only the daemon, as a login does: what sleeps goes on sleeping.
+        #[cfg(windows)]
+        #[arg(long = "at-login", hide = true)]
+        at_login: bool,
+    },
     /// Sees to it that terminals and Docker know the hideCore that runs: the end of
     /// a start that did not come to it. The app runs it each time it opens.
     #[command(hide = true)]
@@ -75,7 +83,13 @@ enum Command {
         "Stops hideCore and everything in it, until `hidecore start`",
         "Stops the VM and the daemon, until `hidecore start`",
     ))]
-    Stop,
+    Stop {
+        /// The app too, for an installer that is about to replace both. It ends with 3 where
+        /// nothing ran.
+        #[cfg(windows)]
+        #[arg(long, hide = true)]
+        for_update: bool,
+    },
     /// Whether hideCore runs, and what runs in it.
     Status {
         /// Also say what the memory goes to.
@@ -104,6 +118,7 @@ enum Command {
     Config,
     /// Deletes hideCore's data: every container, image, volume and machine. The
     /// configuration stays.
+    #[cfg(unix)]
     Delete {
         /// Do not ask first.
         #[arg(long)]
@@ -112,10 +127,11 @@ enum Command {
     /// Stops hideCore and takes back what it put into Docker's configuration
     /// and among the user's services, before its program is deleted. Containers,
     /// images and volumes stay.
-    #[command(hide = cfg!(not(target_os = "linux")))]
+    #[command(hide = cfg!(target_os = "macos"))]
     Leave,
     /// Copies images and volumes from another Docker engine. That engine
     /// keeps everything, and nothing already in hideCore is overwritten.
+    #[cfg(unix)]
     Migrate {
         /// The name of its Docker context: `docker context ls` lists them.
         #[arg(long, value_name = "CONTEXT")]
@@ -151,11 +167,7 @@ enum Command {
 
 fn main() -> ExitCode {
     let args = Args::parse();
-    #[cfg(unix)]
-    let result = run(args.command);
-    #[cfg(not(unix))]
-    let result = later(&args.command);
-    match result {
+    match run(args.command) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("hidecore: {error}");
@@ -164,7 +176,6 @@ fn main() -> ExitCode {
     }
 }
 
-#[cfg(unix)]
 fn run(command: Command) -> std::io::Result<ExitCode> {
     let paths = hidecore_core::paths::Paths::current();
     let paths = paths.ok_or_else(|| std::io::Error::other("no home folder"))?;
@@ -173,23 +184,19 @@ fn run(command: Command) -> std::io::Result<ExitCode> {
         .parent()
         .expect("the data folder is in the home folder");
     match command {
+        #[cfg(unix)]
         Command::Machine(command) => machines::run(command, &paths, home)?,
+        #[cfg(unix)]
         Command::Ssh(command) => machines::ssh(command, &paths, home)?,
+        #[cfg(unix)]
         Command::SshProxy { machine } => machines::ssh_proxy(machine, &paths)?,
+        #[cfg(unix)]
         Command::Shell { machine, command } => return machines::shell(machine, command, &paths),
         command => engine::run(command, &paths, home)?,
     }
     Ok(ExitCode::SUCCESS)
 }
 
-#[cfg(not(unix))]
-fn later(_: &Command) -> std::io::Result<ExitCode> {
-    Err(std::io::Error::other(
-        "runs on macOS and Linux for now: Windows comes in M8",
-    ))
-}
-
-#[cfg(unix)]
 fn print_line(line: std::fmt::Arguments<'_>) {
     use std::io::Write;
 
@@ -200,7 +207,6 @@ fn print_line(line: std::fmt::Arguments<'_>) {
 }
 
 /// Nobody reads what this program says any more, or it cannot be said.
-#[cfg(unix)]
 fn end_unread(error: &std::io::Error) -> ! {
     if error.kind() == std::io::ErrorKind::BrokenPipe {
         std::process::exit(0);
@@ -209,7 +215,7 @@ fn end_unread(error: &std::io::Error) -> ! {
     std::process::exit(1);
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use clap::CommandFactory;
 
@@ -227,7 +233,7 @@ mod tests {
     #[test]
     fn the_help_speaks_of_a_vm_only_where_there_is_one() {
         let help = help(&mut Args::command());
-        assert_eq!(help.contains("VM"), !cfg!(target_os = "linux"), "{help}");
+        assert_eq!(help.contains("VM"), cfg!(target_os = "macos"), "{help}");
     }
 
     #[test]
@@ -236,6 +242,7 @@ mod tests {
             let args = Args::parse_from(["hidecore", "logs", word]);
             assert!(matches!(args.command, Command::Logs { console: true, .. }));
         }
+        #[cfg(unix)]
         for word in ["commands", "mac-commands"] {
             let words = ["hidecore", "machine", "set", "dev", word, "on"];
             let Command::Machine(machines::MachineCommand::Set { what, .. }) =

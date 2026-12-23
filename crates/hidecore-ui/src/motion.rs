@@ -25,11 +25,12 @@ pub fn follow(cx: &mut App) {
 pub fn look(cx: &mut App) {
     #[cfg(target_os = "macos")]
     set(hidecore_platform::macos::reduces_motion(), cx);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    set(hidecore_platform::windows::reduces_motion(), cx);
+    #[cfg(target_os = "linux")]
     let _ = cx;
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn set(less: bool, cx: &mut App) {
     if cx.reduce_motion() != less {
         cx.set_reduce_motion(less);
