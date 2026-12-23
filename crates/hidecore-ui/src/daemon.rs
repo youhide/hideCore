@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use hidecore_client::control::Client;
+use hidecore_core::model::Certificates;
 use hidecore_core::paths::Paths;
+use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
 /// How far the app's own start has come.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,6 +55,16 @@ pub fn may_ask() -> bool {
 /// another version, as after an update.
 pub fn is_missing() -> bool {
     Paths::current().is_some_and(|paths| !Client::is_current(&paths.control_socket))
+}
+
+/// Those of this computer that the engine trusts. `None` if that is turned off, or while
+/// nobody answers. Not for the window's thread.
+pub fn certificates() -> Option<Certificates> {
+    let mut client = Client::connect(&Paths::current()?.control_socket).ok()??;
+    match client.ask(&ClientMessage::Status).ok()? {
+        ServerMessage::Status(status) => status.certificates,
+        _ => None,
+    }
 }
 
 /// Runs `hidecore start` to its end.

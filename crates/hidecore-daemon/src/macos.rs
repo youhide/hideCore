@@ -51,7 +51,10 @@ impl Host {
         make_data_disk(&data, config.vm.disk.0)?;
 
         let mut shares = Vec::new();
-        let mut boot = BootConfig::default();
+        let mut boot = BootConfig {
+            trust: config.certificates.from_computer,
+            ..BootConfig::default()
+        };
         for (index, path) in config.shares.paths.iter().enumerate() {
             // The guest sees the folder at the path as written (`/tmp`);
             // the framework shares what it points to (`/private/tmp`).

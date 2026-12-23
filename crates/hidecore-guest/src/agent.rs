@@ -29,7 +29,7 @@ use tokio::sync::watch;
 use crate::door::{Listener, Stream};
 use crate::machine::{All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
-use crate::{binfmt, costs, environment, events, init, limits, network, ports, replaced};
+use crate::{binfmt, costs, environment, events, init, limits, network, ports, replaced, trust};
 
 /// What the agent keeps between requests.
 #[derive(Default)]
@@ -795,6 +795,10 @@ fn handle(
             let mut held = agent.held.lock().expect("never poisoned");
             held.clear();
             held.shrink_to_fit();
+            AgentMessage::Done
+        }
+        HostMessage::Trust { certificates } => {
+            trust::give(&certificates)?;
             AgentMessage::Done
         }
         HostMessage::DropCaches => {

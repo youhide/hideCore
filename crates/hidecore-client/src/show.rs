@@ -8,7 +8,7 @@ use std::fmt;
 use hidecore_core::domains::{self, Place, Route, Site};
 use hidecore_core::guest::Protocol;
 use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
-use hidecore_core::model::{Https, Lost, LostPort};
+use hidecore_core::model::{Certificates, Https, Lost, LostPort};
 
 use crate::builds::{Build, BuildState};
 use crate::files::{Entry, FileKind};
@@ -180,6 +180,23 @@ pub fn why_lost(lost: &LostPort) -> String {
         ),
         Lost::Other { error } => format!("Port {port} could not be opened: {error}."),
     }
+}
+
+/// Whose certificates the engine trusts besides its own, in a sentence. `None` for nobody's.
+pub fn trusted(certificates: &Certificates) -> Option<String> {
+    /// A company has one or two.
+    const SHOWN: usize = 5;
+    let names = &certificates.names;
+    if names.is_empty() {
+        return None;
+    }
+    let mut text = names[..names.len().min(SHOWN)].join(", ");
+    if names.len() > SHOWN {
+        text.push_str(&format!(" and {} more", names.len() - SHOWN));
+    }
+    Some(format!(
+        "The engine trusts what was added to this computer: {text}."
+    ))
 }
 
 /// The published ports, the ones a list has room for: `8080 → 80`, or `80 → 80
@@ -1218,6 +1235,23 @@ mod tests {
         assert_eq!(over_https("http://localhost:80", &snapshot), None);
         snapshot.domains = None;
         assert_eq!(ports(&snapshot), [None, here, None, None]);
+    }
+
+    #[test]
+    fn whose_certificates() {
+        let with = |count: usize| {
+            trusted(&Certificates {
+                names: (1..=count).map(|name| format!("CA {name}")).collect(),
+                changed: false,
+            })
+        };
+        assert_eq!(with(0), None);
+        assert_eq!(
+            with(2).unwrap(),
+            "The engine trusts what was added to this computer: CA 1, CA 2."
+        );
+        assert!(with(5).unwrap().ends_with("CA 5."));
+        assert!(with(7).unwrap().ends_with("CA 5 and 2 more."));
     }
 
     #[test]

@@ -3035,6 +3035,7 @@ dependencies = [
 name = "hidecore-daemon"
 version = "0.3.0"
 dependencies = [
+ "base64",
  "clap",
  "flate2",
  "hidecore-client",
@@ -3057,6 +3058,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "x509-parser",
 ]
 
 [[package]]
@@ -3121,7 +3123,9 @@ dependencies = [
  "libc",
  "mach2 0.8.1",
  "objc2 0.6.5",
+ "objc2-core-foundation",
  "objc2-foundation 0.3.2",
+ "objc2-security",
  "objc2-service-management",
  "objc2-virtualization",
  "raw-window-handle",
@@ -4783,6 +4787,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a"
 dependencies = [
  "bitflags",
+ "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]

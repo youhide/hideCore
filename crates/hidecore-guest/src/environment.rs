@@ -27,8 +27,11 @@ use rustix::mount::{
 use rustix::process::{chroot, getpid, pivot_root};
 use rustix::thread::UnshareFlags;
 
-use crate::init::{self, AGENT, BASE, DATA, NETWORK, delegate_controllers, mount_fs, shared};
+use crate::init::{
+    self, AGENT, BASE, DATA, NETWORK, TRUST, delegate_controllers, mount_fs, shared,
+};
 use crate::reaper::{reaper, supervise};
+use crate::trust;
 
 /// The environments' state on the VM's `/run`.
 const STATE: &str = "/run/environments";
@@ -124,6 +127,7 @@ fn kept_at(name: &str, kept: &str) -> PathBuf {
 
 /// Prepares the VM for environments: their cgroup, with every controller.
 pub fn prepare() -> io::Result<()> {
+    fs::create_dir_all(TRUST)?;
     fs::create_dir_all(CGROUPS)?;
     delegate_controllers(Path::new(CGROUPS))
 }
@@ -233,10 +237,13 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
             mount_bind_recursive(&source, inside(path))?;
         }
     }
-    // The VM's DNS servers, which `/etc/resolv.conf` points to.
-    fs::create_dir_all(inside(NETWORK))?;
-    mount_bind(NETWORK, inside(NETWORK))?;
-    mount_remount_readonly(&inside(NETWORK))?;
+    // The VM's DNS servers, which `/etc/resolv.conf` points to, and the certificates,
+    // which may not have come yet.
+    for folder in [NETWORK, TRUST] {
+        fs::create_dir_all(inside(folder))?;
+        mount_bind(folder, inside(folder))?;
+        mount_remount_readonly(&inside(folder))?;
+    }
     fs::write(inside("/etc/hostname"), format!("{name}\n"))?;
     fs::write(
         inside("/etc/hosts"),
@@ -392,6 +399,11 @@ fn init_inner(name: &str) -> io::Result<()> {
     fs::write("/sys/fs/cgroup/init/cgroup.procs", "1")?;
     delegate_controllers(Path::new("/sys/fs/cgroup"))?;
     let _ = rustix::system::sethostname(name.as_bytes());
+    if init::boot_config()?.trust
+        && let Err(error) = trust::take()
+    {
+        log!("the host's certificates: {error}");
+    }
 
     let program = supervise(name, move || {
         let mut command = Command::new(spec.program[0]);

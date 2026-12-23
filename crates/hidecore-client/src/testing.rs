@@ -360,6 +360,7 @@ impl Fake {
                                 domains: Some(80),
                                 https: None,
                                 lost_ports: Vec::new(),
+                                certificates: None,
                                 config: Some(String::new()),
                                 vm: None,
                             }))?;
@@ -372,6 +373,7 @@ impl Fake {
                         domains: Some(80),
                         https: None,
                         lost_ports: Vec::new(),
+                        certificates: None,
                         config: Some(String::new()),
                         vm: None,
                     }))?,
