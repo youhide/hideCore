@@ -183,6 +183,11 @@ mod run {
             engine.clone(),
             paths.data_dir.join("returns"),
         ));
+        #[cfg(target_os = "macos")]
+        if hidecore_helper::note(&paths.data_dir).exists() {
+            let ours = paths.docker_socket.clone();
+            std::thread::spawn(move || take_the_usual_socket(&ours));
+        }
         tokio::spawn(commands::answer(engine.clone(), for_machines.clone()));
         tokio::spawn(ssh::keep(engine.clone(), for_machines.clone()));
         let web = config
@@ -251,6 +256,25 @@ mod run {
                 io::Error::other("not in the app: say where the guest is with --guest")
             })?;
         Ok(guest)
+    }
+
+    /// Has `/var/run/docker.sock` lead here again, which macOS empties when it starts
+    /// (ADR 0034). At a login the helper may not be there yet.
+    #[cfg(target_os = "macos")]
+    fn take_the_usual_socket(ours: &Path) {
+        use hidecore_helper::{Order, ask, leads_to};
+
+        const TRIES: u32 = 10;
+        for tried in 1..=TRIES {
+            if leads_to(ours) {
+                return;
+            }
+            match ask(Order::Take) {
+                Ok(()) => log!("/var/run/docker.sock leads here"),
+                Err(error) if tried == TRIES => log!("/var/run/docker.sock: {error}"),
+                Err(_) => std::thread::sleep(std::time::Duration::from_secs(1)),
+            }
+        }
     }
 
     /// Under launchd there is no terminal: the log goes to a file, which

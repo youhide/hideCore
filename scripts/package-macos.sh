@@ -28,7 +28,7 @@ trap 'rm -rf "$work"' EXIT
 stage=$work/stage
 app=$stage/hideCore.app
 start_app "$app" "$version"
-for name in hidecore hidecored hidecore-ui; do
+for name in hidecore hidecored hidecore-helper hidecore-ui; do
     lipo -create -output "$app/Contents/MacOS/$name" \
         "$target/aarch64-apple-darwin/release/$name" "$target/x86_64-apple-darwin/release/$name"
 done

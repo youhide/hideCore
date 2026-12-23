@@ -152,6 +152,15 @@ fn run_daemon(paths: &Paths, bundle: &Path) -> io::Result<()> {
         .map(drop)
 }
 
+/// Whether the hideCore.app of this `hidecore` has the helper that runs as root, which
+/// only a release does, as the agent.
+pub fn has_helper() -> io::Result<bool> {
+    Ok(bundle()?
+        .join("Library/LaunchDaemons")
+        .join(agent::HELPER_PLIST)
+        .is_file())
+}
+
 /// Whether the hideCore.app of this `hidecore` has a launch agent.
 fn has_agent() -> io::Result<bool> {
     Ok(bundle()?

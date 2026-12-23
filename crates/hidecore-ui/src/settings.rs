@@ -30,7 +30,7 @@ use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
 use crate::updates::Updates;
 use crate::widgets::{
-    Tone, button, caption, icon_button, problem_bar, segmented, stepper, strip, toggle,
+    Tone, button, caption, icon_button, problem_bar, segmented, spinner, stepper, strip, toggle,
 };
 
 const GIB: u64 = 1 << 30;
@@ -88,6 +88,10 @@ pub struct Settings {
     /// How the names over HTTPS do, for who asked for them.
     https: Option<Https>,
     host: Host,
+    /// Whether `/var/run/docker.sock` leads to hideCore. `None` where that cannot be had.
+    socket: Option<bool>,
+    /// What it is being changed to.
+    socket_to: Option<bool>,
     /// Those that a shell can open in.
     terminals: Vec<String>,
     filter: String,
@@ -127,6 +131,8 @@ impl Settings {
             applying: None,
             https: None,
             host: hidecore_platform::detect(),
+            socket: None,
+            socket_to: None,
             terminals: Vec::new(),
             filter: String::new(),
             problem: None,
@@ -200,10 +206,13 @@ impl Settings {
 
     /// Reads the file again.
     pub fn read(&mut self, cx: &mut Context<Self>) {
-        let look = |file: &Path| (config::read(file), shell::terminals());
-        self.work(cx, look, |this, (result, terminals), cx| {
-            if this.terminals != terminals {
-                this.terminals = terminals;
+        let look = |file: &Path| {
+            let socket = daemon::can_take_the_socket().then(daemon::has_the_socket);
+            (config::read(file), shell::terminals(), socket)
+        };
+        self.work(cx, look, |this, (result, terminals, socket), cx| {
+            if (&this.terminals, this.socket) != (&terminals, socket) {
+                (this.terminals, this.socket) = (terminals, socket);
                 cx.notify();
             }
             this.show(result, cx);
@@ -589,6 +598,58 @@ impl Settings {
             )
         });
         row.into_iter().chain(https).collect()
+    }
+
+    /// For tools that know no Docker contexts (ADR 0034).
+    fn socket_row(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        const TITLE: &str = "Docker's usual socket";
+        let Some(on) = self.socket else {
+            return Vec::new();
+        };
+        let colors = Colors::get(cx);
+        let (text, control) = match self.socket_to {
+            Some(to) => (
+                if to {
+                    "Waiting for macOS. If it asks, allow hideCore in System Settings, General, \
+                     Login Items."
+                } else {
+                    "Putting back what was there before."
+                },
+                spinner(px(16.), colors.muted).into_any_element(),
+            ),
+            None => (
+                "Some tools know no Docker contexts and look only at /var/run/docker.sock. This \
+                 leads them to hideCore. macOS asks you to allow it, the first time.",
+                toggle("socket", TITLE, on, colors)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.take_the_socket(!on, cx);
+                    }))
+                    .into_any_element(),
+            ),
+        };
+        self.row(TITLE, text, None, control, cx)
+            .into_iter()
+            .collect()
+    }
+
+    fn take_the_socket(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.problem = None;
+        self.socket_to = Some(on);
+        cx.notify();
+        // Not among the reads and writes: the user may take minutes to allow it.
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_spawn(async move {
+                (daemon::take_the_socket(on), daemon::has_the_socket())
+            });
+            let (result, now) = done.await;
+            let _ = this.update(cx, |this, cx| {
+                this.socket_to = None;
+                this.socket = Some(now);
+                this.problem = result.err().map(|error| error.to_string().into());
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn menu_bar_row(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
@@ -1166,7 +1227,11 @@ impl Render for Settings {
                         self.machine(&config, cx),
                     ),
                     ("When idle", self.idle(&config, cx)),
-                    ("Network", self.domains(&config, cx)),
+                    ("Network", {
+                        let mut rows = self.domains(&config, cx);
+                        rows.extend(self.socket_row(cx));
+                        rows
+                    }),
                     ("Shells", self.shells(&config, cx)),
                     (
                         if cfg!(target_os = "linux") {

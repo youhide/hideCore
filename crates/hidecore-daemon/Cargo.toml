@@ -36,6 +36,7 @@ flate2.workspace = true
 tar.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+hidecore-helper.workspace = true
 nix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]

@@ -2991,6 +2991,7 @@ dependencies = [
  "clap",
  "hidecore-client",
  "hidecore-core",
+ "hidecore-helper",
  "hidecore-platform",
  "hidecore-session",
  "rustix",
@@ -3037,6 +3038,7 @@ dependencies = [
  "clap",
  "flate2",
  "hidecore-core",
+ "hidecore-helper",
  "hidecore-platform",
  "hidecore-session",
  "hidecore-stream",
@@ -3091,6 +3093,15 @@ dependencies = [
  "tokio",
  "tokio-vsock",
  "ureq",
+]
+
+[[package]]
+name = "hidecore-helper"
+version = "0.2.0"
+dependencies = [
+ "hidecore-core",
+ "nix",
+ "tempfile",
 ]
 
 [[package]]
@@ -3156,6 +3167,7 @@ dependencies = [
  "gpui_platform",
  "hidecore-client",
  "hidecore-core",
+ "hidecore-helper",
  "hidecore-platform",
  "hidecore-update",
  "image",

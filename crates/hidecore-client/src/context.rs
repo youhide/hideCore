@@ -238,7 +238,12 @@ pub fn others(docker_config: &Path, data_dir: &Path) -> Option<String> {
 pub fn has_other(docker_config: &Path, data_dir: &Path) -> bool {
     before(data_dir).is_some_and(|before| match before.context {
         Some(name) => matches!(host(docker_config, &name), Ok(Some(_))),
-        None => Path::new("/var/run/docker.sock").exists(),
+        None => {
+            // The link may be hideCore's own (ADR 0034).
+            let usual = Path::new("/var/run/docker.sock");
+            let ours = data_dir.join("run").join("docker.sock");
+            usual.exists() && fs::read_link(usual).ok() != Some(ours)
+        }
     })
 }
 

@@ -46,6 +46,8 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
             let target = Side::connect("hideCore", &paths.docker_socket)?;
             migrate::run(&source, &target, dry_run, anonymous_volumes)
         }
+        #[cfg(target_os = "macos")]
+        Command::DockerSocket { .. } => unreachable!("run before"),
         Command::Machine(_)
         | Command::Shell { .. }
         | Command::Ssh(_)
@@ -65,6 +67,8 @@ fn start(paths: &Paths, home: &Path) -> io::Result<()> {
     // These need no engine, and it does not need them: a start that fails leaves
     // them done, and they do not hold one back.
     let commands = offer_commands(&app, paths, home);
+    #[cfg(target_os = "macos")]
+    crate::socket::again(paths);
     // A daemon that answers as this version is left running.
     if !Client::is_current(&paths.control_socket) {
         service::start(paths, &app)?;
@@ -245,6 +249,10 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
             " (not in use: docker context use hidecore)"
         }
     );
+    #[cfg(target_os = "macos")]
+    if hidecore_helper::leads_to(&paths.docker_socket) {
+        println!("/var/run/docker.sock leads to hideCore too.");
+    }
     Ok(())
 }
 
@@ -322,8 +330,17 @@ fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
         return Ok(());
     }
     service::stop(paths)?;
+    give_back_the_socket();
     withdraw(paths, &context::docker_config(home))?;
     service::tidy(paths)
+}
+
+/// What is left over does not hold back the rest.
+fn give_back_the_socket() {
+    #[cfg(target_os = "macos")]
+    if let Err(error) = crate::socket::withdraw() {
+        println!("{error}");
+    }
 }
 
 /// Takes the context and the links back from Docker's configuration.
@@ -349,6 +366,7 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
         }
     }
     service::stop(paths)?;
+    give_back_the_socket();
     withdraw(paths, &context::docker_config(home))?;
     service::remove_data(&paths.data_dir)?;
     println!("hideCore's data is gone. `hidecore start` begins anew.");

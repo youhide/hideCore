@@ -19,6 +19,8 @@ pub use system::{
     COMPUTER, HOST, TOOLS, app, editor, is_on, is_ours, remove_data, start, stop, tidy,
 };
 
+#[cfg(target_os = "macos")]
+pub use system::has_helper;
 #[cfg(not(target_os = "macos"))]
 pub use system::set_ids_aside;
 

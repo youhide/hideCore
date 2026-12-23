@@ -22,6 +22,7 @@ rustix = { workspace = true, features = ["process"] }
 serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+hidecore-helper.workspace = true
 hidecore-platform.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]

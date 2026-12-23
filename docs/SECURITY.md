@@ -28,6 +28,22 @@ folder is the user's alone (0700), and each socket too (0600).
   has it. The keys in it are for the machines' `ssh`, which answers only through the control
   socket, so they open nothing from there.
 
+## The helper that runs as root
+
+Only on a Mac, only in a release, and only once the user turned on **Docker's usual socket** and
+allowed it in System Settings ([ADR 0034](adr/0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md)).
+It makes `/var/run/docker.sock` a link to the user's Docker socket, and puts back what was there.
+
+- It runs for one connection at a time and ends: between them only `launchd` listens.
+- It knows two words and takes no path. Who asks comes from the kernel, and the home folder from
+  the system's list of users.
+- Any program can connect. Another user than the one at the screen is refused, root too. A program
+  of the user's can move the link between hideCore and what was there, and nothing else.
+- The link gives nobody more: the socket behind it is still the user's alone (0600, in a folder
+  that is 0700).
+
+The rules have tests. It has yet to be tried as root in a signed app.
+
 ## From a container
 
 | To | |

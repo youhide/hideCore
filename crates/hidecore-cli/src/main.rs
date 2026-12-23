@@ -33,6 +33,8 @@ mod machines;
 mod migrate;
 #[cfg(unix)]
 mod service;
+#[cfg(target_os = "macos")]
+mod socket;
 #[cfg(unix)]
 mod tools;
 
@@ -127,6 +129,10 @@ enum Command {
         #[arg(long)]
         anonymous_volumes: bool,
     },
+    /// Whether /var/run/docker.sock leads to hideCore, for tools that know no Docker
+    /// contexts. macOS asks you to allow it. `off` puts back what was there.
+    #[cfg(target_os = "macos")]
+    DockerSocket { switch: socket::Switch },
     /// Linux machines: systems of their own that see this computer's folders.
     #[cfg(unix)]
     #[command(subcommand)]
@@ -176,6 +182,8 @@ fn run(command: Command) -> std::io::Result<ExitCode> {
         Command::Machine(command) => machines::run(command, &paths, home)?,
         Command::Ssh(command) => machines::ssh(command, &paths, home)?,
         Command::SshProxy { machine } => machines::ssh_proxy(machine, &paths)?,
+        #[cfg(target_os = "macos")]
+        Command::DockerSocket { switch } => socket::run(switch, &paths)?,
         Command::Shell { machine, command } => return machines::shell(machine, command, &paths),
         command => engine::run(command, &paths, home)?,
     }

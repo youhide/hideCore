@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.youhide.hidecore.helper</string>
+	<!-- As root, and only once the user turned it on and allowed it (ADR 0034). -->
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/hidecore-helper</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>io.github.youhide.hidecore</string>
+	</array>
+	<!-- launchd listens, and starts the helper for each connection with that as
+	     its standard input: between them nothing runs. -->
+	<key>Sockets</key>
+	<dict>
+		<key>Listeners</key>
+		<dict>
+			<key>SockPathName</key>
+			<string>/var/run/io.github.youhide.hidecore.helper.sock</string>
+			<!-- 0666: the helper looks at who asks. -->
+			<key>SockPathMode</key>
+			<integer>438</integer>
+		</dict>
+	</dict>
+	<key>inetdCompatibility</key>
+	<dict>
+		<key>Wait</key>
+		<false/>
+	</dict>
+</dict>
+</plist>
