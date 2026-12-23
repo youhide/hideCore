@@ -3043,6 +3043,7 @@ dependencies = [
  "hidecore-platform",
  "hidecore-session",
  "hidecore-stream",
+ "hidecore-wsl",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -3194,6 +3195,15 @@ dependencies = [
  "sha2",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "hidecore-wsl"
+version = "0.3.0"
+dependencies = [
+ "hidecore-core",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

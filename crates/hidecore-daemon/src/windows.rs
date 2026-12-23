@@ -1,64 +1,199 @@
 //! The engine host on Windows: a WSL distribution of hideCore's own with the box of
 //! [ADR 0028](../../../docs/adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)
-//! in it, as ADR 0033 has it. It is still to be written: until then the daemon answers, and
-//! says so to whoever needs the engine.
+//! in it, as ADR 0033 has it. The distribution is `hidecore-wsl`'s; here is only what the
+//! engine asks of it, and the way to the agent.
 
+use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use hidecore_core::config::Config;
+use hidecore_core::drives;
+use hidecore_core::guest::{BootConfig, BootShare};
 use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
-use hidecore_platform::ipc::BlockingStream;
+use hidecore_core::wsl::{Ask, Folder, Place};
+use hidecore_platform::ipc::{self, BlockingStream};
+use hidecore_platform::windows::vsock;
+use hidecore_wsl::{Distribution, Held, Package, Wsl};
+use tokio::net::TcpStream;
+use tokio::runtime::Handle;
 
 use crate::engine::{Backend, Machine};
 
 /// What a machine is called in the log.
 pub const HOST: &str = "engine";
 
-pub struct Host;
+/// How long the way into the box may take. It took 2 ms where it was measured, and the
+/// launcher says that it listens before anybody comes.
+const CONNECTS: Duration = Duration::from_secs(5);
+
+pub struct Host {
+    distribution: Distribution,
+    start: Ask,
+    console: PathBuf,
+}
 
 impl Host {
-    pub fn new(_: &Config, _: &Paths, _: &Path, _memory: u64) -> io::Result<Self> {
-        Ok(Self)
+    /// The box for `config`, from the guest folder.
+    pub fn new(config: &Config, paths: &Paths, guest: &Path, _memory: u64) -> io::Result<Self> {
+        let logs = paths.data_dir.join("logs");
+        fs::create_dir_all(&logs)?;
+        let wsl = local_data(paths).join("hideCore").join("wsl");
+        let package = Package::in_folder(guest)?;
+        Ok(Self {
+            distribution: Distribution::new(Wsl::of_this_computer(), wsl, package),
+            start: start(config, paths),
+            console: logs.join("console.log"),
+        })
+    }
+}
+
+/// Where a program keeps what is only of this computer.
+fn local_data(paths: &Paths) -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map_or_else(|| paths.expand(r"~\AppData\Local"), PathBuf::from)
+}
+
+/// What the box is started with.
+fn start(config: &Config, paths: &Paths) -> Ask {
+    let hybrid = config.hybrid_folders(paths, |project| {
+        log!("hybrid folders of {project}: not a folder, left out");
+    });
+    let mut boot = BootConfig {
+        hybrid: hybrid
+            .iter()
+            .filter_map(|folder| drives::into_box(folder))
+            .collect(),
+        trust: config.certificates.from_computer,
+        ..BootConfig::default()
+    };
+    let mut shares = Vec::new();
+    for path in &config.shares.paths {
+        let path = paths.expand(path);
+        if !path.is_dir() {
+            continue;
+        }
+        let here = path.to_string_lossy().into_owned();
+        let Some(there) = drives::into_box(&here) else {
+            log!("the shared folder {here} is on no drive, left out");
+            continue;
+        };
+        boot.shares.push(BootShare {
+            tag: String::new(),
+            path: there.clone(),
+        });
+        shares.push(Folder { here, there });
+    }
+    Ask::Start {
+        shares,
+        memory: config.vm.memory.map(|size| size.0),
+        cpus: config.vm.cpus,
+        boot: boot.to_kernel_args(),
     }
 }
 
 impl Backend for Host {
-    type Machine = Never;
+    type Machine = Held;
 
-    fn boot(&self) -> io::Result<Never> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "hideCore has no engine for Windows yet",
-        ))
+    fn boot(&self) -> io::Result<Held> {
+        self.distribution.start(&self.start, &self.console)
     }
 }
 
-pub enum Never {}
-
-impl Machine for Never {
-    fn connect(&self, _: u32) -> io::Result<BlockingStream> {
-        match *self {}
+impl Machine for Held {
+    fn connect(&self, port: u32) -> io::Result<BlockingStream> {
+        let Place::Vsock { vm, ports } = self.place();
+        let port = ports.iter().find(|(agent, _)| *agent == port);
+        let port = port.ok_or_else(|| io::Error::other("no way to this port of the box"))?;
+        carry(vsock::connect(vm, port.1, CONNECTS)?)
     }
 
     fn running(&self) -> bool {
-        match *self {}
+        Held::running(self)
     }
 
     fn kill(&self) -> io::Result<()> {
-        match *self {}
+        Held::kill(self)
     }
 
     fn pause(&self) -> io::Result<()> {
-        match *self {}
+        Held::pause(self)
     }
 
     fn resume(&self) -> io::Result<()> {
-        match *self {}
+        Held::resume(self)
     }
 
     fn usage(&self) -> Option<VmUsage> {
-        match *self {}
+        Held::usage(self)
+    }
+}
+
+/// The other end of a pipe that carries what `stream` does: everything above takes the
+/// daemon's connections for pipes.
+fn carry(stream: std::net::TcpStream) -> io::Result<BlockingStream> {
+    let runtime = Handle::current();
+    let _inside = runtime.enter();
+    stream.set_nonblocking(true)?;
+    let mut stream = TcpStream::from_std(stream)?;
+    let (near, far) = BlockingStream::pair()?;
+    let mut far = ipc::adopt(far)?;
+    runtime.spawn(async move {
+        // Either side has heard of an error as the end of what it reads.
+        let _ = tokio::io::copy_bidirectional(&mut stream, &mut far).await;
+    });
+    Ok(near)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener};
+
+    use super::*;
+
+    #[test]
+    fn folders_have_a_path_on_each_side() {
+        let home = tempfile::tempdir().expect("temporary folder");
+        let shared = home.path().join("some code");
+        fs::create_dir(&shared).expect("creates");
+        let config = "[shares]\npaths = ['~/some code', '~/gone']\n";
+        let config = Config::parse(config).expect("parses");
+        let Ask::Start { shares, boot, .. } = start(&config, &Paths::for_home(home.path())) else {
+            panic!("no start");
+        };
+        let [folder] = &shares[..] else {
+            panic!("{shares:?}");
+        };
+        assert!(Path::new(&folder.here).is_dir());
+        assert!(folder.there.starts_with("/mnt/"), "{}", folder.there);
+        assert!(folder.there.ends_with("/some code"), "{}", folder.there);
+        let boot = BootConfig::from_kernel_args(&boot);
+        assert_eq!(boot.shares[0].path, folder.there);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_way_ends_by_itself() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+        let address = listener.local_addr().expect("bound");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accepts");
+            let mut all = Vec::new();
+            stream.read_to_end(&mut all).expect("reads");
+            stream.write_all(&all).expect("writes");
+        });
+        let stream = std::net::TcpStream::connect(address).expect("connects");
+        let mut stream = carry(stream).expect("carries");
+        let text = vec![7; 300_000];
+        let back = tokio::task::spawn_blocking(move || {
+            stream.write_all(&text).expect("writes");
+            stream.shutdown(Shutdown::Write).expect("ends");
+            let mut all = Vec::new();
+            stream.read_to_end(&mut all).expect("reads");
+            all == text
+        });
+        assert!(back.await.expect("runs"));
+        server.join().expect("runs");
     }
 }

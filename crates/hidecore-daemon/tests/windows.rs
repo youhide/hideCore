@@ -1,4 +1,4 @@
-//! `hidecored.exe` itself on Windows, as far as it goes without an engine, and Docker's
+//! `hidecored.exe` itself on Windows, as far as it goes without its engine, and Docker's
 //! own command line at a pipe of ours.
 #![cfg(windows)]
 
@@ -23,11 +23,17 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 struct Daemon(Child);
 
 impl Daemon {
+    /// With a guest that is there by name only. Nothing here may start the engine: it would
+    /// be with the computer's own WSL.
     fn start(home: &Path) -> Self {
+        for file in ["distribution.tar.gz", "base.tar.gz", "pasta"] {
+            fs::write(home.join(file), "").expect("writes");
+        }
         let daemon = Command::new(env!("CARGO_BIN_EXE_hidecored"))
             .arg("--guest")
             .arg(home)
             .env("USERPROFILE", home)
+            .env("LOCALAPPDATA", home)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -45,7 +51,7 @@ impl Drop for Daemon {
 }
 
 #[test]
-fn it_answers_and_says_that_there_is_no_engine() {
+fn it_answers_while_the_engine_is_stopped() {
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::for_home(home.path());
     let mut daemon = Daemon::start(home.path());
@@ -56,11 +62,9 @@ fn it_answers_and_says_that_there_is_no_engine() {
         panic!("{status:?}");
     };
     assert_eq!(status.state, EngineState::Stopped);
-    let why = client.ask(&ClientMessage::Start).unwrap_err().to_string();
-    assert!(why.contains("no engine for Windows"), "{why}");
 
-    // Docker's commands reach it, and are hung up on: nothing answers for the engine.
-    let mut docker = BlockingStream::connect(&paths.docker_socket).unwrap();
+    // Who only watches reaches it, and is hung up on while the engine does not run.
+    let mut docker = BlockingStream::connect(&paths.docker_watch_socket).unwrap();
     docker.write_all(b"GET /_ping HTTP/1.1\r\n\r\n").unwrap();
     assert_eq!(docker.read(&mut [0; 8]).unwrap(), 0);
 

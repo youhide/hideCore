@@ -20,6 +20,7 @@ hidecore-platform = { path = "crates/hidecore-platform" }
 hidecore-session = { path = "crates/hidecore-session" }
 hidecore-stream = { path = "crates/hidecore-stream" }
 hidecore-update = { path = "crates/hidecore-update" }
+hidecore-wsl = { path = "crates/hidecore-wsl" }
 
 base64 = "0.23.1"
 block2 = "0.6"

@@ -40,6 +40,9 @@ tar.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { workspace = true, features = ["net"] }
 
+[target.'cfg(windows)'.dependencies]
+hidecore-wsl.workspace = true
+
 [dev-dependencies]
 hidecore-client.workspace = true
 rcgen.workspace = true
