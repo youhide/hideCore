@@ -8,10 +8,12 @@
 
 mod desktop;
 mod handle;
+mod job;
 pub mod pipe;
 mod process;
 mod user;
 pub mod vsock;
 
 pub use desktop::{Changes, Taskbar, reduces_motion};
+pub use job::Job;
 pub use process::{hold_alone, start_apart, tell_of_environment, write_errors_to};
