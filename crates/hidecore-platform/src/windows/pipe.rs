@@ -399,12 +399,16 @@ fn open(path: &Path) -> io::Result<OwnedHandle> {
         OwnedHandle::from_raw_handle(pipe)
     };
     if starts_with(&text, OURS) && !user::owns(pipe.as_handle())? {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{text} belongs to another user"),
-        ));
+        return Err(anothers(path));
     }
     Ok(pipe)
+}
+
+fn anothers(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("{} belongs to another user", path.display()),
+    )
 }
 
 /// The system does not tell capitals in these names.
@@ -414,6 +418,12 @@ fn starts_with(name: &str, begin: &str) -> bool {
 }
 
 /// A new place at `path` for one that connects. The `first` fails where the name is taken.
+///
+/// Another is a place in the pipe that is there, which has the rights that its first place
+/// was made with. That may be somebody else's by now: the name is free once no place is
+/// left, as when one could not be made and the last connection ended. Asking to be the
+/// first again would not tell, since that fails beside our own connections too. So the
+/// owner is looked at, which nobody else can make the user.
 fn create(path: &Path, first: bool) -> io::Result<OwnedHandle> {
     let name = wide(path);
     let private = Private::new()?;
@@ -423,7 +433,7 @@ fn create(path: &Path, first: bool) -> io::Result<OwnedHandle> {
     }
     // SAFETY: the name ends with a zero, the attributes live until the call is over, and the
     // handle is new, and ours alone.
-    unsafe {
+    let pipe = unsafe {
         let pipe = CreateNamedPipeW(
             name.as_ptr(),
             access,
@@ -437,7 +447,12 @@ fn create(path: &Path, first: bool) -> io::Result<OwnedHandle> {
         if pipe == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
-        Ok(OwnedHandle::from_raw_handle(pipe))
+        OwnedHandle::from_raw_handle(pipe)
+    };
+    if user::owns(pipe.as_handle())? {
+        Ok(pipe)
+    } else {
+        Err(anothers(path))
     }
 }
 
@@ -601,7 +616,9 @@ mod tests {
         ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
         SE_KERNEL_OBJECT,
     };
-    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION};
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES,
+    };
 
     use super::super::handle::Local;
     use super::super::user::descriptor;
@@ -659,6 +676,66 @@ mod tests {
         let expected = descriptor(&format!("O:{id}D:P(A;;FA;;;{id})")).unwrap();
         assert_eq!(rights(&pipe), written(&expected));
         assert!(user::owns(pipe.as_handle()).unwrap());
+    }
+
+    /// A pipe that everybody may open and add places to, and that is not the user's: its
+    /// owner is the group of administrators, which one of them may say.
+    fn not_ours(path: &str) -> Option<OwnedHandle> {
+        let descriptor = descriptor("O:BAD:(A;;FA;;;WD)").unwrap();
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: 0,
+        };
+        let name = wide(path);
+        // SAFETY: the name ends with a zero, the attributes live until the call is over, and
+        // the handle is new, and ours alone.
+        unsafe {
+            let pipe = CreateNamedPipeW(
+                name.as_ptr(),
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+                PIPE_UNLIMITED_INSTANCES,
+                ROOM,
+                ROOM,
+                0,
+                &attributes,
+            );
+            (pipe != INVALID_HANDLE_VALUE).then(|| OwnedHandle::from_raw_handle(pipe))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_name_that_somebody_took_meanwhile_is_not_shared() {
+        let path = PathBuf::from(format!(r"{OURS}taken-{}", std::process::id()));
+        let Some(theirs) = not_ours(path.to_str().unwrap()) else {
+            // The runner is an administrator, and a test that never runs says nothing.
+            assert!(std::env::var_os("CI").is_none(), "not an administrator");
+            return;
+        };
+        // As after a place could not be made, and the last connection ended.
+        let mut listener = Listener {
+            path: path.clone(),
+            next: None,
+        };
+        let accepted = tokio::time::timeout(BUSY, listener.accept()).await;
+        let error = accepted.expect("it waits among them").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+        // Nor does a client of ours talk to them.
+        let error = BlockingStream::connect(&path).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+
+        // Once they are gone it goes on by itself.
+        drop(theirs);
+        let accepting = tokio::spawn(async move { listener.accept().await.map(drop) });
+        let deadline = Instant::now() + BUSY;
+        // The place is only there once the listener was asked.
+        while let Err(error) = connect(&path).await {
+            assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error}");
+            assert!(Instant::now() < deadline);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        accepting.await.unwrap().unwrap();
     }
 
     #[test]
