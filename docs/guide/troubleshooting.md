@@ -62,6 +62,22 @@ On a Mac hideCore's disk is full. Delete [what nothing uses](images-volumes.md#d
 - **Something else.** `hidecore logs` has the reason, near the end. `hidecore logs --vm` has what Linux and
   Docker said.
 
+## On Linux hideCore does not start again after a crash
+
+`hidecore start` says "Job for hidecore.service failed", and `systemctl --user status hidecore` says "Device or
+resource busy". This happens in versions up to 0.4.0 if a Linux machine ran at the time of the crash and
+your systemd is older than 258 (`systemctl --version`). Your containers, volumes and machines are still there. This frees it:
+
+```bash
+systemctl --user stop hidecore
+sudo find /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/hidecore.service/box -depth -type d -exec rmdir {} +
+systemctl --user reset-failed hidecore
+hidecore start
+```
+
+The second line removes what the machine left with the system's process groups. It removes only empty ones, so it
+ends no program and deletes none of your files.
+
 ## A container hangs when it starts
 
 On a Mac, look for a question from macOS on the screen: it asks before hideCore reads a folder on another
