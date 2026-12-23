@@ -28,6 +28,7 @@ mod buildkit;
 pub mod builds;
 pub mod command_line;
 pub mod compose;
+mod carry;
 pub mod config;
 pub mod containers;
 pub mod context;
