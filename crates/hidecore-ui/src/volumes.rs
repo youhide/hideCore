@@ -7,7 +7,7 @@ use hidecore_client::show::{self, Size, Used, VolumeColumn as Column};
 
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{Facts, FactsPane, HasFacts, moment};
-use crate::store::Store;
+use crate::store::{Deed, Store};
 use crate::table::Width;
 
 pub struct Volumes;
@@ -66,11 +66,11 @@ impl Kind for Volumes {
         vec![Verb::Delete]
     }
 
-    fn action(_: Verb, used: &Used<Volume>) -> Action {
-        Action::RemoveVolume(used.item.name.clone())
+    fn action(_: Verb, used: &Used<Volume>) -> Deed {
+        Action::RemoveVolume(used.item.name.clone()).into()
     }
 
-    fn question(used: &Used<Volume>) -> (String, String) {
+    fn question(_: Verb, used: &Used<Volume>) -> (String, String) {
         let users = match used.by.len() {
             0 => String::new(),
             _ => format!(

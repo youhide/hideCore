@@ -330,6 +330,11 @@ impl MainWindow {
                 }),
                 shown::subscribe(&search, cx, Self::search_changed),
                 shown::subscribe(&projects, cx, Self::show_in_place),
+                shown::subscribe(&containers, cx, Self::show_in_place),
+                shown::subscribe(&images, cx, Self::show_in_place),
+                shown::subscribe(&volumes, cx, Self::show_in_place),
+                shown::subscribe(&networks, cx, Self::show_in_place),
+                shown::subscribe(&builds, cx, Self::show_in_place),
                 shown::subscribe(&activity, cx, Self::show_in_place),
                 shown::subscribe(&machines, cx, Self::show_in_place),
                 shown::subscribe(&welcome, cx, |this, _, event, window, cx| {

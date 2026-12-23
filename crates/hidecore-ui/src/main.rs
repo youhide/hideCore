@@ -16,6 +16,7 @@ mod container;
 mod containers;
 mod daemon;
 mod engine;
+mod extra;
 mod files;
 mod icons;
 mod images;
@@ -25,6 +26,7 @@ mod layout;
 mod list;
 mod machine;
 mod machines;
+mod menu;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod menu_bar;
 mod networks;
@@ -189,6 +191,8 @@ fn main() {
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([KeyBinding::new("ctrl-b", ToggleSidebar, None)]);
         text_field::bind_keys(cx);
+        menu::bind_keys(cx);
+        list::bind_keys(cx);
         cx.on_action(|_: &About, cx| about::open(cx));
         // While another window is in front.
         cx.on_action(|action: &CheckForUpdates, cx| window::hand_over(action, cx));

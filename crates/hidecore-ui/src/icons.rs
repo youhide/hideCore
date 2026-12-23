@@ -49,6 +49,7 @@ icons! {
     CaptionMinimize => "caption-minimize",
     CaptionRestore => "caption-restore",
     Check => "check",
+    ChevronRight => "chevron-right",
     Close => "close",
     Container => "container",
     Copy => "copy",

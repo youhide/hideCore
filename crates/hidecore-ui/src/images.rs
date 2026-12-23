@@ -7,6 +7,7 @@ use hidecore_client::show::{self, ImageColumn as Column, Size, Used};
 
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{Facts, FactsPane, HasFacts, now};
+use crate::store::Deed;
 use crate::table::Width;
 
 pub struct Images;
@@ -67,16 +68,17 @@ impl Kind for Images {
         vec![Verb::Delete]
     }
 
-    fn action(_: Verb, used: &Used<Image>) -> Action {
+    fn action(_: Verb, used: &Used<Image>) -> Deed {
         let tags = &used.item.tags;
         Action::RemoveImage(if tags.is_empty() {
             vec![used.item.id.clone()]
         } else {
             tags.clone()
         })
+        .into()
     }
 
-    fn question(used: &Used<Image>) -> (String, String) {
+    fn question(_: Verb, used: &Used<Image>) -> (String, String) {
         let tags = match used.item.tags.len() {
             0 | 1 => String::new(),
             tags => format!("All its {tags} tags go. "),

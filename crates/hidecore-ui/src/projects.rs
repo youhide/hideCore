@@ -11,7 +11,7 @@ use hidecore_client::show::{self, ProjectColumn as Column};
 
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{self, LogView, Pane, PaneEvent};
-use crate::store::Store;
+use crate::store::{Deed, Store};
 use crate::table::Width;
 use crate::theme::Colors;
 use crate::widgets::{dot, pressable};
@@ -67,18 +67,19 @@ impl Kind for Projects {
         }
     }
 
-    fn action(verb: Verb, item: &Project) -> Action {
+    fn action(verb: Verb, item: &Project) -> Deed {
         let name = item.name.clone();
-        match verb {
+        let action = match verb {
             // It has none of its own: each service has one.
             Verb::Start | Verb::Resume | Verb::Shell => Action::StartProject(name),
             Verb::Stop => Action::StopProject(name),
             Verb::Restart => Action::RestartProject(name),
             Verb::Delete => Action::RemoveProject(name),
-        }
+        };
+        action.into()
     }
 
-    fn question(item: &Project) -> (String, String) {
+    fn question(_: Verb, item: &Project) -> (String, String) {
         let containers = match item.containers.len() {
             1 => "Its container".to_owned(),
             count => format!("Its {count} containers"),
