@@ -14,6 +14,8 @@ const SERVICE: &str = "com.docker.compose.service";
 const DEPENDS_ON: &str = "com.docker.compose.depends_on";
 const ONE_OFF: &str = "com.docker.compose.oneoff";
 const FOLDER: &str = "com.docker.compose.project.working_dir";
+const FILES: &str = "com.docker.compose.project.config_files";
+const VARIABLES: &str = "com.docker.compose.project.environment_file";
 /// Docker writes this on the volumes it names itself.
 const ANONYMOUS: &str = "com.docker.volume.anonymous";
 
@@ -204,6 +206,10 @@ pub struct Project {
     pub name: String,
     /// The folder it was started from.
     pub folder: Option<String>,
+    /// Its Compose files, the later over the earlier.
+    pub files: Vec<String>,
+    /// The files with its variables, where it was started with others than `.env`.
+    pub variables: Vec<String>,
     /// In the order of the list they came from.
     pub containers: Vec<Container>,
 }
@@ -219,12 +225,24 @@ impl Project {
         }
         projects
             .into_iter()
-            .map(|(name, containers)| Self {
-                name: name.to_owned(),
-                folder: containers
-                    .iter()
-                    .find_map(|container| container.labels.get(FOLDER).cloned()),
-                containers,
+            .map(|(name, containers)| {
+                let label = |label: &str| {
+                    let mut all = containers.iter();
+                    all.find_map(|container| container.labels.get(label).cloned())
+                };
+                let list = |name: &str| {
+                    let list = label(name).unwrap_or_default();
+                    let list = list.split(',').map(str::trim);
+                    let list = list.filter(|one| !one.is_empty()).map(str::to_owned);
+                    list.collect()
+                };
+                Self {
+                    name: name.to_owned(),
+                    folder: label(FOLDER),
+                    files: list(FILES),
+                    variables: list(VARIABLES),
+                    containers,
+                }
             })
             .collect()
     }
