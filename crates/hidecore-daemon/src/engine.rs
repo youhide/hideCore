@@ -81,6 +81,8 @@ pub struct Engine<B: Backend> {
     used: std::sync::Mutex<Instant>,
     /// Containers running in the guest, as its feed last said.
     containers: AtomicU32,
+    /// Whether something runs in the engine, or did when it was told to stop.
+    busy: watch::Sender<bool>,
     /// The host folders and files those containers mount (ADR 0015).
     mounts: watch::Sender<Mounts>,
     /// The Linux machines, as the feed last said (ADR 0023).
@@ -111,6 +113,7 @@ impl<B: Backend> Engine<B> {
             active: AtomicUsize::new(0),
             used: std::sync::Mutex::new(Instant::now()),
             containers: AtomicU32::new(0),
+            busy: watch::Sender::new(false),
             mounts: watch::Sender::new(Mounts::default()),
             machines: watch::Sender::new(Vec::new()),
             lost_ports: watch::Sender::new(Vec::new()),
@@ -431,6 +434,19 @@ impl<B: Backend> Engine<B> {
         let machines = self.machines.borrow();
         let machines = machines.iter().filter(|machine| machine.running).count();
         machines + self.containers.load(Ordering::SeqCst) as usize
+    }
+
+    /// After the feed said what runs. What ends because the engine stops is still to
+    /// return.
+    pub fn note_busy(&self) {
+        if *self.state.borrow() == EngineState::Running {
+            self.busy.send_replace(self.running() > 0);
+        }
+    }
+
+    /// Follows whether something runs that is to return after the daemon ended.
+    pub fn busy(&self) -> watch::Receiver<bool> {
+        self.busy.subscribe()
     }
 
     /// Follows the host folders and files the containers mount and the
@@ -828,6 +844,38 @@ pub(crate) mod tests {
         drop(activity);
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Stopped);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_ran_returns_with_the_daemon() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("returns");
+        let pause = || tokio::time::sleep(Duration::from_millis(300));
+        // A daemon's life: how often it boots by itself, and what it leaves.
+        let live = async |containers: Option<u32>| {
+            let backend = Arc::new(FakeBackend::default());
+            let engine = Engine::new(backend.clone());
+            let keeping = tokio::spawn(crate::returns::keep(engine.clone(), file.clone()));
+            pause().await;
+            let boots = backend.boots.load(Ordering::SeqCst);
+            if let Some(containers) = containers {
+                engine.machine().await.expect("boots");
+                engine.note_containers(containers, Mounts::default());
+                engine.note_busy();
+            }
+            engine.stop().await.expect("stops");
+            // The feed's last words.
+            engine.note_containers(0, Mounts::default());
+            engine.note_busy();
+            pause().await;
+            keeping.abort();
+            (boots, file.exists())
+        };
+        assert_eq!(live(None).await, (0, false));
+        assert_eq!(live(Some(1)).await, (0, true));
+        assert_eq!(live(None).await, (1, true));
+        assert_eq!(live(Some(0)).await, (1, false));
+        assert_eq!(live(None).await, (0, false));
     }
 
     #[tokio::test(flavor = "multi_thread")]

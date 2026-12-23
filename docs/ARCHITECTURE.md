@@ -312,6 +312,8 @@ seconds and megabytes, not a new VM.
   next connection to the Docker socket or a forwarded port, or `hidecore
   start`, boots or resumes it before the connection goes through; a resume
   takes about a millisecond, and the daemon then sets the guest's clock.
+  What ran when the daemon ended, as at a logout, has it boot the VM by itself
+  when it is back (`returns.rs`).
   A Linux machine that nobody uses goes to sleep first, after the same time
   (`machines.rs`, ADR 0023, 8).
 - **Memory:** the VM gets a ceiling, not a reservation, and gives its memory

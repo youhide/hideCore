@@ -41,6 +41,8 @@ mod machines;
 #[cfg(unix)]
 mod ports;
 #[cfg(unix)]
+mod returns;
+#[cfg(unix)]
 mod ssh;
 #[cfg(unix)]
 mod web;
@@ -113,7 +115,9 @@ mod run {
     use crate::host::Host;
     use crate::machines::ForMachines;
     use crate::ssh::Ssh;
-    use crate::{Args, commands, control, docker, files, https, limits, machines, ports, ssh, web};
+    use crate::{
+        Args, commands, control, docker, files, https, limits, machines, ports, returns, ssh, web,
+    };
 
     pub async fn run(args: Args) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -174,6 +178,10 @@ mod run {
         tokio::spawn(machines::remember(
             engine.clone(),
             paths.data_dir.join("machines.json"),
+        ));
+        tokio::spawn(returns::keep(
+            engine.clone(),
+            paths.data_dir.join("returns"),
         ));
         tokio::spawn(commands::answer(engine.clone(), for_machines.clone()));
         tokio::spawn(ssh::keep(engine.clone(), for_machines.clone()));
