@@ -79,8 +79,6 @@ Settings and `hidecore status` say when there are some.
 from_computer = false
 ```
 
-On Windows hideCore does not look at the certificates of the computer yet, only at those in `~/.docker/certs.d`.
-
 This turns both off. Programs in containers [have their own](troubleshooting.md#certificate-signed-by-unknown-authority).
 
 ## Shared folders

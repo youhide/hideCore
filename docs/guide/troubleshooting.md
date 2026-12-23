@@ -61,7 +61,7 @@ certificate that not everybody knows.
 - On Debian and Ubuntu: copy it to `/usr/local/share/ca-certificates/`, with a name that ends in `.crt`, and
   run `sudo update-ca-certificates`.
 - On Fedora: copy it to `/etc/pki/ca-trust/source/anchors/`, and run `sudo update-ca-trust`.
-- On Windows this does not help yet. Use the next way.
+- On Windows: open it, press **Install Certificate**, and put it in **Trusted Root Certification Authorities**.
 - For one registry only: save it as `~/.docker/certs.d/registry.example.com:5000/ca.crt`, with your
   registry's name.
 
