@@ -430,7 +430,7 @@ impl NewMachine {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .child(pane::scrolling("new-machine", groups)),
+                    .child(pane::scrolling("new-machine", "", groups)),
             )
             .child(
                 div()

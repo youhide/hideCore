@@ -7,9 +7,9 @@ mod pictures;
 
 use gpui::{
     Action, AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, MouseMoveEvent, PlatformInput, Render, Role, SharedString,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, div,
-    point, prelude::*, px, size,
+    IntoElement, KeyDownEvent, MouseMoveEvent, PlatformInput, Render, Role, ScrollHandle,
+    SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations,
+    WindowOptions, div, point, prelude::*, px, size,
 };
 
 use crate::activity::Activity;
@@ -27,6 +27,7 @@ use crate::networks::Networks;
 use crate::new_machine::{NewMachine, NewMachineEvent};
 use crate::projects::Projects;
 use crate::remembered::Remembered;
+use crate::scroll_bar;
 use crate::settings::{Settings, SettingsEvent};
 use crate::shown;
 use crate::sidebar::Sidebar;
@@ -433,6 +434,7 @@ impl MainWindow {
         match section {
             Section::Volumes => self.volumes.update(cx, |volumes, cx| volumes.opened(cx)),
             Section::Settings => self.settings.update(cx, |settings, cx| settings.opened(cx)),
+            Section::Commands => scroll_bar::to_top(self.commands.read(cx).scroll()),
             _ => {}
         }
         cx.notify();
@@ -561,6 +563,13 @@ impl MainWindow {
                 .child(caption(title, colors).px_2p5().pb_1())
                 .children(rows)
         });
+        let groups = div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .px_2()
+            .pt_2()
+            .children(groups);
         chrome::Frame::of(window)
             .round(div(), true, false)
             .flex()
@@ -582,13 +591,8 @@ impl MainWindow {
                     .role(Role::TabList)
                     .aria_label("Sections")
                     .flex_1()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_5()
-                    .px_2()
-                    .pt_2()
-                    .children(groups),
+                    .min_h_0()
+                    .child(scroll_bar::page("sections-page", "Sections", groups).without_keys()),
             )
             .child(engine::footer(&self.store, cx))
     }
@@ -697,6 +701,18 @@ impl MainWindow {
                 ),
             )
             .children(new)
+    }
+
+    /// What the keys scroll from anywhere in the window: a page that is all there is.
+    fn page(&self, cx: &App) -> Option<ScrollHandle> {
+        if self.welcoming {
+            return Some(self.welcome.read(cx).scroll().clone());
+        }
+        match self.section {
+            Section::Settings => self.settings.read(cx).scroll().cloned(),
+            Section::Commands => Some(self.commands.read(cx).scroll().clone()),
+            _ => None,
+        }
     }
 
     /// The section's view, and the item open in it.
@@ -826,6 +842,14 @@ impl Render for MainWindow {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.welcoming && event.keystroke.key == "escape" {
                     this.welcome(false, window, cx);
+                    return;
+                }
+                // Space is free only while nothing in the window has the focus.
+                let space = this.focus_handle.is_focused(window);
+                let page = this.page(cx);
+                if page.is_some_and(|page| scroll_bar::key(event, space, &page)) {
+                    window.refresh();
+                    cx.stop_propagation();
                 }
             }))
             .on_action(cx.listener(|this, _: &Search, window, cx| {

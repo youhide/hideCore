@@ -11,7 +11,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, Role,
-    SharedString, Task, Window, div, prelude::*, px,
+    ScrollHandle, SharedString, Task, Window, div, prelude::*, px,
 };
 use hidecore_client::context;
 use hidecore_client::migrate::{self, Plan, Report, Side, Source, Tally};
@@ -24,6 +24,7 @@ use hidecore_core::paths::Paths;
 use crate::chrome;
 use crate::daemon::{self, Start};
 use crate::icons::{Icon, icon};
+use crate::scroll_bar;
 use crate::store::Store;
 use crate::theme::Colors;
 use crate::widgets::{Tone, button, dot, icon_button, main_button, progress_bar, spinner, strip};
@@ -71,6 +72,7 @@ pub struct Welcome {
     moving: Moving,
     /// The line under the sections was put away.
     dismissed: bool,
+    scroll: ScrollHandle,
     work: Option<Task<()>>,
     reading: Option<Task<()>>,
 }
@@ -91,13 +93,19 @@ impl Welcome {
             source: None,
             moving: Moving::No,
             dismissed: false,
+            scroll: ScrollHandle::new(),
             work: None,
             reading: None,
         }
     }
 
+    pub fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
     /// Shown or closed. It looks at the computer only while it shows.
     pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        scroll_bar::to_top(&self.scroll);
         // How a copy ended was on the page.
         self.dismissed = !open && matches!(self.moving, Moving::Done(_));
         self.reading = open.then(|| {
@@ -719,6 +727,33 @@ impl Render for Welcome {
         });
         let done = main_button("done", "Start Using hideCore", colors)
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(WelcomeEvent::Close)));
+        let page = div()
+            .mx_auto()
+            .w_full()
+            .max_w(px(800.))
+            .px_6()
+            .pb_6()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(
+                div()
+                    .id("welcome-title")
+                    .role(Role::Heading)
+                    .aria_level(1)
+                    .aria_label("Welcome to hideCore")
+                    .text_2xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Welcome to hideCore"),
+            )
+            .child(
+                div()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.card)
+                    .children(rows),
+            );
         let round = chrome::Frame::of(window);
         round
             .round(div(), true, true)
@@ -733,36 +768,7 @@ impl Render for Welcome {
                     .aria_label("Welcome to hideCore")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .mx_auto()
-                            .w_full()
-                            .max_w(px(800.))
-                            .px_6()
-                            .pb_6()
-                            .flex()
-                            .flex_col()
-                            .gap_5()
-                            .child(
-                                div()
-                                    .id("welcome-title")
-                                    .role(Role::Heading)
-                                    .aria_level(1)
-                                    .aria_label("Welcome to hideCore")
-                                    .text_2xl()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Welcome to hideCore"),
-                            )
-                            .child(
-                                div()
-                                    .rounded_lg()
-                                    .border_1()
-                                    .border_color(colors.border)
-                                    .bg(colors.card)
-                                    .children(rows),
-                            ),
-                    ),
+                    .child(scroll_bar::page("welcome-page", "Welcome", page).with(&self.scroll)),
             )
             .child(
                 div()

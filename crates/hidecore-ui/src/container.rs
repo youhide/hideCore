@@ -254,7 +254,7 @@ impl ContainerPane {
             .filter(|(_, value)| !value.is_empty())
             .map(|(name, value)| pair(name, value, colors));
         groups.push(group("Container", colors).children(facts));
-        pane::scrolling("overview", groups).into_any_element()
+        pane::scrolling("overview", &container.id, groups).into_any_element()
     }
 
     fn render_pairs(
@@ -271,8 +271,8 @@ impl ContainerPane {
         let rows = pairs
             .into_iter()
             .map(|(name, value)| pair(name, value, colors));
-        pane::scrolling(id, vec![div().flex().flex_col().gap_1p5().children(rows)])
-            .into_any_element()
+        let rows = vec![div().flex().flex_col().gap_1p5().children(rows)];
+        pane::scrolling(id, &self.id, rows).into_any_element()
     }
 }
 

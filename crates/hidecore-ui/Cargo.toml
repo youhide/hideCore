@@ -40,6 +40,8 @@ ksni.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+# Windows that only the tests see.
+gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [lints]

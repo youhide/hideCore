@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, IntoElement,
-    PathPromptOptions, PromptButton, PromptLevel, Render, Role, SharedString, Subscription, Task,
-    Window, div, prelude::*, px,
+    PathPromptOptions, PromptButton, PromptLevel, Render, Role, ScrollHandle, SharedString,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
@@ -23,6 +23,7 @@ use crate::acknowledgements::{Acknowledgements, Closed};
 use crate::daemon::{self, Start};
 use crate::engine;
 use crate::icons::Icon;
+use crate::scroll_bar;
 use crate::shown;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
@@ -99,6 +100,7 @@ pub struct Settings {
     updates: Entity<Updates>,
     /// Over the settings while it is open.
     acknowledgements: Option<(Entity<Acknowledgements>, Subscription)>,
+    scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
 }
 
@@ -133,6 +135,7 @@ impl Settings {
             store: store.clone(),
             updates,
             acknowledgements: None,
+            scroll: ScrollHandle::new(),
             _subscriptions: [
                 cx.observe(store, |this: &mut Self, store, cx| {
                     let start = store.read(cx).start().clone();
@@ -174,8 +177,14 @@ impl Settings {
         Some(self.config.as_ref()?.as_ref().ok()?.app.menu_bar)
     }
 
+    /// `None` while another page is over the settings.
+    pub fn scroll(&self) -> Option<&ScrollHandle> {
+        self.acknowledgements.is_none().then_some(&self.scroll)
+    }
+
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
         self.filter = filter.to_owned();
+        scroll_bar::to_top(&self.scroll);
         if let Some((page, _)) = &self.acknowledgements {
             page.update(cx, |page, cx| page.set_filter(filter, cx));
         }
@@ -185,6 +194,7 @@ impl Settings {
     /// The section was chosen in the sidebar.
     pub fn opened(&mut self, cx: &mut Context<Self>) {
         self.acknowledgements = None;
+        scroll_bar::to_top(&self.scroll);
         self.read(cx);
     }
 
@@ -1204,27 +1214,21 @@ impl Render for Settings {
             .collect();
         let empty = read && groups.is_empty();
         let list = div()
-            .id("settings")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .p_6()
-                    .max_w(px(900.))
-                    .children(self.render_problem(cx))
-                    .children(groups)
-                    .when(empty, |list| {
-                        list.child(engine::message(
-                            "Nothing found",
-                            "No setting matches the search.",
-                            colors,
-                        ))
-                    }),
-            );
+            .flex()
+            .flex_col()
+            .gap_6()
+            .p_6()
+            .max_w(px(900.))
+            .children(self.render_problem(cx))
+            .children(groups)
+            .when(empty, |list| {
+                list.child(engine::message(
+                    "Nothing found",
+                    "No setting matches the search.",
+                    colors,
+                ))
+            });
+        let list = scroll_bar::page("settings", "Settings", list).with(&self.scroll);
         div()
             .size_full()
             .flex()

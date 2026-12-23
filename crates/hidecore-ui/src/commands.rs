@@ -4,14 +4,15 @@
 use std::time::Duration;
 
 use gpui::{
-    ClickEvent, ClipboardItem, Context, IntoElement, Render, Role, SharedString, Window, div,
-    prelude::*, px,
+    ClickEvent, ClipboardItem, Context, IntoElement, Render, Role, ScrollHandle, SharedString,
+    Window, div, prelude::*, px,
 };
 use hidecore_client::show;
 use hidecore_core::paths::Paths;
 
 use crate::engine;
 use crate::icons::Icon;
+use crate::scroll_bar;
 use crate::theme::Colors;
 use crate::widgets::{caption, icon_button};
 
@@ -82,6 +83,7 @@ pub struct Commands {
     groups: Vec<Group>,
     filter: String,
     copied: Option<SharedString>,
+    scroll: ScrollHandle,
 }
 
 impl Commands {
@@ -90,11 +92,17 @@ impl Commands {
             groups: groups(Paths::current().as_ref()),
             filter: String::new(),
             copied: None,
+            scroll: ScrollHandle::new(),
         }
+    }
+
+    pub fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
     }
 
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
         self.filter = filter.to_owned();
+        scroll_bar::to_top(&self.scroll);
         cx.notify();
     }
 
@@ -201,10 +209,7 @@ impl Render for Commands {
             );
         }
         let empty = groups.is_empty();
-        div()
-            .id("commands")
-            .size_full()
-            .overflow_y_scroll()
+        let page = div()
             .flex()
             .flex_col()
             .gap_6()
@@ -217,7 +222,8 @@ impl Render for Commands {
                     "No command matches the search.",
                     colors,
                 ))
-            })
+            });
+        scroll_bar::page("commands", "Commands", page).with(&self.scroll)
     }
 }
 

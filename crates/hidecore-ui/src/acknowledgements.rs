@@ -15,6 +15,7 @@ use hidecore_core::licenses::{FILE, Licenses, Program};
 use crate::engine;
 use crate::icons::Icon;
 use crate::pane;
+use crate::scroll_bar;
 use crate::table::{self, Width};
 use crate::theme::Colors;
 use crate::widgets::{button, icon_button};
@@ -183,7 +184,12 @@ impl Acknowledgements {
         let moved = table::moved(event, self.selected, self.found.len());
         match (event.keystroke.key.as_str(), moved) {
             ("escape" | "backspace" | "left", _) => self.back(cx),
-            _ if self.open.is_some() => return,
+            _ if self.open.is_some() => {
+                if !scroll_bar::key_in_list(event, &self.text_scroll) {
+                    return;
+                }
+                cx.notify();
+            }
             ("enter" | "right", _) => match self.selected {
                 Some(row) => self.open(row, cx),
                 None => return,
@@ -310,6 +316,7 @@ impl Acknowledgements {
         )
         .track_scroll(&self.scroll)
         .size_full();
+        let rows = scroll_bar::list("rows", "Rows", &self.scroll, rows).without_keys();
         let headers = COLUMNS.map(|(title, width)| {
             table::cell(width)
                 .text_xs()
@@ -350,7 +357,7 @@ impl Render for Acknowledgements {
         };
         let content = match (&self.licenses, &self.open) {
             (_, Some((_, lines))) => held(self)
-                .child(pane::lines(lines.clone(), &self.text_scroll))
+                .child(pane::lines(lines.clone(), &self.text_scroll).without_keys())
                 .into_any_element(),
             (None, _) => held(self).into_any_element(),
             (Some(Ok(Some(_))), None) => self.render_list(cx),

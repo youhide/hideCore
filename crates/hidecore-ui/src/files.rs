@@ -20,6 +20,7 @@ use hidecore_core::model::EngineState;
 use crate::engine;
 use crate::icons::{Icon, icon};
 use crate::pane::{self, bar, now};
+use crate::scroll_bar;
 use crate::store::Store;
 use crate::table::{self, Width};
 use crate::theme::Colors;
@@ -237,6 +238,10 @@ impl Browser {
         if let Some(index) = table::moved(event, index, count) {
             self.selected = Some(self.entries()[index].name.clone());
             self.reveal();
+            cx.notify();
+        } else if matches!(self.content, Some(Ok(Content::File { .. })))
+            && scroll_bar::key_in_list(event, &self.scroll)
+        {
             cx.notify();
         } else if !event.keystroke.modifiers.modified() {
             match (event.keystroke.key.as_str(), index) {
@@ -473,6 +478,7 @@ impl Browser {
         )
         .track_scroll(&self.scroll)
         .size_full();
+        let rows = scroll_bar::list("rows", "Rows", &self.scroll, rows).without_keys();
         div()
             .size_full()
             .flex()
@@ -605,7 +611,9 @@ impl Render for Browser {
             Some(Ok(Content::Folder(_))) => self.render_folder(cx),
             Some(Ok(Content::File { lines, .. })) => {
                 let content = match lines {
-                    Some(lines) => pane::lines(lines.clone(), &self.scroll),
+                    Some(lines) => pane::lines(lines.clone(), &self.scroll)
+                        .without_keys()
+                        .into_any_element(),
                     None => engine::message("Not a text", "Save a copy to open it.", colors)
                         .into_any_element(),
                 };

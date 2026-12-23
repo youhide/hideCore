@@ -17,6 +17,7 @@ use hidecore_client::show::Mood;
 use crate::engine;
 use crate::icons::Icon;
 use crate::pane::{Pane, PaneEvent};
+use crate::scroll_bar;
 use crate::shown;
 use crate::store::Store;
 use crate::table::{self, Width};
@@ -543,6 +544,7 @@ impl<K: Kind> List<K> {
         )
         .track_scroll(&self.scroll)
         .size_full();
+        let rows = scroll_bar::list("rows", "Rows", &self.scroll, rows).without_keys();
         let empty = (count == 0 && self.new.is_none()).then(|| {
             if self.filter.trim().is_empty() {
                 engine::message(format!("No {} yet", K::NAME), K::HINT, colors)

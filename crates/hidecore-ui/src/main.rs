@@ -30,6 +30,7 @@ mod pane;
 mod projects;
 mod prompt;
 mod remembered;
+mod scroll_bar;
 mod settings;
 mod shown;
 mod sidebar;

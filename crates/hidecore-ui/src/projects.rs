@@ -245,7 +245,7 @@ impl Render for ProjectPane {
                     let folder = pane::pair("Folder", folder, colors);
                     groups.push(pane::group("Project", colors).child(folder));
                 }
-                pane::scrolling("services", groups).into_any_element()
+                pane::scrolling("services", &project.name, groups).into_any_element()
             }
         };
         let state = show::project_state(&project);

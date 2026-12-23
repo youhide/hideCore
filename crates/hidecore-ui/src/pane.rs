@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight,
-    IntoElement, ListHorizontalSizingBehavior, Render, Role, SharedString, Stateful, Subscription,
+    IntoElement, ListHorizontalSizingBehavior, Render, Role, SharedString, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidecore_client::files::Place;
@@ -19,6 +19,7 @@ use crate::engine;
 use crate::files::Browser;
 use crate::icons::Icon;
 use crate::list::{Kind, Verb};
+use crate::scroll_bar::{self, Scrolling};
 use crate::store::Store;
 use crate::theme::Colors;
 use crate::widgets::{button, caption, dot, icon_button, late, pressable};
@@ -156,17 +157,11 @@ pub fn tabs<P: Pane, T: Copy + PartialEq + 'static>(
         .children(tabs)
 }
 
-/// Groups one under the other, scrolling when they do not fit.
-pub fn scrolling(id: &'static str, groups: Vec<Div>) -> Stateful<Div> {
-    div()
-        .id(id)
-        .size_full()
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap_5()
-        .p_4()
-        .children(groups)
+/// Groups one under the other, scrolling when they do not fit. They are about `item`:
+/// those of another one start at the top.
+pub fn scrolling(tab: &'static str, item: &str, groups: Vec<Div>) -> Scrolling {
+    let groups = div().flex().flex_col().gap_5().p_4().children(groups);
+    scroll_bar::page(format!("{tab} {item}"), "Details", groups)
 }
 
 pub fn group(title: &'static str, colors: Colors) -> Div {
@@ -370,9 +365,10 @@ impl Render for LogView {
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .with_width_from_item(widest)
         .track_scroll(&self.scroll)
-        .flex_1()
-        .min_h_0()
-        .py_2();
+        .size_full()
+        .pt_2()
+        .pb_3();
+        let list = scroll_bar::list("logs", "Logs", &self.scroll, list);
         div()
             .size_full()
             .flex()
@@ -391,9 +387,9 @@ impl Render for LogView {
 const WIDEST: usize = 2000;
 
 /// Text that does not change, line by line.
-pub fn lines(lines: Arc<Vec<SharedString>>, scroll: &UniformListScrollHandle) -> AnyElement {
+pub fn lines(lines: Arc<Vec<SharedString>>, scroll: &UniformListScrollHandle) -> Scrolling {
     let widest = (0..lines.len()).max_by_key(|&at| lines[at].len().min(WIDEST));
-    uniform_list("code-lines", lines.len(), move |range, _, _| {
+    let list = uniform_list("code-lines", lines.len(), move |range, _, _| {
         range
             .filter_map(|at| lines.get(at))
             .map(|line| {
@@ -409,8 +405,9 @@ pub fn lines(lines: Arc<Vec<SharedString>>, scroll: &UniformListScrollHandle) ->
     .with_width_from_item(widest)
     .track_scroll(scroll)
     .size_full()
-    .py_2()
-    .into_any_element()
+    .pt_2()
+    .pb_3();
+    scroll_bar::list("code", "Text", scroll, list)
 }
 
 /// Text that does not change, line by line, with a button to copy it.
@@ -537,7 +534,7 @@ impl<K: HasFacts> Render for FactsPane<K> {
         });
         let content = match (self.tab, &self.files) {
             (Tab::Files, Some(files)) => files.clone().into_any_element(),
-            _ => scrolling("facts", groups).into_any_element(),
+            _ => scrolling("facts", &self.id, groups).into_any_element(),
         };
         div()
             .size_full()

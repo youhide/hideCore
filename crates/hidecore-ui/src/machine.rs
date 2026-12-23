@@ -322,12 +322,11 @@ impl Render for MachinePane {
                     )),
                 )
             }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(pane::scrolling("machine", groups)),
-            )
+            .child(div().flex_1().min_h_0().child(pane::scrolling(
+                "machine",
+                &machine.name,
+                groups,
+            )))
             .children(waits)
             .into_any_element()
     }

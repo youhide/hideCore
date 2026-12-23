@@ -14,6 +14,7 @@ use hidecore_client::time::Time;
 use crate::engine;
 use crate::list::{Cell, Kind, Verb};
 use crate::pane::{self, LINE_HEIGHT, Pane, PaneEvent, code_line, group, pair};
+use crate::scroll_bar;
 use crate::store::Store;
 use crate::table::Width;
 use crate::theme::Colors;
@@ -187,7 +188,7 @@ impl BuildPane {
             groups.push(group("Arguments", colors).children(arguments));
         }
         groups.push(group("Build", colors).children(facts(&run)));
-        pane::scrolling("overview", groups)
+        pane::scrolling("overview", &build.id, groups)
     }
 }
 
@@ -437,9 +438,10 @@ impl Render for StepsView {
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .with_width_from_item(Some(widest))
         .track_scroll(&self.scroll)
-        .flex_1()
-        .min_h_0()
-        .py_2();
+        .size_full()
+        .pt_2()
+        .pb_3();
+        let list = scroll_bar::list("steps", "Steps", &self.scroll, list);
         let about = match problem {
             Some(problem) => SharedString::from(problem),
             None if steps == 1 => "1 step".into(),
