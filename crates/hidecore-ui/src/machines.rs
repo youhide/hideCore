@@ -163,7 +163,7 @@ impl Kind for Machines {
         let missing = ssh_config().filter(|config| !config.is_set_up().unwrap_or(false));
         vec![
             Offer::new("Files", Does::Look(FILES))
-                .icon(Icon::File)
+                .icon(Icon::Folder)
                 .into(),
             Offer::open("Open Shared Folder", folders.collect(), "it sees none")
                 .icon(Icon::Folder)

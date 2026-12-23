@@ -89,7 +89,7 @@ impl Kind for Volumes {
         let export = Purpose::Export(name.clone());
         vec![
             Offer::new("Files", Does::Look(FILES))
-                .icon(Icon::File)
+                .icon(Icon::Folder)
                 .into(),
             Offer::open("Show Container", show.collect(), "no containers")
                 .icon(Icon::Container)

@@ -83,4 +83,4 @@ Since 2026-12-23 a machine ([ADR 0023](0023-linux-machines.md)) is one more plac
 into, with the same requests. The agent opens the folder with its files on the data disk,
 whether the machine runs or not, and asks Docker for nothing. As in an image, an absolute
 symlink starts at the machine's root. What the machine mounts is not in that folder: the
-host's folders that it sees show empty, and the user has those already. Protocol 16.
+host's folders that it sees show empty, and the user has those already. Protocol 17.

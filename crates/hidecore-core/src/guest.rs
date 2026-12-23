@@ -31,7 +31,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 16;
+pub const GUEST_PROTOCOL_VERSION: u32 = 17;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
