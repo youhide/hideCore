@@ -1,0 +1,181 @@
+# Remote engines: ways to a Docker on another computer
+
+The trials behind [ADR 0039](../adr/0039-remote-engines-through-the-user-s-ssh.md). The scripts are
+in [`remote-engines/`](remote-engines/), with a prototype that is no part of hideCore.
+
+## Conditions
+
+2026-12-23, one Linux container (Ubuntu 24.04, kernel 6.18, 4 processors, root) with both ends in
+it: a user `far` with Docker 29.10.1 behind OpenSSH 9.6, and a user `near` with the same `ssh`.
+Eleven containers ran, two images were there. The kernel has no `netem`, so `slow-link.py` stands
+between the two: it adds the delay, limits both ways to 20 Mbit/s together for all connections,
+and can go silent. It acts on TCP's bytes, not on packets: no loss, and no slow start.
+
+These numbers compare ways with each other. They are not benchmark results, and nothing here ran
+on a Mac, on Windows or over a real network.
+
+## One request, by the way there
+
+`GET /containers/json?all=1`, 17 kB, the median of 7. Docker itself takes 45 ms of each.
+
+| Round trip | An `ssh` for each (Docker's own way) | `dial-stdio` on a shared connection | Forwarded socket | The same, one HTTP connection kept |
+|---|---|---|---|---|
+| 0 ms | 278 ms | 83 ms | 57 ms | 53 ms |
+| 50 ms | 674 ms | 214 ms | 159 ms | 107 ms |
+| 100 ms | 1169 ms | 368 ms | 259 ms | 157 ms |
+| 200 ms | 2174 ms | 666 ms | 461 ms | 257 ms |
+
+Until the forwarded socket is there, once: 154, 466, 812 and 1514 ms.
+
+An SSH library in Rust (russh 0.67.1, Apache-2.0) at 100 ms: 637 ms to connect with a plain key,
+then 258–262 ms for each request, as the forwarded socket.
+
+## Docker's own commands
+
+At 100 ms, with a context over `ssh://` and with one for the forwarded socket, once each:
+
+| Command | `ssh://` | New connections | Socket |
+|---|---|---|---|
+| `docker ps` | 1301 ms | 1 | 379 ms |
+| `docker compose ls` | 1284 ms | 1 | 360 ms |
+| `docker inspect` | 1239 ms | 1 | 336 ms |
+| `docker exec web-1 true` | 2645 ms | 2 | 816 ms |
+| `docker logs --tail 10` | 1346 ms | 1 | 435 ms |
+| `docker build`, 5 MB of new context, twice | 16.9 s, 16.9 s | not counted | 7.0 s, 7.0 s |
+
+`docker exec -it` over `ssh://` had a terminal that answered.
+
+## hideCore's live picture over the socket
+
+`prototype first`: `live.rs` as it is, with a stand-in for the daemon's control socket.
+
+| | 0 ms | 100 ms | 200 ms |
+|---|---|---|---|
+| Connected, and Docker answers | 247 ms | 1029 ms | 1926 ms |
+| The four lists | 136 ms | 1345 ms | 2545 ms |
+| Stop, until it shows | 129 ms | 972 ms | 1772 ms |
+| Start, until it shows | 278 ms | 1023 ms | 1831 ms |
+| A log: first line, 10,000 lines | 81, 430 ms | 627, 975 ms | 1232, 1593 ms |
+| Activity of 11: first numbers, then every | 2.8, 2.1 s | 9.9, 4.3 s | 16.9, 6.5 s |
+
+The app itself ran on it too, in Xvfb, and showed projects, containers, images, volumes and
+activity. Nothing on the screen said that it was another computer, and Activity gave the far
+side's memory as "on this computer".
+
+## Bytes, and asking for several things at once
+
+`bytes.py`, at 100 ms. Up and down are the encrypted bytes of a whole connection.
+
+| | Up | Down | Time |
+|---|---|---|---|
+| The connection itself | 3,415 | 3,511 | |
+| Nothing for 10 s, with a sign of life asked every 5 s | 3,519 | 3,567 | |
+| The four lists, one after the other | 4,519 | 23,711 | 939 ms |
+| The four lists at once | 4,447 | 23,783 | 293 ms |
+| The same, compressed (`-C`) | 4,447 | 17,399 | 281 ms |
+| One look at 11 containers, one after the other | 6,951 | 25,471 | 2317 ms |
+| One look at 11 containers, all at once | 6,627 | 25,559 | 259 ms |
+| Docker's stream of one container, 8 s | 3,663 | 20,363 | |
+| Ten thousand lines of a log | 3,975 | 869,795 | 560 ms |
+| The same, compressed | 3,999 | 511,367 | 413 ms |
+| The last thousand lines | 3,687 | 87,635 | 241 ms |
+
+## When the link goes
+
+`life.sh`, at 100 ms, with a sign of life asked after 5 s of silence and given up after two:
+
+| The link | What was seen |
+|---|---|
+| Silent for 8 s | Nothing: the same connection went on. |
+| Silent for 40 s, from second 5 | Lost at 15.7 s, 10.7 s later. Two attempts of 10 s each failed; connected 1 s after the link was back. Four connections in all. |
+| Ended by the server, which refused for 25 s | Lost at once. Attempts after 1, 2, 4, 8 and 16 s; back 7 s after the server was. |
+| Ended for good | Five attempts in the next 32 s, then one each minute at most. |
+
+An engine that takes a request and never answers, behind a connection that lives, is not noticed:
+`live.rs` waited without a word.
+
+## What `ssh` asks, without a terminal
+
+`questions.sh`, with `SSH_ASKPASS` and `SSH_ASKPASS_REQUIRE=force`. The program gets the question
+as its argument, and `ssh` reads the answer from its output.
+
+| | What came |
+|---|---|
+| An unknown host | The whole question, with the fingerprint, ending in `(yes/no/[fingerprint])?`. "yes" wrote it to `known_hosts`; no answer ended with "Host key verification failed." |
+| The same with `BatchMode=yes` | No question. It failed. |
+| A changed key | **No question at all**, with "yes" ready. It failed. |
+| A passphrase | `Enter passphrase for key '…':`. A wrong one was asked for three times; none ended it. |
+| A one-time code (PAM, after a key) | `(far@127.0.0.1) Verification code:`. `ssh` puts the parenthesis before what the server says. |
+| More on the same connection | No question. A new connection asked again: Docker's own way would ask for a code at each command. |
+| A jump host with the same key | Two questions with the same words. With an agent that had the key, none. |
+| An unknown jump host that the user's file accepts by itself (`accept-new`) | **Accepted without a word**, also with `-o StrictHostKeyChecking=ask`: that holds for the last host only. |
+| Without `SSH_ASKPASS_REQUIRE`, with `DISPLAY` and no terminal | Worked too, for an `ssh` older than 8.4. |
+
+For the code a second `sshd` had `UsePAM yes`, `AuthenticationMethods publickey,keyboard-interactive`
+and `libpam-google-authenticator`. Its banner reached `ssh`'s error output with its escape codes as
+they were; with `LogLevel=ERROR` it did not.
+
+## A connection beside the user's settings
+
+`settings.sh`, for a host with `LocalForward`, `RemoteCommand`, `RequestTTY` and `ControlMaster auto`
+in the user's file. With them as they were, no tunnel: a port was taken already. A connection with a
+control socket of its own, `ClearAllForwardings=yes` and `RemoteCommand=none` took none of them, and
+got its forward afterwards through `-O forward`. That has to be asked with `-F none`, or the user's
+forwards would be asked for too. Both sockets had mode 0600. `-O cancel` leaves the socket's file. After
+`kill -9` the control socket stays, and the next `ssh` refuses to share until it is removed.
+
+`one-connection.py`: one `ssh` runs [`find-socket.sh`](remote-engines/find-socket.sh) there, which names the
+socket and then waits for the end of its input. Docker answered 1249 ms after the start at 100 ms.
+When the program that started it was killed, `ssh` ended.
+
+## Other engines, and what went wrong
+
+| | |
+|---|---|
+| Docker 20.10.24, API 1.41 | The live picture showed its container. |
+| Podman 4.9.3 as another user, API 1.41 | The same, and `docker -H ssh://host/path/podman.sock ps`. Only lists were tried. |
+| No `docker` on the far side's `PATH` | `dial-stdio` ends with 127. |
+| A user who may not use Docker | `dial-stdio` says "permission denied". A forwarded socket says only "open failed": the reason needs a question of its own. |
+| A server with `AllowStreamLocalForwarding no` | `ssh` starts and the socket is there. Each connection to it is closed. |
+| A host that begins with `-`, or has a `;` in it | Refused by `ssh`, after a `--`. Nothing ran. |
+
+## A server that means harm
+
+`hostile.py`, against `live.rs` with 3.5 GB of address space:
+
+- **A list that never ends** took all of it, again and again.
+- **An event that never ends** ended the program: "memory allocation of 4289986560 bytes failed".
+- An engine that never answers: nothing was shown, and nothing said why.
+- Names such as `$(touch pwned)`, `../../../etc/passwd`, one with a right-to-left mark and one of 100,000
+  letters came through as they are. A shell is refused for such a name already.
+
+## Docker's contexts
+
+`docker context create` takes `ssh://user@host:port/path/of.sock`, and refuses a password in it and any
+name that does not match `^[a-zA-Z0-9][a-zA-Z0-9_.+-]+$`. A field of our own in `Metadata` stayed
+through `docker context update`. With a path, Docker's command runs `docker --host=unix:///path system
+dial-stdio` there.
+
+## Not tried
+
+macOS, on either side. Windows. A key in hardware, and the question to touch it. Rootless Docker. A
+company's `ssh` with GSSAPI or certificates. A real network, with loss, and a real laptop that sleeps:
+the link only went silent. More than eleven containers. The pieces as one: the prototype
+kept its connection with a plain `ssh -N -L`, and `one-connection.py` tried the rest apart. Podman beyond its lists. A bind mount: both ends
+had the same disk here, so the trial said nothing.
+
+## To repeat it
+
+As root, on a Linux computer that is thrown away, with `dockerd`, `openssh-server` and Python:
+
+```sh
+cd docs/spikes/remote-engines
+./lab.sh up /tmp/lab 50 20      # 50 ms each way, 20 Mbit/s
+su near -c "python3 $PWD/ways.py slow"
+cargo build --manifest-path prototype/Cargo.toml --target-dir ../../../target/prototype
+./life.sh /tmp/lab ../../../target/prototype/debug/remote-engine-prototype
+./lab.sh down /tmp/lab
+```
+
+`near` has to be able to read the scripts, and for `bytes.py` and `cli.sh` the link's log,
+`/tmp/lab/link.log`.
