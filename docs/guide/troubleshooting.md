@@ -47,34 +47,6 @@ If the message names `docker-credential-desktop`, open `~/.docker/config.json` a
 You are probably looking at another engine. Each has its own. See `docker context ls`, and
 [how to run both](moving.md#run-both).
 
-## Certificate signed by unknown authority
-
-Your network opens encrypted connections on their way, as many companies' do, or your registry has a
-certificate that not everybody knows.
-
-**When Docker gets an image or builds one:** add the certificate to your computer, and then restart hideCore.
-
-- On a Mac: open it in Keychain Access, and under **Trust** choose **Always Trust**.
-- On Debian and Ubuntu: copy it to `/usr/local/share/ca-certificates/`, with a name that ends in `.crt`, and
-  run `sudo update-ca-certificates`.
-- On Fedora: copy it to `/etc/pki/ca-trust/source/anchors/`, and run `sudo update-ca-trust`.
-- For one registry only: save it as `~/.docker/certs.d/registry.example.com:5000/ca.crt`, with your
-  registry's name.
-
-```bash
-hidecore stop && hidecore start
-```
-
-`hidecore status` names the certificates that count.
-
-**When a program in a container says it,** or a `RUN` in a build: containers have only the certificates of
-their image. In a Dockerfile from Debian or Ubuntu:
-
-```dockerfile
-COPY company.crt /usr/local/share/ca-certificates/
-RUN apt-get update && apt-get install -y ca-certificates && update-ca-certificates
-```
-
 ## No space left on device
 
 On a Mac hideCore's disk is full. Delete [what nothing uses](images-volumes.md#delete-them), or raise

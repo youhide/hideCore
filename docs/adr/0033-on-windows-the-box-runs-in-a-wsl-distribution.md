@@ -1,6 +1,6 @@
 # 0033. On Windows the box runs in a WSL distribution of our own
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
 
 ## Context

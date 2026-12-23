@@ -19,11 +19,12 @@ use crate::time::Time;
 /// Bytes, as Docker writes them.
 pub struct Size(pub u64);
 
-/// What the engine runs in, after "the": on Linux there is no VM (ADR 0028).
-pub const HOST: &str = if cfg!(target_os = "linux") {
-    "engine"
-} else {
+/// What the engine runs in, after "the": only on macOS there is a VM of ours (ADR 0028,
+/// ADR 0033).
+pub const HOST: &str = if cfg!(target_os = "macos") {
     "Linux VM"
+} else {
+    "engine"
 };
 
 impl fmt::Display for Size {

@@ -65,19 +65,6 @@ port = 7080
 Without `port`, it is 80, or 7080 if that cannot be had. See [names](ports.md#names) and
 [local HTTPS](https.md).
 
-## Certificates
-
-hideCore gets and builds images with the certificates that you or your company added to this computer, and
-with those that Docker has for single registries, in `~/.docker/certs.d`. It takes new ones when it starts:
-Settings and `hidecore status` say when there are some.
-
-```toml
-[certificates]
-from_computer = false
-```
-
-This turns both off. Programs in containers [have their own](troubleshooting.md#certificate-signed-by-unknown-authority).
-
 ## Shared folders
 
 The folders that containers may mount. Your list takes the place of the default:
@@ -115,15 +102,11 @@ See [fast folders](files.md#fast-folders).
 ```toml
 [app]
 terminal = "iTerm"
-login = true
 menu_bar = true
 ```
 
 - `terminal` is where shells open: an app's name on a Mac, a program's on Linux. Without it, the system's
   choice.
-- `login` starts hideCore when you log in, with its item in the menu bar or the tray and no window.
-  With `false`, it starts when you open it, and containers that ran before come back then. On Linux your
-  desktop's own list of startup programs can keep the item away and leave Docker as it is.
 - `menu_bar` keeps the app in the menu bar, or in the tray, when its window is closed. With `false`,
   closing the window quits the app. Containers go on either way.
 

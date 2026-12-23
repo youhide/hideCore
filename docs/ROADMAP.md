@@ -265,17 +265,21 @@ How they work is decided in
 
 ## M8: Windows host
 
-Proposed in [ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md), with what
-has to be tried first on a Windows computer.
+Decided in [ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md).
 
 *First trial on 2026-12-23, on a Windows computer with WSL 3: containers, builds, Compose,
-shared folders and published ports work, and hideCore stops and comes back cleanly. Open:
-file events, how current shared files are, and all that the app needs there.*
+shared folders and published ports work, hideCore stops and comes back cleanly, programs hear
+of changed files, and the app lives in the tray. It is in no release: that waits for the open
+items here.*
 
-- [ ] The WSL2 backend: a hideCore-owned distribution running the same guest
+- [x] The WSL2 backend: a hideCore-owned distribution running the same guest
       agent and environments.
-- [ ] Docker on a named pipe; Docker context set up.
-- [ ] Ports, shares and file events measured and fixed where WSL2 falls short.
+- [x] Docker on a named pipe; Docker context set up.
+- [x] Ports, shares and file events measured and fixed where WSL2 falls short.
+- [ ] Certificates that were added to Windows reach the engine, as on the others.
+- [ ] Linux machines on Windows, with `machine`, `shell` and `ssh`; until then the app does not
+      show their page there.
+- [ ] `hidecore delete` on Windows, for all that hideCore keeps there.
 - [x] An installer, `hideCore-<version>-windows-x86_64-setup.exe`, as
       hideTerm's: Inno Setup, for the current user, with no administrator
       prompt of its own, in the Start menu, with a stable download name. A newer
