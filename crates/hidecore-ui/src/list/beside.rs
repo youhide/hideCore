@@ -56,6 +56,20 @@ impl<K: Kind> List<K> {
         }
     }
 
+    /// Shows an item at the tab of this title.
+    pub(super) fn look(
+        &mut self,
+        id: &str,
+        tab: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select(id.to_owned(), window, cx);
+        if let Some(Beside::Item { pane, .. }) = &self.beside {
+            pane.update(cx, |pane, cx| pane.look(tab, cx));
+        }
+    }
+
     /// Shows the form that makes an item, or how the one it makes goes, and returns it to
     /// be filled in by who asked.
     pub fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<K::Form> {

@@ -370,20 +370,6 @@ impl<K: Kind> List<K> {
         window.focus(&self.focus, cx);
     }
 
-    /// Chooses an item, and shows a tab of its pane.
-    pub fn show_tab(
-        &mut self,
-        id: String,
-        tab: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.select(id, window, cx);
-        if let Some(Beside::Item { pane, .. }) = &self.beside {
-            pane.update(cx, |pane, cx| pane.turn_to(tab, cx));
-        }
-    }
-
     /// Goes by what is chosen now: the row in sight, and one alone up close. Several have
     /// their buttons under the table.
     fn show_chosen(&mut self, cx: &mut Context<Self>) {

@@ -55,8 +55,8 @@ pub enum Does {
         reason = "for the pages that pull, build and start projects"
     )]
     Work(Rc<dyn Fn() -> Job>),
-    /// Opens the item up close, at a [tab](crate::pane::Pane::turn_to) of its pane.
-    Show(&'static str),
+    /// Opens the item beside the list, at the tab of this title.
+    Look(&'static str),
     /// Opens a form about the item beside the list, such as for another name. That of the
     /// page's **+** keeps what was typed in it.
     Edit(Edit),
