@@ -65,6 +65,19 @@ port = 7080
 Without `port`, it is 80, or 7080 if that cannot be had. See [names](ports.md#names) and
 [local HTTPS](https.md).
 
+## Certificates
+
+hideCore gets and builds images with the certificates that you or your company added to this computer, and
+with those that Docker has for single registries, in `~/.docker/certs.d`. It takes new ones when it starts:
+Settings and `hidecore status` say when there are some.
+
+```toml
+[certificates]
+from_computer = false
+```
+
+This turns both off. Programs in containers [have their own](troubleshooting.md#certificate-signed-by-unknown-authority).
+
 ## Shared folders
 
 The folders that containers may mount. Your list takes the place of the default:
