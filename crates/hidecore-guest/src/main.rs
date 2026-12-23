@@ -62,13 +62,12 @@ mod reaper;
 #[cfg(target_os = "linux")]
 mod replaced;
 #[cfg(target_os = "linux")]
-mod seal;
-#[cfg(target_os = "linux")]
-mod sys;
-#[cfg(target_os = "linux")]
 mod trust;
 #[cfg(target_os = "linux")]
 mod wsl;
+
+#[cfg(target_os = "linux")]
+use hidecore_guest::{seal, sys};
 
 #[cfg(target_os = "linux")]
 use machine::launch;

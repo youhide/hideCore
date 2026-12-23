@@ -10,11 +10,9 @@ use std::time::{Duration, SystemTime};
 
 use prost::Message;
 use rustix::fs::{Mode, OFlags, open};
-use rustix::mount::{
-    FsMountFlags, FsOpenFlags, MountAttrFlags, fsconfig_create, fsconfig_set_flag,
-    fsconfig_set_string, fsmount, fsopen,
-};
 use sha2::{Digest, Sha256};
+
+use crate::layers::over_one_another;
 
 /// After this, containerd drops a view that nobody dropped.
 const LEASE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -108,22 +106,11 @@ pub(crate) fn root_of(mounts: &[Mount], here: fn(&Path) -> PathBuf) -> io::Resul
     let (true, Some(layers)) = (mount.kind == "overlay", layers) else {
         return Err(unknown());
     };
-    let overlay = fsopen("overlay", FsOpenFlags::FSOPEN_CLOEXEC)?;
-    // One by one: together they may not fit where mount options go.
-    for layer in layers.split(':') {
-        fsconfig_set_string(&overlay, "lowerdir+", here(Path::new(layer)))?;
-    }
-    fsconfig_set_flag(&overlay, "ro")?;
-    fsconfig_create(&overlay)?;
-    let attributes = MountAttrFlags::MOUNT_ATTR_RDONLY
-        | MountAttrFlags::MOUNT_ATTR_NODEV
-        | MountAttrFlags::MOUNT_ATTR_NOSUID
-        | MountAttrFlags::MOUNT_ATTR_NOEXEC;
-    Ok(fsmount(
-        &overlay,
-        FsMountFlags::FSMOUNT_CLOEXEC,
-        attributes,
-    )?)
+    let layers: Vec<_> = layers
+        .split(':')
+        .map(|layer| here(Path::new(layer)))
+        .collect();
+    over_one_another(&layers)
 }
 
 /// A read-only snapshot, which keeps an image's layers, and the lease that
