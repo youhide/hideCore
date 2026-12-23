@@ -346,9 +346,11 @@ impl Line {
         let mut line = serde_json::to_vec(ask).map_err(io::Error::other)?;
         line.push(b'\n');
         let input = self.input.as_mut().ok_or_else(ended)?;
-        let told = input.write_all(&line).and_then(|()| input.flush());
+        // One that has ended may have said why before it was asked: its answer counts, and
+        // without one there is no more to come.
+        let _ = input.write_all(&line).and_then(|()| input.flush());
         match self.answers.recv_timeout(limit) {
-            Ok(answer) => told.map(|()| answer),
+            Ok(answer) => Ok(answer),
             Err(RecvTimeoutError::Disconnected) => Err(ended()),
             Err(RecvTimeoutError::Timeout) => {
                 // Its answer to this must not be taken for one to the next.
@@ -418,5 +420,33 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         let _ = self.kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    /// As a launcher without the base system, which says so and does not wait to be asked.
+    #[test]
+    fn the_last_word_of_one_that_ended_counts() {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take();
+        child.wait().unwrap();
+        let (tell, answers) = channel();
+        tell.send(Answer::Missing).unwrap();
+        drop(tell);
+        let mut line = Line { input, answers };
+        let answer = line.ask(&Ask::Usage, START);
+        assert!(matches!(answer, Ok(Answer::Missing)), "{answer:?}");
+        let ended = line.ask(&Ask::Usage, START).unwrap_err();
+        assert_eq!(ended.to_string(), "the box in WSL ended");
     }
 }
