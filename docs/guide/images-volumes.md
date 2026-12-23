@@ -3,7 +3,7 @@
 ## See what there is, and who uses it
 
 **Images** and **Volumes** have the size of each and the containers that use it. **Networks** has the same
-for networks. Its **+** makes one, and the menu under the right button connects containers to it.
+for networks. Its **+** makes one, and its line's menu connects containers to it.
 
 ![The images, with their sizes and who uses them](../../site/assets/images.webp)
 

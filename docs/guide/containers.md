@@ -14,16 +14,14 @@ is at the top: ⌘F on a Mac, Ctrl+F on Linux.
 ## Start, stop, restart and delete
 
 The buttons at the end of each line do that, and so do those of an open container. A right click on a line
-opens a menu with all of it, and with **Copy Name** and **Copy ID**. Every page of the app has that menu.
+opens a menu with all of it, and with **Copy Name** and **Copy ID**. What cannot
+be done now says why there. Every page of the app has that menu.
 
 By the keyboard: the arrows choose a line, ⇧F10 opens its menu, ⌘C copies its name and ⌫ deletes it, after
 asking. On Linux they are Shift+F10 or the menu key, Ctrl+C and Delete.
 
-A click with the right button opens a menu with the same and more, such as **Copy Name** and **Copy ID**. The
-menu key and Shift+F10 open it for the line you are at. What cannot be done now says why.
-
-For several at once, press more lines with ⌘ on a Mac or Ctrl on Linux, or up to one with Shift. What can be
-done to them is under the list, and in the menu.
+For several at once, press more lines with ⌘ on a Mac or Ctrl on Linux, or press one with Shift for all up to
+it. ⌘A or Ctrl+A takes all. What can be done to them is under the list, and in the menu.
 
 Deleting a container loses what it wrote outside its volumes. The volumes and the image stay.
 
