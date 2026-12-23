@@ -17,6 +17,7 @@ pub mod config;
 pub mod costs;
 pub mod data;
 pub mod domains;
+pub mod drives;
 pub mod files;
 pub mod guest;
 pub mod licenses;
