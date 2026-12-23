@@ -10,8 +10,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use hidecore_core::boxed::{self, DOOR, Spec};
+use hidecore_core::cgroups;
 use hidecore_core::config::Config;
-use hidecore_core::costs::held;
 use hidecore_core::guest::{AGENT_PORT, BootConfig, BootShare};
 use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
@@ -23,13 +23,8 @@ use crate::engine::{Backend, Machine};
 pub const HOST: &str = "engine";
 
 const CGROUPS: &str = "/sys/fs/cgroup";
-/// What the kernel gives processor time by, in microseconds.
-const PERIOD: u64 = 100_000;
 /// How long the box may take to have its agent listen.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long a killed box may take to be gone.
-const KILL_TIMEOUT: Duration = Duration::from_secs(10);
-
 pub struct Host {
     spec: Spec,
     /// The guest's agent, which is the box's launcher too.
@@ -93,26 +88,13 @@ impl Host {
                     .ok()
                     .and_then(|range| beside(&range)),
                 boot: boot.to_kernel_args(),
+                sealed: false,
+                machines: None,
             },
             launcher,
             packed,
             console: logs.join("console.log"),
         })
-    }
-
-    /// Keeps the box to what the configuration allows it.
-    fn limit(&self) -> io::Result<()> {
-        let set = |file, value: String| {
-            fs::write(self.spec.cgroup.join(file), value)
-                .map_err(|error| io::Error::other(format!("limiting the engine ({file}): {error}")))
-        };
-        if let Some(memory) = self.spec.memory {
-            set("memory.max", memory.to_string())?;
-        }
-        if let Some(cpus) = self.spec.cpus {
-            set("cpu.max", format!("{} {PERIOD}", u64::from(cpus) * PERIOD))?;
-        }
-        Ok(())
     }
 
     /// Unpacks the base system unless that was done, and removes others: it has
@@ -187,11 +169,7 @@ fn take(dir: &Path) -> io::Result<&Path> {
         let leaf = dir.join("daemon");
         fs::create_dir_all(&leaf)?;
         fs::write(leaf.join("cgroup.procs"), "0")?;
-        let controllers = fs::read_to_string(dir.join("cgroup.controllers"))?;
-        for controller in controllers.split_whitespace() {
-            fs::write(dir.join("cgroup.subtree_control"), format!("+{controller}"))?;
-        }
-        Ok(dir)
+        cgroups::hand_on(dir).map(|()| dir)
     })();
     taken.map_err(|error: io::Error| {
         io::Error::other(format!(
@@ -201,47 +179,14 @@ fn take(dir: &Path) -> io::Result<&Path> {
     })
 }
 
-/// Ends what is in the cgroup at `dir`, and removes it with those below.
-fn clear(dir: &Path) -> io::Result<()> {
-    if !dir.exists() {
-        return Ok(());
-    }
-    fs::write(dir.join("cgroup.kill"), "1")?;
-    let deadline = Instant::now() + KILL_TIMEOUT;
-    loop {
-        match remove(dir) {
-            // Its processes are still on their way out.
-            Err(error)
-                if error.kind() == io::ErrorKind::ResourceBusy && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            result => return result,
-        }
-    }
-}
-
-fn remove(dir: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            remove(&entry.path())?;
-        }
-    }
-    match fs::remove_dir(dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
-}
-
 impl Backend for Host {
     type Machine = Box;
 
     fn boot(&self) -> io::Result<Box> {
         self.unpack()?;
-        clear(&self.spec.cgroup)?;
+        cgroups::clear(&self.spec.cgroup)?;
         fs::create_dir(&self.spec.cgroup)?;
-        self.limit()?;
+        cgroups::limit(&self.spec.cgroup, self.spec.memory, self.spec.cpus)?;
         let door = self.spec.run.join(DOOR);
         match fs::remove_dir_all(&door) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -268,7 +213,7 @@ impl Backend for Host {
         let deadline = Instant::now() + BOOT_TIMEOUT;
         while !boxed::socket(&machine.door, AGENT_PORT).exists() {
             if !machine.running() {
-                return Err(io::Error::other(why(&fs::read_to_string(&self.console)?)));
+                return Err(io::Error::other(boxed::why(&self.console)));
             }
             if Instant::now() >= deadline {
                 machine.kill()?;
@@ -278,17 +223,6 @@ impl Backend for Host {
         }
         Ok(machine)
     }
-}
-
-/// Why the box did not start, from what it said. The first complaint is the
-/// nearest to the cause.
-fn why(console: &str) -> String {
-    let mut said = console
-        .lines()
-        .filter_map(|line| Some(line.split_once(": box: ")?.1));
-    said.next()
-        .unwrap_or("the box ended without saying why: see `hidecore logs --vm`")
-        .to_owned()
 }
 
 /// A box that runs.
@@ -312,45 +246,25 @@ impl Machine for Box {
         let mut launcher = self.launcher.lock().expect("never poisoned");
         launcher.kill()?;
         launcher.wait()?;
-        clear(&self.cgroup)
+        cgroups::clear(&self.cgroup)
     }
 
     fn pause(&self) -> io::Result<()> {
-        fs::write(self.cgroup.join("cgroup.freeze"), "1")
+        cgroups::freeze(&self.cgroup, true)
     }
 
     fn resume(&self) -> io::Result<()> {
-        fs::write(self.cgroup.join("cgroup.freeze"), "0")
+        cgroups::freeze(&self.cgroup, false)
     }
 
     fn usage(&self) -> Option<VmUsage> {
-        let read = |file| fs::read_to_string(self.cgroup.join(file)).ok();
-        let current = read("memory.current")?.trim().parse().ok()?;
-        let (memory, cpu) = (read("memory.stat")?, read("cpu.stat")?);
-        Some(VmUsage {
-            memory: held(current, |name| field(&memory, name)),
-            cpu: field(&cpu, "usage_usec")? * 1000,
-        })
+        cgroups::usage(&self.cgroup)
     }
-}
-
-/// A line `name value`.
-fn field(text: &str, name: &str) -> Option<u64> {
-    let mut lines = text.lines().filter_map(|line| line.split_once(' '));
-    lines.find(|(one, _)| *one == name)?.1.trim().parse().ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_failed_start_says_the_first_cause() {
-        let console = "hidecore-guest [1.2]: box: no newuidmap on this computer\n\
-                       hidecore-guest [1.3]: box: failed to fill whole buffer\n";
-        assert_eq!(why(console), "no newuidmap on this computer");
-        assert!(why("").contains("hidecore logs"));
-    }
 
     #[test]
     fn the_daemons_cgroup() {

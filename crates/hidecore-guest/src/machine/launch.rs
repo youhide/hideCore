@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use super::gifts::{Gift, Table};
 use super::net::{Address, allow_ping, interface};
 use super::{CGROUPS, HELPERS, PATH, STATE, asks, ssh};
-use crate::init::{AGENT, HOST, NETWORK, boxed, mount_fs};
+use crate::init::{AGENT, NETWORK, boxed, machines_host, mount_fs};
 use crate::sys;
 use hidecore_guest::ids::{self, Ids};
 
@@ -183,7 +183,7 @@ fn give(launch: &Launch) -> io::Result<()> {
     if keys.is_dir() {
         table.add(&keys, ssh::KEYS, true)?;
     }
-    for said in table.add_shares(Path::new(HOST), &launch.shares, &launch.hidden)? {
+    for said in table.add_shares(Path::new(machines_host()), &launch.shares, &launch.hidden)? {
         log!("machine {}: {said}", launch.name);
     }
     let asks = state.join("asks");

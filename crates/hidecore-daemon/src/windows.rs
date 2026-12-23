@@ -40,11 +40,13 @@ impl Host {
     pub fn new(config: &Config, paths: &Paths, guest: &Path, _memory: u64) -> io::Result<Self> {
         let logs = paths.data_dir.join("logs");
         fs::create_dir_all(&logs)?;
-        let wsl = local_data(paths).join("hideCore").join("wsl");
+        let ours = local_data(paths).join("hideCore");
+        let (wsl, trial) = (ours.join("wsl"), ours.join("trial"));
+        fs::create_dir_all(&trial)?;
         let package = Package::in_folder(guest)?;
         Ok(Self {
             distribution: Distribution::new(Wsl::of_this_computer(), wsl, package),
-            start: start(config, paths),
+            start: start(config, paths, &trial),
             console: logs.join("console.log"),
         })
     }
@@ -56,7 +58,7 @@ fn local_data(paths: &Paths) -> PathBuf {
 }
 
 /// What the box is started with.
-fn start(config: &Config, paths: &Paths) -> Ask {
+fn start(config: &Config, paths: &Paths, trial: &Path) -> Ask {
     let hybrid = config.hybrid_folders(paths, |project| {
         log!("hybrid folders of {project}: not a folder, left out");
     });
@@ -87,6 +89,10 @@ fn start(config: &Config, paths: &Paths) -> Ask {
     }
     Ask::Start {
         shares,
+        trial: Some(Folder {
+            here: trial.to_string_lossy().into_owned(),
+            there: String::new(),
+        }),
         memory: config.vm.memory.map(|size| size.0),
         cpus: config.vm.cpus,
         boot: boot.to_kernel_args(),
@@ -160,7 +166,9 @@ mod tests {
         fs::create_dir(&shared).expect("creates");
         let config = "[shares]\npaths = ['~/some code', '~/gone']\n";
         let config = Config::parse(config).expect("parses");
-        let Ask::Start { shares, boot, .. } = start(&config, &Paths::for_home(home.path())) else {
+        let Ask::Start { shares, boot, .. } =
+            start(&config, &Paths::for_home(home.path()), home.path())
+        else {
             panic!("no start");
         };
         let [folder] = &shares[..] else {

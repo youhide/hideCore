@@ -17,12 +17,21 @@ use rustix::fs::{
     AtFlags, CWD, FileType, Mode, OFlags, ResolveFlags, chmod, fstat, linkat, open, openat2,
 };
 
-use crate::init::HOST;
+use crate::init::{HOST, machines_host};
 
 /// Raises an event for every path; returns how many it reached.
 pub fn raise(paths: &[String]) -> io::Result<usize> {
+    let raised = raise_in(HOST, paths)?;
+    // On another mount of the same files nobody hears of it.
+    if machines_host() != HOST {
+        raise_in(machines_host(), paths)?;
+    }
+    Ok(raised)
+}
+
+fn raise_in(host: &str, paths: &[String]) -> io::Result<usize> {
     let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let root = open(HOST, flags, Mode::empty())?;
+    let root = open(host, flags, Mode::empty())?;
     let mut raised = 0;
     for path in paths {
         // A path that is gone (removed, or a rename's old name): its folder,
@@ -41,7 +50,7 @@ pub fn raise(paths: &[String]) -> io::Result<usize> {
 /// `chmod` to the mode it has: nothing changes but the event, and the file's
 /// change time on the Mac. A symlink has no mode of its own to set: it fails,
 /// and its folder gets the event.
-fn touch(root: &OwnedFd, path: &str) -> io::Result<()> {
+pub fn touch(root: &OwnedFd, path: &str) -> io::Result<()> {
     let open = |path: &Path, flags| {
         let flags = flags | OFlags::PATH | OFlags::CLOEXEC;
         let resolve = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS;
