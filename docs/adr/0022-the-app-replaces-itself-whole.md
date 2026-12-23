@@ -116,7 +116,7 @@ release, and hideCore is to do the same. Three things are different here:
 
 12. **The installer replaces the app.** Windows lets nobody replace a program that runs, and what
     is installed is also in the registry, for Windows to remove. So what is downloaded is the release's
-    installer ([ADR 0033](0033-on-windows-the-box-runs-in-a-wsl-distribution.md), 8). It waits as
+    installer ([ADR 0033](0033-on-windows-the-box-runs-in-a-wsl-distribution.md), 9). It waits as
     `hideCore-update.exe` beside hideCore's folder. **Restart Now** starts it, without a window and
     without questions, after the same question of ours.
 13. The installer then does what steps 4b to 4d do elsewhere: it has the installed `hidecore stop

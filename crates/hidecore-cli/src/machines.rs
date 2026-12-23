@@ -23,8 +23,8 @@ pub enum MachineCommand {
         /// ubuntu:24.04. Without it, what the name says, or Ubuntu.
         #[arg(long)]
         distro: Option<String>,
-        /// A folder it sees at the same path, instead of those in the
-        /// settings. `:ro` after it: only to read. Can be repeated. On Linux
+        /// A folder it sees, instead of those in the settings: at the same path, on
+        /// Windows C:\src at /mnt/c/src. `:ro` after it: only to read. Can be repeated. On Linux
         /// what breaks out of a machine with a folder can do what you can.
         #[arg(long, value_name = "PATH[:ro]")]
         share: Vec<String>,
