@@ -130,7 +130,8 @@ Every page of the app that lists something is one `List` (`list.rs`), and a `Kin
 its own: `networks.rs` is the shortest that has all of it.
 
 - **What can be done to an item** is one list, `Kind::verbs`. Its buttons, its menu, the keys and the
-  line for several chosen items take it from there. `Kind::extras` adds to the menu.
+  line for several chosen items take it from there. `Kind::extras` adds to the menu: something to
+  ask Docker, a tab of the item's pane, a form about the item (`AnyForm`), another section.
 - **What the page makes** is `Kind::MAKES` and `Kind::Form` (`form.rs`): the **+**, and the button of
   an empty page.
 - **Work that takes time** is a `Job` (`work.rs`), which runs in `hidecore_client::work`: its progress,

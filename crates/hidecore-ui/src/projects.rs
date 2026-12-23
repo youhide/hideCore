@@ -1,17 +1,25 @@
 //! The Projects section: each Compose project as one item, with its
 //! services and their output together.
 
+use std::path::Path;
+use std::rc::Rc;
+
 use gpui::{
-    ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, Role, SharedString,
+    App, ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, Role, SharedString,
     Subscription, Window, div, prelude::*, px,
 };
+use hidecore_client::compose::{self, Compose};
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::{Container, Project};
 use hidecore_client::show::{self, ProjectColumn as Column};
 
-use crate::form::NoForm;
+use crate::containers::open_page;
+use crate::extra::{Does, Extra, Offer};
+use crate::icons::Icon;
 use crate::list::{Cell, Kind, Verb};
+use crate::new_project::NewProject;
 use crate::pane::{self, LogView, Pane, PaneEvent};
+use crate::project_forms::{DeleteAll, Update};
 use crate::store::{Deed, Store};
 use crate::table::Width;
 use crate::theme::Colors;
@@ -23,7 +31,7 @@ impl Kind for Projects {
     type Item = Project;
     type Column = Column;
     type Pane = ProjectPane;
-    type Form = NoForm;
+    type Form = NewProject;
 
     const NAME: &'static str = "projects";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[
@@ -32,6 +40,7 @@ impl Kind for Projects {
         (Column::Services, "Services", Width::Fixed(90.)),
         (Column::Ports, "Ports", Width::Share),
     ];
+    const MAKES: Option<&'static str> = Some("Open a Compose File");
     const VERBS: usize = 3;
     const HINT: &'static str = "In a folder with a compose.yaml: docker compose up -d";
 
@@ -69,6 +78,71 @@ impl Kind for Projects {
         }
     }
 
+    fn extras(item: &Project, snapshot: &Snapshot) -> Vec<Extra> {
+        let pages = show::services(item).flat_map(|service| {
+            let name = service_name(service, &item.name);
+            let pages = show::pages(service, snapshot).into_iter().enumerate();
+            pages.map(move |(at, url)| {
+                // The first is by its name, and says enough.
+                let label = match at {
+                    0 => name.clone(),
+                    _ => format!("{name}, {}", url.trim_start_matches("http://")),
+                };
+                Extra::from(open_page(label, url))
+            })
+        });
+        let nothing = match item.running() {
+            0 => "it does not run",
+            _ => "it has no pages",
+        };
+        let pages = Offer::open("Open in the Browser", pages.collect(), nothing);
+        let logs = Offer::new("Logs", Does::Look("Logs")).icon(Icon::File);
+
+        let folder = item
+            .folder
+            .iter()
+            .map(|folder| open_here("Open Folder", folder));
+        let folder = folder.map(|offer| offer.icon(Icon::Folder).into());
+        let files = item.files.iter().map(|file| match &item.files[..] {
+            [_] => open_here("Open Compose File", file),
+            _ => {
+                let name = Path::new(file).file_name().unwrap_or_default();
+                open_here(name.to_string_lossy().into_owned(), file)
+            }
+        });
+        let files: Vec<_> = files.collect();
+        let files = match &files[..] {
+            [file] => file.clone(),
+            _ => {
+                let files = files.into_iter().map(Extra::Item).collect();
+                Offer::open("Open Compose File", files, "it is unknown")
+            }
+        };
+
+        let again = Compose::of(item);
+        let off = again.clone().err().map(SharedString::from);
+        let name = item.name.clone();
+        let again = again.unwrap_or_default();
+        let update = Offer::edit("Pull and Recreate…", move |store, window, cx| {
+            Update::new(store, name.clone(), again.clone(), window, cx)
+        });
+        let update = Offer { off, ..update }.icon(Icon::ArrowDown);
+
+        let volumes = compose::volumes(item, snapshot);
+        let project = item.clone();
+        let delete = Offer::edit("Delete with Volumes…", move |store, window, cx| {
+            DeleteAll::new(store, project.clone(), window, cx)
+        });
+        let off = volumes.is_empty().then(|| "it has none".into());
+        let delete = Offer { off, ..delete }.icon(Icon::Trash).losing();
+
+        let mut extras = vec![pages.icon(Icon::Link).into(), logs.into(), Extra::Rule];
+        extras.extend(folder);
+        extras.extend([files.icon(Icon::File).into(), Extra::Rule]);
+        extras.extend([update.into(), delete.into()]);
+        extras
+    }
+
     fn action(verb: Verb, item: &Project) -> Deed {
         let name = item.name.clone();
         let action = match verb {
@@ -99,6 +173,17 @@ impl Kind for Projects {
         "Their containers and networks go, as with docker compose down. Their volumes, images \
          and files stay, and docker compose up brings them back."
             .to_owned()
+    }
+}
+
+/// Opens a file or a folder of this computer in the program the user has for it.
+fn open_here(label: impl Into<SharedString>, path: &str) -> Offer {
+    let path = Path::new(path).to_owned();
+    let off = (!path.exists()).then(|| "it is gone".into());
+    let open = move |_: &Entity<Store>, _: &mut Window, cx: &mut App| cx.open_with_system(&path);
+    Offer {
+        off,
+        ..Offer::new(label, Does::Call(Rc::new(open)))
     }
 }
 
@@ -144,6 +229,12 @@ impl Pane for ProjectPane {
         self.name = id;
         self.logs = None;
         self.refresh(cx);
+    }
+
+    fn look(&mut self, tab: &'static str, cx: &mut Context<Self>) {
+        if let Some((tab, _)) = TABS.iter().find(|(_, title)| *title == tab) {
+            self.select(*tab, cx);
+        }
     }
 }
 
