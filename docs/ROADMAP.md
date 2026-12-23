@@ -299,7 +299,7 @@ behind its **+**, and in the middle of the page while it is empty.
 - [x] **No page of commands.** What it had to copy is done by the app: *Settings* says where
       `docker` goes and changes it, copies Docker's address for other tools, has hideCore sleep
       or wake up, and shows the logs. The commands themselves are in the guide.
-- [ ] **Projects.** + opens a Compose file or its folder and starts it. Menu: open each
+- [x] **Projects.** + opens a Compose file or its folder and starts it. Menu: open each
       service in the browser, logs of all services, the folder, the Compose file, pull and
       recreate, delete with or without the volumes.
 - [x] **Containers.** + runs an image: name, ports, folders and volumes, variables, network,

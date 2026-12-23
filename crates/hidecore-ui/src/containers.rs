@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Entity, Window};
+use gpui::{App, Entity, SharedString, Window};
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::{Container, ContainerState};
 use hidecore_client::shell::Place;
@@ -25,19 +25,20 @@ pub struct Containers;
 
 const NOT_UP: &str = "it does not run";
 
+pub fn open_page(label: impl Into<SharedString>, url: String) -> Offer {
+    let open = move |_: &Entity<Store>, _: &mut Window, cx: &mut App| cx.open_url(&url);
+    Offer::new(label, Does::Call(Rc::new(open)))
+}
+
 /// Opens a page in the browser, or a menu of them where there are several.
-pub fn open_pages(pages: Vec<String>) -> Offer {
+fn open_pages(pages: Vec<String>) -> Offer {
     const LABEL: &str = "Open in the Browser";
-    let open = |label: String, url: String| {
-        let open = move |_: &Entity<Store>, _: &mut Window, cx: &mut App| cx.open_url(&url);
-        Offer::new(label, Does::Call(Rc::new(open)))
-    };
     if let [url] = &pages[..] {
-        return open(LABEL.to_owned(), url.clone());
+        return open_page(LABEL, url.clone());
     }
     let each = pages.into_iter().map(|url| {
         let label = url.trim_start_matches("http://").to_owned();
-        open(label, url).into()
+        open_page(label, url).into()
     });
     Offer::open(LABEL, each.collect(), "it has no pages")
 }
