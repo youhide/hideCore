@@ -352,10 +352,9 @@ What each part can reach, what was tried and what is proposed is in
 
 - No unauthenticated Docker API on TCP, ever. Sockets and pipes are reachable by
   the user only.
-- The daemon runs unprivileged. On a Mac, `hidecore-helper` runs as root for the
-  one thing that needs it, the `/var/run/docker.sock` link, once the user asked
-  for that and allowed it. It takes two orders and no arguments, and ends after
-  each ([ADR 0034](adr/0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md)).
+- The daemon runs unprivileged. The helper, still a design, does a fixed list
+  of privileged tasks (the `/var/run/docker.sock` link when the user asks for
+  it, routes) and takes no free-form commands.
 - The guest sees only the paths the user shared.
 - Still a design, with the first release: releases are signed, and downloads
   are checked against published checksums. The app's signature covers the

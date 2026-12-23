@@ -1,6 +1,7 @@
 # 0034. Docker's usual socket leads to hideCore when the user asks
 
-- **Status:** Accepted. Built; the helper has yet to run as root in a signed app.
+- **Status:** Withdrawn. The helper brought the whole Mac down the first time it ran, and is
+  not in the app: see [What happened](#what-happened). No release ever had it.
 - **Date:** 2026-12-23
 
 ## Context
@@ -39,6 +40,47 @@ what was there.
 6. **It goes with hideCore.** Turned off, by `hidecore leave` and by `hidecore delete`, the
    link is given back and the helper is taken out of the system. After an upgrade through
    Homebrew, which runs `leave`, the next start has both again.
+
+## What happened
+
+On 2026-12-23 the signed 0.3.0, not published, was tried on the Intel Mac with macOS 15.8.3
+(24H241). The moment the user allowed hideCore in System Settings, the Mac went down and
+started again: the kernel panics when `launchd`, process 1, ends, and `launchd` had ended
+itself.
+
+```text
+initproc exited -- exit reason namespace 7 subcode 0x1 description:
+failed to marshall spawnattrs: offset = 327, left = 33, expected = 609
+```
+
+`launchd`'s own log ends there too. It took the helper in, listened at its socket, had the
+first connection half a second later, made a copy of the job for that connection, as
+`inetdCompatibility` asks, and started `xpcproxy` for it. Its next line would have been about
+that program's start.
+
+So a program that did nothing wrong, and never ran, was enough. The text is `launchd`'s own:
+what it packs for the new process was larger than the room it had made. The app's agent is
+registered in the same way and has started hundreds of times. What only the helper has is
+`Sockets` with `inetdCompatibility`: a copy of the job for each connection. That this is the
+cause is likely and not proven, since a proof takes a Mac down once more. No public report of
+it was found. But `launchd.plist(5)` says of the key: "For new projects, this key should be
+avoided." This record had missed that.
+
+What follows from it:
+
+- `inetdCompatibility` is not used again in anything registered through `SMAppService`.
+- A new kind of job for `launchd` is tried first on a Mac that nobody works on, or in a macOS
+  virtual machine, which needs Apple silicon. Never on the owner's Mac while they use it.
+- Another try would ask `launchd` for as little as possible: first of all a plain job in
+  `/Library/LaunchDaemons` that makes the link when the Mac starts, and ends. Nothing listens,
+  and no program of ours runs as root. It stays behind when the app is only thrown away, and
+  then the link leads nowhere. If something has to listen, it is one ordinary daemon that takes
+  its socket through `launch_activate_socket`.
+- Until then tools that know no contexts need `DOCKER_HOST`, or `docker context use` in what
+  starts them.
+
+The rest of this record is as it was built. The code is in the history: ddc4fd6, and the
+commit that took it out.
 
 ## Alternatives considered
 

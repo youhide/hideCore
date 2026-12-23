@@ -1,7 +1,7 @@
 # 0007. Coexist with other Docker engines
 
 - **Status:** Accepted, but for the current context: see [ADR 0030](0030-docker-commands-go-to-hidecore.md).
-  How `/var/run/docker.sock` is taken: [ADR 0034](0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md)
+  `/var/run/docker.sock` cannot be taken yet: [ADR 0034](0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md)
 - **Date:** 2026-12-21
 
 ## Context

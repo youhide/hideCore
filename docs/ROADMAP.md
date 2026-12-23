@@ -103,9 +103,9 @@ Prove the hard parts before building on them.
       ([ADR 0016](adr/0016-migrating-between-docker-engines.md)). *Run from a
       real OrbStack: 22 images and 10 volumes, 27 GB, every file the same. Not
       yet run from Docker Desktop.*
-- [ ] Optional takeover of `/var/run/docker.sock`, through the helper, and back
-      ([ADR 0034](adr/0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md)).
-      *Built. To be tried in a signed app, where macOS runs the helper as root.*
+- [ ] Optional takeover of `/var/run/docker.sock`, through a helper, and back. *The first
+      one made macOS itself end, and was withdrawn before any release
+      ([ADR 0034](adr/0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md)).*
 - [x] Menu-bar item: state, start and stop, pages and shells of what runs,
       the machines, quit. The app stays there when its window is closed.
 - [x] An About window: the version, who makes hideCore, and where to find and

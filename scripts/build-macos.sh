@@ -28,6 +28,5 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     rustup target add "$target"
     # Cargo does not know which xcrun made the library that it kept.
     cargo clean --release --target "$target" -p gpui_platform_apple
-    cargo build --release --locked --target "$target" -p hidecore-cli -p hidecore-daemon \
-        -p hidecore-helper -p hidecore-ui
+    cargo build --release --locked --target "$target" -p hidecore-cli -p hidecore-daemon -p hidecore-ui
 done

@@ -7,11 +7,9 @@ app_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # and the Docker command line.
 start_app() {
     rm -rf "$1"
-    mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources" "$1/Contents/Library/LaunchAgents" \
-        "$1/Contents/Library/LaunchDaemons"
+    mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources" "$1/Contents/Library/LaunchAgents"
     cp "$app_root/assets/icons/hidecore.icns" "$1/Contents/Resources/"
     cp "$app_root/assets/macos/io.github.youhide.hidecore.daemon.plist" "$1/Contents/Library/LaunchAgents/"
-    cp "$app_root/assets/macos/io.github.youhide.hidecore.helper.plist" "$1/Contents/Library/LaunchDaemons/"
     sed "s/@VERSION@/$2/g" "$app_root/assets/macos/Info.plist" > "$1/Contents/Info.plist"
 }
 
@@ -30,13 +28,10 @@ sign_app() {
     local app=$1 plists
     shift
     plists=("$app/Contents/Info.plist")
-    [[ -d $app/Contents/Library ]] && plists+=("$app"/Contents/Library/Launch*/*.plist)
+    [[ -d $app/Contents/Library ]] && plists+=("$app"/Contents/Library/LaunchAgents/*.plist)
     plutil -lint -s "${plists[@]}"
     codesign --force "$@" "$app"/Contents/Resources/docker/bin/* \
         "$app"/Contents/Resources/docker/cli-plugins/* "$app/Contents/MacOS/hidecore"
-    # A local build has none.
-    [[ ! -f $app/Contents/MacOS/hidecore-helper ]] \
-        || codesign --force "$@" "$app/Contents/MacOS/hidecore-helper"
     codesign --force "$@" --entitlements "$app_root/scripts/hidecore.entitlements" \
         "$app/Contents/MacOS/hidecored"
     codesign --force "$@" "$app"

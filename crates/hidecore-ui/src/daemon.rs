@@ -72,33 +72,6 @@ pub fn restart(command: &Path) -> io::Result<()> {
     run(command, &["start"])
 }
 
-/// Whether this app can have `/var/run/docker.sock` lead to hideCore: only a release on
-/// a Mac has the helper for it (ADR 0034).
-pub fn can_take_the_socket() -> bool {
-    cfg!(target_os = "macos")
-        && command().is_some_and(|command| {
-            command.ancestors().nth(2).is_some_and(|contents| {
-                contents
-                    .join("Library/LaunchDaemons/io.github.youhide.hidecore.helper.plist")
-                    .is_file()
-            })
-        })
-}
-
-/// Whether it leads there now.
-pub fn has_the_socket() -> bool {
-    #[cfg(target_os = "macos")]
-    return Paths::current().is_some_and(|paths| hidecore_helper::leads_to(&paths.docker_socket));
-    #[cfg(not(target_os = "macos"))]
-    false
-}
-
-/// Has it lead to hideCore, or as before. The first waits until the user allows it.
-pub fn take_the_socket(on: bool) -> io::Result<()> {
-    let command = command().ok_or_else(|| io::Error::other("this app is not in hideCore.app"))?;
-    run(&command, &["docker-socket", if on { "on" } else { "off" }])
-}
-
 /// Whether this computer lets hideCore make machines.
 pub fn machines_are_allowed() -> bool {
     cfg!(feature = "testing") || hidecore_client::machines::are_allowed()

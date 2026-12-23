@@ -1,6 +1,6 @@
 # 0006. A per-user daemon, and a small privileged helper
 
-- **Status:** Accepted. The helper is in [ADR 0034](0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md).
+- **Status:** Accepted. There is no helper yet: the first one was withdrawn, see [ADR 0034](0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md).
 - **Date:** 2026-12-21
 
 ## Context
