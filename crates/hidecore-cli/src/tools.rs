@@ -20,6 +20,9 @@ use hidecore_client::terminal;
 
 const PLUGINS: [&str; 2] = ["docker-compose", "docker-buildx"];
 
+/// Where the systems have the disks that come and go.
+const DISKS: [&str; 4] = ["/Volumes", "/media", "/run/media", "/mnt"];
+
 /// Where Docker looks for plugins besides the user's folder and the
 /// folders its configuration adds.
 const SYSTEM_PLUGIN_DIRS: &[&str] = if cfg!(test) {
@@ -48,11 +51,10 @@ pub fn offer(
     for plugin in PLUGINS {
         let link = user_plugins.join(plugin);
         let ours = is_ours(&link);
-        if !ours
-            && plugin_dirs(docker_config)
-                .iter()
-                .any(|dir| dir.join(plugin).exists())
-        {
+        // Such a link is the user's also while what it leads to cannot be seen.
+        let theirs = link.is_symlink() && !leads_nowhere(&link);
+        let has = |dir: &PathBuf| dir.join(plugin).exists();
+        if !ours && (theirs || plugin_dirs(docker_config).iter().any(has)) {
             continue;
         }
         fs::create_dir_all(&user_plugins)?;
@@ -129,13 +131,30 @@ fn is_ours(link: &Path) -> bool {
     })
 }
 
+/// Whether this is a link and what it leads to is gone, and not only out of sight: in a
+/// folder that is closed to hideCore, or on a disk that is not there now.
+fn leads_nowhere(link: &Path) -> bool {
+    if !link.is_symlink() || !matches!(link.try_exists(), Ok(false)) {
+        return false;
+    }
+    let mut at = link.to_owned();
+    while let Ok(target) = fs::read_link(&at) {
+        // It may be relative to the folder of the link.
+        at = at.parent().unwrap_or(Path::new("/")).join(target);
+        if DISKS.iter().any(|disks| at.starts_with(disks)) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Points `link` at `target`, replacing hideCore's own link, and one that leads
 /// nowhere: an engine that was removed leaves such links. Returns whether it changed.
 fn relink(target: &Path, link: &Path) -> io::Result<bool> {
     if fs::read_link(link).is_ok_and(|current| current == target) {
         return Ok(false);
     }
-    if is_ours(link) || link.is_symlink() && !link.exists() {
+    if is_ours(link) || leads_nowhere(link) {
         fs::remove_file(link)?;
     }
     std::os::unix::fs::symlink(target, link)?;
@@ -173,6 +192,36 @@ mod tests {
         let offered = offer(&bundled, &docker_config, &data).unwrap();
         assert_eq!(offered, PLUGINS);
         assert!(left.exists() && is_ours(&left));
+        assert!(data.join("bin/docker").exists());
+    }
+
+    #[test]
+    fn a_link_to_what_is_only_out_of_sight_stays() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = tempfile::tempdir().unwrap();
+        let bundled = bundle(root.path());
+        let (docker_config, data) = (root.path().join(".docker"), root.path().join("data"));
+        let plugins = docker_config.join("cli-plugins");
+        fs::create_dir_all(&plugins).unwrap();
+        let link = plugins.join("docker-compose");
+        let closed = root.path().join("closed");
+        fs::create_dir(&closed).unwrap();
+        fs::write(closed.join("docker-compose"), "").unwrap();
+        // Links that lead through another one, and round and round.
+        let (disk, round) = (root.path().join("disk"), root.path().join("round"));
+        symlink("/Volumes/No such disk/docker-compose", &disk).unwrap();
+        symlink(&round, &round).unwrap();
+        let away = PathBuf::from("/Volumes/No such disk/docker-compose");
+        for target in [closed.join("docker-compose"), away, disk, round] {
+            let _ = fs::remove_file(&link);
+            symlink(&target, &link).unwrap();
+            // Nothing is closed to root, who then sees it.
+            fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+            let offered = offer(&bundled, &docker_config, &data);
+            fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(!offered.unwrap().contains(&"docker-compose"), "{target:?}");
+            assert_eq!(fs::read_link(&link).unwrap(), target);
+        }
         assert!(data.join("bin/docker").exists());
     }
 
