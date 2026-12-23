@@ -468,6 +468,7 @@ mod tests {
 
     #[cfg(unix)]
     /// What it wrote until it ended, and how it did.
+    #[cfg(unix)]
     fn end(told: &Receiver<News>) -> (Vec<String>, io::Result<()>) {
         let mut texts = Vec::new();
         loop {
