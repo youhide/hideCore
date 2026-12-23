@@ -8,7 +8,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use hidecore_client::show;
-use hidecore_core::paths::Paths;
+use hidecore_core::paths::{Paths, docker_host};
 
 use crate::engine;
 use crate::icons::Icon;
@@ -49,11 +49,13 @@ fn groups(paths: Option<&Paths>) -> Vec<Group> {
         ),
     ];
     if let Some(paths) = paths {
+        let host = docker_host(&paths.docker_socket);
         docker.push(entry(
-            format!(
-                "export DOCKER_HOST=unix://{}",
-                paths.docker_socket.display()
-            ),
+            if cfg!(windows) {
+                format!("$env:DOCKER_HOST = \"{host}\"")
+            } else {
+                format!("export DOCKER_HOST={host}")
+            },
             "For tools that do not know Docker contexts.",
         ));
     }

@@ -8,13 +8,23 @@
 //!
 //! The data folder is short on purpose: a Unix socket's path must fit in
 //! `sockaddr_un`, 104 bytes on macOS and 108 on Linux, terminator included.
-//! On Windows, the sockets are named pipes instead (see [`pipe_name`]).
+//! On Windows the sockets are named pipes instead, which are in no folder (see
+//! [`pipe_name`]).
 
 use std::path::{Path, PathBuf};
 
 /// The longest socket path the platform accepts, in bytes, without the
 /// terminating NUL.
-pub const MAX_SOCKET_PATH: usize = if cfg!(target_os = "macos") { 103 } else { 107 };
+pub const MAX_SOCKET_PATH: usize = if cfg!(target_os = "macos") {
+    103
+} else if cfg!(windows) {
+    255
+} else {
+    107
+};
+
+/// How the name of every pipe on this computer begins.
+const PIPES: &str = r"\\.\pipe\";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paths {
@@ -45,11 +55,20 @@ impl Paths {
     pub fn for_home(home: &Path) -> Self {
         let data_dir = home.join(".hidecore");
         let run_dir = data_dir.join("run");
+        // Windows gives no two users a folder of the same name.
+        let user = home.file_name().unwrap_or_default().to_string_lossy();
+        let socket = |name, pipe| {
+            if cfg!(windows) {
+                pipe_name(pipe, &user).into()
+            } else {
+                run_dir.join(name)
+            }
+        };
         Self {
             config_file: home.join(".config").join("hidecore").join("config.toml"),
-            control_socket: run_dir.join("hidecore.sock"),
-            docker_socket: run_dir.join("docker.sock"),
-            docker_watch_socket: run_dir.join("docker-watch.sock"),
+            control_socket: socket("hidecore.sock", Pipe::Control),
+            docker_socket: socket("docker.sock", Pipe::Docker),
+            docker_watch_socket: socket("docker-watch.sock", Pipe::DockerWatch),
             data_dir,
             run_dir,
         }
@@ -108,7 +127,7 @@ pub fn pipe_name(pipe: Pipe, user: &str) -> String {
     let user: String = user
         .chars()
         .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
+            if c.is_alphanumeric() || "-_.".contains(c) {
                 c
             } else {
                 '_'
@@ -116,10 +135,36 @@ pub fn pipe_name(pipe: Pipe, user: &str) -> String {
         })
         .collect();
     match pipe {
-        Pipe::Control => format!(r"\\.\pipe\hidecore-{user}"),
-        Pipe::Docker => format!(r"\\.\pipe\hidecore-docker-{user}"),
-        Pipe::DockerWatch => format!(r"\\.\pipe\hidecore-watch-{user}"),
+        Pipe::Control => format!("{PIPES}hidecore-{user}"),
+        Pipe::Docker => format!("{PIPES}hidecore-docker-{user}"),
+        Pipe::DockerWatch => format!("{PIPES}hidecore-watch-{user}"),
     }
+}
+
+/// Whether a socket is a named pipe, which is no file and in no folder.
+pub fn is_pipe(socket: &Path) -> bool {
+    socket.to_string_lossy().starts_with(PIPES)
+}
+
+/// A socket as Docker writes it, in a context or in `DOCKER_HOST`:
+/// `unix:///Users/ana/.hidecore/run/docker.sock`,
+/// `npipe:////./pipe/hidecore-docker-ana`.
+pub fn docker_host(socket: &Path) -> String {
+    let path = socket.to_string_lossy();
+    if is_pipe(socket) {
+        format!("npipe://{}", path.replace('\\', "/"))
+    } else {
+        format!("unix://{path}")
+    }
+}
+
+/// The socket that [`docker_host`] would write so. `None` for what is not on this
+/// computer.
+pub fn docker_socket(host: &str) -> Option<PathBuf> {
+    if let Some(pipe) = host.strip_prefix("npipe://") {
+        return Some(pipe.replace('/', "\\").into());
+    }
+    host.strip_prefix("unix://").map(PathBuf::from)
 }
 
 #[cfg(test)]
@@ -134,24 +179,28 @@ mod tests {
             Path::new("/Users/ana/.config/hidecore/config.toml")
         );
         assert_eq!(paths.data_dir, Path::new("/Users/ana/.hidecore"));
-        assert_eq!(
-            paths.control_socket,
-            Path::new("/Users/ana/.hidecore/run/hidecore.sock")
-        );
-        assert_eq!(
-            paths.docker_socket,
-            Path::new("/Users/ana/.hidecore/run/docker.sock")
-        );
-        assert_eq!(
-            paths.docker_watch_socket,
-            Path::new("/Users/ana/.hidecore/run/docker-watch.sock")
-        );
+        let sockets = if cfg!(windows) {
+            [
+                r"\\.\pipe\hidecore-ana",
+                r"\\.\pipe\hidecore-docker-ana",
+                r"\\.\pipe\hidecore-watch-ana",
+            ]
+        } else {
+            [
+                "/Users/ana/.hidecore/run/hidecore.sock",
+                "/Users/ana/.hidecore/run/docker.sock",
+                "/Users/ana/.hidecore/run/docker-watch.sock",
+            ]
+        };
+        assert_eq!(paths.control_socket, Path::new(sockets[0]));
+        assert_eq!(paths.docker_socket, Path::new(sockets[1]));
+        assert_eq!(paths.docker_watch_socket, Path::new(sockets[2]));
         assert_eq!(paths.check_sockets(), Ok(()));
     }
 
     #[test]
     fn a_deep_home_makes_sockets_too_long() {
-        let home = format!("/Users/{}", "a".repeat(100));
+        let home = format!("/Users/{}", "a".repeat(250));
         let error = Paths::for_home(Path::new(&home))
             .check_sockets()
             .unwrap_err();
@@ -172,8 +221,24 @@ mod tests {
         assert_eq!(pipe_name(Pipe::Control, "ana"), r"\\.\pipe\hidecore-ana");
         assert_eq!(
             pipe_name(Pipe::Docker, r"CORP\ana.s"),
-            r"\\.\pipe\hidecore-docker-CORP_ana_s"
+            r"\\.\pipe\hidecore-docker-CORP_ana.s"
         );
+    }
+
+    #[test]
+    fn sockets_as_docker_writes_them() {
+        for (socket, host) in [
+            ("/run/docker.sock", "unix:///run/docker.sock"),
+            (
+                r"\\.\pipe\hidecore-docker-ana",
+                "npipe:////./pipe/hidecore-docker-ana",
+            ),
+        ] {
+            assert_eq!(docker_host(Path::new(socket)), host);
+            assert_eq!(docker_socket(host).as_deref(), Some(Path::new(socket)));
+        }
+        assert_eq!(docker_socket("tcp://192.0.2.1:2375"), None);
+        assert_eq!(docker_socket("ssh://ana@server"), None);
     }
 
     #[test]
