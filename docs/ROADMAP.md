@@ -311,7 +311,7 @@ behind its **+**, and in the middle of the page while it is empty.
       what uses it.
 - [x] **Networks.** + makes one: name, subnet, whether it reaches outside. Menu: connect and
       disconnect containers.
-- [ ] **Builds.** + builds a folder: Dockerfile, tag, processors, arguments. Menu: build
+- [x] **Builds.** + builds a folder: Dockerfile, tag, processors, arguments. Menu: build
       again, the image it made, its folder, its output; the cache's size, and clearing it.
 - [ ] **Machines.** Menu: the `ssh` command, its files, its folder on the host, clone and
       snapshots once ADR 0037 is there.
