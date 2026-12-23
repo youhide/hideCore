@@ -36,6 +36,7 @@ mod new_container;
 mod new_machine;
 mod new_network;
 mod new_project;
+mod new_volume;
 mod pane;
 mod placement;
 mod project_forms;

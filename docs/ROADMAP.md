@@ -307,8 +307,9 @@ behind its **+**, and in the middle of the page while it is empty.
       again with other settings, its image, its project.
 - [x] **Images.** + pulls one, for a chosen processor. Menu: run, pull again, tag, push, save
       to a file, load from one, what uses it.
-- [ ] **Volumes.** + makes one. Menu: its files, duplicate, export to a file, import from one,
-      what uses it.
+- [x] **Volumes.** + makes one, empty or from a file. Menu: its files, duplicate, export to a
+      file, what uses it. Containers that write to it are paused or stopped meanwhile, if the
+      user says so.
 - [x] **Networks.** + makes one: name, subnet, whether it reaches outside. Menu: connect and
       disconnect containers.
 - [x] **Builds.** + builds a folder: Dockerfile, tag, processors, arguments. Menu: build

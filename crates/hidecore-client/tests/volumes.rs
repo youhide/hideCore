@@ -152,13 +152,13 @@ fn a_volume_goes_to_a_copy_and_to_files_and_back() {
     }
     check(&docker.files("copy"));
 
-    for name in ["data.tar", "data.tar.gz"] {
+    for (name, gzip) in [("data.tar", false), ("data.tar.gz", true)] {
         let file = folder.path().join(name);
         let to = file.clone();
         let (heard, result) = run(
             &engine,
             |_| false,
-            move |engine, worker| volumes::export(engine, "data", &to, Care::Unused, worker),
+            move |engine, worker| volumes::export(engine, "data", &to, gzip, Care::Unused, worker),
         );
         result.unwrap();
         let said = Heard::Line(format!("Saved {}", file.display()));
@@ -268,7 +268,7 @@ fn containers_that_write_stand_still_and_go_on() {
     let (heard, result) = run(
         &engine,
         |heard| *heard == Heard::Part,
-        move |engine, worker| volumes::export(engine, "data", &file, Care::Pause, worker),
+        move |engine, worker| volumes::export(engine, "data", &file, false, Care::Pause, worker),
     );
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
     assert!(heard.contains(&Heard::Step("Resuming db".into())));
