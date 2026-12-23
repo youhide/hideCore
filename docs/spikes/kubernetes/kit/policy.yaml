@@ -1,0 +1,4 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: closed}
+spec: {podSelector: {matchLabels: {app: app}}, policyTypes: [Ingress], ingress: [{from: [{podSelector: {matchLabels: {may: "yes"}}}]}]}
