@@ -44,5 +44,5 @@ docker run --rm --init --privileged -v hidecore-guest-build:/build -v "$PWD:/src
   # As in check-linux.sh, with which it shares the folder.
   export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
   export RUST_BACKTRACE=1
-  exec timeout 1500 cargo test --locked -p hidecore-client -- --ignored "$@"
+  exec timeout 1500 cargo test --locked --no-fail-fast -p hidecore-client -- --ignored "$@"
 ' sh "$@"

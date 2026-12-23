@@ -156,7 +156,9 @@ impl Program {
 
     #[cfg(unix)]
     fn ask_to_stop(&mut self) {
-        self.signal(rustix::process::Signal::INT);
+        // Not `INT`: a script that started the app in its background has that ignored, and
+        // so has all that the app starts.
+        self.signal(rustix::process::Signal::TERM);
     }
 
     #[cfg(unix)]
@@ -520,10 +522,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_stop_reaches_all_that_a_program_started() {
-        // It cleans up, as Compose does, and leaves a program of its own behind. No `wait`:
-        // macOS's old bash misses a signal that comes right before it.
-        let text = "trap 'echo cleaned; exit 1' INT; sleep 1000 & echo ready; \
-                    while :; do sleep 0.1; done";
+        // It cleans up, as Compose does, and waits for a program of its own.
+        let text = "trap 'echo cleaned; exit 1' TERM; echo ready; sleep 1000 & wait";
         let (working, told) = script(text);
         let News::Lines(lines) = told.recv_timeout(Duration::from_secs(20)).unwrap() else {
             panic!("it writes first");
