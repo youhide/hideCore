@@ -8,7 +8,7 @@ set -eu
 cd "$(dirname "$0")/.."
 . guest/versions
 . scripts/docker-cli.versions
-docker build -q -t hidecore-guest-build guest >/dev/null
+scripts/build-image.sh
 docker run --rm --init --privileged -v hidecore-guest-build:/build -v "$PWD:/src:ro" -v /var/lib/docker \
   -e COMPOSE="$COMPOSE" -e BUILDX="$BUILDX" -e DOCKER="$DOCKER" -e SUM="$DOCKER_SHA256_x86_64" hidecore-guest-build sh -c '
   set -e

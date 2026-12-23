@@ -4,7 +4,7 @@
 # left to CI: it needs graphics libraries that image has no other use for.
 set -eu
 cd "$(dirname "$0")/.."
-docker build -q -t hidecore-guest-build guest >/dev/null
+scripts/build-image.sh
 # Without what incremental builds and debuggers need, which would add gigabytes to
 # the volume, on the computer's own disk.
 # SYS_ADMIN is for the test that attacks a machine's mounts.

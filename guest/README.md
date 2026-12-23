@@ -59,7 +59,7 @@ The scripts run in the container, on any machine with Docker; the kernel
 takes about ten minutes from scratch.
 
 ```bash
-docker build -t hidecore-guest-build guest
+scripts/build-image.sh
 docker run --rm -v hidecore-guest-build:/build -v "$PWD/guest:/guest" hidecore-guest-build /guest/build-kernel.sh x86_64 /guest/out/x86_64
 docker run --rm -v hidecore-guest-build:/build -v "$PWD:/src:ro" -v "$PWD/guest/out:/out" hidecore-guest-build /src/guest/build-base.sh x86_64 /out/x86_64
 ```
