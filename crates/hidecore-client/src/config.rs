@@ -25,6 +25,8 @@ pub enum Change {
     Disk(Option<ByteSize>),
     Rosetta(Option<bool>),
     Domains(Option<bool>),
+    /// Whether the engine trusts the certificates that were added to this computer.
+    Certificates(Option<bool>),
     Updates(Option<bool>),
     Freeze(Option<FreezePolicy>),
     After(Option<Duration>),
@@ -69,6 +71,10 @@ impl Change {
             ),
             Self::Rosetta(on) => (vec!["vm", "rosetta"], value(on.map(Value::from))),
             Self::Domains(on) => (vec!["domains", "enabled"], value(on.map(Value::from))),
+            Self::Certificates(on) => (
+                vec!["certificates", "from_computer"],
+                value(on.map(Value::from)),
+            ),
             Self::Updates(on) => (vec!["updates", "check"], value(on.map(Value::from))),
             Self::Freeze(policy) => (
                 vec!["idle", "freeze"],

@@ -58,6 +58,8 @@ mod reaper;
 mod replaced;
 #[cfg(target_os = "linux")]
 mod sys;
+#[cfg(target_os = "linux")]
+mod trust;
 
 #[cfg(target_os = "linux")]
 use machine::launch;

@@ -17,7 +17,7 @@ use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::machine;
 use hidecore_core::model::{
-    EngineState, Environment, EnvironmentKind, Https, LostPort, Status, VmUsage,
+    Certificates, EngineState, Environment, EnvironmentKind, Https, LostPort, Status, VmUsage,
 };
 use hidecore_platform::ipc::{self, BlockingStream, Stream};
 use tokio::sync::{Mutex, RwLock, watch};
@@ -26,6 +26,7 @@ use crate::agent::Agent;
 use crate::commands::Commands;
 use crate::files::Mounts;
 use crate::host::HOST;
+use crate::trust::{self, Added};
 
 /// Makes machines. Each boot gets a new one.
 pub trait Backend: Send + Sync + 'static {
@@ -64,6 +65,8 @@ fn is_use(before: &[machine::Machine], now: &[machine::Machine]) -> bool {
 const AGENT_TIMEOUT: Duration = Duration::from_secs(30);
 /// For what the VM's memory goes to, which takes the agent milliseconds.
 const COSTS_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long finding the computer's certificates may take. Less than Docker waits for them.
+const TRUST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the guest has to power off before it is killed: Docker's own
 /// 15 s for its containers to stop, and some room. Shorter than the 30 s
 /// launchd waits for the daemon to exit (the agent's `ExitTimeOut`).
@@ -97,6 +100,11 @@ pub struct Engine<B: Backend> {
     pub domains: OnceLock<u16>,
     /// The same over HTTPS, if it was asked for (ADR 0027).
     pub https: OnceLock<Https>,
+    /// Finds the certificates that the engine is to trust besides its own (ADR 0032).
+    /// Without it, none.
+    pub trust: OnceLock<trust::Look>,
+    /// Those that it was given when it last started.
+    trusted: std::sync::Mutex<Vec<Added>>,
     /// The text of `config.toml` the daemon started with.
     pub config: OnceLock<String>,
     /// Which machines may run commands here. Without it, none.
@@ -120,6 +128,8 @@ impl<B: Backend> Engine<B> {
             sleep: RwLock::default(),
             domains: OnceLock::new(),
             https: OnceLock::new(),
+            trust: OnceLock::new(),
+            trusted: Default::default(),
             config: OnceLock::new(),
             commands: OnceLock::new(),
         })
@@ -147,6 +157,7 @@ impl<B: Backend> Engine<B> {
             domains: self.domains.get().copied(),
             https: self.https.get().cloned(),
             lost_ports: self.lost_ports.borrow().clone(),
+            certificates: None,
             config: self.config.get().cloned(),
             vm: None,
         }
@@ -158,8 +169,53 @@ impl<B: Backend> Engine<B> {
         let vm = self.usage().await;
         Status {
             vm,
+            certificates: self.certificates().await,
             ..self.status()
         }
+    }
+
+    /// The computer's certificates that the engine has, or that it would start with.
+    async fn certificates(&self) -> Option<Certificates> {
+        let now = self.look_for_certificates().await?;
+        let up = matches!(
+            *self.state.borrow(),
+            EngineState::Running | EngineState::Frozen
+        );
+        let given = self.trusted.lock().expect("never poisoned").clone();
+        let changed = up && given != now;
+        let has = if up { given } else { now };
+        Some(Certificates {
+            names: has.into_iter().map(|added| added.name).collect(),
+            changed,
+        })
+    }
+
+    /// `None` where the engine is not to have any. What cannot be found out is none:
+    /// Docker is not to wait for it.
+    async fn look_for_certificates(&self) -> Option<Vec<Added>> {
+        let look = self.trust.get()?.clone();
+        let found = tokio::time::timeout(TRUST_TIMEOUT, blocking(move || look())).await;
+        let found = found.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
+        Some(found.unwrap_or_else(|error| {
+            log!("this computer's certificates: {error}");
+            Vec::new()
+        }))
+    }
+
+    /// Gives the engine the certificates that Docker waits for.
+    async fn give_certificates(&self, agent: &mut Agent, found: Option<Vec<Added>>) {
+        let Some(found) = found else { return };
+        let certificates = found.iter().map(Added::pem).collect();
+        let given = agent.ask(&HostMessage::Trust { certificates }).await;
+        if let Err(error) = &given {
+            log!("the engine and this computer's certificates: {error}");
+        } else if !found.is_empty() {
+            log!(
+                "the engine trusts {} of this computer's certificates",
+                found.len()
+            );
+        }
+        *self.trusted.lock().expect("never poisoned") = given.map(|_| found).unwrap_or_default();
     }
 
     async fn usage(&self) -> Option<VmUsage> {
@@ -238,6 +294,15 @@ impl<B: Backend> Engine<B> {
     }
 
     async fn boot(&self) -> io::Result<Arc<B::Machine>> {
+        // Together, so that nobody waits for the certificates.
+        let (machine, certificates) =
+            tokio::join!(self.boot_machine(), self.look_for_certificates());
+        let (machine, mut agent) = machine?;
+        self.give_certificates(&mut agent, certificates).await;
+        Ok(machine)
+    }
+
+    async fn boot_machine(&self) -> io::Result<(Arc<B::Machine>, Agent)> {
         // The backend is borrowed, not moved: boot it on this task's thread
         // through block_in_place, which the multi-threaded runtime allows.
         let machine = Arc::new(tokio::task::block_in_place(|| self.backend.boot())?);
@@ -245,7 +310,7 @@ impl<B: Backend> Engine<B> {
         loop {
             match connect(&machine, AGENT_PORT).await {
                 Ok(stream) => match Agent::greet(stream).await {
-                    Ok(_) => return Ok(machine),
+                    Ok(agent) => return Ok((machine, agent)),
                     Err(error) => {
                         let _ = blocking({
                             let machine = machine.clone();
@@ -765,9 +830,9 @@ pub(crate) mod tests {
                             message: "no machine called none".into(),
                         }
                     }
-                    HostMessage::SetClock { .. } | HostMessage::StartMachine { .. } => {
-                        AgentMessage::Done
-                    }
+                    HostMessage::SetClock { .. }
+                    | HostMessage::StartMachine { .. }
+                    | HostMessage::Trust { .. } => AgentMessage::Done,
                     HostMessage::Costs => AgentMessage::Costs(Inside {
                         total: 4 << 30,
                         ..Inside::default()
@@ -825,6 +890,48 @@ pub(crate) mod tests {
         // The next use boots it again.
         engine.machine().await.expect("boots again");
         assert_eq!(backend.boots.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn every_boot_takes_the_certificates_there_are() {
+        use crate::trust::tests::certificate;
+
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        // Turned off.
+        assert_eq!(engine.full_status().await.certificates, None);
+
+        let here = Arc::new(std::sync::Mutex::new(vec![certificate("A")]));
+        let look: trust::Look = Arc::new({
+            let here = here.clone();
+            move || Ok(here.lock().unwrap().clone())
+        });
+        assert!(engine.trust.set(look).is_ok());
+        let says = async |names: &[&str], changed| {
+            let status = engine.full_status().await;
+            let certificates = status.certificates.expect("turned on");
+            assert_eq!(certificates.names, names);
+            assert_eq!(certificates.changed, changed);
+        };
+        // What it would start with.
+        says(&["A"], false).await;
+        engine.machine().await.expect("boots");
+        says(&["A"], false).await;
+        here.lock().unwrap().push(certificate("B"));
+        says(&["A"], true).await;
+        engine.stop().await.expect("stops");
+        says(&["A", "B"], false).await;
+        engine.machine().await.expect("boots");
+        says(&["A", "B"], false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn boots_without_the_certificates_if_they_cannot_be_read() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        let look: trust::Look = Arc::new(|| Err(io::ErrorKind::PermissionDenied.into()));
+        assert!(engine.trust.set(look).is_ok());
+        engine.machine().await.expect("boots");
+        let certificates = engine.full_status().await.certificates;
+        assert_eq!(certificates.expect("turned on").names, [""; 0]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

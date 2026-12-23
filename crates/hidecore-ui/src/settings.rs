@@ -15,7 +15,7 @@ use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
 use hidecore_core::config::{ByteSize, Config, FreezePolicy};
 use hidecore_core::machine::Share;
-use hidecore_core::model::Https;
+use hidecore_core::model::{Certificates, Https};
 use hidecore_core::paths::Paths;
 use hidecore_platform::Host;
 
@@ -87,6 +87,8 @@ pub struct Settings {
     applying: Option<Start>,
     /// How the names over HTTPS do, for who asked for them.
     https: Option<Https>,
+    /// Those of this computer that the engine trusts, as it last said.
+    certificates: Option<Certificates>,
     host: Host,
     /// Those that a shell can open in.
     terminals: Vec<String>,
@@ -126,6 +128,7 @@ impl Settings {
             applied: None,
             applying: None,
             https: None,
+            certificates: None,
             host: hidecore_platform::detect(),
             terminals: Vec::new(),
             filter: String::new(),
@@ -145,6 +148,8 @@ impl Settings {
                         .is_some_and(|before| *before != start)
                     {
                         this.applying = Some(start).filter(|start| *start != Start::NotAsked);
+                        // The engine may have taken others.
+                        this.read(cx);
                         cx.notify();
                     }
                     let snapshot = store.read(cx).snapshot();
@@ -200,10 +205,13 @@ impl Settings {
 
     /// Reads the file again.
     pub fn read(&mut self, cx: &mut Context<Self>) {
-        let look = |file: &Path| (config::read(file), shell::terminals());
-        self.work(cx, look, |this, (result, terminals), cx| {
-            if this.terminals != terminals {
-                this.terminals = terminals;
+        let look = |file: &Path| {
+            let looked = (shell::terminals(), daemon::certificates());
+            (config::read(file), looked)
+        };
+        self.work(cx, look, |this, (result, looked), cx| {
+            if (&this.terminals, &this.certificates) != (&looked.0, &looked.1) {
+                (this.terminals, this.certificates) = looked;
                 cx.notify();
             }
             this.show(result, cx);
@@ -589,6 +597,32 @@ impl Settings {
             )
         });
         row.into_iter().chain(https).collect()
+    }
+
+    /// For networks that open TLS on its way (ADR 0032).
+    fn certificates_row(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        const TITLE: &str = "This computer's certificates";
+        let colors = Colors::get(cx);
+        let on = config.certificates.from_computer;
+        let control = toggle("certificates", TITLE, on, colors).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                this.change(Change::Certificates(on.then_some(false)), cx);
+            },
+        ));
+        let text = "Trusts the ones that you or your company added here, when it gets images and \
+                    builds them. Programs in containers keep to their own.";
+        let row = self.row(TITLE, text, None, control, cx);
+        let names = self.certificates.as_ref().and_then(show::trusted);
+        let names = names.filter(|_| on && row.is_some()).map(|names| {
+            line().child(
+                div()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(colors.muted)
+                    .child(names),
+            )
+        });
+        row.into_iter().chain(names).collect()
     }
 
     fn login_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
@@ -1054,7 +1088,17 @@ impl Settings {
                 Tone::Failed,
                 Some("Try Again"),
             ),
-            _ if self.applied.as_ref().is_none_or(same) => return None,
+            _ if self.applied.as_ref().is_none_or(same) => {
+                if !self.certificates.as_ref().is_some_and(|now| now.changed) {
+                    return None;
+                }
+                (
+                    "This computer's certificates have changed. hideCore restarts to take them."
+                        .to_owned(),
+                    Tone::News,
+                    Some("Restart"),
+                )
+            }
             _ => (
                 "hideCore restarts to apply the changes.".to_owned(),
                 Tone::News,
@@ -1183,7 +1227,11 @@ impl Render for Settings {
                         self.machine(&config, cx),
                     ),
                     ("When idle", self.idle(&config, cx)),
-                    ("Network", self.domains(&config, cx)),
+                    ("Network", {
+                        let mut rows = self.domains(&config, cx);
+                        rows.extend(self.certificates_row(&config, cx));
+                        rows
+                    }),
                     ("Shells", self.shells(&config, cx)),
                     (
                         "The app",
