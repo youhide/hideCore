@@ -25,10 +25,7 @@ macro_rules! println {
 }
 
 mod engine;
-// Still to come on Windows (ADR 0033).
-#[cfg(unix)]
 mod machines;
-#[cfg(unix)]
 mod migrate;
 mod service;
 #[cfg_attr(windows, path = "tools/windows.rs")]
@@ -130,7 +127,6 @@ enum Command {
     Leave,
     /// Copies images and volumes from another Docker engine. That engine
     /// keeps everything, and nothing already in hideCore is overwritten.
-    #[cfg(unix)]
     Migrate {
         /// The name of its Docker context: `docker context ls` lists them.
         #[arg(long, value_name = "CONTEXT")]
@@ -143,11 +139,9 @@ enum Command {
         anonymous_volumes: bool,
     },
     /// Linux machines: systems of their own that see this computer's folders.
-    #[cfg(unix)]
     #[command(subcommand)]
     Machine(machines::MachineCommand),
     /// A shell in a Linux machine, or a program: hidecore shell ubuntu make.
-    #[cfg(unix)]
     Shell {
         machine: String,
         /// The program and its arguments. The user's shell without one.
@@ -155,11 +149,9 @@ enum Command {
         command: Vec<String>,
     },
     /// Linux machines for `ssh`, `scp`, `git` and editors: ssh ubuntu.hidecore.
-    #[cfg(unix)]
     #[command(subcommand)]
     Ssh(machines::SshCommand),
     /// What `ssh` reaches a machine through.
-    #[cfg(unix)]
     #[command(hide = true)]
     SshProxy { machine: String },
 }
@@ -183,13 +175,9 @@ fn run(command: Command) -> std::io::Result<ExitCode> {
         .parent()
         .expect("the data folder is in the home folder");
     match command {
-        #[cfg(unix)]
         Command::Machine(command) => machines::run(command, &paths, home)?,
-        #[cfg(unix)]
         Command::Ssh(command) => machines::ssh(command, &paths, home)?,
-        #[cfg(unix)]
         Command::SshProxy { machine } => machines::ssh_proxy(machine, &paths)?,
-        #[cfg(unix)]
         Command::Shell { machine, command } => return machines::shell(machine, command, &paths),
         command => engine::run(command, &paths, home)?,
     }
@@ -241,7 +229,6 @@ mod tests {
             let args = Args::parse_from(["hidecore", "logs", word]);
             assert!(matches!(args.command, Command::Logs { console: true, .. }));
         }
-        #[cfg(unix)]
         for word in ["commands", "mac-commands"] {
             let words = ["hidecore", "machine", "set", "dev", word, "on"];
             let Command::Machine(machines::MachineCommand::Set { what, .. }) =

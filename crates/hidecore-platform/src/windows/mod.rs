@@ -6,11 +6,13 @@
 
 #![allow(unsafe_code)]
 
+pub mod console;
 mod desktop;
 mod handle;
 mod job;
 pub mod pipe;
 mod process;
+pub mod pseudo;
 mod rights;
 mod trust;
 mod user;

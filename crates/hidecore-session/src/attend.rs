@@ -1,18 +1,20 @@
 //! At the terminal, or wherever the input and output of this process lead.
 
-use std::io::{self, IsTerminal, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 
 use hidecore_core::machine::{MAX_PIECE, Piece, Pieces, Size, Terminal};
-use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
-use signal_hook::consts::SIGWINCH;
-use signal_hook::iterator::Signals;
+
+/// Both files have the same in them.
+#[cfg_attr(unix, path = "attend/unix.rs")]
+#[cfg_attr(windows, path = "attend/windows.rs")]
+mod system;
+
+use system::Stream;
 
 /// The terminal this process is at, if its input and output both are.
 pub fn terminal() -> Option<Terminal> {
-    let is_at_one = io::stdin().is_terminal() && io::stdout().is_terminal();
-    is_at_one.then(|| Terminal {
+    system::is_at_one().then(|| Terminal {
         kind: std::env::var("TERM").unwrap_or_default(),
         size: size(),
     })
@@ -20,49 +22,26 @@ pub fn terminal() -> Option<Terminal> {
 
 /// The size the terminal has now.
 pub fn size() -> Size {
-    let size = tcgetwinsize(io::stdout()).ok();
-    let size = size.filter(|size| size.ws_col > 0 && size.ws_row > 0);
-    size.map_or(
-        Size {
-            columns: 80,
-            rows: 24,
-        },
-        |size| Size {
-            columns: size.ws_col,
-            rows: size.ws_row,
-        },
-    )
+    let (columns, rows) = system::size().unwrap_or((80, 24));
+    Size { columns, rows }
 }
 
 /// Gives a program that began the input of this process, and passes on what it
 /// says, until it ends. Returns its exit code. `early` is what already came of
 /// `stream`, and `terminal` whether the program has a terminal.
-pub fn attend(mut stream: UnixStream, early: &[u8], terminal: bool) -> io::Result<i32> {
-    let mut signals = Signals::new([SIGWINCH])?;
-    let raw = terminal.then(Raw::begin).transpose()?;
+pub fn attend(mut stream: Stream, early: &[u8], terminal: bool) -> io::Result<i32> {
     let sender = Arc::new(Sender(Mutex::new(stream.try_clone()?)));
-    if terminal {
-        // It may have changed since the program was asked for.
-        sender.send(&Piece::Resize(size()))?;
-        let sender = sender.clone();
-        std::thread::spawn(move || {
-            for _ in signals.forever() {
-                if sender.send(&Piece::Resize(size())).is_err() {
-                    return;
-                }
-            }
-        });
-    }
-    // Both end with this process.
-    std::thread::spawn(move || sender.carry(io::stdin()));
-    let ended = pass_on(&mut stream, early, &mut io::stdout(), &mut io::stderr());
-    drop(raw);
+    // What it starts to listen with ends with this process.
+    let taken = system::take(&sender, terminal)?;
+    let (mut output, mut errors) = system::outputs();
+    let ended = pass_on(&mut stream, early, &mut output, &mut errors);
+    drop(taken);
     ended
 }
 
 /// Passes on what the program says until it ends, and returns its exit code.
 fn pass_on(
-    stream: &mut UnixStream,
+    stream: &mut impl Read,
     early: &[u8],
     output: &mut dyn Write,
     errors: &mut dyn Write,
@@ -92,12 +71,16 @@ fn pass_on(
     }
 }
 
-struct Sender(Mutex<UnixStream>);
+struct Sender(Mutex<Stream>);
 
 impl Sender {
     fn send(&self, piece: &Piece) -> io::Result<()> {
         let mut stream = self.0.lock().expect("never poisoned");
         stream.write_all(&piece.encode())
+    }
+
+    fn send_size(&self) -> io::Result<()> {
+        self.send(&Piece::Resize(size()))
     }
 
     /// Passes `input` on until it ends.
@@ -114,24 +97,5 @@ impl Sender {
                 return Ok(());
             }
         }
-    }
-}
-
-/// The terminal gives every key to the program's, until this is dropped.
-struct Raw(Termios);
-
-impl Raw {
-    fn begin() -> io::Result<Self> {
-        let before = tcgetattr(io::stdin())?;
-        let mut raw = before.clone();
-        raw.make_raw();
-        tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
-        Ok(Self(before))
-    }
-}
-
-impl Drop for Raw {
-    fn drop(&mut self) {
-        let _ = tcsetattr(io::stdin(), OptionalActions::Drain, &self.0);
     }
 }
