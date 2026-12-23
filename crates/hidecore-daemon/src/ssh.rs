@@ -4,13 +4,13 @@
 //! ours once the user wants it to.
 
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hidecore_core::machine::{self, Machine};
+use hidecore_platform::files::{make_private_folder, new_private_file};
 use ssh_key::getrandom::SysRng;
 use ssh_key::rand_core::UnwrapErr;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
@@ -66,19 +66,13 @@ impl Ssh {
 
     /// Writes a file of the folder, whole or not at all, for the user alone.
     fn write(&self, name: &str, text: &str) -> io::Result<()> {
-        let mut folder = fs::DirBuilder::new();
-        folder.recursive(true).mode(0o700).create(&self.folder)?;
+        make_private_folder(&self.folder)?;
         let new = self.folder.join(format!("{name}.new"));
         match fs::remove_file(&new) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        let mut options = OpenOptions::new();
-        let mut file = options
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&new)?;
+        let mut file = new_private_file(&new)?;
         file.write_all(text.as_bytes())?;
         fs::rename(&new, self.folder.join(name))
     }

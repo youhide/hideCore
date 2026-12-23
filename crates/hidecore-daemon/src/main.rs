@@ -99,7 +99,6 @@ fn main() -> ExitCode {
 #[cfg(unix)]
 mod run {
     use std::io;
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
@@ -109,6 +108,7 @@ mod run {
     use hidecore_core::machine::Share;
     use hidecore_core::model::Https;
     use hidecore_core::paths::Paths;
+    use hidecore_platform::files::private_folder;
     use hidecore_platform::ipc::{self, Listener};
     use tokio::signal::unix::{SignalKind, signal};
     use tokio::sync::Notify;
@@ -131,8 +131,10 @@ mod run {
             Some(guest) => guest,
             None => bundled_guest()?,
         };
-        private_dir(&paths.data_dir)?;
-        private_dir(&paths.run_dir)?;
+        // On Linux files with the set-user bit in there may be the user's, made by who is in
+        // a container or a machine: nobody else on the computer may reach them.
+        private_folder(&paths.data_dir)?;
+        private_folder(&paths.run_dir)?;
         // Of a login, when nobody asked for it since (ADR 0035).
         #[cfg(target_os = "macos")]
         let at_login = by_launchd() && !login::is_asked(&paths.run_dir);
@@ -329,28 +331,5 @@ mod run {
             .open(path)?;
         rustix::stdio::dup2_stderr(&file)?;
         Ok(())
-    }
-
-    /// Makes a folder only the user can enter.
-    fn private_dir(path: &Path) -> io::Result<()> {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-    }
-
-    /// On Linux files with the set-user bit in there may be the user's, made by who is
-    /// in a container or a machine: nobody else on the computer may reach them.
-    #[test]
-    fn nobody_else_enters_the_data_folder() {
-        let home = tempfile::tempdir().unwrap();
-        let folder = home.path().join(".hidecore");
-        let mode = || folder.metadata().unwrap().permissions().mode() & 0o777;
-        private_dir(&folder).unwrap();
-        assert_eq!(mode(), 0o700);
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-        private_dir(&folder).unwrap();
-        assert_eq!(mode(), 0o700);
     }
 }
