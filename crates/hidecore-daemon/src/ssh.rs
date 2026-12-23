@@ -42,7 +42,10 @@ impl Ssh {
     /// With the `hidecore` that came with this daemon.
     pub fn beside_this_program(folder: PathBuf) -> io::Result<Self> {
         let daemon = std::env::current_exe()?.canonicalize()?;
-        Ok(Self::new(folder, daemon.with_file_name("hidecore")))
+        Ok(Self::new(
+            folder,
+            daemon.with_file_name(format!("hidecore{}", std::env::consts::EXE_SUFFIX)),
+        ))
     }
 
     /// The public key for the machines. The pair is made the first time.
@@ -147,13 +150,23 @@ fn is_safe(machine: &Machine) -> bool {
         })
 }
 
-/// A path for `ssh`, to which `%` says that something is to be put there.
+/// A path for `ssh`, to which `%` says that something is to be put there, and `\` that
+/// what follows means something else. Windows takes `/` too.
 fn quoted(path: &Path) -> String {
-    format!("\"{}\"", path.display()).replace('%', "%%")
+    let path = path.to_string_lossy();
+    let path = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    };
+    format!("\"{path}\"").replace('%', "%%")
 }
 
-/// A path in the command that `ssh` gives to the user's shell.
+/// A path in the command that `ssh` gives to the user's shell, or on Windows starts itself.
 fn for_shell(path: &Path) -> String {
+    if cfg!(windows) {
+        return quoted(path);
+    }
     let path = path.to_string_lossy().replace('\'', r"'\''");
     format!("'{path}'").replace('%', "%%")
 }
@@ -184,8 +197,6 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, host: Arc<ForMachines>) {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
 
     fn machine(name: &str, user: &str, host_key: &str) -> Machine {
@@ -209,16 +220,23 @@ mod tests {
             machine("dev", "ana.b", HOST_KEY),
         ];
         let text = ssh.config(&machines);
-        let first = "\nHost ubuntu.hidecore\n    \
+        let command = if cfg!(windows) {
+            "\"/It's 5%%/hidecore\""
+        } else {
+            r"'/It'\''s 5%%/hidecore'"
+        };
+        let first = format!(
+            "\nHost ubuntu.hidecore\n    \
                      HostName ubuntu.hidecore\n    \
                      HostKeyAlias ubuntu.hidecore\n    \
                      User ana\n    \
-                     ProxyCommand '/It'\\''s 5%%/hidecore' ssh-proxy ubuntu\n    \
+                     ProxyCommand {command} ssh-proxy ubuntu\n    \
                      IdentityFile \"/Users/a b/.hidecore/ssh/id_ed25519\"\n    \
                      IdentitiesOnly yes\n    \
                      UserKnownHostsFile \"/Users/a b/.hidecore/ssh/known_hosts\"\n    \
-                     StrictHostKeyChecking yes\n";
-        assert!(text.contains(first), "{text}");
+                     StrictHostKeyChecking yes\n"
+        );
+        assert!(text.contains(&first), "{text}");
         assert!(text.contains("\nHost dev.hidecore\n"), "{text}");
         let known = Ssh::known_hosts(&machines);
         assert!(known.starts_with(&format!("ubuntu.hidecore {HOST_KEY}\n")));
@@ -251,10 +269,14 @@ mod tests {
         assert!(key.starts_with("ssh-ed25519 AAAA") && key.ends_with(" hideCore"));
         assert_eq!(ssh.key().unwrap(), key);
         ssh.tell(&[machine("ubuntu", "ana", HOST_KEY)]).unwrap();
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&folder), 0o700);
-        for name in [KEY, KNOWN_HOSTS, CONFIG] {
-            assert_eq!(mode(&folder.join(name)), 0o600, "{name}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&folder), 0o700);
+            for name in [KEY, KNOWN_HOSTS, CONFIG] {
+                assert_eq!(mode(&folder.join(name)), 0o600, "{name}");
+            }
         }
     }
 }
