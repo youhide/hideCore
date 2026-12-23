@@ -18,6 +18,7 @@ mod trust;
 mod user;
 mod version;
 pub mod vsock;
+pub mod window;
 mod zone;
 
 pub use desktop::{Changes, Taskbar, reduces_motion};
