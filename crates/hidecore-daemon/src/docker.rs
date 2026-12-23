@@ -83,6 +83,8 @@ async fn carry(client: Stream, mut guest: Stream) -> io::Result<()> {
     guest
         .write_all(&encode(&StreamTarget::Docker).map_err(io::Error::other)?)
         .await?;
+    #[cfg(windows)]
+    let client = translated(client);
     match hidecore_stream::relay(client, guest).await {
         Ok(()) => Ok(()),
         // A client that goes away mid-answer is not the daemon's problem.
@@ -98,6 +100,20 @@ async fn carry(client: Stream, mut guest: Stream) -> io::Result<()> {
     }
 }
 
+/// The client's connection as the engine is to see it: with its own paths.
+#[cfg(windows)]
+fn translated(client: Stream) -> tokio::io::DuplexStream {
+    /// On its way between the two.
+    const BUFFER: usize = 64 * 1024;
+    let (ours, engine) = tokio::io::duplex(BUFFER);
+    tokio::spawn(async move {
+        if let Err(error) = crate::drives::carry(client, engine).await {
+            log!("docker connection: {error}");
+        }
+    });
+    ours
+}
+
 #[cfg(test)]
 mod tests {
     use hidecore_core::paths::Paths;
@@ -106,6 +122,10 @@ mod tests {
 
     use super::*;
     use crate::engine::tests::FakeBackend;
+
+    /// The fake engine echoes, which is no answer to a request. Of HTTP/2, which this
+    /// begins, nothing is read on Windows either.
+    const HELLO: &[u8] = b"PRI * HTTP/2.0\r\n\r\n";
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_client_wakes_the_engine_and_talks_to_docker() {
@@ -120,13 +140,10 @@ mod tests {
         ));
 
         let mut client = ipc::connect(&socket).await.expect("connects");
-        client
-            .write_all(b"GET /_ping HTTP/1.1\r\n\r\n")
-            .await
-            .expect("writes");
-        let mut echoed = [0; 23];
+        client.write_all(HELLO).await.expect("writes");
+        let mut echoed = [0; HELLO.len()];
         client.read_exact(&mut echoed).await.expect("reads");
-        assert_eq!(&echoed, b"GET /_ping HTTP/1.1\r\n\r\n");
+        assert_eq!(echoed, HELLO);
         // One way ends through all of it, and the end comes back.
         client.shutdown().await.expect("ends its way");
         assert_eq!(client.read(&mut echoed).await.expect("reads"), 0);
@@ -137,10 +154,10 @@ mod tests {
     }
 
     async fn ping(stream: &mut Stream) {
-        stream.write_all(b"ping").await.expect("writes");
+        stream.write_all(&HELLO[..4]).await.expect("writes");
         let mut echoed = [0; 4];
         stream.read_exact(&mut echoed).await.expect("reads");
-        assert_eq!(&echoed, b"ping");
+        assert_eq!(echoed, HELLO[..4]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

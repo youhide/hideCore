@@ -16,6 +16,9 @@ mod agent;
 mod commands;
 mod control;
 mod docker;
+// Tested everywhere, and of use where the engine has other paths.
+#[cfg(any(windows, test))]
+mod drives;
 mod engine;
 mod files;
 // Where the engine runs: the one thing that each system has of its own.

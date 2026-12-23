@@ -357,6 +357,7 @@ rest is the same code everywhere:
 | Sockets and pipes, between hideCore's programs, Docker's and the engine | `hidecore_platform::ipc` | Named pipes, the user's alone, in message mode |
 | Who may open a file, and what a file is like | `hidecore_platform::files` | The rights of the user's own folder; Windows' attributes and times |
 | The sockets' names, and how Docker writes them | `hidecore_core::paths` | `\\.\pipe\hidecore-docker-ana`, `npipe:////./pipe/hidecore-docker-ana` |
+| Paths in Docker's requests and answers | `hidecore_core::drives`; `hidecore-daemon`, `drives.rs` | `C:\src` here is `/mnt/c/src` in the engine. Elsewhere nothing is read |
 | Signals, the log, holding a port, the browser, a machine's commands | `hidecore-daemon`, `os.rs` | All but a machine's commands |
 | Where the engine runs | `hidecore-daemon`, `macos.rs`, `linux.rs`, `windows.rs` | Nothing yet: the daemon answers, and says so |
 
@@ -369,7 +370,7 @@ Still for macOS and Linux only:
 - `hidecore-client`: free space on a disk, symlinks in copies out of a volume.
 - `hidecore-update`: replacing the app. There an installer does it.
 - The daemon's paths of shared folders and of file events, which are the same in the engine on
-  macOS and Linux, and are not on Windows.
+  macOS and Linux. On Windows `hidecore_core::drives` has to translate them.
 
 ## Security
 
