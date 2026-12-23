@@ -15,6 +15,22 @@ no Windows computer in this work yet. What follows is marked: **[R1]** was read 
 under that number, on 2026-12-23. **(assumed)** is what we expect and nobody has seen.
 The code of WSL was read on its main branch, so a released version may differ.
 
+**Seen since,** once, on 2026-12-23, on Windows Server 2025 (build 26100, a hosted runner whose
+user is an administrator), with WSL 3.0.5.0 and its kernel 6.18.58.1. An Alpine of 3 MB
+was imported with `--version 2` in 4 s, and its first command answered 3.6 s after it was asked. In it:
+
+- `/sys/fs/cgroup` is version 2 with `cpuset cpu io memory hugetlb pids rdma`, and `/dev/vsock` is there.
+  `/dev/kvm` is not.
+- Drives are mounted over 9p (`cache=0x5`), with all files of user 0, and by themselves unless
+  `/etc/wsl.conf` says otherwise.
+- `wsl --list` ends with an error if there is no distribution. Where WSL is not installed, on Windows 11 on Arm,
+  `wsl --status` ended with 50 and `wsl --version` with 1: that is how `hidecore-wsl` tells it from
+  an old WSL, since the words are in the user's language.
+
+**And then on the owner's computer,** the same day: Windows 11 Pro 26H2 (build 26300), WSL 3.0.5.0,
+kernel 6.18.58.1, `networkingMode=mirrored`, an ordinary user, and beside an Ubuntu with a Docker that ran all the
+while. What was seen there is marked **[seen]** below.
+
 What was read, and matters most:
 
 - Distributions have mount, PID and host name namespaces of their own, and no other:
@@ -24,6 +40,8 @@ What was read, and matters most:
   VM 60 s after the last distribution. Both times are the user's settings [R3, R4].
 - Those settings, the VM's memory and processors, and how its network works are in one
   file for all distributions, `.wslconfig` in the user's folder [R3].
+- A distribution has a cgroup namespace of its own **[seen]**: its root is a `domain` of which it may
+  hand controllers on, where none are at first, and nothing of Ubuntu's shows in it.
 - Only the system and the user who runs the VM may connect to a socket in it from
   Windows (`AF_HYPERV`, vsock on the Linux side) [R5]. A program in the VM can say what
   the VM's ID is, `wslinfo --vm-id` [R6].
@@ -98,17 +116,21 @@ a disk to WSL by hand (`wsl --mount`) is for administrators [R24].
   While that program runs, the distribution does. Going to sleep (ADR 0010) is letting it end, and
   the distribution follows on its own.
 - **Talking to the agent:** over vsock, as in the VM on the Mac, which is `AF_HYPERV` on
-  Windows' side. In the box the agent listens on Unix sockets; the launcher, which is
+  Windows' side. From a program of an ordinary user, without an entry in the registry, the first connection took
+  2.3 ms, a byte there and back 68 µs, and 1,000 at once all worked. Each way ends by itself, and a
+  connection that nobody reads does not stop the others, as it does on a Mac (ADR 0019). At least 2.6 GB/s came
+  out of the VM and 0.8 GB/s went in, with Python at that end **[seen]**. In the box the agent listens on Unix sockets; the launcher, which is
   outside, passes one to the other, and accepts only connections from the host's address.
   All distributions share the VM's vsock ports, so the launcher takes free ones and prints
   them first, with the VM's ID: a program in another distribution cannot wait for us on a
-  known one. Hyper-V's documentation asks for
-  each such port to be written into the registry by an administrator [R12]. WSL opens its
-  own on ports that it does not register (assumed from its code), and we count on the
-  same.
-- **If that does not hold:** the same bytes over the standard input and output of
+  known one. Windows is CID 2, and a program in the VM reached no listener in the same VM, by CID 1 or
+  any other **[seen]**. A port where nobody listens is not refused: connecting hung for 30 s **[seen]**. So
+  the daemon learns from the launcher that it listens, and has a limit of 5 s. Hyper-V's documentation asks for
+  each such port to be written into the registry by an administrator [R12]. For WSL's VM that is not needed
+  **[seen]**.
+- **Not needed after all:** the same bytes over the standard input and output of
   `wsl.exe`, many streams in one, which needs `hidecore-stream` to carry more than one.
-  Slower, and it works wherever WSL does. **Not** TCP on `localhost`: any program of any
+  **Not** TCP on `localhost`: any program of any
   user of the computer could connect, and Docker is all that the user can do.
 - **At login:** an entry of the user's in the registry's `Run` key [R13], written by
   `hidecore start` and removed by `hidecore stop`, as the launch agent and the systemd
@@ -175,9 +197,35 @@ else than the user, and WSL's distributions belong to a user.
 - **File events** do not come through [R19]. The daemon watches the folders that containers mount, as
   on the Mac (ADR 0015); on Windows the `notify` crate uses `ReadDirectoryChangesW`, which
   drops events when many come at once and says so [R20]. The agent then raises the event by
-  setting a file's mode to the one it has. Whether Linux raises it on a `drvfs` mount, and
-  on the same file that the container watches, is the first thing to try: if it does not,
-  there is no hot reload from Windows folders without another idea.
+  setting a file's mode to the one it has: a *nudge*. **It works, on a mount with `cache=0x7` [seen]:**
+
+  | Mount | A nudge in a folder below the watched one | The rest |
+  |---|---|---|
+  | As WSL makes it, `cache=0x5` | never heard; only files directly in the mounted folder are | Sizes and contents always right |
+  | **`cache=0x7`** | heard, 40 of 40, by a watcher in namespaces of its own | Contents right. **Until its nudge a changed file has its old size,** for as long as was waited |
+  | `loose` (`0xf`) | not looked at further | The size stays the old one for good |
+
+  chokidar 6.0.1 on such a mount heard 20 of 20 changes below its folder, 3 ms (median) after the write on
+  Windows, without the daemon's own part of the way. 500 new files took 558 ms, and a file that an
+  editor replaces 12 ms. `metadata` changes nothing about it, and with it Windows hears of the first nudge of
+  each file; without it, of none. A nudge through another mount of the same folder is not heard.
+
+  So, for the folders that containers mount:
+
+  - **The launcher mounts them with `cache=0x7` and without `metadata`,** and the agent nudges on that very
+    mount. The number is in no documentation of `drvfs`: at each start the launcher tries it on a folder of
+    ours, and falls back to WSL's own mount. hideCore then says that containers hear of changes only in the
+    folder they mount, and not below.
+  - **A nudge that is lost now does harm:** a program that goes by the size, as `tar` does, gets the wrong one. After
+    an overflow of `ReadDirectoryChangesW`, and when a container starts on a folder that nobody watched until
+    then, the daemon reads the folder on Windows, with sizes and times, and the agent nudges what it sees
+    otherwise. Asking every file for a nudge instead would take the longer the larger `node_modules` is.
+  - **Machines get WSL's own mount,** not this one. They see the user's whole home, which nobody can watch, and a
+    wrong size in it would be hideCore's doing. Programs in a machine then hear of changes only at the top
+    of the folder they watch. Who needs more has the files in the machine, where they are faster, too.
+
+  Not known yet: whether a wrong size heals without its own nudge, and what `0x7` does to the speed of a
+  large folder. The answers may change the last two points.
 
 ### 6. Ports and names
 

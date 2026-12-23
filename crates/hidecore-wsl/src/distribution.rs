@@ -1,0 +1,373 @@
+//! The distribution called `hidecore`, and the box in it.
+
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
+
+use hidecore_core::model::VmUsage;
+use hidecore_core::wsl::{Answer, Ask, DISTRIBUTION, HOLD, INSTALL, LAUNCHER, Place};
+
+use crate::program::{self, Wsl};
+
+/// Importing and unpacking write some hundred megabytes, on a disk that may be slow.
+const LONG: Duration = Duration::from_secs(300);
+/// The VM, the distribution and the box, from nothing.
+const START: Duration = Duration::from_secs(120);
+/// For what a box that runs is asked.
+const ANSWER: Duration = Duration::from_secs(10);
+/// How long the launcher may take to end the box once its input ended.
+const END: Duration = Duration::from_secs(10);
+
+/// The disk that importing makes in the folder it is given.
+const DISK: &str = "ext4.vhdx";
+/// Beside it while that lasts: a disk that it left halfway has nothing of the user's.
+const IMPORTING: &str = "importing";
+
+/// What hideCore ships for it.
+#[derive(Clone, Debug)]
+pub struct Package {
+    /// The distribution as it is imported: the launcher and `/etc/wsl.conf`.
+    pub system: PathBuf,
+    /// The guest's base system, packed.
+    pub base: PathBuf,
+    /// What carries the box's network.
+    pub pasta: PathBuf,
+}
+
+impl Package {
+    /// The files in the folder of the guest.
+    pub fn in_folder(guest: &Path) -> io::Result<Self> {
+        let package = Self {
+            system: guest.join("distribution.tar.gz"),
+            base: guest.join("base.tar.gz"),
+            pasta: guest.join("pasta"),
+        };
+        for file in [&package.system, &package.base, &package.pasta] {
+            if !file.is_file() {
+                return Err(io::Error::other(format!(
+                    "no {}: build the guest (guest/README.md)",
+                    file.display()
+                )));
+            }
+        }
+        Ok(package)
+    }
+
+    /// What the unpacked base system is called: another file is another name.
+    fn name(&self) -> io::Result<String> {
+        let file = self.base.metadata()?;
+        let changed = file.modified()?.duration_since(UNIX_EPOCH);
+        let changed = changed.map_or(0, |since| since.as_nanos());
+        Ok(format!("base-{}-{changed}", file.len()))
+    }
+}
+
+pub struct Distribution {
+    wsl: Wsl,
+    /// Where its disk is.
+    folder: PathBuf,
+    package: Package,
+}
+
+impl Distribution {
+    pub fn new(wsl: Wsl, folder: PathBuf, package: Package) -> Self {
+        Self {
+            wsl,
+            folder,
+            package,
+        }
+    }
+
+    /// Runs the box, which `start` describes. What Linux says goes to `console`. The first
+    /// time it imports the distribution, and after an update it unpacks the new base system.
+    pub fn start(&self, start: &Ask, console: &Path) -> io::Result<Held> {
+        // What is asked of WSL beforehand takes a good part of a second, so it is asked
+        // only the first time and when something went wrong.
+        let is_new = !self.folder.join(DISK).exists() || self.folder.join(IMPORTING).exists();
+        if is_new {
+            self.import()?;
+        }
+        let name = self.package.name()?;
+        let held = self.hold(&name, start, console).and_then(|held| {
+            let Some(held) = held else {
+                self.install(&name)?;
+                return self.hold(&name, start, console);
+            };
+            Ok(Some(held))
+        });
+        match held {
+            Ok(Some(held)) => Ok(held),
+            Ok(None) => Err(io::Error::other(
+                "the base system is not there once unpacked",
+            )),
+            Err(error) if is_new => Err(error),
+            Err(error) => {
+                self.wsl.check()?;
+                if !self.is_there()? {
+                    return Err(io::Error::other(format!(
+                        "WSL does not know the distribution {DISTRIBUTION} any more, and its \
+                         disk is still in {}: it has hideCore's images and volumes",
+                        self.folder.display()
+                    )));
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn is_there(&self) -> io::Result<bool> {
+        let names = self.wsl.distributions()?;
+        // As WSL compares them.
+        Ok(names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(DISTRIBUTION)))
+    }
+
+    fn import(&self) -> io::Result<()> {
+        self.wsl.check()?;
+        let importing = self.folder.join(IMPORTING);
+        if importing.exists() {
+            if self.is_there()? {
+                // Only the last step was missing.
+                return fs::remove_file(importing);
+            }
+            match fs::remove_file(self.folder.join(DISK)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        } else if self.is_there()? {
+            return Err(io::Error::other(format!(
+                "WSL has a distribution called {DISTRIBUTION} that is not hideCore's: rename or \
+                 remove it, and start hideCore again"
+            )));
+        }
+        fs::create_dir_all(&self.folder)?;
+        fs::write(&importing, "")?;
+        let args = [
+            OsStr::new("--import"),
+            DISTRIBUTION.as_ref(),
+            self.folder.as_ref(),
+            self.package.system.as_ref(),
+            "--version".as_ref(),
+            "2".as_ref(),
+        ];
+        let ended = self.wsl.run(args, LONG, |_| Ok(()))?;
+        if ended.worked() {
+            return fs::remove_file(importing);
+        }
+        Err(io::Error::other(format!(
+            "WSL did not import hideCore's distribution: {}",
+            ended.said
+        )))
+    }
+
+    /// Puts the base system `name` in it.
+    fn install(&self, name: &str) -> io::Result<()> {
+        let (mut pasta, mut base) = (
+            File::open(&self.package.pasta)?,
+            File::open(&self.package.base)?,
+        );
+        let ended = self.wsl.run(inside(&[INSTALL, name]), LONG, |input| {
+            input.write_all(&pasta.metadata()?.len().to_be_bytes())?;
+            io::copy(&mut pasta, input)?;
+            io::copy(&mut base, input)?;
+            input.flush()
+        })?;
+        if ended.worked() {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "unpacking hideCore's system in WSL: {}",
+            ended.said
+        )))
+    }
+
+    /// `None` if there is no base system of that name yet.
+    fn hold(&self, name: &str, start: &Ask, console: &Path) -> io::Result<Option<Held>> {
+        let mut child = self
+            .wsl
+            .command(inside(&[HOLD, name]))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(File::create(console)?)
+            .spawn()?;
+        let input = child.stdin.take().expect("piped");
+        let (tell, answers) = channel();
+        let words = Arc::new(Mutex::new(String::new()));
+        let output = BufReader::new(child.stdout.take().expect("piped"));
+        std::thread::spawn({
+            let words = words.clone();
+            move || {
+                for line in output.lines().map_while(Result::ok) {
+                    // What is no answer is of `wsl.exe`, which complains here.
+                    match serde_json::from_str::<Answer>(&line) {
+                        Ok(answer) => {
+                            if tell.send(answer).is_err() {
+                                return;
+                            }
+                        }
+                        Err(_) => {
+                            let mut words = words.lock().expect("never poisoned");
+                            words.push_str(line.trim());
+                            words.push('\n');
+                        }
+                    }
+                }
+            }
+        });
+        let mut line = Line {
+            input: Some(input),
+            answers,
+        };
+        let answer = line.ask(start, START);
+        let held = |place, line| Held {
+            child: Mutex::new(child),
+            line: Mutex::new(line),
+            place,
+        };
+        match answer {
+            Ok(Answer::Ready { place }) => Ok(Some(held(place, line))),
+            other => {
+                held(
+                    Place::Vsock {
+                        vm: String::new(),
+                        ports: Vec::new(),
+                    },
+                    line,
+                )
+                .kill()?;
+                let words = words.lock().expect("never poisoned").trim().to_owned();
+                match other {
+                    Ok(Answer::Missing) => Ok(None),
+                    Ok(Answer::Failed { why }) => Err(io::Error::other(why)),
+                    Ok(other) => Err(io::Error::other(format!("unexpected {other:?}"))),
+                    Err(_) if !words.is_empty() => Err(io::Error::other(format!("WSL: {words}"))),
+                    Err(error) => Err(error),
+                }
+            }
+        }
+    }
+
+    /// Deletes the distribution with all that is in it.
+    pub fn delete(&self) -> io::Result<()> {
+        // One of this name that is not in the folder is somebody else's.
+        if !self.folder.join(DISK).exists() {
+            return Ok(());
+        }
+        let args = ["--unregister", DISTRIBUTION];
+        let ended = self.wsl.run(args, LONG, |_| Ok(()))?;
+        if !ended.worked() {
+            return Err(io::Error::other(format!(
+                "WSL did not delete hideCore's distribution: {}",
+                ended.said
+            )));
+        }
+        match fs::remove_dir_all(&self.folder) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The launcher in the distribution, as root there. Without a shell in between, which would
+/// make something of what is in the arguments.
+fn inside<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut all = vec!["--distribution", DISTRIBUTION, "--user", "root"];
+    // Its own folder, for it sees none of the computer's.
+    all.extend(["--cd", "/", "--exec", LAUNCHER]);
+    all.extend(args);
+    all
+}
+
+/// The two ways to the launcher.
+struct Line {
+    /// `None` once it was told to end.
+    input: Option<ChildStdin>,
+    answers: Receiver<Answer>,
+}
+
+impl Line {
+    fn ask(&mut self, ask: &Ask, limit: Duration) -> io::Result<Answer> {
+        let ended = || io::Error::new(io::ErrorKind::BrokenPipe, "the box in WSL ended");
+        let mut line = serde_json::to_vec(ask).map_err(io::Error::other)?;
+        line.push(b'\n');
+        let input = self.input.as_mut().ok_or_else(ended)?;
+        let told = input.write_all(&line).and_then(|()| input.flush());
+        match self.answers.recv_timeout(limit) {
+            Ok(answer) => told.map(|()| answer),
+            Err(RecvTimeoutError::Disconnected) => Err(ended()),
+            Err(RecvTimeoutError::Timeout) => {
+                // Its answer to this must not be taken for one to the next.
+                self.input = None;
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the box in WSL does not answer",
+                ))
+            }
+        }
+    }
+}
+
+/// The box while it runs. It ends with this, or by itself: when its agent powers it off, or
+/// when the user ends WSL.
+pub struct Held {
+    child: Mutex<Child>,
+    line: Mutex<Line>,
+    place: Place,
+}
+
+impl Held {
+    /// Where its agent answers.
+    pub fn place(&self) -> &Place {
+        &self.place
+    }
+
+    pub fn running(&self) -> bool {
+        let mut child = self.child.lock().expect("never poisoned");
+        matches!(child.try_wait(), Ok(None))
+    }
+
+    fn ask(&self, ask: &Ask) -> io::Result<Answer> {
+        match self.line.lock().expect("never poisoned").ask(ask, ANSWER)? {
+            Answer::Failed { why } => Err(io::Error::other(why)),
+            answer => Ok(answer),
+        }
+    }
+
+    pub fn pause(&self) -> io::Result<()> {
+        self.ask(&Ask::Pause).map(drop)
+    }
+
+    pub fn resume(&self) -> io::Result<()> {
+        self.ask(&Ask::Resume).map(drop)
+    }
+
+    pub fn usage(&self) -> Option<VmUsage> {
+        match self.ask(&Ask::Usage) {
+            Ok(Answer::Usage { usage }) => usage,
+            _ => None,
+        }
+    }
+
+    /// Ends the box at once.
+    pub fn kill(&self) -> io::Result<()> {
+        self.line.lock().expect("never poisoned").input = None;
+        let mut child = self.child.lock().expect("never poisoned");
+        match program::end(&mut child, END) {
+            // Then without the launcher's help. It ended `wsl.exe` itself.
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(()),
+            ended => ended.map(drop),
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.kill();
+    }
+}

@@ -1,4 +1,4 @@
-//! What Windows alone has: named pipes, and the few other calls that Rust's library
+//! What Windows alone has: named pipes, sockets into a VM, and the few other calls that Rust's library
 //! and tokio do not make.
 //!
 //! Allowed `unsafe`, as `macos` and the guest's `sys.rs` are: every call here is C.
@@ -10,5 +10,6 @@ mod handle;
 pub mod pipe;
 mod process;
 mod user;
+pub mod vsock;
 
 pub use process::{hold_alone, write_errors_to};

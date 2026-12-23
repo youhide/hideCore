@@ -92,6 +92,7 @@ graph TD
 |---|---|---|
 | `hidecore-core` | The model (environments, containers as hideCore sees them, projects, ports, mounts), configuration (`config.toml`), and the wire types of both protocols: client↔daemon and host↔guest. | `serde`, `toml`. No I/O beyond reading files, no platform code. |
 | `hidecore-platform` | One backend per platform behind a common interface: start, stop, pause and resume the engine host; open streams to it; share folders; report resources. The macOS backend drives Virtualization.framework. Also the one place for the sockets or pipes that programs on one computer meet at (`ipc`), and for who may open a file (`files`). | `tokio`, `sysinfo`; `objc2-virtualization` (macOS), `windows-sys` (Windows). Allowed `unsafe` only in `src/macos/` and `src/windows/`. |
+| `hidecore-wsl` | hideCore's own WSL distribution, from Windows' side: imports it, gives it each new base system and holds the box in it, all through `wsl.exe` ([ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)). Its tests have a pretended `wsl.exe` and run on each system. | `hidecore-core`. |
 | `hidecore-stream` | How one connection crosses between host and guest, the same code at both ends, with flow control of its own ([ADR 0019](adr/0019-every-stream-has-its-own-flow-control.md)). | `tokio`. |
 | `hidecore-session` | Both ends of a program that runs somewhere else, with its terminal: a shell in a machine, and a command of the Mac's that a machine asked for. | `hidecore-core`, `rustix`, `signal-hook`. |
 | `hidecore-grpc` | One gRPC call over a connection that is already open: the client's to BuildKit, the agent's to containerd. | `h2`, `prost`, `tokio`. |
@@ -358,7 +359,7 @@ rest is the same code everywhere:
 | The sockets' names, and how Docker writes them | `hidecore_core::paths` | `\\.\pipe\hidecore-docker-ana`, `npipe:////./pipe/hidecore-docker-ana` |
 | Paths in Docker's requests and answers | `hidecore_core::drives`; `hidecore-daemon`, `drives.rs` | `C:\src` here is `/mnt/c/src` in the engine. Elsewhere nothing is read |
 | Signals, the log, holding a port, the browser, a machine's commands | `hidecore-daemon`, `os.rs` | All but a machine's commands |
-| Where the engine runs | `hidecore-daemon`, `macos.rs`, `linux.rs`, `windows.rs` | Nothing yet: the daemon answers, and says so |
+| Where the engine runs | `hidecore-daemon`, `macos.rs`, `linux.rs`, `windows.rs` | `hidecore-wsl`, and the way to the agent over vsock (`hidecore_platform::windows::vsock`). The launcher in the distribution is still to come |
 
 Still for macOS and Linux only:
 
