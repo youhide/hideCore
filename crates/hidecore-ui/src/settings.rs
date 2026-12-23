@@ -13,7 +13,7 @@ use gpui::{
 };
 use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
-use hidecore_core::config::{ByteSize, Config, FreezePolicy};
+use hidecore_core::config::{Appearance, ByteSize, Config, FreezePolicy};
 use hidecore_core::machine::Share;
 use hidecore_core::model::Https;
 use hidecore_core::paths::Paths;
@@ -27,7 +27,7 @@ use crate::scroll_bar;
 use crate::shown;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
-use crate::theme::Colors;
+use crate::theme::{self, Colors};
 use crate::updates::Updates;
 use crate::widgets::{
     Tone, button, caption, icon_button, problem_bar, segmented, stepper, strip, toggle,
@@ -250,6 +250,7 @@ impl Settings {
             return;
         }
         if let Ok(config) = &config {
+            theme::choose(config.app.theme, cx);
             // The next frame makes them again, with what they hold now.
             let before = match &self.config {
                 Some(Ok(before)) => Some(&before.hybrid),
@@ -591,6 +592,24 @@ impl Settings {
         row.into_iter().chain(https).collect()
     }
 
+    fn theme_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
+        const TITLE: &str = "Theme";
+        let choices = [
+            (Appearance::System, "Match System"),
+            (Appearance::Dark, "Dracula"),
+            (Appearance::Light, "Alucard"),
+        ];
+        let this = cx.weak_entity();
+        let choose = move |theme: Appearance, cx: &mut App| {
+            let theme = (theme != Appearance::System).then_some(theme);
+            let _ = this.update(cx, |this, cx| this.change(Change::Theme(theme), cx));
+        };
+        let chosen = config.app.theme;
+        let control = segmented(TITLE, &choices, chosen, choose, Colors::get(cx));
+        let text = "Dracula is the dark one and Alucard the light one.";
+        self.row(TITLE, text, None, control, cx)
+    }
+
     fn login_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
         const TITLE: &str = "Start at login";
         // How it is on Windows comes with its engine.
@@ -642,13 +661,13 @@ impl Settings {
             return Vec::new();
         };
         let on = config.updates.check;
-        let control = toggle("check-updates", "Look for new versions", on, colors).on_click(
+        let control = toggle("check-updates", "Check for updates", on, colors).on_click(
             cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.change(Change::Updates(on.then_some(false)), cx);
             }),
         );
         let automatic = self.row(
-            "Look for new versions",
+            "Check for updates",
             "Asks GitHub every hour, and tells you. Nothing is downloaded or changed until you \
              say so.",
             None,
@@ -1187,8 +1206,9 @@ impl Render for Settings {
                     ("Shells", self.shells(&config, cx)),
                     (
                         "The app",
-                        self.login_row(&config, cx)
+                        self.theme_row(&config, cx)
                             .into_iter()
+                            .chain(self.login_row(&config, cx))
                             .chain(self.menu_bar_row(&config, cx))
                             .collect(),
                     ),

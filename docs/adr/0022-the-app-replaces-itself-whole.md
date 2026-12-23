@@ -35,7 +35,7 @@ release, and hideCore is to do the same. Three things are different here:
      running app, with the same identifier. The checksum tells a broken
      download, and the signature a false one;
    - that it is the version the release said.
-3. **Update and Reopen** does the rest. If containers or builds run, the app
+3. **Restart Now** does the rest. If containers or builds run, the app
    first names them and says that they stop; Docker starts again those with a
    restart policy. It never happens by itself, not even when nothing runs.
 

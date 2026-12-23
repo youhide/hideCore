@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::time::Duration;
 
-use hidecore_core::config::{ByteSize, Config, FreezePolicy};
+use hidecore_core::config::{Appearance, ByteSize, Config, FreezePolicy};
 use toml_edit::{Array, Document, DocumentMut, Item, Table, TableLike, Value};
 
 /// How a file that was not there begins.
@@ -33,6 +33,7 @@ pub enum Change {
     /// Whether they go to sleep when nobody uses them.
     MachineSleep(Option<bool>),
     Terminal(Option<String>),
+    Theme(Option<Appearance>),
     /// Whether hideCore starts when the user logs in.
     Login(Option<bool>),
     MenuBar(Option<bool>),
@@ -90,6 +91,17 @@ impl Change {
             Self::Terminal(name) => (
                 vec!["app", "terminal"],
                 value(name.clone().map(Value::from)),
+            ),
+            Self::Theme(theme) => (
+                vec!["app", "theme"],
+                value(theme.map(|theme| {
+                    match theme {
+                        Appearance::System => "system",
+                        Appearance::Dark => "dark",
+                        Appearance::Light => "light",
+                    }
+                    .into()
+                })),
             ),
             Self::Login(on) => (vec!["app", "login"], value(on.map(Value::from))),
             Self::MenuBar(on) => (vec!["app", "menu_bar"], value(on.map(Value::from))),
@@ -429,6 +441,7 @@ paths = [
             Change::Freeze(Some(FreezePolicy::NoTraffic)),
             Change::After(Some(Duration::from_secs(90))),
             Change::Terminal(Some("iTerm".into())),
+            Change::Theme(Some(Appearance::Light)),
             Change::Login(Some(false)),
             Change::MenuBar(Some(false)),
         ];
@@ -443,6 +456,7 @@ paths = [
         assert_eq!(config.idle.freeze, FreezePolicy::NoTraffic);
         assert_eq!(config.idle.after, Duration::from_secs(90));
         assert_eq!(config.app.terminal.as_deref(), Some("iTerm"));
+        assert_eq!(config.app.theme, Appearance::Light);
         assert!(!config.app.login);
         assert!(!config.app.menu_bar);
         assert_eq!(duration(Duration::from_secs(300)), "5m");

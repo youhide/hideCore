@@ -14,8 +14,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, IntoElement, PromptButton, PromptLevel, Render,
-    SharedString, Subscription, Task, Window, div, prelude::*,
+    AnyElement, ClickEvent, Context, Div, Entity, IntoElement, PromptButton, PromptLevel, Render,
+    SharedString, Stateful, Subscription, Task, Window, div, prelude::*,
 };
 use hidecore_client::config;
 use hidecore_client::show::{self, Size};
@@ -25,7 +25,7 @@ use hidecore_update::{Failure, RELEASES_PAGE, Ready, Release, Updater, Version};
 use crate::icons::Icon;
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{Tone, button, icon_button, strip};
+use crate::widgets::{Tone, accent_button, button, icon_button, strip};
 
 /// The first look waits for the app to settle; then one an hour, a single
 /// request, well inside GitHub's 60 an hour.
@@ -322,9 +322,9 @@ impl Updates {
 
     /// What the line says, and its buttons.
     fn line(&self, colors: Colors, cx: &mut Context<Self>) -> Option<(String, Vec<AnyElement>)> {
-        let page = |id: &'static str, label: &'static str, page: &str| {
+        let open = |button: Stateful<Div>, page: &str| {
             let page = page.to_owned();
-            button(id, label, colors)
+            button
                 .on_click(move |_, _, cx| cx.open_url(&page))
                 .into_any_element()
         };
@@ -348,7 +348,7 @@ impl Updates {
                 let get = match (&release.package, &self.obstacle) {
                     (Some(_), None) => {
                         let release = release.clone();
-                        button("download-update", "Download", colors)
+                        accent_button("download-update", "Install", colors)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.download(release.clone(), cx);
                             }))
@@ -360,10 +360,13 @@ impl Updates {
                                 " It cannot replace this one by itself: {obstacle}."
                             ));
                         }
-                        page("get-update", "Get It", &release.page)
+                        open(
+                            accent_button("get-update", "Download", colors),
+                            &release.page,
+                        )
                     }
                 };
-                let news = page("update-news", "What's New", &release.page);
+                let news = open(button("update-news", "What's New", colors), &release.page);
                 (text, vec![news, get, close])
             }
             State::Downloading(release, bytes) => {
@@ -386,11 +389,11 @@ impl Updates {
             }
             State::Ready(release, ready) => {
                 let text = format!(
-                    "hideCore {} is ready. Nothing stops until you update.",
+                    "hideCore {} is ready. Restart to use it: nothing stops until then.",
                     release.version
                 );
                 let (release, ready) = (release.clone(), ready.clone());
-                let update = button("apply-update", "Update and Reopen", colors).on_click(
+                let update = accent_button("apply-update", "Restart Now", colors).on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.update_app(release.clone(), ready.clone(), window, cx);
                     }),
@@ -402,7 +405,7 @@ impl Updates {
                 Vec::new(),
             ),
             State::Failed(problem, from) => {
-                let get = page("get-update", "Releases", from);
+                let get = open(button("get-update", "Releases", colors), from);
                 (problem.to_string(), vec![get, close])
             }
         })

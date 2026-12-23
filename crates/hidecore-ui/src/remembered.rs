@@ -7,25 +7,44 @@ use gpui::{App, AppContext, Global, Task};
 use hidecore_core::paths::Paths;
 use serde::{Deserialize, Serialize};
 
+use crate::placement::Placement;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Remembered {
     pub sidebar: bool,
+    /// How wide it is, and an open item's share of the rest, once they were dragged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane: Option<f32>,
     /// Whether the welcome has been shown.
     pub welcomed: bool,
+    /// What it showed, by the title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// Where the window was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<Placement>,
 }
 
 impl Default for Remembered {
     fn default() -> Self {
         Self {
             sidebar: true,
+            sidebar_width: None,
+            pane: None,
             welcomed: false,
+            section: None,
+            window: None,
         }
     }
 }
 
 struct State {
     remembered: Remembered,
+    /// Where it is written: nowhere in a test.
+    file: Option<PathBuf>,
     saving: Option<Task<()>>,
 }
 
@@ -36,9 +55,11 @@ fn file() -> Option<PathBuf> {
 }
 
 pub fn init(cx: &mut App) {
-    let remembered = file().map_or_else(Remembered::default, |file| Remembered::read(&file));
+    let file = file();
+    let remembered = file.as_deref().map(Remembered::read);
     cx.set_global(State {
-        remembered,
+        remembered: remembered.unwrap_or_default(),
+        file,
         saving: None,
     });
 }
@@ -48,6 +69,16 @@ impl Remembered {
         &cx.global::<State>().remembered
     }
 
+    /// The defaults, and no file: a test must not write in the user's.
+    #[cfg(test)]
+    pub fn for_a_test(cx: &mut App) {
+        cx.set_global(State {
+            remembered: Self::default(),
+            file: None,
+            saving: None,
+        });
+    }
+
     /// Changes it, here and in the file.
     pub fn change(cx: &mut App, change: impl FnOnce(&mut Self)) {
         let state = cx.global_mut::<State>();
@@ -55,7 +86,9 @@ impl Remembered {
         let remembered = state.remembered.clone();
         // One after the other, so that the last one stays.
         let before = state.saving.take();
-        let Some(file) = file() else { return };
+        let Some(file) = state.file.clone() else {
+            return;
+        };
         let saving = cx.background_spawn(async move {
             if let Some(before) = before {
                 before.await;
@@ -65,6 +98,16 @@ impl Remembered {
             }
         });
         cx.global_mut::<State>().saving = Some(saving);
+    }
+
+    /// Ends once everything is written: for when the app quits.
+    pub fn saved(cx: &mut App) -> impl Future<Output = ()> + use<> {
+        let saving = cx.global_mut::<State>().saving.take();
+        async move {
+            if let Some(saving) = saving {
+                saving.await;
+            }
+        }
     }
 
     /// The defaults for a file that is missing or makes no sense.
@@ -94,13 +137,25 @@ mod tests {
         assert_eq!(Remembered::read(&file), Remembered::default());
         let hidden = Remembered {
             sidebar: false,
+            sidebar_width: Some(240.),
+            pane: Some(0.5),
             welcomed: true,
+            section: Some("Images".into()),
+            window: Some(Placement {
+                x: 40.,
+                y: 60.5,
+                width: 900.,
+                height: 600.,
+                maximized: false,
+                display: None,
+            }),
         };
         hidden.write(&file).unwrap();
         assert_eq!(Remembered::read(&file), hidden);
         // From before there was a welcome.
         std::fs::write(&file, r#"{"sidebar":false}"#).unwrap();
-        assert!(!Remembered::read(&file).welcomed);
+        let before = Remembered::read(&file);
+        assert!(!before.welcomed && before.window.is_none());
         std::fs::write(&file, "{").unwrap();
         assert_eq!(Remembered::read(&file), Remembered::default());
     }

@@ -119,6 +119,11 @@ permissions in hideCore's name ([ADR 0013](adr/0013-the-daemon-is-the-app-s-laun
 here has no signature that lasts, and so no agent: its `hidecore start` runs
 the daemon itself. Opening the app runs its `hidecore start` when no daemon
 answers, and otherwise finishes what an earlier start left undone (ADR 0030).
+The window opens where it was, with the section, the widths and the sidebar it had:
+`app.json` in `~/.hidecore` has them. If its display is gone, it comes wholly onto the
+main one. In these habits, its menus and its buttons the app is as hideTerm and hideGit
+are.
+
 Closing its window leaves the app in the menu bar, or in the tray of a Linux
 desktop that has one, unless the user turned that off; quitting the app leaves
 the daemon running. On Linux the window is then closed for good, since Wayland

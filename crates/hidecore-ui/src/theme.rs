@@ -2,7 +2,11 @@
 //! Alucard in the light, and the interface derived from them (ADR 0002).
 //! Views take [`Colors`]; no other module names a color.
 
-use gpui::{App, Global, Hsla, Rgba, WindowAppearance};
+use gpui::{App, Global, Hsla, Rgba, Window, WindowAppearance};
+use hidecore_core::config::{Appearance, Config};
+use hidecore_core::paths::Paths;
+
+use crate::shown;
 
 /// A 24-bit color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,11 +144,44 @@ pub struct Colors {
 
 impl Global for Colors {}
 
+/// What the configuration file says of the colors.
+struct Chosen(Appearance);
+
+impl Global for Chosen {}
+
+/// Reads it before there is a window, which would open in the wrong colors first.
+pub fn init(cx: &mut App) {
+    let config = Paths::current().and_then(|paths| Config::load(&paths.config_file).ok());
+    cx.set_global(Chosen(config.unwrap_or_default().app.theme));
+}
+
+/// Has every window take the colors of `theme`.
+pub fn choose(theme: Appearance, cx: &mut App) {
+    if cx.global::<Chosen>().0 == theme {
+        return;
+    }
+    cx.set_global(Chosen(theme));
+    shown::in_window(cx, |window, cx| {
+        cx.set_global(Colors::chosen(window, cx));
+        cx.refresh_windows();
+    });
+}
+
 impl Colors {
     /// The colors in use. The window sets them, and sets them again when the
     /// system's appearance changes.
     pub fn get(cx: &App) -> Self {
         *cx.global()
+    }
+
+    /// The colors for a window: as the user chose, and otherwise as the system is.
+    pub fn chosen(window: &Window, cx: &App) -> Self {
+        let system = window.appearance();
+        Self::of(match cx.global::<Chosen>().0 {
+            Appearance::System => system,
+            Appearance::Dark => WindowAppearance::Dark,
+            Appearance::Light => WindowAppearance::Light,
+        })
     }
 
     /// The colors for the system's appearance.
@@ -184,6 +221,29 @@ impl Colors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn a_chosen_theme_shows_at_once_and_the_system_s_comes_back(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| cx.set_global(Chosen(Appearance::System)));
+        let cx = cx.add_empty_window();
+        let system = cx.update(|window, cx| {
+            cx.set_global(Colors::chosen(window, cx));
+            shown::set(window, cx);
+            window.appearance()
+        });
+        let after = |theme: Appearance, cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| choose(theme, cx));
+            cx.run_until_parked();
+            cx.update(|_, cx| Colors::get(cx))
+        };
+        for (theme, shown) in [
+            (Appearance::Light, WindowAppearance::Light),
+            (Appearance::Dark, WindowAppearance::Dark),
+            (Appearance::System, system),
+        ] {
+            assert_eq!(after(theme, cx), Colors::of(shown), "{theme:?}");
+        }
+    }
 
     #[test]
     fn follows_the_system() {

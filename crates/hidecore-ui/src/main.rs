@@ -21,6 +21,7 @@ mod icons;
 mod images;
 #[cfg(target_os = "linux")]
 mod instance;
+mod layout;
 mod list;
 mod machine;
 mod machines;
@@ -29,6 +30,7 @@ mod menu_bar;
 mod networks;
 mod new_machine;
 mod pane;
+mod placement;
 mod projects;
 mod prompt;
 mod remembered;
@@ -48,7 +50,7 @@ mod window;
 
 use std::sync::{Arc, OnceLock};
 
-use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
+use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, Window, actions};
 use gpui_platform::application;
 use image::RgbaImage;
 
@@ -76,7 +78,9 @@ actions!(
         FocusPrevious,
         Hide,
         HideOthers,
+        Minimize,
         Quit,
+        OpenGuide,
         OpenSettings,
         Paste,
         Redo,
@@ -86,8 +90,16 @@ actions!(
         ShowWelcome,
         ToggleSidebar,
         Undo,
+        Zoom,
     ]
 );
+
+/// Shows a section, by its place in the sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, gpui::Action)]
+#[action(namespace = hidecore, no_json)]
+struct ShowSection(usize);
+
+const GUIDE: &str = "https://youhide.github.io/hideCore/guide/";
 
 /// A shortcut with Command on macOS, and with Control elsewhere.
 macro_rules! command {
@@ -99,6 +111,19 @@ macro_rules! command {
         }
     };
 }
+
+/// The sections', in the sidebar's order.
+const SECTION_KEYS: [&str; 9] = [
+    command!("1"),
+    command!("2"),
+    command!("3"),
+    command!("4"),
+    command!("5"),
+    command!("6"),
+    command!("7"),
+    command!("8"),
+    command!("9"),
+];
 
 /// Where there is none, as over ssh, GPUI would go on without a window, and nobody
 /// would know.
@@ -152,10 +177,13 @@ fn main() {
             KeyBinding::new(command!("w"), CloseWindow, None),
             KeyBinding::new(command!("q"), Quit, None),
         ]);
+        let sections = SECTION_KEYS.into_iter().enumerate();
+        cx.bind_keys(sections.map(|(at, key)| KeyBinding::new(key, ShowSection(at), None)));
         #[cfg(target_os = "macos")]
         cx.bind_keys([
             KeyBinding::new("cmd-h", Hide, None),
             KeyBinding::new("alt-cmd-h", HideOthers, None),
+            KeyBinding::new("cmd-m", Minimize, None),
             KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
         ]);
         #[cfg(not(target_os = "macos"))]
@@ -167,13 +195,18 @@ fn main() {
         cx.on_action(|action: &OpenSettings, cx| window::hand_over(action, cx));
         cx.on_action(|action: &Search, cx| window::hand_over(action, cx));
         cx.on_action(|action: &ShowWelcome, cx| window::hand_over(action, cx));
+        cx.on_action(|action: &ShowSection, cx| window::hand_over(action, cx));
         cx.on_action(|action: &ToggleSidebar, cx| window::hand_over(action, cx));
+        cx.on_action(|_: &OpenGuide, cx| cx.open_url(GUIDE));
+        cx.on_action(|_: &Minimize, cx| in_front(cx, |window| window.minimize_window()));
+        cx.on_action(|_: &Zoom, cx| in_front(cx, |window| window.zoom_window()));
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &Hide, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
         prompt::init(cx);
         remembered::init(cx);
+        theme::init(cx);
         // Opened so when the user logs in (ADR 0035). On Linux no window can be hidden:
         // there is none until it is asked for.
         #[cfg(target_os = "linux")]
@@ -197,6 +230,17 @@ fn main() {
     });
 }
 
+/// Does something to the window in front, whichever it is.
+fn in_front(cx: &mut App, act: fn(&mut Window)) {
+    let Some(window) = cx.active_window() else {
+        return;
+    };
+    // Not while it is at work, as with the key that asked for this.
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, _| act(window));
+    });
+}
+
 /// The menu bar, which names what the sidebar does next.
 fn set_menus(sidebar_shows: bool, cx: &mut App) {
     let sidebar = if sidebar_shows {
@@ -204,11 +248,14 @@ fn set_menus(sidebar_shows: bool, cx: &mut App) {
     } else {
         "Show Sidebar"
     };
+    let sections = window::Section::numbered()
+        .map(|(at, section)| MenuItem::action(section.title(), ShowSection(at)));
     cx.set_menus([
         Menu::new("hideCore").items([
             MenuItem::action("About hideCore", About),
             #[cfg(target_os = "macos")]
             MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::separator(),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
             #[cfg(target_os = "macos")]
@@ -221,6 +268,7 @@ fn set_menus(sidebar_shows: bool, cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Quit hideCore", Quit),
         ]),
+        Menu::new("File").items([MenuItem::action("Close Window", CloseWindow)]),
         Menu::new("Edit").items([
             MenuItem::os_action("Undo", Undo, OsAction::Undo),
             MenuItem::os_action("Redo", Redo, OsAction::Redo),
@@ -232,9 +280,22 @@ fn set_menus(sidebar_shows: bool, cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Search", Search),
         ]),
-        Menu::new("View").items([MenuItem::action(sidebar, ToggleSidebar)]),
-        Menu::new("Window").items([MenuItem::action("Close", CloseWindow)]),
-        Menu::new("Help").items([MenuItem::action("Welcome to hideCore", ShowWelcome)]),
+        Menu::new("View").items(
+            sections
+                .chain([
+                    MenuItem::separator(),
+                    MenuItem::action(sidebar, ToggleSidebar),
+                ])
+                .collect::<Vec<_>>(),
+        ),
+        Menu::new("Window").items([
+            MenuItem::action("Minimize", Minimize),
+            MenuItem::action("Zoom", Zoom),
+        ]),
+        Menu::new("Help").items([
+            MenuItem::action("hideCore Guide", OpenGuide),
+            MenuItem::action("Welcome to hideCore", ShowWelcome),
+        ]),
     ]);
 }
 
