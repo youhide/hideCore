@@ -29,6 +29,19 @@ export PATH="$PATH:$HOME/.hidecore/bin"
   shell's settings.
 - **Does hideCore run?** `hidecore start` starts it, or says why it cannot.
 
+## docker pull says "error getting credentials"
+
+Another engine that was on your Mac kept registry passwords with a program of its own. It took the program
+along when it was removed, and left its name in Docker's settings. hideCore 0.3.0 and earlier bring none, and
+even public images fail. With [Homebrew](https://brew.sh):
+
+```bash
+brew install docker-credential-helper
+```
+
+If the message names `docker-credential-desktop`, open `~/.docker/config.json` as well, and change
+`"credsStore": "desktop"` to `"credsStore": "osxkeychain"`.
+
 ## My containers or images are gone
 
 You are probably looking at another engine. Each has its own. See `docker context ls`, and
