@@ -5,7 +5,7 @@ Containers are for `docker`. `hidecore` is for hideCore itself.
 It is there in every terminal opened after hideCore's first start. If yours does not find it, it is
 `~/.hidecore/bin/hidecore`, and on Windows `%LOCALAPPDATA%\Programs\hideCore\bin\hidecore.exe`.
 
-On Windows, `migrate`, `machine`, `shell`, `ssh` and `delete` are not there yet.
+On Windows, `migrate`, `machine`, `shell` and `ssh` are not there yet.
 
 ## Start, stop and look
 
