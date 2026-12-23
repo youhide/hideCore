@@ -31,7 +31,6 @@ impl Kind for Images {
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Images,
         about: "No container is made of these, running or not.",
-        lost: "An image you did not push has to be built again.",
     });
     const VERBS: usize = 1;
     const HINT: &'static str = "Try: docker pull alpine";
@@ -103,6 +102,10 @@ impl Kind for Images {
             format!("Delete the image {}?", Self::name(used)),
             format!("{tags}{users}An image you did not push has to be built again."),
         )
+    }
+
+    fn lost(_: Verb, _: &[Used<Image>]) -> String {
+        "An image you did not push has to be built again.".to_owned()
     }
 }
 

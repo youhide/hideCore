@@ -32,7 +32,6 @@ impl Kind for Containers {
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Containers,
         about: "These do not run.",
-        lost: "What they wrote outside their volumes is lost. The volumes and the images stay.",
     });
     const VERBS: usize = 4;
     const SHELL: bool = true;
@@ -100,6 +99,18 @@ impl Kind for Containers {
                 "{running}What it wrote outside its volumes is lost. The volumes and the image \
                  stay."
             ),
+        )
+    }
+
+    fn lost(_: Verb, items: &[Container]) -> String {
+        let running = items.iter().any(|item| item.state.is_up());
+        let killed = if running {
+            "Those that run now will be killed. "
+        } else {
+            ""
+        };
+        format!(
+            "{killed}What they wrote outside their volumes is lost. The volumes and the images stay."
         )
     }
 }

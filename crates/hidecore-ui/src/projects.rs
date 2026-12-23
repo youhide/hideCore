@@ -94,6 +94,12 @@ impl Kind for Projects {
             ),
         )
     }
+
+    fn lost(_: Verb, _: &[Project]) -> String {
+        "Their containers and networks go, as with docker compose down. Their volumes, images \
+         and files stay, and docker compose up brings them back."
+            .to_owned()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

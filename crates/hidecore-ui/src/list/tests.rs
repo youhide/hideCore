@@ -126,10 +126,12 @@ fn is_open(list: &Entity<List<Networks>>, cx: &VisualTestContext) -> bool {
 fn the_right_button_opens_the_menu_of_what_is_under_it(cx: &mut TestAppContext) {
     let (list, cx) = show(cx);
     press(row(2), MouseButton::Right, cx);
-    let of = list.read_with(cx, |list, _| list.menu.as_ref().map(|menu| menu.of.clone()));
+    let of = list.read_with(cx, |list, _| {
+        list.menu.as_ref().map(|menu| menu.of.join(" "))
+    });
     assert_eq!(of.as_deref(), Some("three-id"));
     // It is about that row, and chooses none.
-    assert!(list.read_with(cx, |list, _| list.selected.is_none()));
+    assert!(list.read_with(cx, |list, _| list.chosen.ids().is_empty()));
     let copy = cx.debug_bounds("menu: Copy ID").expect("the copies");
     let delete = cx.debug_bounds("menu: Delete…").expect("the verbs");
     // What loses something is not where the keyboard begins.
@@ -164,7 +166,7 @@ fn the_keyboard_does_what_the_mouse_does(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("up down");
     }
     cx.simulate_keystrokes("menu escape down");
-    let selected = list.read_with(cx, |list, _| list.selected.clone());
+    let selected = list.read_with(cx, |list, _| list.chosen.one().cloned());
     assert_eq!(selected.as_deref(), Some("two-id"));
 
     // Deleting asks first, from the menu as from the key.
@@ -282,7 +284,8 @@ fn an_empty_page_makes_the_first_one(cx: &mut TestAppContext) {
     // Made, it opens as soon as Docker tells of it, and not before.
     making.update(cx, |_, cx| cx.emit(FormEvent::Made("shared-id".into())));
     cx.run_until_parked();
-    let selected = |cx: &VisualTestContext| list.read_with(cx, |list, _| list.selected.clone());
+    let selected =
+        |cx: &VisualTestContext| list.read_with(cx, |list, _| list.chosen.one().cloned());
     assert!(form(cx).is_none() && selected(cx).is_none());
     let store = list.read_with(cx, |list, _| list.store.clone());
     store.update(cx, |store, cx| {
@@ -311,7 +314,7 @@ fn a_form_gives_way_to_an_item_and_comes_back(cx: &mut TestAppContext) {
     assert!(list.read_with(cx, |list, _| list.form.is_none() && list.beside.is_none()));
     // The arrows are the list's.
     cx.simulate_keystrokes("down");
-    assert!(list.read_with(cx, |list, _| list.selected.is_some()));
+    assert!(list.read_with(cx, |list, _| list.chosen.one().is_some()));
 }
 
 #[gpui::test]
@@ -362,6 +365,7 @@ fn what_nothing_uses_is_shown_before_it_goes(cx: &mut TestAppContext) {
     while !work.read_with(cx, |work, _| work.is_over()) {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(50));
         cx.run_until_parked();
     }
     // There is no engine here. In sight it needs no line; out of sight it has one, until
@@ -394,4 +398,102 @@ fn many_names_are_not_all_said() {
     assert_eq!(names(&["a", "b"]), "a, b");
     let all = ["a"; 10];
     assert_eq!(names(&all), "a, a, a, a, a, a, a, a and 2 more");
+}
+
+fn chosen(list: &Entity<List<Networks>>, cx: &VisualTestContext) -> Vec<String> {
+    list.read_with(cx, |list, _| {
+        let mut ids = list.chosen.ids().to_vec();
+        ids.sort();
+        ids
+    })
+}
+
+#[gpui::test]
+fn several_are_chosen_with_the_mouse(cx: &mut TestAppContext) {
+    let (list, cx) = show(cx);
+    let more = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let up_close = |cx: &VisualTestContext| list.read_with(cx, |list, _| list.open.clone());
+    cx.simulate_click(row(1), Modifiers::default());
+    assert_eq!(up_close(cx).as_deref(), Some("one-id"));
+    cx.simulate_click(row(3), more);
+    assert_eq!(chosen(&list, cx), ["one-id", "two-id"]);
+    assert_eq!(up_close(cx), None, "none of several is up close");
+    cx.simulate_click(row(1), more);
+    assert_eq!(up_close(cx).as_deref(), Some("two-id"));
+    cx.simulate_click(row(0), Modifiers::shift());
+    assert_eq!(
+        chosen(&list, cx).len(),
+        2,
+        "from the last one pressed with the other key"
+    );
+
+    cx.simulate_click(row(1), Modifiers::default());
+    cx.simulate_click(row(3), Modifiers::shift());
+    assert_eq!(chosen(&list, cx), ["one-id", "three-id", "two-id"]);
+    // The menu of one of them is that of all, and that of another only its own.
+    press(row(2), MouseButton::Right, cx);
+    choose("menu: Copy Names", cx);
+    assert_eq!(copied(cx).as_deref(), Some("one\nthree\ntwo"));
+    press(row(0), MouseButton::Right, cx);
+    choose("menu: Copy Name", cx);
+    assert_eq!(copied(cx).as_deref(), Some("bridge"));
+    assert_eq!(chosen(&list, cx).len(), 3);
+
+    // One question for all, with their names.
+    let delete = cx.debug_bounds("several: Delete").expect("their button");
+    press(delete.center(), MouseButton::Left, cx);
+    let (question, lost) = cx.pending_prompt().expect("a question");
+    assert_eq!(question, "Delete 3 networks?");
+    assert!(lost.starts_with("one, three, two. "), "{lost}");
+    cx.simulate_prompt_answer("Delete");
+    cx.run_until_parked();
+    let problem = list.read_with(cx, |list, _| list.problem.clone().unwrap_or_default());
+    assert_eq!(problem.lines().count(), 3, "{problem}");
+}
+
+#[gpui::test]
+fn several_are_chosen_with_the_keyboard(cx: &mut TestAppContext) {
+    let (list, cx) = show(cx);
+    press(row(0), MouseButton::Left, cx);
+    cx.simulate_keystrokes("shift-down shift-down");
+    assert_eq!(chosen(&list, cx), ["bridge-id", "one-id", "three-id"]);
+    cx.simulate_keystrokes("shift-up secondary-c");
+    assert_eq!(copied(cx).as_deref(), Some("bridge\none"));
+
+    // Docker's own is no part of what goes.
+    cx.simulate_keystrokes("secondary-a");
+    assert_eq!(chosen(&list, cx).len(), 4);
+    // In the menu it is the last.
+    for keys in ["delete", "menu up enter"] {
+        cx.simulate_keystrokes(keys);
+        let (question, _) = cx.pending_prompt().expect(keys);
+        assert_eq!(question, "Delete 3 networks?");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+    }
+
+    // What the search hides is chosen no longer.
+    list.update(cx, |list, cx| list.set_filter("t", cx));
+    cx.run_until_parked();
+    assert_eq!(chosen(&list, cx), ["three-id", "two-id"]);
+    cx.simulate_keystrokes("escape");
+    assert!(chosen(&list, cx).is_empty());
+    cx.simulate_keystrokes("down");
+    assert_eq!(chosen(&list, cx), ["three-id"]);
+}
+
+#[gpui::test]
+fn beside_the_rows_the_menu_is_the_page_s(cx: &mut TestAppContext) {
+    let (list, cx) = show(cx);
+    let below = point(px(60.), px(400.));
+    press(below, MouseButton::Right, cx);
+    choose("menu: Select All", cx);
+    assert_eq!(chosen(&list, cx).len(), 4);
+    press(below, MouseButton::Right, cx);
+    choose("menu: New Network", cx);
+    assert!(list.read_with(cx, |list, _| matches!(list.beside, Some(Beside::Form))));
+    // Its first field has the keyboard, and not the list, which had it before the menu.
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(chosen(&list, cx).len(), 0);
 }

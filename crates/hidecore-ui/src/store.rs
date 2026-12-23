@@ -8,13 +8,19 @@ use std::sync::Mutex;
 
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
-use gpui::{App, AppContext as _, Context, Entity, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task};
 use hidecore_client::docker::Engine;
 use hidecore_client::live::{Action, Live, Snapshot, Sockets};
 use hidecore_core::paths::Paths;
 
 use crate::daemon::{self, Start};
 use crate::work::{Job, Work};
+
+/// Work goes on, or is over.
+#[derive(Clone, Copy)]
+pub struct WorkNews;
+
+impl EventEmitter<WorkNews> for Store {}
 
 type AskDocker = Box<dyn FnOnce(&Engine) -> io::Result<()> + Send>;
 
@@ -226,11 +232,12 @@ impl Store {
             if work.read(cx).is_forgotten() {
                 this.works.retain(|(_, one)| *one != work);
             }
-            cx.notify();
+            // Not a change of the store: every list would be read again for each word.
+            cx.emit(WorkNews);
         })
         .detach();
         self.works.push((kind, work.clone()));
-        cx.notify();
+        cx.emit(WorkNews);
         work
     }
 
