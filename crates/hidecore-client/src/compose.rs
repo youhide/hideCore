@@ -218,7 +218,7 @@ pub fn delete(
     // By its name alone Docker knows what is of it, also without its file.
     command.args(["--project-name", name, "down", "--remove-orphans"]);
     // Not where the file of another may be found: Compose looks in the folders above too.
-    command.current_dir("/");
+    command.current_dir(command_line::bare_folder());
     worker.run(&mut command).map_err(missing)?;
     worker.step("Deleting the volumes");
     let total = volumes.len() as u64;

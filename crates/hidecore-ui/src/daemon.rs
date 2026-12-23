@@ -118,12 +118,7 @@ pub fn allow_machines() -> io::Result<()> {
 fn run(command: &Path, args: &[&str]) -> io::Result<()> {
     let mut command = Command::new(command);
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        /// No window for a program of the console: `CREATE_NO_WINDOW`.
-        const NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(NO_WINDOW);
-    }
+    hidecore_platform::windows::without_window(&mut command);
     let output = command
         .args(args)
         .stdin(Stdio::null())

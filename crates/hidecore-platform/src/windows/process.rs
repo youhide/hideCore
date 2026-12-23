@@ -30,6 +30,11 @@ pub fn write_errors_to(file: File) -> io::Result<()> {
     worked(unsafe { SetStdHandle(STD_ERROR_HANDLE, file.into_raw_handle()) })
 }
 
+/// Has a program of the console open no window for itself, whoever starts it.
+pub fn without_window(command: &mut Command) -> &mut Command {
+    command.creation_flags(CREATE_NO_WINDOW)
+}
+
 /// Starts a program that outlives this one and its terminal, without a window.
 ///
 /// Whoever reads what this process says waits for the end of everybody who could still

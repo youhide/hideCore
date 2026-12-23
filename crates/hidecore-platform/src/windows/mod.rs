@@ -23,7 +23,9 @@ mod zone;
 
 pub use desktop::{Changes, Taskbar, reduces_motion};
 pub use job::Job;
-pub use process::{Waiting, hold_alone, start_apart, tell_of_environment, write_errors_to};
+pub use process::{
+    Waiting, hold_alone, start_apart, tell_of_environment, without_window, write_errors_to,
+};
 pub use rights::{new_file, only_users};
 pub use trust::trusted;
 pub use user::{environment, is_raised};

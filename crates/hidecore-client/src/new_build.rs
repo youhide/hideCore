@@ -86,7 +86,26 @@ impl NewBuild {
                 return Err("An argument has a character that it cannot have".to_owned());
             }
         }
+        if cfg!(windows)
+            && let Some((one, other)) = self.alike()
+        {
+            return Err(format!(
+                "The arguments {one} and {other} differ only in their capitals, and Windows \
+                 would give both the same value. Give one of them a default in the Dockerfile"
+            ));
+        }
         Ok(())
+    }
+
+    /// Two arguments that go through the environment and would be one variable where names
+    /// do not differ by their capitals.
+    fn alike(&self) -> Option<(&str, &str)> {
+        let mut known = BTreeMap::new();
+        let mut names = self.arguments.keys().filter(|name| !is_docker_s(name));
+        names.find_map(|name| {
+            let before = known.insert(name.to_uppercase(), name)?;
+            Some((before.as_str(), name.as_str()))
+        })
     }
 
     /// What it is called: the image it makes, or else its folder.
@@ -146,7 +165,21 @@ fn is_docker_s(name: &str) -> bool {
         "GODEBUG",
         "LD_PRELOAD",
     ];
+    // Docker and its plugins find their own files by these.
+    let windows = [
+        "SYSTEMROOT",
+        "WINDIR",
+        "TEMP",
+        "TMP",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PATHEXT",
+        "COMSPEC",
+    ];
     name.ends_with("_PROXY")
+        || (cfg!(windows) && windows.contains(&name.as_str()))
         || own.contains(&name.as_str())
         || begins.iter().any(|begin| name.starts_with(begin))
 }
@@ -284,6 +317,24 @@ mod tests {
         pairs
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn names_that_windows_takes_for_one() {
+        let alike = |names: &[&str]| {
+            let arguments = names
+                .iter()
+                .map(|name| ((*name).to_owned(), "1".to_owned()));
+            let new = NewBuild {
+                arguments: arguments.collect(),
+                ..Default::default()
+            };
+            new.alike().map(|(one, other)| format!("{one} {other}"))
+        };
+        assert_eq!(alike(&["TAG", "OTHER", "tag"]).as_deref(), Some("TAG tag"));
+        assert_eq!(alike(&["TAG", "TAGS"]), None);
+        // Those are words of the command, and stay two.
+        assert_eq!(alike(&["HTTP_PROXY", "http_proxy"]), None);
     }
 
     #[test]
