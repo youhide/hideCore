@@ -1,36 +1,133 @@
 //! The Builds section: what Docker built and is building, and one build up
 //! close, with its steps and their output as they come.
 
+mod cache;
+mod new;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
 use gpui::{
-    ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, IntoElement,
-    ListHorizontalSizingBehavior, Render, Role, SharedString, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, IntoElement,
+    ListHorizontalSizingBehavior, PromptButton, PromptLevel, Render, Role, SharedString,
+    Subscription, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidecore_client::builds::{Build, BuildState, Progress, Step};
+use hidecore_client::hidden::{self, Hidden};
+use hidecore_client::images::Name;
 use hidecore_client::live::{Action, Building, Snapshot};
+use hidecore_client::model::Image;
+use hidecore_client::new_build::{self, NewBuild};
 use hidecore_client::show::{self, BuildColumn as Column, Mood};
 use hidecore_client::time::Time;
 
+use self::cache::CachePane;
+use self::new::NewBuildForm;
 use crate::engine;
-use crate::form::NoForm;
-use crate::list::{Cell, Kind, Verb};
+use crate::extra::{Does, Extra, Offer};
+use crate::icons::Icon;
+use crate::list::{Cell, Kind, ListEvent, Verb, names};
 use crate::pane::{self, LINE_HEIGHT, Pane, PaneEvent, code_line, group, pair};
 use crate::scroll_bar;
 use crate::store::{Deed, Store};
 use crate::table::Width;
 use crate::theme::Colors;
 use crate::widgets::{button, dot};
+use crate::work::Job;
 
 /// The column of the steps' times.
 const TIME_WIDTH: f32 = 64.;
 
 pub struct Builds;
 
+/// Builds a folder, with how it goes. The values of its arguments are in none of it.
+fn job(new: NewBuild) -> Job {
+    let name = new.name();
+    Job::new(
+        format!("Building {name}"),
+        format!("build {name}"),
+        move |sockets, worker| new_build::build(&sockets.docker, &new, worker),
+    )
+}
+
+/// Which of these names another image has here than those in `own`, and would lose.
+fn taken(names: &[String], own: &[String], images: &[Image]) -> Vec<String> {
+    let names = names.iter().filter_map(|name| Name::parse(name).ok());
+    names
+        .filter(|name| {
+            let holder = name.holder(images);
+            holder.is_some_and(|image| !own.contains(&image.id))
+        })
+        .map(|name| name.to_string())
+        .collect()
+}
+
+/// The question before a build that takes names from other images.
+fn build_over(
+    name: &str,
+    taken: &[String],
+    window: &mut Window,
+    cx: &mut App,
+) -> impl Future<Output = bool> + use<> {
+    let all: Vec<_> = taken.iter().map(String::as_str).collect();
+    let lost = match &all[..] {
+        [one] => format!(
+            "{one} is the name of an image here. If the build ends well, the name goes to the \
+             new one, and that one stays without it."
+        ),
+        all => format!(
+            "Images here have these names: {}. If the build ends well, they go to the new one, \
+             and those stay without them.",
+            names(all)
+        ),
+    };
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        &format!("Build {name}?"),
+        Some(&lost),
+        &[PromptButton::ok("Build"), PromptButton::cancel("Cancel")],
+        cx,
+    );
+    async move { answer.await == Ok(0) }
+}
+
+/// Builds it once more, as it was asked for then.
+fn build_again(build: &Build) -> Offer {
+    let new = NewBuild::again(build);
+    let off = new.as_ref().err().map(|why| (*why).into());
+    let (new, own) = (new.unwrap_or_default(), build.made.clone());
+    let call = move |store: &Entity<Store>, window: &mut Window, cx: &mut App| {
+        let taken = taken(&new.names, &own, &store.read(cx).snapshot().images);
+        let (store, new, name) = (store.clone(), new.clone(), new.name());
+        let begin = move |cx: &mut App| {
+            store.update(cx, |store, cx| {
+                store.begin_in_sight(Builds::NAME, job(new), cx)
+            });
+        };
+        if taken.is_empty() {
+            return begin(cx);
+        }
+        let yes = build_over(&name, &taken, window, cx);
+        cx.spawn(async move |cx| {
+            if yes.await {
+                cx.update(begin);
+            }
+        })
+        .detach();
+    };
+    Offer {
+        off,
+        ..Offer::new("Build Again", Does::Call(Rc::new(call))).icon(Icon::Restart)
+    }
+}
+
 impl Kind for Builds {
     type Item = Build;
     type Column = Column;
     type Pane = BuildPane;
-    type Form = NoForm;
+    type Form = NewBuildForm;
 
     const NAME: &'static str = "builds";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[
@@ -39,8 +136,10 @@ impl Kind for Builds {
         (Column::Took, "Took", Width::Fixed(110.)),
         (Column::Started, "Started", Width::Fixed(150.)),
     ];
+    const MAKES: Option<&'static str> = Some("Build a Folder");
     const VERBS: usize = 1;
-    const HINT: &'static str = "What docker build and docker compose build make shows here.";
+    const HINT: &'static str =
+        "Build a folder with a Dockerfile. What terminals build shows here too.";
 
     fn order() -> (Column, bool) {
         (Column::Started, true)
@@ -92,6 +191,52 @@ impl Kind for Builds {
         }
     }
 
+    fn extras(build: &Build, snapshot: &Snapshot) -> Vec<Extra> {
+        let image = snapshot
+            .images
+            .iter()
+            .find(|image| build.made.contains(&image.id));
+        let show = match image {
+            Some(image) => Does::Tell(ListEvent::Image(image.id.clone())),
+            None => Does::Open(Vec::new()),
+        };
+        let none = match (image, &build.state) {
+            (Some(_), _) => None,
+            (None, BuildState::Done) if !build.images.is_empty() => Some("it is gone".into()),
+            (None, _) => Some("it made none".into()),
+        };
+        let folder = build.folder.clone().map(PathBuf::from);
+        let not_here = folder.is_none().then(|| "not from a folder here".into());
+        let open = move |_: &Entity<Store>, _: &mut Window, cx: &mut App| {
+            if let Some(folder) = &folder {
+                cx.open_with_system(folder);
+            }
+        };
+        vec![
+            build_again(build).into(),
+            Extra::Rule,
+            Offer {
+                off: none,
+                ..Offer::new("Show Image", show).icon(Icon::Images)
+            }
+            .into(),
+            Offer::new("Output", Does::Look(STEPS))
+                .icon(Icon::File)
+                .into(),
+            Offer {
+                off: not_here,
+                ..Offer::new("Open Folder", Does::Call(Rc::new(open))).icon(Icon::Folder)
+            }
+            .into(),
+        ]
+    }
+
+    fn of_page() -> Vec<Offer> {
+        vec![Offer::edit("Build Cache…", |store, _, cx| {
+            CachePane::new(store, cx)
+        })]
+    }
+
     fn action(_: Verb, build: &Build) -> Deed {
         Action::RemoveBuild(build.id.clone()).into()
     }
@@ -114,7 +259,9 @@ enum Tab {
     Overview,
 }
 
-const TABS: [(Tab, &str); 2] = [(Tab::Steps, "Steps"), (Tab::Overview, "Overview")];
+/// The tab with the steps and what they wrote.
+const STEPS: &str = "Steps";
+const TABS: [(Tab, &str); 2] = [(Tab::Steps, STEPS), (Tab::Overview, "Overview")];
 
 pub struct BuildPane {
     store: Entity<Store>,
@@ -146,6 +293,12 @@ impl Pane for BuildPane {
         self.steps = StepsView::open(&self.store, &id, cx);
         self.id = id;
         self.refresh(cx);
+    }
+
+    fn look(&mut self, tab: &'static str, cx: &mut Context<Self>) {
+        if let Some((tab, _)) = TABS.iter().find(|(_, title)| *title == tab) {
+            self.select(*tab, cx);
+        }
     }
 }
 
@@ -197,8 +350,13 @@ impl BuildPane {
         groups.push(group("Made from", colors).children(facts(&source)));
         if !build.arguments.is_empty() {
             let arguments = build.arguments.iter();
-            let arguments =
-                arguments.map(|(name, value)| pair(name.clone(), value.clone(), colors));
+            let arguments = arguments.map(|(name, value)| {
+                let value = match hidden::is_secret(name, value) {
+                    true => "hidden".to_owned(),
+                    false => value.clone(),
+                };
+                pair(name.clone(), value, colors)
+            });
             groups.push(group("Arguments", colors).children(arguments));
         }
         groups.push(group("Build", colors).children(facts(&run)));
@@ -249,6 +407,8 @@ impl Render for BuildPane {
 /// The steps of a build, each with its output under it.
 struct StepsView {
     building: Building,
+    /// What it was given, for its output and for its errors.
+    hidden: (Hidden, Hidden),
     /// Where the rows ended in the last frame, to tell when there are more.
     end: usize,
     scroll: UniformListScrollHandle,
@@ -300,9 +460,15 @@ fn step_state(step: &Step, building: bool) -> (&'static str, Mood) {
 impl StepsView {
     fn open(store: &Entity<Store>, id: &str, cx: &mut gpui::App) -> Option<Entity<Self>> {
         let building = store.read(cx).live()?.build(id);
+        let builds = store.read(cx).snapshot().builds.clone();
+        let build = builds.iter().find(|build| build.id == id);
+        let arguments = build.map(|build| &build.arguments);
+        let hidden = arguments.map(|given| (Hidden::secrets(given), Hidden::all(given)));
+        let hidden = hidden.unwrap_or_default();
         let store = store.clone();
         Some(cx.new(|cx| Self {
             building,
+            hidden,
             end: 0,
             scroll: UniformListScrollHandle::new(),
             _news: cx.observe(&store, |_, _, cx| cx.notify()),
@@ -311,15 +477,16 @@ impl StepsView {
 
     fn copy(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let mut text = String::new();
+        let (secrets, all) = &self.hidden;
         for step in &self.building.progress().steps {
-            text.push_str(&step.name);
+            text.push_str(&secrets.hide(&step.name));
             text.push('\n');
             for line in &step.lines {
-                text.push_str(&line.text);
+                text.push_str(&secrets.hide(&line.text));
                 text.push('\n');
             }
             if let Some(error) = &step.error {
-                text.push_str(error);
+                text.push_str(&all.hide(error));
                 text.push('\n');
             }
             text.push('\n');
@@ -327,10 +494,17 @@ impl StepsView {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
-    fn render_row(progress: &Progress, at: usize, colors: Colors) -> Option<gpui::AnyElement> {
+    fn render_row(
+        &self,
+        progress: &Progress,
+        at: usize,
+        colors: Colors,
+    ) -> Option<gpui::AnyElement> {
+        let (secrets, all) = &self.hidden;
         let (index, line) = match row(&progress.steps, at)? {
             Row::Step(index) => {
                 let step = &progress.steps[index];
+                let name = secrets.hide(&step.name).into_owned();
                 let (state, mood) = step_state(step, !progress.ended);
                 let took = match (step.cached, step.seconds(Time::now())) {
                     (true, _) => "cached".to_owned(),
@@ -341,7 +515,7 @@ impl StepsView {
                     div()
                         .id(at)
                         .role(Role::ListItem)
-                        .aria_label(format!("{}. {state} {took}", step.name))
+                        .aria_label(format!("{name}. {state} {took}"))
                         .flex()
                         .items_center()
                         .gap_2()
@@ -363,7 +537,7 @@ impl StepsView {
                             div()
                                 .font_weight(FontWeight::MEDIUM)
                                 .when(step.started.is_none(), |name| name.text_color(colors.muted))
-                                .child(step.name.clone()),
+                                .child(name),
                         )
                         .into_any_element(),
                 );
@@ -374,8 +548,11 @@ impl StepsView {
         let step = &progress.steps[index];
         let (text, bad) = match line {
             // Compilers write what is not an error there too.
-            Some(line) => (step.lines[line].text.clone(), false),
-            None => (step.error.clone().unwrap_or_default(), true),
+            Some(line) => (secrets.hide(&step.lines[line].text).into_owned(), false),
+            None => {
+                let error = step.error.as_deref().unwrap_or_default();
+                (all.hide(error).into_owned(), true)
+            }
         };
         let color = if bad { colors.bad } else { colors.muted };
         Some(
@@ -445,7 +622,7 @@ impl Render for StepsView {
                 let colors = Colors::get(cx);
                 let progress = this.building.progress();
                 range
-                    .filter_map(|at| Self::render_row(&progress, at, colors))
+                    .filter_map(|at| this.render_row(&progress, at, colors))
                     .collect::<Vec<_>>()
             }),
         )
@@ -474,41 +651,5 @@ impl Render for StepsView {
                     ),
             )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rows_of_steps_and_their_output() {
-        let line = || hidecore_client::logs::LogLine {
-            text: String::new(),
-            time: None,
-            is_error: false,
-            source: "".into(),
-        };
-        let step = |lines: usize, error: bool| {
-            let mut step = Step::default();
-            step.lines.extend((0..lines).map(|_| line()));
-            step.error = error.then(String::new);
-            step
-        };
-        let steps = [step(2, false), step(0, false), step(1, true)];
-        let all: Vec<_> = (0..).map_while(|at| row(&steps, at)).collect();
-        assert_eq!(
-            all,
-            [
-                Row::Step(0),
-                Row::Line(0, 0),
-                Row::Line(0, 1),
-                Row::Step(1),
-                Row::Step(2),
-                Row::Line(2, 0),
-                Row::Error(2),
-            ]
-        );
-        assert_eq!(all.len(), steps.iter().map(rows).sum::<usize>());
     }
 }
