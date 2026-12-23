@@ -204,7 +204,7 @@ fn containers_that_write_stand_still_and_go_on() {
     let docker = Daemon::start(&[]);
     let engine = Engine::connect(&docker.socket()).unwrap();
     let folder = tempfile::tempdir().unwrap();
-    docker.docker(&["pull", "--quiet", BUSYBOX]);
+    docker.have(BUSYBOX);
     let run_one = |name: &str, args: &[&str], mount: &str| {
         let base = ["run", "-d", "--network=none", "--name", name, "-v", mount];
         let script = "trap exit TERM; while :; do date >> /data/log; sleep 0.01; done";
