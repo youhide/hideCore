@@ -128,6 +128,20 @@ impl Engine {
         self.exchange(method, &self.target(path, query), body, None)
     }
 
+    /// Sends a tar, which may take long, and so may the engine with it before it answers.
+    /// `open` gets what ends the request from another thread.
+    pub fn send(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        tar: &mut dyn Read,
+        open: impl FnOnce(Stopper) -> io::Result<()>,
+    ) -> io::Result<Body> {
+        let stream = self.open()?;
+        open(Stopper(stream.try_clone()?))?;
+        self.exchange_on(stream, "POST", &self.target(path, query), Payload::Tar(tar))
+    }
+
     /// Attaches to a container: its framed output, and its input.
     pub fn attach(&self, container: &str, stdin: bool) -> io::Result<(Frames, Socket)> {
         let mut query = vec![("stream", "1"), ("stdout", "1"), ("stderr", "1")];
@@ -196,8 +210,18 @@ impl Engine {
         body: Payload,
         timeout: Option<Duration>,
     ) -> io::Result<Body> {
-        let mut stream = self.open()?;
+        let stream = self.open()?;
         stream.set_read_timeout(timeout)?;
+        self.exchange_on(stream, method, target, body)
+    }
+
+    fn exchange_on(
+        &self,
+        mut stream: Socket,
+        method: &str,
+        target: &str,
+        body: Payload,
+    ) -> io::Result<Body> {
         write!(
             stream,
             "{method} {target} HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n"

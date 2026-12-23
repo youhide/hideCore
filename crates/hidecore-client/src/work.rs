@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::docker::Body;
+use crate::docker::{Body, Stopper};
 use crate::logs::{Lines, LogLine};
 
 /// Between two words about how much is done.
@@ -257,6 +257,16 @@ impl Worker {
     ///
     /// The command is never told of, here or in a log: a secret may be in it.
     pub fn run(&self, command: &mut Command) -> io::Result<()> {
+        self.run_heard(command, |_| true)
+    }
+
+    /// [`Self::run`], with each line given to `hear` before anybody else has it. It may
+    /// tell from it how much is done, change it, or say that it is no output.
+    pub fn run_heard(
+        &self,
+        command: &mut Command,
+        hear: impl Fn(&mut LogLine) -> bool + Sync,
+    ) -> io::Result<()> {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -276,8 +286,8 @@ impl Worker {
                 .wait_for(Box::new(move || Program::end(program)))
         };
         let last = thread::scope(|scope| {
-            let errors = scope.spawn(|| self.read(errors, true));
-            let _ = self.read(out, false);
+            let errors = scope.spawn(|| self.read(errors, true, &hear));
+            let _ = self.read(out, false, &hear);
             errors.join().expect("only reads")
         });
         let status = Program::wait(&program)?;
@@ -290,10 +300,16 @@ impl Worker {
     }
 
     /// Passes on what a program writes, and returns the last of it that is not empty.
-    fn read(&self, mut from: impl Read, is_error: bool) -> Option<String> {
+    fn read(
+        &self,
+        mut from: impl Read,
+        is_error: bool,
+        hear: &impl Fn(&mut LogLine) -> bool,
+    ) -> Option<String> {
         let mut lines = Lines::default();
         let mut last = None;
-        let mut add = |new: Vec<LogLine>| {
+        let mut add = |mut new: Vec<LogLine>| {
+            new.retain_mut(hear);
             let mut texts = new.iter().rev().map(|line| line.text.trim());
             if let Some(text) = texts.find(|text| !text.is_empty()) {
                 last = Some(text.to_owned());
@@ -315,12 +331,22 @@ impl Worker {
         last
     }
 
+    /// Has a stop end a connection to Docker, which is what the job waits for now.
+    pub fn hold(&self, stopper: Stopper) -> io::Result<()> {
+        self.shared.wait_for(Box::new(move || drop(stopper)))
+    }
+
     /// Follows one of Docker's answers that goes on in lines of JSON, as those of a pull,
     /// a push and a load do: how much of all layers is there, and what else it says as
     /// output. A stop ends the connection, and Docker gives up with it.
     pub fn follow(&self, answer: Body) -> io::Result<()> {
-        let stopper = answer.stopper()?;
-        self.shared.wait_for(Box::new(move || drop(stopper)))?;
+        self.hold(answer.stopper()?)?;
+        self.follow_held(answer)
+    }
+
+    /// [`Self::follow`], for an answer whose connection a stop ends already: to
+    /// [hold](Self::hold) it twice would end it.
+    pub(crate) fn follow_held(&self, answer: Body) -> io::Result<()> {
         let mut layers = Layers::default();
         for line in BufReader::new(answer).lines() {
             let line = line?;
@@ -518,6 +544,22 @@ mod tests {
         let (_working, told) = script("exit 3");
         let error = end(&told).1.unwrap_err().to_string();
         assert_eq!(error, "it ended with exit code 3");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_it_writes_is_heard_before_it_is_told() {
+        let (_working, told) = start(|worker| {
+            let text = "echo waiting; echo 'the key is abc'; echo 'no abc' >&2; exit 1";
+            worker.run_heard(Command::new("sh").args(["-c", text]), |line| {
+                line.text = line.text.replace("abc", "…");
+                line.text != "waiting"
+            })
+        });
+        let (mut texts, result) = end(&told);
+        texts.sort();
+        assert_eq!(texts, ["no …", "the key is …"]);
+        assert_eq!(result.unwrap_err().to_string(), "no …");
     }
 
     #[cfg(unix)]
