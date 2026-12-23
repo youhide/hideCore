@@ -1,0 +1,16 @@
+version = 3
+root = "$S/c/containerd"
+state = "/run/hc-c"
+[grpc]
+  address = "/run/hc-c/containerd.sock"
+[plugins.'io.containerd.cri.v1.runtime']
+  restrict_oom_score_adj = true
+  [plugins.'io.containerd.cri.v1.runtime'.cni]
+    bin_dirs = ["$S/k3s/root/bin"]
+    conf_dir = "$S/c/data/agent/etc/cni/net.d"
+  [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
+    runtime_type = "io.containerd.runc.v2"
+    [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+      BinaryName = "$S/runc-here"
+[plugins.'io.containerd.cri.v1.images'.pinned_images]
+  sandbox = "docker.io/rancher/mirrored-pause:3.10.2"
