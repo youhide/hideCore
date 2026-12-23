@@ -46,7 +46,7 @@ release, and hideCore is to do the same. Three things are different here:
       the agent and waits for the daemon to be gone.
    c. **Exchange the two bundles in one step**, the new one under the app's
       name and the old one under the other (`renamex_np` with `RENAME_SWAP`).
-   d. Open the new app, which registers its agent and starts it, as at any
+   d. Once this app has quit, open the new app, which registers its agent and starts it, as at any
       start. The old one quits.
 
    No file inside a bundle is ever replaced, and no registered bundle is

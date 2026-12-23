@@ -276,7 +276,7 @@ impl Updates {
             let _ = this.update(cx, |this, cx| {
                 let version = &release.version;
                 let problem = match result {
-                    // The new one is open.
+                    // The new one is open, or opens once this one is gone.
                     Ok(()) => return cx.quit(),
                     Err(Failure::Kept(error)) => {
                         format!("Could not update to hideCore {version}: {error}")

@@ -34,7 +34,7 @@ pub trait Platform: Send + Sync {
     fn stop(&self, app: &Path) -> io::Result<()>;
     /// Starts the engine again.
     fn start(&self, app: &Path) -> io::Result<()>;
-    /// Opens the app, which starts its engine.
+    /// Opens the app, which starts its engine. It may wait for this one to be gone.
     fn open(&self, app: &Path) -> io::Result<()>;
 }
 
@@ -192,7 +192,7 @@ impl Updater {
     }
 
     /// Stops the engine, puts the new app in the place of this one and opens
-    /// it. This process should then quit.
+    /// it. This process has to quit then.
     pub fn apply(&self, ready: &Ready) -> Result<(), Failure> {
         let _busy = self.busy.lock().expect("never poisoned");
         let new = self.waiting();
