@@ -28,14 +28,14 @@ use self::doing::OpenMenu;
 use crate::SelectAll;
 use crate::chosen::Chosen;
 use crate::engine;
-use crate::extra::Extra;
+use crate::extra::{Extra, Offer};
 use crate::form::{Form, FormEvent};
 use crate::icons::Icon;
 use crate::menu::Menu;
 use crate::pane::{Pane, PaneEvent};
 use crate::scroll_bar;
 use crate::shown;
-use crate::store::{Deed, Store};
+use crate::store::{Deed, InSight, Store};
 use crate::table::{self, Width};
 use crate::theme::Colors;
 use crate::unused::{Leftovers, UnusedPane};
@@ -198,6 +198,11 @@ pub trait Kind: Sized + 'static {
     fn extras(_: &Self::Item, _: &Snapshot) -> Vec<Extra> {
         Vec::new()
     }
+    /// What can be done on the page besides, to none of its items: a button each under the
+    /// table, and a line of the menu beside the rows.
+    fn of_page() -> Vec<Offer> {
+        Vec::new()
+    }
     fn action(verb: Verb, item: &Self::Item) -> Deed;
     /// What to ask before a verb that [asks](Verb::asks), and what is lost.
     fn question(verb: Verb, item: &Self::Item) -> (String, String);
@@ -237,6 +242,8 @@ pub enum ListEvent {
     Machine(String),
     /// To show an image, by its ID.
     Image(String),
+    /// To run an image, by its name: the form for it.
+    Run(String),
     /// To show a project, by name.
     Project(String),
 }
@@ -264,7 +271,7 @@ pub struct List<K: Kind> {
     clock: Option<Task<()>>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
-    _news: Subscription,
+    _news: [Subscription; 2],
 }
 
 impl<K: Kind> EventEmitter<ListEvent> for List<K> {}
@@ -272,6 +279,11 @@ impl<K: Kind> EventEmitter<ListEvent> for List<K> {}
 impl<K: Kind> List<K> {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let news = cx.observe(&store, |this: &mut Self, _, cx| this.refresh(cx));
+        let begun = cx.subscribe(&store, |this: &mut Self, _, InSight(kind, work), cx| {
+            if *kind == K::NAME {
+                this.show_work(work.clone(), cx);
+            }
+        });
         Self {
             store,
             filter: String::new(),
@@ -288,7 +300,7 @@ impl<K: Kind> List<K> {
             clock: None,
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
-            _news: news,
+            _news: [news, begun],
         }
     }
 

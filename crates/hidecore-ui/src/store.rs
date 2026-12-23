@@ -23,6 +23,12 @@ pub struct WorkNews;
 
 impl EventEmitter<WorkNews> for Store {}
 
+/// Work that the page of a kind shows at once.
+#[derive(Clone)]
+pub struct InSight(pub &'static str, pub Entity<Work>);
+
+impl EventEmitter<InSight> for Store {}
+
 type AskDocker = Box<dyn FnOnce(&Engine) -> io::Result<()> + Send>;
 
 /// Something the engine is asked to do.
@@ -255,6 +261,13 @@ impl Store {
         .detach();
         self.works.push((kind, work));
         cx.emit(WorkNews);
+    }
+
+    /// [`Self::begin`], shown by the page of `kind` as if it had begun it: for what was asked
+    /// for first, such as where a file goes.
+    pub fn begin_in_sight(&mut self, kind: &'static str, job: Job, cx: &mut Context<Self>) {
+        let work = self.begin(kind, job, cx);
+        cx.emit(InSight(kind, work));
     }
 
     /// The work of a page, the oldest first.

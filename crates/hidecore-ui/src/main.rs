@@ -52,6 +52,8 @@ mod store;
 mod table;
 mod text_field;
 mod theme;
+#[cfg(test)]
+mod trial;
 mod unused;
 mod updates;
 mod volumes;

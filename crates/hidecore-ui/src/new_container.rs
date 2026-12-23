@@ -196,6 +196,13 @@ impl NewContainer {
         Self::empty(store, Some(again), window, cx)
     }
 
+    /// Begins with an image that was chosen elsewhere.
+    pub fn run_image(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.image.update(cx, |image, cx| image.set_text(name, cx));
+        self.problem = None;
+        cx.notify();
+    }
+
     /// Docker said what the container was made with.
     pub fn read(
         &mut self,
