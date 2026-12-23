@@ -37,6 +37,12 @@ On Linux `cpus` and `memory` limit everything in hideCore together, and `disk` m
 
 `rosetta = false` in the same group turns [Rosetta](processors.md#on-apple-silicon) off.
 
+## Docker
+
+**Docker commands** says whether the `docker` of your terminals goes to hideCore, and changes it. **Docker's
+address** copies what tools that know no contexts ask for: see
+[those tools](containers.md#tools-that-do-not-know-docker-contexts).
+
 ## When nothing uses it
 
 | In the app | `freeze` | What it does |
@@ -53,6 +59,8 @@ after = "5m"
 
 `after` is how long it waits. The next use of Docker wakes it either way. With **Pause too**, jobs inside
 containers that run by the clock stand still while it is paused.
+
+**Sleep** does it at once, and asks first if that stops something. **Wake Up** starts it again.
 
 ## Names and HTTPS
 
@@ -102,11 +110,17 @@ See [fast folders](files.md#fast-folders).
 ```toml
 [app]
 terminal = "iTerm"
+theme = "system"
+login = true
 menu_bar = true
 ```
 
 - `terminal` is where shells open: an app's name on a Mac, a program's on Linux. Without it, the system's
   choice.
+- `theme` is `"system"`, `"dark"` or `"light"`.
+- `login` starts hideCore when you log in, with its item in the menu bar or the tray and no window.
+  With `false`, it starts when you open it, and containers that ran before come back then. On Linux your
+  desktop's own list of startup programs can keep the item away and leave Docker as it is.
 - `menu_bar` keeps the app in the menu bar, or in the tray, when its window is closed. With `false`,
   closing the window quits the app. Containers go on either way.
 
