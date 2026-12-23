@@ -43,7 +43,7 @@ moving the boundary between crates, or defining a protocol.
 | [0029](0029-linux-packages-carry-one-folder.md) | Linux packages carry one folder, and the AppImage puts it in the user's | Accepted |
 | [0030](0030-docker-commands-go-to-hidecore.md) | Docker commands go to hideCore from its first start | Accepted |
 | [0031](0031-on-linux-a-machine-has-ids-of-its-own.md) | On Linux a machine has IDs of its own, and the user's only with a folder | Accepted |
-| [0032](0032-the-engine-trusts-what-the-user-added.md) | The engine trusts the certificates that the user's computer was given | Proposed |
+| [0032](0032-the-engine-trusts-what-the-user-added.md) | The engine trusts the certificates that the user's computer was given | Accepted |
 | [0033](0033-on-windows-the-box-runs-in-a-wsl-distribution.md) | On Windows the box runs in a WSL distribution of our own | Proposed |
 | [0034](0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md) | Docker's usual socket leads to hideCore when the user asks | Withdrawn |
 | [0035](0035-hidecore-starts-at-login-unless-told-not-to.md) | hideCore starts at login, unless told not to | Accepted |

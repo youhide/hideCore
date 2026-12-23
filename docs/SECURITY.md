@@ -112,6 +112,19 @@ The app looks into volumes and images through the agent, which has all of the VM
 - A copy on the Mac goes only into folders that the copy made. Names with `/`, `..` and the
   like end it; set-user bits are dropped; links are copied as links.
 
+## Certificates
+
+The engine trusts the CAs that were added to this computer, besides its own list
+([ADR 0032](adr/0032-the-engine-trusts-what-the-user-added.md)).
+
+- Who has the key of such a CA can already stand in for any site to this computer's programs. With
+  this they can for a registry too, on a network that they control. An image named by its digest is
+  checked by that. `[certificates] from_computer = false` turns it off.
+- hideCore only reads them. To add one takes the user's password, root, or whoever manages the
+  computer.
+- The files of `~/.docker/certs.d` go to the engine as well, keys among them. There they are in
+  memory only. A container with `--privileged` can read them, as it can all of the engine.
+
 ## Updates
 
 Over HTTPS only, for a version that is newer, with the size and the checksum that GitHub
