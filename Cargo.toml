@@ -82,6 +82,7 @@ unicode-segmentation = "1.14"
 # The system's own certificates: a company's network may add to them.
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 windows-registry = "0.101"
+windows-sys = "0.101"
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
