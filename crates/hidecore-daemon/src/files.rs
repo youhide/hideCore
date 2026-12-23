@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hidecore_core::drives;
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_platform::files::Stamp;
 use notify::event::ModifyKind;
@@ -109,13 +110,23 @@ pub async fn forward<B: Backend>(engine: Arc<Engine<B>>) {
     }
 }
 
+/// Where this computer has what the guest calls `source`: on Windows it is under another
+/// name there.
+fn here(source: &str) -> Option<PathBuf> {
+    if cfg!(windows) {
+        drives::out_of_box(source).map(PathBuf::from)
+    } else {
+        Some(source.into())
+    }
+}
+
 /// Watches what is wanted now, and stops watching the rest.
 fn rewatch(watcher: &mut impl Watcher, followed: &mut Followed, wanted: &Mounts) {
     let mounts = wanted
         .mounted
         .iter()
         .filter_map(|source| {
-            let real = Path::new(source).canonicalize().ok()?;
+            let real = here(source)?.canonicalize().ok()?;
             let file = !real.is_dir();
             Some(Mount {
                 source: source.clone(),
@@ -129,7 +140,7 @@ fn rewatch(watcher: &mut impl Watcher, followed: &mut Followed, wanted: &Mounts)
         folders: HashMap::new(),
     };
     for source in &wanted.folders {
-        if let Ok(real) = Path::new(source).canonicalize() {
+        if let Some(Ok(real)) = here(source).map(|here| here.canonicalize()) {
             now.folders.entry(real).or_default().insert(source.clone());
         }
     }
@@ -343,6 +354,26 @@ mod tests {
         let removed = [event(EventKind::Remove(RemoveKind::File), "/p/gone.js")];
         assert_eq!(real_changes(&removed, &mut sent, |_| true, stamp).len(), 1);
         assert!(real_changes(&removed, &mut sent, |_| true, stamp).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_of_the_box_is_watched_where_it_is() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("some code");
+        std::fs::create_dir(&folder).unwrap();
+        let source = drives::into_box(&folder.to_string_lossy()).unwrap();
+        let wanted = Mounts {
+            mounted: vec![source.clone()],
+            folders: vec![source.clone()],
+        };
+        let mut followed = Followed::default();
+        rewatch(&mut notify::NullWatcher, &mut followed, &wanted);
+        let real = folder.canonicalize().unwrap();
+        assert_eq!(watches(&followed), BTreeMap::from([(real.clone(), true)]));
+        let changed = BTreeSet::from([real.join("src").join("a.js")]);
+        let changed = map_back(&changed, &followed);
+        assert_eq!(changed, [format!("{source}/src/a.js")]);
     }
 
     #[test]

@@ -202,7 +202,7 @@ mod run {
         tokio::spawn(ports::forward(engine.clone(), web, for_machines));
         // On Linux the containers mount the folders themselves, whose events the
         // kernel raises.
-        if cfg!(target_os = "macos") {
+        if cfg!(not(target_os = "linux")) {
             tokio::spawn(files::forward(engine.clone()));
         }
         tokio::spawn(engine.clone().watch_idle(config.idle.clone()));
