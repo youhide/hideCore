@@ -1,25 +1,52 @@
 //! The Containers section.
 
+use std::rc::Rc;
+
+use gpui::{App, Entity, Window};
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::model::{Container, ContainerState};
 use hidecore_client::shell::Place;
 use hidecore_client::show::{self, ContainerColumn as Column};
 use hidecore_client::unused::What;
 
+use hidecore_client::containers;
+
 use crate::container::ContainerPane;
-use crate::form::NoForm;
-use crate::list::{Cell, Kind, Verb};
-use crate::store::Deed;
+use crate::extra::{Does, Extra, Offer};
+use crate::icons::Icon;
+use crate::list::{Cell, Kind, ListEvent, Verb};
+use crate::new_container::NewContainer;
+use crate::rename::Rename;
+use crate::store::{Deed, Store};
 use crate::table::Width;
 use crate::unused::Leftovers;
 
 pub struct Containers;
 
+const NOT_UP: &str = "it does not run";
+
+/// Opens a page in the browser, or a menu of them where there are several.
+pub fn open_pages(pages: Vec<String>) -> Offer {
+    const LABEL: &str = "Open in the Browser";
+    let open = |label: String, url: String| {
+        let open = move |_: &Entity<Store>, _: &mut Window, cx: &mut App| cx.open_url(&url);
+        Offer::new(label, Does::Call(Rc::new(open)))
+    };
+    if let [url] = &pages[..] {
+        return open(LABEL.to_owned(), url.clone());
+    }
+    let each = pages.into_iter().map(|url| {
+        let label = url.trim_start_matches("http://").to_owned();
+        open(label, url).into()
+    });
+    Offer::open(LABEL, each.collect(), "it has no pages")
+}
+
 impl Kind for Containers {
     type Item = Container;
     type Column = Column;
     type Pane = ContainerPane;
-    type Form = NoForm;
+    type Form = NewContainer;
 
     const NAME: &'static str = "containers";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[
@@ -29,6 +56,7 @@ impl Kind for Containers {
         (Column::Ports, "Ports", Width::Fixed(130.)),
         (Column::Created, "Created", Width::Fixed(120.)),
     ];
+    const MAKES: Option<&'static str> = Some("Run an Image");
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Containers,
         about: "These do not run.",
@@ -72,6 +100,70 @@ impl Kind for Containers {
             ContainerState::Dead => vec![Verb::Delete],
             _ => vec![Verb::Start, Verb::Delete],
         }
+    }
+
+    fn extras(item: &Container, snapshot: &Snapshot) -> Vec<Extra> {
+        let id = item.id.clone();
+        let mut opens = open_pages(show::pages(item, snapshot)).icon(Icon::Link);
+        let up = item.state.is_up();
+        if !up {
+            opens.off = Some(NOT_UP.into());
+        }
+        let logs = Offer::new("Logs", Does::Show("Logs")).icon(Icon::File);
+        let mut offers = vec![opens.into(), logs.into(), Extra::Rule];
+        // One that is paused can be resumed instead.
+        if item.state != ContainerState::Paused {
+            let id = id.clone();
+            let pause = Offer::docker(
+                "Pause",
+                "Pausing",
+                format!("pause {}", item.name),
+                move |engine| containers::pause(engine, &id),
+            );
+            let off = (item.state != ContainerState::Running).then(|| NOT_UP.into());
+            offers.push(
+                Offer {
+                    off,
+                    ..pause.icon(Icon::Pause)
+                }
+                .into(),
+            );
+        }
+        let (one, name) = (id.clone(), item.name.clone());
+        offers.push(
+            Offer::edit("Rename…", move |store, window, cx| {
+                Rename::new(store, one.clone(), name.clone(), window, cx)
+            })
+            .icon(Icon::Edit)
+            .into(),
+        );
+        let one = item.clone();
+        offers.push(
+            Offer::edit("Make Again…", move |store, window, cx| {
+                NewContainer::again(store, &one, window, cx)
+            })
+            .icon(Icon::Reset)
+            .into(),
+        );
+        offers.push(Extra::Rule);
+        let image = Does::Tell(ListEvent::Image(item.image_id.clone()));
+        let is_there = snapshot.images.iter().any(|one| one.id == item.image_id);
+        offers.push(
+            Offer {
+                off: (!is_there).then(|| "it is gone".into()),
+                ..Offer::new("Show Image", image).icon(Icon::Images)
+            }
+            .into(),
+        );
+        if let Some(project) = item.project() {
+            let project = Does::Tell(ListEvent::Project(project.to_owned()));
+            offers.push(
+                Offer::new("Show Project", project)
+                    .icon(Icon::Projects)
+                    .into(),
+            );
+        }
+        offers
     }
 
     fn action(verb: Verb, item: &Container) -> Deed {
