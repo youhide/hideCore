@@ -364,9 +364,12 @@ pub fn load(engine: &Engine, from: &Path, worker: &Worker) -> io::Result<()> {
         worker,
     };
     let query = [("quiet", "1")];
-    let answer = engine.send("/images/load", &query, &mut sending, |stopper| {
-        worker.hold(stopper)
-    })?;
+    let answer = engine.send(
+        "/images/load",
+        &query,
+        Payload::Tar(&mut sending),
+        |stopper| worker.hold(stopper),
+    )?;
     worker.follow_held(answer)
 }
 

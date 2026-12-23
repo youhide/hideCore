@@ -128,18 +128,18 @@ impl Engine {
         self.exchange(method, &self.target(path, query), body, None)
     }
 
-    /// Sends a tar, which may take long, and so may the engine with it before it answers.
-    /// `open` gets what ends the request from another thread.
+    /// Posts what may take long, to be sent or for the engine before it answers. `open` gets
+    /// what ends the request from another thread.
     pub fn send(
         &self,
         path: &str,
         query: &[(&str, &str)],
-        tar: &mut dyn Read,
+        body: Payload,
         open: impl FnOnce(Stopper) -> io::Result<()>,
     ) -> io::Result<Body> {
         let stream = self.open()?;
         open(Stopper(stream.try_clone()?))?;
-        self.exchange_on(stream, "POST", &self.target(path, query), Payload::Tar(tar))
+        self.exchange_on(stream, "POST", &self.target(path, query), body)
     }
 
     /// Attaches to a container: its framed output, and its input.
