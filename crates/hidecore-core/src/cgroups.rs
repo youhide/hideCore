@@ -48,37 +48,54 @@ pub fn kill(dir: &Path) -> io::Result<()> {
     fs::write(dir.join("cgroup.kill"), "1")
 }
 
-/// Ends what is in the cgroup at `dir`, and removes it with those below.
-pub fn clear(dir: &Path) -> io::Result<()> {
+/// Whether no process is left in the cgroup at `dir` and those below it.
+pub fn is_empty(dir: &Path) -> io::Result<bool> {
+    let events = fs::read_to_string(dir.join("cgroup.events"))?;
+    Ok(events.lines().any(|line| line == "populated 0"))
+}
+
+/// Ends what is in the cgroup at `dir`, if there is one, and waits until it has ended.
+pub fn end(dir: &Path) -> io::Result<()> {
     if !dir.exists() {
         return Ok(());
     }
     kill(dir)?;
     let deadline = Instant::now() + KILL_TIMEOUT;
-    loop {
-        match remove(dir) {
-            // Its processes are still on their way out.
-            Err(error)
-                if error.kind() == io::ErrorKind::ResourceBusy && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            result => return result,
+    // Its processes are on their way out.
+    while !is_empty(dir)? {
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("what ran in the box does not end"));
         }
+        std::thread::sleep(Duration::from_millis(5));
     }
+    Ok(())
 }
 
-fn remove(dir: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
+/// Ends what is in the cgroup at `dir`, and removes it with those below.
+pub fn clear(dir: &Path) -> io::Result<()> {
+    end(dir)?;
+    remove(dir)
+}
+
+/// Removes the cgroup at `dir` with those below it. Folders alone: the kernel's files go
+/// with them.
+pub(crate) fn remove(dir: &Path) -> io::Result<()> {
+    let gone = |error: io::Error| match error.kind() {
+        io::ErrorKind::NotFound => Ok(()),
+        _ => Err(error),
+    };
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => return gone(error),
+    };
+    for entry in entries {
         let entry = entry?;
+        // Of a link this says that it is one.
         if entry.file_type()?.is_dir() {
             remove(&entry.path())?;
         }
     }
-    match fs::remove_dir(dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
+    fs::remove_dir(dir).or_else(gone)
 }
 
 /// What all in it hold and have used. `None` where the kernel does not count it.
@@ -96,4 +113,22 @@ pub fn usage(dir: &Path) -> Option<VmUsage> {
 fn field(text: &str, name: &str) -> Option<u64> {
     let mut lines = text.lines().filter_map(|line| line.split_once(' '));
     lines.find(|(one, _)| *one == name)?.1.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cgroup_with_nobody_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(is_empty(dir.path()).is_err());
+        for (events, empty) in [
+            ("populated 0\nfrozen 0\n", true),
+            ("populated 1\nfrozen 0\n", false),
+        ] {
+            fs::write(dir.path().join("cgroup.events"), events).unwrap();
+            assert_eq!(is_empty(dir.path()).unwrap(), empty);
+        }
+    }
 }

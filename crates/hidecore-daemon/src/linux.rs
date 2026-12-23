@@ -76,7 +76,7 @@ impl Host {
                 base: paths.data_dir.join("guest").join(name(&packed)?),
                 data: paths.data_dir.join("data"),
                 run: paths.run_dir.join("box"),
-                cgroup: take(&cgroup)?.join("box"),
+                cgroup: take(&cgroup)?.join(boxed::CGROUP),
                 pasta: if pasta.is_file() {
                     pasta
                 } else {
@@ -178,12 +178,33 @@ fn take(dir: &Path) -> io::Result<&Path> {
     })
 }
 
+/// Where a box runs, and what can take away what it leaves.
+#[derive(Clone)]
+struct Place {
+    launcher: PathBuf,
+    data_dir: PathBuf,
+    cgroup: PathBuf,
+}
+
+impl Place {
+    /// Ends what is in the cgroup, and removes it with those below.
+    fn clear(&self) -> io::Result<()> {
+        cgroups::end(&self.cgroup)?;
+        boxed::clear(&self.launcher, &self.data_dir, &self.cgroup)
+    }
+}
+
 impl Backend for Host {
     type Machine = Box;
 
     fn boot(&self) -> io::Result<Box> {
         self.unpack()?;
-        cgroups::clear(&self.spec.cgroup)?;
+        let place = Place {
+            launcher: self.launcher.clone(),
+            data_dir: self.spec.data.parent().expect("in hideCore's").to_owned(),
+            cgroup: self.spec.cgroup.clone(),
+        };
+        place.clear()?;
         fs::create_dir(&self.spec.cgroup)?;
         cgroups::limit(&self.spec.cgroup, self.spec.memory, self.spec.cpus)?;
         let door = self.spec.run.join(DOOR);
@@ -207,7 +228,7 @@ impl Backend for Host {
         let machine = Box {
             launcher: Mutex::new(launcher),
             door,
-            cgroup: self.spec.cgroup.clone(),
+            place,
         };
         let deadline = Instant::now() + BOOT_TIMEOUT;
         while !boxed::socket(&machine.door, AGENT_PORT).exists() {
@@ -228,7 +249,7 @@ impl Backend for Host {
 pub struct Box {
     launcher: Mutex<Child>,
     door: PathBuf,
-    cgroup: PathBuf,
+    place: Place,
 }
 
 impl Machine for Box {
@@ -245,19 +266,19 @@ impl Machine for Box {
         let mut launcher = self.launcher.lock().expect("never poisoned");
         launcher.kill()?;
         launcher.wait()?;
-        cgroups::clear(&self.cgroup)
+        self.place.clear()
     }
 
     fn pause(&self) -> io::Result<()> {
-        cgroups::freeze(&self.cgroup, true)
+        cgroups::freeze(&self.place.cgroup, true)
     }
 
     fn resume(&self) -> io::Result<()> {
-        cgroups::freeze(&self.cgroup, false)
+        cgroups::freeze(&self.place.cgroup, false)
     }
 
     fn usage(&self) -> Option<VmUsage> {
-        cgroups::usage(&self.cgroup)
+        cgroups::usage(&self.place.cgroup)
     }
 }
 
