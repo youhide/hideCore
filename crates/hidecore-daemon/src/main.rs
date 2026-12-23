@@ -287,4 +287,18 @@ mod run {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         Ok(listener)
     }
+
+    /// On Linux files with the set-user bit in there may be the user's, made by who is
+    /// in a container or a machine: nobody else on the computer may reach them.
+    #[test]
+    fn nobody_else_enters_the_data_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(".hidecore");
+        let mode = || folder.metadata().unwrap().permissions().mode() & 0o777;
+        private_dir(&folder).unwrap();
+        assert_eq!(mode(), 0o700);
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private_dir(&folder).unwrap();
+        assert_eq!(mode(), 0o700);
+    }
 }

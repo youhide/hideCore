@@ -74,6 +74,8 @@ does the rest.
   Without that it could not write there as you. What breaks out of such a machine can do what
   you can. By default machines get the home folder: `--no-share`, or Settings, says otherwise.
 - **Its own home is `/home/NAME.machine`,** since the computer's `/home/NAME` may be there too.
+- **Which IDs the data belongs to is in `~/.hidecore/ids.json`.** hideCore starts only with those,
+  whatever else `/etc/subuid` and `/etc/subgid` come to have.
 - The IDs stay set aside when hideCore goes. `/etc/subuid` and `/etc/subgid` have a line each.
 
 ## Building it

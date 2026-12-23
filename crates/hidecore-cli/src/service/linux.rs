@@ -219,9 +219,15 @@ fn add_profile(launcher: &Path) -> io::Result<()> {
 
 /// Has root set user IDs aside for machines, which it asks for once (ADR 0031).
 /// They stay when hideCore goes: files elsewhere could be theirs.
-pub fn set_ids_aside() -> io::Result<()> {
+pub fn set_ids_aside(paths: &Paths) -> io::Result<()> {
     let etc = |file: &str| fs::read_to_string(Path::new("/etc").join(file)).unwrap_or_default();
     let user = rustix::process::getuid().as_raw();
+    // The new range is the largest: which one the containers have must be written
+    // down before it is there.
+    match subids::keep(Path::new("/etc"), user, &paths.data_dir) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
     let range = subids::wanted(&etc("subuid"), &etc("subgid"))
         .ok_or_else(|| io::Error::other("this computer has no user IDs left to set aside"))?;
     let Some(name) = subids::name_of(&etc("passwd"), user) else {

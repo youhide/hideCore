@@ -23,11 +23,17 @@ hidecore machine create work --distro debian:12
 A name has small letters, digits and dashes. The first time, the system comes from the internet, which
 takes a while.
 
+On Linux, machines were tried on Ubuntu 26.04 and Fedora 45 in virtual machines, and on no real computer
+yet. If something is wrong there, [tell us](https://github.com/youhide/hideCore/issues).
+
 ### The first one on Linux
 
 It asks for your password, once. Machines have user IDs of their own, and only root can set some aside for
 you, in `/etc/subuid` and `/etc/subgid`. Then hideCore starts again, **which stops the containers that
 run**. No later machine asks for this, nor does an update.
+
+Leave both lines in those files as long as you have containers or machines in hideCore: the files in them
+belong to these IDs. hideCore does not start without them, and says how to put them back.
 
 If hideCore cannot ask, as over `ssh` to a server, it shows the command to run as root. After it:
 

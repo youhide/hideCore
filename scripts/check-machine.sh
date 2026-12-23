@@ -38,6 +38,14 @@ trap 'exit 1' INT TERM
 hidecore machine create "$alone" --distro alpine --no-share --keep-running </dev/null
 hidecore machine create "$given" --distro alpine --share "$work" --keep-running </dev/null
 
+# Files that a machine's user gave the set-user bit are the computer's user's once it
+# has a folder: other users of the computer must have no way to them.
+if [ "$(stat -c %a "$(dirname "$data")")" = 700 ]; then
+  passed "nobody else on the computer enters hideCore's folder"
+else
+  broke "hideCore's folder is open to others"
+fi
+
 # What each has, for nobody else. The way there is open to all: only who a file
 # belongs to is left to keep it.
 chmod 755 "$work"

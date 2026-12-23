@@ -33,7 +33,7 @@ mod escape {
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, ExitCode, Stdio};
 
-    use hidecore_core::subids::{MACHINE, Range, given};
+    use hidecore_core::subids::{CONTAINERS, MACHINE, MACHINES, Range};
     use hidecore_guest::ids::{Ids, NAMESPACES};
     use hidecore_guest::users::USER;
     use rustix::fs::{Mode, OFlags, open, openat};
@@ -48,8 +48,15 @@ mod escape {
     const NUMBER: u32 = 3;
     const OTHER: u32 = 4;
 
-    /// `/etc/subuid` as hideCore leaves it.
-    const GIVEN: &str = "ana:100000:65536\nana:2097152:4194304\n";
+    /// As a usual computer gives them, with the range that hideCore asks for.
+    const FOR_CONTAINERS: Range = Range {
+        first: 100_000,
+        count: CONTAINERS,
+    };
+    const FOR_MACHINES: Range = Range {
+        first: 2_097_152,
+        count: MACHINES * MACHINE,
+    };
 
     type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -103,17 +110,16 @@ mod escape {
         fs::set_permissions(folder.path(), Permissions::from_mode(0o755))?;
         let mut held = true;
         let mut boxed = start(Command::new(std::env::current_exe()?).arg("box"))?;
-        let ids = given(GIVEN, HOST, Some("ana")).ok_or("no IDs")?;
-        let machines = ids.machines.ok_or("no IDs for machines")?;
+        let (containers, machines) = (FOR_CONTAINERS, FOR_MACHINES);
         let line = |inside, range: Range| format!("{inside} {} {}\n", range.first, range.count);
-        let map = format!("0 {HOST} 1\n") + &line(1, ids.containers) + &line(MACHINE, machines);
+        let map = format!("0 {HOST} 1\n") + &line(1, containers) + &line(MACHINE, machines);
         let pid = boxed.child.id();
         for which in ["uid_map", "gid_map"] {
             fs::write(format!("/proc/{pid}/{which}"), &map)?;
         }
         let home = home(folder.path(), &|id| match id {
             0 => HOST,
-            id if id < MACHINE => ids.containers.first + id - 1,
+            id if id < MACHINE => containers.first + id - 1,
             id => machines.first + id - MACHINE,
         })?;
         boxed.say(home.to_str().ok_or("a path that is no text")?)?;

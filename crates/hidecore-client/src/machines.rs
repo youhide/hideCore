@@ -136,10 +136,10 @@ pub fn choose(client: &mut Client, name: &str, choices: Choices) -> io::Result<(
 /// IDs aside for them first (ADR 0031).
 pub fn are_allowed() -> bool {
     #[cfg(target_os = "linux")]
-    return hidecore_core::subids::has_machines(
-        Path::new("/etc"),
-        rustix::process::getuid().as_raw(),
-    );
+    return hidecore_core::paths::Paths::current().is_some_and(|paths| {
+        let user = rustix::process::getuid().as_raw();
+        hidecore_core::subids::has_machines(Path::new("/etc"), user, &paths.data_dir)
+    });
     #[cfg(not(target_os = "linux"))]
     true
 }

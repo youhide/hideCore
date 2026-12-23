@@ -16,7 +16,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use hidecore_core::boxed::{DOOR, Spec};
 use hidecore_core::guest::BootConfig;
-use hidecore_core::subids::{self, Given};
+use hidecore_core::subids::{self, Both, Given};
 use rustix::fs::Mode;
 use rustix::mount::{
     MountFlags, MountPropagationFlags, UnmountFlags, mount_bind, mount_bind_recursive,
@@ -67,7 +67,8 @@ fn this_program(role: &str, spec: &Spec) -> io::Result<Command> {
 
 /// The launcher. Each side tells the other with a byte that its part is done.
 pub fn launch(spec: &Spec) -> io::Result<ExitCode> {
-    let ids = [Ids::of_users()?, Ids::of_groups()?];
+    let folder = spec.data.parent().expect("in the data folder");
+    let ids = Ids::of(subids::keep(Path::new("/etc"), user(), folder)?);
     let mut command = this_program("box-inside", spec)?;
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     sys::end_with_parent(&mut command);
@@ -105,6 +106,10 @@ pub fn launch(spec: &Spec) -> io::Result<ExitCode> {
     })
 }
 
+fn user() -> u32 {
+    getuid().as_raw()
+}
+
 /// The IDs a box has: the user's own is root's, and the others are those the
 /// computer set aside for the user.
 struct Ids {
@@ -114,33 +119,19 @@ struct Ids {
 }
 
 impl Ids {
-    fn of_users() -> io::Result<Self> {
-        Self::read("/etc/subuid", "newuidmap", getuid().as_raw())
-    }
-
-    fn of_groups() -> io::Result<Self> {
-        Self::read("/etc/subgid", "newgidmap", getgid().as_raw())
-    }
-
-    fn read(file: &str, program: &'static str, own: u32) -> io::Result<Self> {
-        let user = getuid().as_raw();
-        let names = fs::read_to_string("/etc/passwd").unwrap_or_default();
-        // Whom /etc/passwd does not have, such as a user of a company's
-        // directory, the session names.
-        let name = subids::name_of(&names, user).or_else(|| std::env::var("USER").ok());
-        let text = fs::read_to_string(file).unwrap_or_default();
-        let given = subids::given(&text, user, name.as_deref()).ok_or_else(|| {
-            io::Error::other(format!(
-                "{file} sets no IDs aside for you: \
-                 sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 {}",
-                name.as_deref().unwrap_or("USER")
-            ))
-        })?;
-        Ok(Self {
-            program,
-            own,
-            given,
-        })
+    fn of(both: Both) -> [Self; 2] {
+        [
+            Self {
+                program: "newuidmap",
+                own: user(),
+                given: both.users,
+            },
+            Self {
+                program: "newgidmap",
+                own: getgid().as_raw(),
+                given: both.groups,
+            },
+        ]
     }
 
     /// Each line of the map: the first ID in the box, the first on the computer,
@@ -225,7 +216,7 @@ const NO_PROFILE: u8 = 3;
 
 /// Whether this user can have a box, and why not (`box-check`).
 pub fn check(_: &[String]) -> ExitCode {
-    with_ids("box-checking", &[])
+    with_ids("box-checking", &[], None)
 }
 
 pub fn checking(_: &[String]) -> ExitCode {
@@ -244,21 +235,32 @@ pub fn checking(_: &[String]) -> ExitCode {
 /// Deletes the folder in `args` with all that containers left in it: their
 /// users' files are only in reach with the box's IDs (`box-delete FOLDER`).
 pub fn delete(args: &[String]) -> ExitCode {
-    with_ids("box-deleting", args)
+    with_ids("box-deleting", args, args.first().map(Path::new))
 }
 
 pub fn deleting(args: &[String]) -> ExitCode {
     with_ids_inside(|| {
         let folder = args.first().ok_or_else(|| io::Error::other("which one?"))?;
-        fs::remove_dir_all(folder).map_err(|error| failed(folder, error))
+        // Which IDs they are goes last, for a second try.
+        let first = Path::new(folder).join("data");
+        let first = if first.exists() {
+            remove(&first)
+        } else {
+            Ok(())
+        };
+        first.and_then(|()| remove(Path::new(folder)))
     })
 }
 
+fn remove(folder: &Path) -> io::Result<()> {
+    fs::remove_dir_all(folder).map_err(|error| failed(&folder.display().to_string(), error))
+}
+
 /// Runs this program as `role`, as root of a user namespace with the IDs that a
-/// box has.
-fn with_ids(role: &str, args: &[String]) -> ExitCode {
+/// box has, or the one whose data is in `folder`.
+fn with_ids(role: &str, args: &[String], folder: Option<&Path>) -> ExitCode {
     let done = (|| {
-        let ids = [Ids::of_users()?, Ids::of_groups()?];
+        let ids = Ids::of(subids::of(Path::new("/etc"), user(), folder)?);
         let mut child = Command::new(std::env::current_exe()?)
             .arg(role)
             .args(args)
@@ -547,11 +549,14 @@ mod tests {
 
     #[test]
     fn a_machine_has_its_place_above_the_containers() {
-        let text = "ana:100000:65536\nana:2097152:4194304\n";
+        let range = |first, count| subids::Range { first, count };
         let ids = Ids {
             program: "newuidmap",
             own: 1000,
-            given: subids::given(text, 1000, Some("ana")).unwrap(),
+            given: Given {
+                containers: range(100_000, subids::CONTAINERS),
+                machines: Some(range(2_097_152, 4_194_304)),
+            },
         };
         let machines = [65536, 2_097_152, 4_194_304];
         assert_eq!(ids.map(), [[0, 1000, 1], [1, 100_000, 65535], machines]);

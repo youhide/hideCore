@@ -57,6 +57,17 @@ hideCore's launcher.
    they next make a machine. Where nobody can ask, the command is shown.
 3. **The box gets the range when it starts.** With the first machine it has to
    start again, which stops containers: said before, and done only then.
+   **Which ranges the data belongs to is written down beside it,** in
+   `~/.hidecore/ids.json`, at the first start: the containers' and the machines', of
+   users and of groups. From then on neither the order of the lines in `/etc/subuid`
+   nor what is added there changes them. Without the note the containers have the
+   largest range, the last among equals, as hideCore 0.1 chose. It is written before
+   a range for machines is asked for, which would be the largest. If a noted range is
+   no longer given to the user, the box does not start, and says how to give it back:
+   with another one, every file would be somebody else's. The machines' may change
+   only as long as there is no machine. Once the ranges are not
+   those that 0.1 would choose, the data's format is 2 (ADR 0022), and 0.1 leaves
+   it alone.
 4. **The user's own ID is in a machine only if it is given a folder,** as the
    machine's user. There is no other way to write there as the user without root.
    Whoever is root in such a machine can become that user. So a machine that was
@@ -81,6 +92,9 @@ hideCore's launcher.
 - *One range, shared by all machines and Docker.* No password, no range. The first
   column is what it means: one leak, and root in any machine is the user.
 - *Part of Docker's range.* Images with files of high IDs then fail to unpack.
+- *The first range for the containers, by its place in the file.* No note, but who
+  sorts or edits that file moves every container's files to other IDs, and so would
+  the update from 0.1 with two ranges.
 - *The range at install time.* A package does not know who will use hideCore.
 - *The given folders served by the agent over FUSE, as the user,* so that the
   user's ID is never in a machine. It would close the third column. A user
@@ -129,6 +143,12 @@ with so many files that the change of owner takes long.
   ID is the same, so on Linux the socket alone has to do.
 - `hidecore delete` and the removal of a machine have to work with the second
   range, as they do with the first.
+- A file that a machine's user gave the set-user bit becomes the computer's user's,
+  with its bit, when the machine gets its first folder. So `~/.hidecore` is closed
+  to every other user of the computer (0700), from its creation on and at each start.
+- In 0.1 a range longer than 65,536 was the containers' as a whole. Now what is left
+  of it is for machines. An image with files of IDs above 65,535, unpacked before,
+  then shares those with a machine.
 - The range stays in `/etc/subuid` when hideCore goes: it may be somebody's by
   then, and only root may take it away.
 - 64 machines are the most. Another range can be asked for the same way.

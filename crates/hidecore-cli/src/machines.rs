@@ -122,7 +122,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
     match command {
         #[cfg(not(target_os = "macos"))]
         MachineCommand::Allow { yes } => {
-            if !allow(&mut client, yes)? {
+            if !allow(&mut client, paths, yes)? {
                 println!("Nothing changed.");
             }
         }
@@ -150,7 +150,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 if !io::stdin().is_terminal() {
                     return Err(io::Error::other(hidecore_core::subids::MISSING));
                 }
-                if !allow(&mut client, false)? {
+                if !allow(&mut client, paths, false)? {
                     println!("No machine was made.");
                     return Ok(());
                 }
@@ -243,7 +243,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
 /// Sees to user IDs for machines, and has the engine start again with them. `false`
 /// if the user would rather not.
 #[cfg(not(target_os = "macos"))]
-fn allow(client: &mut Client, yes: bool) -> io::Result<bool> {
+fn allow(client: &mut Client, paths: &Paths, yes: bool) -> io::Result<bool> {
     let set_aside = machines::are_allowed();
     println!(
         "{}",
@@ -264,7 +264,7 @@ fn allow(client: &mut Client, yes: bool) -> io::Result<bool> {
         }
     }
     if !set_aside {
-        crate::service::set_ids_aside()?;
+        crate::service::set_ids_aside(paths)?;
     }
     // What is asked of it next starts it.
     match client.ask(&ClientMessage::Stop)? {

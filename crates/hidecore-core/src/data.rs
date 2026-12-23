@@ -7,8 +7,12 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// Goes up when an older hideCore could not use the data any more.
-pub const FORMAT: u32 = 1;
+/// Goes up when an older hideCore could not use the data any more. 2: on Linux the
+/// containers' files belong to IDs that hideCore 0.1 would not choose ([`crate::subids`]).
+pub const FORMAT: u32 = 2;
+
+/// What data has that hideCore 0.1 can use too.
+const FIRST: u32 = 1;
 
 const FILE: &str = "data.json";
 
@@ -22,14 +26,15 @@ struct Mark {
 /// Whether this hideCore can use the data in `folder`. The error says why
 /// not, to the user.
 pub fn check(folder: &Path) -> io::Result<()> {
-    check_as(folder, FORMAT)
+    check_as(folder, FORMAT).map(drop)
 }
 
-fn check_as(folder: &Path, format: u32) -> io::Result<()> {
+/// Returns the format it has. `None` where there is no mark yet.
+fn check_as(folder: &Path, format: u32) -> io::Result<Option<u32>> {
     let text = match std::fs::read(folder.join(FILE)) {
         Ok(text) => text,
         // New, or from before there was a mark.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
     let mark: Mark = serde_json::from_slice(&text).map_err(|error| {
@@ -46,14 +51,26 @@ fn check_as(folder: &Path, format: u32) -> io::Result<()> {
             env!("CARGO_PKG_VERSION")
         )));
     }
-    Ok(())
+    Ok(Some(mark.format))
 }
 
 /// Checks, and says that this hideCore uses the data from now on.
 pub fn claim(folder: &Path) -> io::Result<()> {
-    check(folder)?;
+    let format = check_as(folder, FORMAT)?.unwrap_or(FIRST);
+    mark(folder, format)
+}
+
+/// Keeps hideCore 0.1 away from the data.
+pub fn not_for_older(folder: &Path) -> io::Result<()> {
+    if check_as(folder, FORMAT)? == Some(FORMAT) {
+        return Ok(());
+    }
+    mark(folder, FORMAT)
+}
+
+fn mark(folder: &Path, format: u32) -> io::Result<()> {
     let mark = Mark {
-        format: FORMAT,
+        format,
         version: env!("CARGO_PKG_VERSION").to_owned(),
     };
     // In one step: half a mark would keep every version out.
@@ -73,8 +90,11 @@ mod tests {
         check(&folder).expect("new data");
         claim(&folder).unwrap();
         claim(&folder).expect("the same again");
+        check_as(&folder, FIRST).expect("an older one takes it");
+        not_for_older(&folder).unwrap();
+        claim(&folder).expect("it stays as it is");
         check_as(&folder, FORMAT + 1).expect("a newer one takes it");
-        let error = check_as(&folder, FORMAT - 1).unwrap_err().to_string();
+        let error = check_as(&folder, FIRST).unwrap_err().to_string();
         assert!(error.contains(env!("CARGO_PKG_VERSION")), "{error}");
         std::fs::write(folder.join(FILE), "{").unwrap();
         assert!(claim(&folder).is_err());
