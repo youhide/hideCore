@@ -314,6 +314,40 @@ mod tests {
         assert_eq!(packaged, unit(&daemon).unwrap());
     }
 
+    /// Also of who has no message bus, as on a server.
+    #[test]
+    fn a_package_that_goes_has_everyone_leave() {
+        let folder = tempfile::tempdir().unwrap();
+        let (run, homes) = (folder.path().join("run"), folder.path().join("home"));
+        for (user, socket, data) in [
+            ("bus", "bus", true),
+            ("server", "systemd/private", true),
+            ("other", "systemd/private", false),
+        ] {
+            let socket = run.join(user).join(socket);
+            fs::create_dir_all(socket.parent().unwrap()).unwrap();
+            // It stays there without its listener.
+            std::os::unix::net::UnixListener::bind(socket).unwrap();
+            let home = homes.join(user);
+            fs::create_dir_all(if data { home.join(".hidecore") } else { home }).unwrap();
+        }
+        let script = include_str!("../../../../packaging/linux/leave.sh");
+        let script = script.replace("/run/user", run.to_str().unwrap());
+        let stand_ins = format!(
+            "id() {{ echo \"$2\"; }}\n\
+             getent() {{ echo \"$2:x:1:1::{}/$2:/bin/sh\"; }}\n\
+             runuser() {{ echo \"$2: $8 $9\"; false; }}\n",
+            homes.display()
+        );
+        let ran = Command::new("sh")
+            .args(["-e", "-c", &(stand_ins + &script)])
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        let said = String::from_utf8(ran.stdout).unwrap();
+        assert_eq!(said, "server: /usr/lib/hidecore/bin/hidecore leave\n");
+    }
+
     #[test]
     fn a_profile_for_one_program() {
         let profile = profile("hidecore-7", Path::new("/home/ana/a [b]/x")).unwrap();

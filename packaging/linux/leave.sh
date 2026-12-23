@@ -2,7 +2,9 @@
 # into their Docker configuration, while its program is still there. Their
 # containers, images and volumes stay.
 for runtime in /run/user/*; do
-    [ -S "$runtime/bus" ] || continue
+    # The user's systemd, which hideCore needs. The message bus beside it may not be
+    # there: a small system has none, or only from the next login on.
+    [ -S "$runtime/systemd/private" ] || continue
     user=$(id -nu "${runtime##*/}" 2>/dev/null) || continue
     home=$(getent passwd "$user" | cut -d: -f6)
     [ -d "$home/.hidecore" ] || continue
