@@ -117,6 +117,9 @@ distributions in one VM with one kernel, so what "On Linux" says of the computer
 - **Of the drives the box has the shared folders** and nothing else. What gets out of a container into the box has those.
 - **A hole in the kernel** leads into the user's other distributions, and from their root to all drives. Keep WSL up to
   date (`wsl --update`), and run what you believe to be hostile elsewhere.
+- **The key for the machines,** its folder and the `ssh` files beside it are the user's alone, which is looked at
+  each time the daemon starts. The rest of `~/.hidecore` has the rights of the folder it is in: who moves it to a
+  drive where others may write lets them change hideCore's files.
 - **The launcher's two ports** on vsock take connections from Windows alone, and there only the user and the system may make them.
 - **A pipe of hideCore's** is the user's alone, and refuses other computers.
 
