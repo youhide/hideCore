@@ -152,6 +152,15 @@ else than the user, and WSL's distributions belong to a user.
   This is the first time that it changes what passes through ([ADR 0003](0003-moby-in-the-guest.md)).
   Nothing in the guest can do it, as the engine refuses the request first. It is one function with tests, for
   `Binds`, `Mounts` and a local volume's `device`, and leaves everything else as it came.
+  Paths as Git's shell writes them, `/c/src`, are drives too. A share of another computer,
+  `\\server\share`, is none.
+
+  *Built, and tried 2026-12-23 on Linux,* with Docker 29.10.1 behind it, whose `/mnt/c` was a
+  folder: `docker run` with `-v` and `--mount`, `inspect`, `ps`, `exec -i` and `run -i` with
+  megabytes, `cp`, `save` and `load`, `build`, a volume that is a folder, `logs -f`, `events`, and
+  Compose, which finds its containers unchanged the second time. Not translated: Swarm's services.
+  A client that takes over a connection without saying `Upgrade` cannot send anything after that;
+  Docker's own say it.
 - **What the box sees:** the folders in `shares.paths`, the user's own by default, mounted by the
   launcher through WSL's `drvfs`, and nothing else of the drives. In the box a folder is where
   WSL's users look for it: `C:\Users\ana` is `/mnt/c/Users/ana`.
