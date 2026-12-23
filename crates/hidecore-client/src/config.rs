@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use hidecore_core::config::{ByteSize, Config, FreezePolicy};
+use hidecore_platform::files::new_private_file;
 use toml_edit::{Array, Document, DocumentMut, Item, Table, TableLike, Value};
 
 /// How a file that was not there begins.
@@ -163,13 +164,9 @@ pub(crate) fn save(file: &Path, text: &str) -> io::Result<()> {
     temporary.push(".saving");
     let temporary = std::path::PathBuf::from(temporary);
     let _ = std::fs::remove_file(&temporary);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
     // Docker's configuration may hold passwords: never readable by others,
     // unless it already was.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    std::io::Write::write_all(&mut options.open(&temporary)?, text.as_bytes())?;
+    std::io::Write::write_all(&mut new_private_file(&temporary)?, text.as_bytes())?;
     if let Ok(old) = file.metadata() {
         std::fs::set_permissions(&temporary, old.permissions())?;
     }

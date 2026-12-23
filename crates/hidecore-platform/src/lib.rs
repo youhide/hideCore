@@ -10,6 +10,7 @@
 //! any machine.
 
 mod detect;
+pub mod files;
 pub mod ipc;
 #[cfg(target_os = "macos")]
 pub mod macos;

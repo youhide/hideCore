@@ -10,12 +10,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
+use hidecore_platform::files::Stamp;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
@@ -95,7 +95,7 @@ pub async fn forward<B: Backend>(engine: Arc<Engine<B>>) {
                 }
                 sent.retain(|_, sent| sent.at.elapsed() < ECHO);
                 let asked = |path: &Path| !followed.asked(path).is_empty();
-                let changed = real_changes(&batch, &mut sent, asked, stamp);
+                let changed = real_changes(&batch, &mut sent, asked, Stamp::of);
                 let paths = map_back(&changed, &followed);
                 if paths.is_empty() {
                     continue;
@@ -188,27 +188,6 @@ fn watches(followed: &Followed) -> BTreeMap<PathBuf, bool> {
         }
     }
     tops
-}
-
-/// What a path is like on the Mac: what an edit, a `chmod`, a `touch`, a
-/// removal or a rename changes. Not its change time, which the guest's own
-/// `chmod` moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
-    modified: (i64, i64),
-    size: u64,
-    inode: u64,
-    mode: u32,
-}
-
-fn stamp(path: &Path) -> Option<Stamp> {
-    let metadata = std::fs::symlink_metadata(path).ok()?;
-    Some(Stamp {
-        modified: (metadata.mtime(), metadata.mtime_nsec()),
-        size: metadata.size(),
-        inode: metadata.ino(),
-        mode: metadata.mode(),
-    })
 }
 
 /// What a path was like when it was last sent.
@@ -334,8 +313,8 @@ mod tests {
             (path != Path::new("/p/gone.js")).then(|| Stamp {
                 modified: (modified.get(), 0),
                 size: 1,
-                inode: 7,
-                mode: 0o100_644,
+                identity: 7,
+                kind: 0o100_644,
             })
         };
         let edit = [event(EventKind::Modify(ModifyKind::Any), "/p/a.js")];
