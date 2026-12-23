@@ -262,20 +262,23 @@ mod tests {
         let program = system("ping.exe");
         let start = Instant::now();
         let (mut stream, _job) = begin(&program, &["-t", "127.0.0.1"], true);
-        let mut send = |bytes: &[u8], until| {
+        let send = |stream: &mut Stream, bytes: &[u8]| {
             let typed = Piece::Input(bytes.to_vec());
             stream.write_all(&typed.encode()).unwrap();
-            wait_for(&mut stream, until);
         };
         // A terminal says where its cursor is, and then nobody waits.
-        send(b"\x1b[1;1R", "127.0.0.1");
+        send(&mut stream, b"\x1b[1;1R");
+        wait_for(&mut stream, "127.0.0.1");
         assert!(
             start.elapsed() < Duration::from_secs(1),
             "{:?}",
             start.elapsed()
         );
-        send(&[3], "Control-C");
-        all_of(&mut stream);
+        // Until its first answer it may not listen to Ctrl+C yet, which then only ends it.
+        wait_for(&mut stream, "TTL");
+        send(&mut stream, &[3]);
+        let (output, ..) = all_of(&mut stream);
+        assert!(output.contains("Control-C"), "{output:?}");
     }
 
     #[test]
