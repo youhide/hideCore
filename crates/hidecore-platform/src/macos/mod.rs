@@ -20,4 +20,4 @@ mod window;
 
 pub use usage::{Usage, usage, vm_process};
 pub use vm::{Disk, DiskSync, Rosetta, Share, Vm, VmSpec, VmState, limits, rosetta};
-pub use window::AppWindow;
+pub use window::{AppWindow, reduces_motion};

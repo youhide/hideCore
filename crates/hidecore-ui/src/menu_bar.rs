@@ -9,6 +9,11 @@
 #[cfg_attr(target_os = "linux", path = "menu_bar/linux.rs")]
 mod system;
 
+mod icon;
+mod watch;
+
+use std::time::Instant;
+
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{App, AppContext, Context, Entity, PromptLevel, Task};
@@ -21,11 +26,14 @@ use hidecore_core::model::EngineState;
 use crate::daemon::{self, Start};
 use crate::settings::Settings;
 use crate::store::Store;
-use crate::{OpenSettings, engine, shown};
+use crate::{OpenSettings, engine, motion, shown};
 
 #[cfg(target_os = "linux")]
 pub use system::{Early, without_a_window};
 pub use system::{put_away, show_window};
+
+use icon::{Frame, Mood, Player};
+use watch::Watch;
 
 /// What the system's item tells.
 enum Told {
@@ -168,6 +176,10 @@ pub struct MenuBar {
     item: Option<(system::Item, Vec<Entry>)>,
     /// Whether the user can see it.
     shows: bool,
+    player: Player,
+    watch: Watch,
+    /// While the icon moves.
+    moving: Option<Task<()>>,
     tell: mpsc::UnboundedSender<Told>,
     _told: Task<()>,
 }
@@ -193,6 +205,9 @@ impl MenuBar {
             store,
             item: None,
             shows: false,
+            player: Player::new(Mood::Asleep),
+            watch: Watch::default(),
+            moving: None,
             tell,
             _told: told,
         }
@@ -217,13 +232,16 @@ impl MenuBar {
         if wanted == self.item.is_some() {
             return;
         }
-        self.item = None;
+        (self.item, self.moving) = (None, None);
         if wanted {
             match system::Item::new(self.tell.clone(), cx) {
                 Ok(item) => {
                     // Elsewhere it says so once somebody shows it.
                     self.shows = cfg!(target_os = "macos");
                     self.item = Some((item, Vec::new()));
+                    // As things are, with nothing told of how they came to be.
+                    self.player = Player::new(self.mood(cx));
+                    self.draw(self.player.rest());
                 }
                 Err(error) => log::error!("no item in the menu bar: {error}"),
             }
@@ -247,7 +265,61 @@ impl MenuBar {
         }
     }
 
+    fn mood(&self, cx: &App) -> Mood {
+        let store = self.store.read(cx);
+        watch::mood(store.snapshot(), store.start(), store.is_busy())
+    }
+
+    /// Has the icon tell what there is to tell.
+    fn follow_the_engine(&mut self, cx: &mut Context<Self>) {
+        let mood = self.mood(cx);
+        motion::look(cx);
+        self.player.set(mood, cx.reduce_motion());
+        let snapshot = self.store.read(cx).snapshot();
+        if let Some(event) = self.watch.look(snapshot, Instant::now()) {
+            self.player.tell(event);
+        }
+        if self.moving.is_some() || !self.step() {
+            return;
+        }
+        // Only for as long as something moves.
+        self.moving = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(icon::STEP).await;
+                match this.update(cx, |this, _| this.step()) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(_) => return,
+                }
+            }
+            let _ = this.update(cx, |this, _| this.moving = None);
+        }));
+    }
+
+    /// Shows the next frame, if there is one.
+    fn step(&mut self) -> bool {
+        let next = self.player.next();
+        if let Some(frame) = next {
+            self.draw(frame);
+        }
+        next.is_some()
+    }
+
+    fn draw(&mut self, frame: Frame) {
+        if let Some((item, _)) = &mut self.item
+            && let Err(error) = item.draw(frame)
+        {
+            log::error!("the icon in the menu bar: {error}");
+        }
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.item.is_none() {
+            // What went on without it is no news later.
+            self.watch = Watch::default();
+            return;
+        }
+        self.follow_the_engine(cx);
         let Some((item, shown)) = &mut self.item else {
             return;
         };

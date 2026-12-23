@@ -30,6 +30,7 @@ mod machines;
 mod menu;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod menu_bar;
+mod motion;
 mod networks;
 mod new_machine;
 mod new_network;
@@ -173,6 +174,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     application.on_reopen(menu_bar::show_window);
     application.run(move |cx: &mut App| {
+        motion::follow(cx);
         cx.bind_keys([
             KeyBinding::new("tab", FocusNext, None),
             KeyBinding::new("shift-tab", FocusPrevious, None),

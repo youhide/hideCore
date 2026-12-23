@@ -204,6 +204,11 @@ impl Store {
         self.doing.get(&(kind, id.to_owned())).copied()
     }
 
+    /// Whether anything is being done to any item.
+    pub fn is_busy(&self) -> bool {
+        !self.doing.is_empty()
+    }
+
     /// Does `deed` to an item, which is `doing` meanwhile; the task ends with it.
     pub fn act_on(
         &mut self,

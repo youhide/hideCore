@@ -29,9 +29,6 @@ pub struct Args {
     passt: String,
 }
 
-/// The drawing for the tray, which is ours.
-const ICON: &str = "share/icons/hidecore-tray-symbolic.svg";
-
 /// Our programs in it, and the one that comes before it in an AppImage.
 const PROGRAMS: [(&str, &str); 3] = [
     ("bin/hidecore", "hidecore-cli"),
@@ -43,18 +40,13 @@ const IN_FRONT: &str = "hidecore-appimage";
 pub fn gather(gathered: &mut Gathered, args: &Args) -> io::Result<PathBuf> {
     let list = args.folder.join(FILE);
     let mut missing: BTreeSet<_> = PROGRAMS.iter().map(|(path, _)| *path).collect();
-    missing.extend([
-        "guest/base.tar.gz",
-        "guest/hidecore-guest",
-        "guest/pasta",
-        ICON,
-    ]);
+    missing.extend(["guest/base.tar.gz", "guest/hidecore-guest", "guest/pasta"]);
     for file in guest::files(&args.folder)? {
         let name = file.strip_prefix(&args.folder).expect("inside it");
         let name = name.to_string_lossy().into_owned();
         missing.remove(&*name);
         let program = name.rsplit('/').next().unwrap_or(&name);
-        if PROGRAMS.iter().any(|(path, _)| *path == name) || name == ICON || file == list {
+        if PROGRAMS.iter().any(|(path, _)| *path == name) || file == list {
         } else if name == "guest/base.tar.gz" {
             match Licenses::read(&args.guest.join(FILE))? {
                 Some(mut guest) => {

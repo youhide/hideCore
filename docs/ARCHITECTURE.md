@@ -133,6 +133,12 @@ hides none, and what it showed waits for the next one (`shown.rs`). There the
 app has a name on the session's D-Bus: opened again, it shows the window of the
 one that runs (`instance.rs`).
 
+The icon there tells what goes on: the engine starts, sleeps or works, a container came up
+or failed. One place decides what is told (`menu_bar/watch.rs`), and one draws it and has
+it move (`menu_bar/icon.rs`), for all systems. macOS gets pixels and takes their shape. A
+Linux panel gets every frame as an SVG file, which it draws in its own color. Nothing runs
+while the icon rests, and who asked the system for less motion sees it only lit or faint.
+
 It owns everything with state: the VM, the forwarded ports, the shares, the
 environments. Clients never talk to the guest directly.
 

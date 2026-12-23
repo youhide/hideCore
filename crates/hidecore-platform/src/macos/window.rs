@@ -1,6 +1,7 @@
 //! What the app asks of its windows that GPUI does not.
 
 use objc2::rc::Retained;
+use objc2::runtime::AnyClass;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, msg_send};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -42,5 +43,18 @@ impl AppWindow {
             let _: bool = msg_send![&self.0, makeFirstResponder: nothing];
             let _: () = msg_send![&self.0, orderOut: nothing];
         }
+    }
+}
+
+/// Whether the user asked macOS for less motion, under Accessibility.
+pub fn reduces_motion() -> bool {
+    let Some(class) = AnyClass::get(c"NSWorkspace") else {
+        return false;
+    };
+    // SAFETY: a class method that returns the one shared object, and a property of it
+    // that is a plain `BOOL`. Neither needs the main thread.
+    unsafe {
+        let shared: Retained<AnyObject> = msg_send![class, sharedWorkspace];
+        msg_send![&shared, accessibilityDisplayShouldReduceMotion]
     }
 }
