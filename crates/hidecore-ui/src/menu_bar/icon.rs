@@ -387,11 +387,13 @@ impl Player {
     /// `None` once it is at rest.
     pub fn next(&mut self) -> Option<Frame> {
         if self.still {
+            // It may be asked for in the middle of a motion.
+            let moved = !self.ahead.is_empty();
             self.ahead.clear();
             self.event = None;
             let lit = matches!(self.mood, Mood::Awake | Mood::Working);
             let changed = std::mem::replace(&mut self.lit, lit) != lit;
-            return changed.then(|| self.rest());
+            return (changed || moved).then(|| self.rest());
         }
         if self.ahead.is_empty() {
             for motion in self.plan() {
@@ -497,6 +499,20 @@ mod tests {
         assert_eq!(play(&mut player), [Frame::awake()]);
         player.set(Mood::Asleep, true);
         assert_eq!(play(&mut player), [Frame::asleep()]);
+    }
+
+    #[test]
+    fn a_motion_ends_where_none_is_wanted_any_more() {
+        let mut player = Player::new(Mood::Awake);
+        player.set(Mood::Working, false);
+        assert_ne!(
+            (0..3).fold(None, |_, _| player.next()),
+            Some(Frame::awake())
+        );
+        player.set(Mood::Working, true);
+        assert_eq!(play(&mut player), [Frame::awake()]);
+        player.set(Mood::Working, false);
+        assert_eq!(play(&mut player).len(), 200);
     }
 
     #[test]

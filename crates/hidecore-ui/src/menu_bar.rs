@@ -201,6 +201,12 @@ impl MenuBar {
             }
         });
         cx.observe(&store, |this, _, cx| this.refresh(cx)).detach();
+        cx.observe_global::<motion::Changed>(|this, cx| {
+            if this.item.is_some() {
+                this.follow_the_engine(cx);
+            }
+        })
+        .detach();
         cx.subscribe(&store, |this, _, _: &WorkNews, cx| {
             if this.item.is_some() {
                 this.follow_the_engine(cx);
@@ -292,7 +298,11 @@ impl MenuBar {
         self.moving = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(icon::STEP).await;
-                match this.update(cx, |this, _| this.step()) {
+                let step = this.update(cx, |this, cx| {
+                    motion::look(cx);
+                    this.step()
+                });
+                match step {
                     Ok(true) => {}
                     Ok(false) => break,
                     Err(_) => return,
