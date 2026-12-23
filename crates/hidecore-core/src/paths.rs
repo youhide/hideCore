@@ -55,6 +55,11 @@ impl Paths {
         }
     }
 
+    /// What the daemon writes down. The console of Linux is next to it.
+    pub fn daemon_log(&self) -> PathBuf {
+        self.data_dir.join("logs").join("hidecored.log")
+    }
+
     /// The paths for the current user, or `None` without a home folder.
     pub fn current() -> Option<Self> {
         std::env::home_dir()

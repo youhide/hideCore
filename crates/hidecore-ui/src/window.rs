@@ -18,7 +18,6 @@ use gpui::{
 
 use crate::activity::Activity;
 use crate::builds::Builds;
-use crate::commands::Commands;
 use crate::containers::Containers;
 use crate::engine;
 use crate::icons::{Icon, icon};
@@ -67,7 +66,6 @@ pub enum Section {
     Builds,
     Machines,
     Activity,
-    Commands,
     Settings,
 }
 
@@ -86,7 +84,7 @@ impl Section {
             ],
         ),
         ("Linux", &[Self::Machines]),
-        ("General", &[Self::Activity, Self::Commands, Self::Settings]),
+        ("General", &[Self::Activity, Self::Settings]),
     ];
 
     /// The sidebar's, with their places in it. The settings have a shortcut of their
@@ -109,7 +107,6 @@ impl Section {
             Self::Builds => "Builds",
             Self::Machines => "Machines",
             Self::Activity => "Activity",
-            Self::Commands => "Commands",
             Self::Settings => "Settings",
         }
     }
@@ -124,7 +121,6 @@ impl Section {
             Self::Builds => Icon::Build,
             Self::Machines => Icon::Machine,
             Self::Activity => Icon::Activity,
-            Self::Commands => Icon::Terminal,
             Self::Settings => Icon::Settings,
         }
     }
@@ -139,7 +135,6 @@ impl Section {
             Self::Builds => "Search builds",
             Self::Machines => "Search machines",
             Self::Activity => "Search activity",
-            Self::Commands => "Search commands",
             Self::Settings => crate::settings::SEARCH_HINT,
         }
     }
@@ -165,7 +160,6 @@ pub struct MainWindow {
     builds: Entity<List<Builds>>,
     machines: Entity<List<Machines>>,
     activity: Entity<Activity>,
-    commands: Entity<Commands>,
     settings: Entity<Settings>,
     updates: Entity<Updates>,
     welcome: Entity<Welcome>,
@@ -279,7 +273,6 @@ impl MainWindow {
         let builds = cx.new(|cx| List::new(store.clone(), cx));
         let machines = cx.new(|cx| List::new(store.clone(), cx));
         let activity = cx.new(|cx| Activity::new(store.clone(), window, cx));
-        let commands = cx.new(|_| Commands::new());
         let updates = cx.new(|cx| Updates::new(store.clone(), cx));
         let welcome = cx.new(|cx| Welcome::new(store.clone(), cx));
         let settings = cx.new(|cx| Settings::new(&store, updates.clone(), window, cx));
@@ -363,7 +356,6 @@ impl MainWindow {
             builds,
             machines,
             activity,
-            commands,
             settings,
             updates,
             welcome,
@@ -407,7 +399,7 @@ impl MainWindow {
             Section::Networks => &self.networks,
             Section::Builds => &self.builds,
             Section::Machines => &self.machines,
-            Section::Activity | Section::Commands | Section::Settings => return None,
+            Section::Activity | Section::Settings => return None,
         })
     }
 
@@ -511,7 +503,6 @@ impl MainWindow {
                 match (self.section, self.list(self.section)) {
                     (_, Some(list)) => list.set_filter(&filter, cx),
                     (Section::Activity, _) => filter!(activity),
-                    (Section::Commands, _) => filter!(commands),
                     (Section::Settings, _) => filter!(settings),
                     _ => {}
                 }
@@ -551,10 +542,8 @@ impl MainWindow {
         self.activity.update(cx, |activity, cx| {
             activity.set_open(section == Section::Activity, cx);
         });
-        match section {
-            Section::Settings => self.settings.update(cx, |settings, cx| settings.opened(cx)),
-            Section::Commands => scroll_bar::to_top(self.commands.read(cx).scroll()),
-            _ => {}
+        if section == Section::Settings {
+            self.settings.update(cx, |settings, cx| settings.opened(cx));
         }
         cx.notify();
     }
@@ -785,7 +774,6 @@ impl MainWindow {
         }
         match self.section {
             Section::Settings => self.settings.read(cx).scroll().cloned(),
-            Section::Commands => Some(self.commands.read(cx).scroll().clone()),
             _ => None,
         }
     }
@@ -797,7 +785,6 @@ impl MainWindow {
         }
         match self.section {
             Section::Activity => (self.activity.clone().into(), None),
-            Section::Commands => (self.commands.clone().into(), None),
             _ => (self.settings.clone().into(), None),
         }
     }

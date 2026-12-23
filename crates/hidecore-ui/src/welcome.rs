@@ -13,7 +13,6 @@ use gpui::{
     AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, Role,
     ScrollHandle, SharedString, Task, Window, div, prelude::*, px,
 };
-use hidecore_client::context;
 use hidecore_client::migrate::{self, Plan, Report, Side, Source, Tally};
 use hidecore_client::show::{Mood, Size};
 use hidecore_client::welcome::{self, Facts};
@@ -398,7 +397,6 @@ impl Welcome {
         let unfinished = self.store.read(cx).unfinished();
         notes.extend(unfinished.map(|why| Note::Bad(format!("Not all of it is set up: {why}"))));
         notes.extend(self.problem.clone().map(Note::Bad));
-        let name = context::NAME;
         let (text, control) = if facts.in_use {
             let back = facts.other.then(|| {
                 button("switch-back", "Switch Back", colors)
@@ -412,10 +410,7 @@ impl Welcome {
             )
         } else {
             (
-                format!(
-                    "They do not go to hideCore now. Switch all of them, or use it for one \
-                     command: docker --context {name} ps"
-                ),
+                "They go to another engine now.".to_owned(),
                 Some(
                     button("switch", "Switch to hideCore", colors)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.switch(true, cx)))

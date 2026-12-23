@@ -143,7 +143,7 @@ mod run {
         login::ask(&paths.run_dir)?;
         // An older hideCore must not touch what a newer one changed (ADR 0022).
         data::claim(&paths.data_dir)?;
-        log_to_file(&paths.data_dir.join("logs").join("hidecored.log"))?;
+        log_to_file(&paths.daemon_log())?;
 
         if let Err(error) = limits::raise() {
             log!("the limit on open files: {error}");

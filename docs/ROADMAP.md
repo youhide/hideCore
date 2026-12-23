@@ -157,8 +157,7 @@ The sidebar, grouped:
 - **Kubernetes** (when k3s lands, see the backlog): Pods, Services.
 - **Linux:** Machines.
 - **General:** Activity (what each container and machine costs, live),
-  Commands (the CLI and Docker context, copyable), Devices (once USB
-  passthrough lands, see the backlog), Settings.
+  Devices (once USB passthrough lands, see the backlog), Settings.
 
 - [x] Projects first: a Compose project as one item, with its services,
       merged logs, domains and actions.
@@ -296,6 +295,9 @@ behind its **+**, and in the middle of the page while it is empty.
       output, and stopped by the user; *Delete Unused…*, which first says what goes and how much
       space comes back.
 - [ ] **What all pages share, the rest:** several items chosen at once.
+- [x] **No page of commands.** What it had to copy is done by the app: *Settings* says where
+      `docker` goes and changes it, copies Docker's address for other tools, has hideCore sleep
+      or wake up, and shows the logs. The commands themselves are in the guide.
 - [ ] **Projects.** + opens a Compose file or its folder and starts it. Menu: open each
       service in the browser, logs of all services, the folder, the Compose file, pull and
       recreate, delete with or without the volumes.

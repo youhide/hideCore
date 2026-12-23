@@ -11,7 +11,6 @@ mod at_login;
 mod builds;
 mod choices;
 mod chrome;
-mod commands;
 mod container;
 mod containers;
 mod daemon;

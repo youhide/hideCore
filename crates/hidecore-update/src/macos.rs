@@ -181,7 +181,7 @@ impl Platform for Mac {
     fn open(&self, app: &Path) -> io::Result<()> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
         // Where `hidecore logs` looks.
-        let log = paths.data_dir.join("logs/hidecored.log");
+        let log = paths.daemon_log();
         let this = std::process::id();
         reopen::once_gone(this, reopen::LOOKS, "/usr/bin/open", app, &log)
     }
