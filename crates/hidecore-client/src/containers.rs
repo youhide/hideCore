@@ -106,6 +106,9 @@ pub struct Mount {
     pub source: String,
     pub target: String,
     pub read_only: bool,
+    /// The name to ask Docker by for the folder, where that is another
+    /// ([`NewContainer::find_folders`]).
+    pub name: Option<String>,
 }
 
 impl Mount {
@@ -136,6 +139,7 @@ impl Mount {
             source,
             target: target.to_owned(),
             read_only,
+            name: None,
         })
     }
 
@@ -157,6 +161,7 @@ impl Mount {
             source: source.to_owned(),
             target: rest.next()?.to_owned(),
             read_only: rest.any(|options| options.split(',').any(|one| one == "ro")),
+            name: None,
         })
     }
 
@@ -168,13 +173,20 @@ impl Mount {
             source,
             target: text(&mount["Target"]),
             read_only: mount["ReadOnly"].as_bool().unwrap_or(false),
+            name: None,
         })
+    }
+
+    /// Whether the user has it as the other, whatever Docker is asked for.
+    fn is(&self, other: &Self) -> bool {
+        let source = self.source == other.source;
+        source && self.target == other.target && self.read_only == other.read_only
     }
 
     fn to_json(&self) -> Value {
         json!({
             "Type": if self.is_folder() { "bind" } else { "volume" },
-            "Source": self.source,
+            "Source": self.name.as_ref().unwrap_or(&self.source),
             "Target": self.target,
             "ReadOnly": self.read_only,
         })
@@ -272,16 +284,14 @@ impl NewContainer {
         Ok(())
     }
 
-    /// What is wrong with the folders it is to have. It looks at the disk.
-    pub fn check_folders(&self, shared: &Shared) -> Result<(), String> {
-        let folders = self.mounts.iter().filter(|mount| mount.is_folder());
-        match folders
-            .map(|mount| shared.refusal(&mount.source))
-            .find(Option::is_some)
-        {
-            Some(Some(why)) => Err(why),
-            _ => Ok(()),
+    /// Finds the names of its folders for the engine. The error is what is wrong with one.
+    /// It looks at the disk.
+    pub fn find_folders(&mut self, shared: &Shared) -> Result<(), String> {
+        for mount in self.mounts.iter_mut().filter(|mount| mount.is_folder()) {
+            let name = shared.find(&mount.source)?;
+            mount.name = (name != mount.source).then_some(name);
         }
+        Ok(())
     }
 
     /// What Docker is asked for.
@@ -537,6 +547,7 @@ impl Old {
                 source: text(&mount["Name"]),
                 target: text(&mount["Destination"]),
                 read_only: mount["RW"] == false,
+                name: None,
             })
             .filter(|mount| !is_named(&mount.target))
             .collect();
@@ -630,7 +641,9 @@ impl Old {
     }
 
     fn set_mounts(&self, request: &mut Value, new: &NewContainer) {
-        let stays = |mount: Option<Mount>| mount.is_some_and(|mount| new.mounts.contains(&mount));
+        let stays = |mount: Option<Mount>| {
+            mount.is_some_and(|mount| new.mounts.iter().any(|one| one.is(&mount)))
+        };
         let host = &mut request["HostConfig"];
         let binds = array(&host["Binds"]).iter();
         let binds = binds.filter(|bind| stays(bind.as_str().and_then(Mount::of_bind)));
@@ -644,7 +657,7 @@ impl Old {
         });
         let mut mounts: Vec<_> = mounts.cloned().collect();
         let added = new.mounts.iter();
-        let added = added.filter(|mount| !self.made_with.mounts.contains(mount));
+        let added = added.filter(|mount| !self.made_with.mounts.iter().any(|one| one.is(mount)));
         mounts.extend(added.map(Mount::to_json));
         let unnamed = self.unnamed.iter();
         let unnamed = unnamed.filter(|mount| !is_new_there(&mount.target));
@@ -1005,6 +1018,27 @@ mod tests {
         assert_eq!(networks["shop"]["Aliases"], json!(["web"]));
         assert_eq!(networks["shop"].get("IPAddress"), None);
         assert_eq!(networks["logs"]["IPAMConfig"]["IPv4Address"], "10.1.0.9");
+    }
+
+    #[test]
+    fn docker_is_asked_by_the_name_that_the_engine_has() {
+        let (container, image) = inspected();
+        let old = Old::of(&container, &image);
+        let mut new = old.made_with.clone();
+        new.mounts
+            .push(Mount::parse("/SHOP", "/shop", false).unwrap());
+        for mount in new.mounts.iter_mut().filter(|mount| mount.is_folder()) {
+            mount.name = Some("/shop".into());
+        }
+        let request = old.request_for(&new);
+        let host = &request["HostConfig"];
+        // What the user left alone stays as it is written.
+        assert_eq!(host["Binds"], json!(["/srv:/srv:ro,z"]));
+        let added = array(&host["Mounts"]).iter();
+        let added: Vec<_> = added.filter(|mount| mount["Type"] == "bind").collect();
+        assert_eq!(added.len(), 1, "{added:?}");
+        assert_eq!(added[0]["Source"], "/shop");
+        assert_eq!(new.mounts.last().unwrap().source, "/SHOP");
     }
 
     #[test]

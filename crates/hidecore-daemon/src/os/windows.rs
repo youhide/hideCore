@@ -6,17 +6,15 @@ use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 
 use hidecore_core::paths::Paths;
+pub use hidecore_core::shared::{Folders, path_here};
 use hidecore_platform::windows::{hold_alone, write_errors_to};
 use hidecore_session::own;
 use socket2::Socket;
 use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
 
-#[path = "folders.rs"]
-mod folders;
 #[path = "programs.rs"]
 mod programs;
 
-pub use folders::{Folders, path_here};
 pub use programs::run;
 
 /// Becomes what runs a command in a terminal that a machine asked for, if the daemon itself

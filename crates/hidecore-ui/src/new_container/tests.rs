@@ -256,6 +256,79 @@ fn the_form_says_what_a_container_gets(cx: &mut TestAppContext) {
     assert!(after.variables.is_empty());
 }
 
+#[test]
+fn the_engine_has_the_folders_of_its_start() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::for_home(home.path());
+    for folder in ["shop", "blog"] {
+        std::fs::create_dir(home.path().join(folder)).unwrap();
+    }
+    let find = |engines: Option<&str>, folder: &str| {
+        let folder = home.path().join(folder);
+        shared(engines, &paths)
+            .unwrap()
+            .find(folder.to_str().unwrap())
+            .err()
+    };
+    let only = |folder: &str| format!("[shares]\npaths = ['~/{folder}']\n");
+    std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+    std::fs::write(&paths.config_file, only("blog")).unwrap();
+
+    let before = only("shop");
+    assert_eq!(find(Some(&before), "shop"), None);
+    let soon = find(Some(&before), "blog").unwrap();
+    assert!(
+        soon.ends_with("It is shared once hideCore starts again"),
+        "{soon}"
+    );
+    // No engine answers.
+    assert_eq!(find(None, "blog"), None);
+    let not = find(None, "shop").unwrap();
+    assert!(not.contains("not shared"), "{not}");
+    // The file is wrong by now.
+    std::fs::write(&paths.config_file, "[shares").unwrap();
+    assert_eq!(find(Some(&before), "shop"), None);
+    assert!(shared(None, &paths).is_none());
+}
+
+/// It is a path of the engine, and no folder of this computer.
+#[gpui::test]
+fn dockers_socket_can_be_given(cx: &mut TestAppContext) {
+    const SOCKET: &str = "/var/run/docker.sock";
+    let (window, cx) = show(cx);
+    let form = form(&window, cx);
+    cx.simulate_input("nginx:1");
+    form.update_in(cx, |form, window, cx| form.add_folder(SOCKET, window, cx));
+    cx.simulate_input(SOCKET);
+    press_on("run", cx);
+    assert!(problem(&form, cx).starts_with("Could not run it: "));
+
+    let store = cx.new(|cx| Store::for_a_test(snapshot(), cx));
+    let web = container("web", ContainerState::Running);
+    let (form, cx) = cx.add_window_view(|window, cx| {
+        shown::set(window, cx);
+        NewContainer::again(store, &web, window, cx)
+    });
+    cx.simulate_resize(size(px(420.), px(HIGH)));
+    let made_with = Asked {
+        name: "web".into(),
+        image: "nginx:1".into(),
+        mounts: vec![Mount::parse(SOCKET, SOCKET, false).unwrap()],
+        ..Asked::default()
+    };
+    form.update_in(cx, |form, window, cx| {
+        let settings = Settings {
+            made_with,
+            removes_itself: false,
+        };
+        form.read(Ok(settings), window, cx);
+    });
+    cx.run_until_parked();
+    press_on("run", cx);
+    assert!(cx.pending_prompt().is_some(), "{}", problem(&form, cx));
+    cx.simulate_prompt_answer("Cancel");
+}
+
 #[gpui::test]
 fn what_failed_out_of_sight_is_there_to_be_changed(cx: &mut TestAppContext) {
     let (window, cx) = show(cx);

@@ -1,4 +1,4 @@
-//! This computer's folders as the box has them, for machines.
+//! This computer's folders as the box has them on Windows, for containers and machines.
 //!
 //! Windows has many names for one folder: `C:\USERS`, a short name such as `PROGRA~1`, a
 //! junction, a drive that `subst` made. The box has it below `/mnt/c`, by the name that its
@@ -7,9 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
-use hidecore_core::config::Config;
-use hidecore_core::drives;
-use hidecore_core::paths::Paths;
+use crate::config::Config;
+use crate::drives;
+use crate::paths::Paths;
 
 pub struct Folders {
     /// What the box has: the real folder here, and its path there.
@@ -30,18 +30,36 @@ impl Folders {
     /// The path in the box. One that is in none of its folders gets the path that it would
     /// have, for the box to say that it is not there.
     pub fn there(&self, path: &str) -> String {
-        let Ok(real) = Path::new(path).canonicalize() else {
-            return drives::into_box(path).unwrap_or_else(|| path.to_owned());
-        };
-        let inner = self
-            .shared
-            .iter()
-            .filter_map(|(folder, there)| Some((folder, below(there, folder, &real)?)))
-            .max_by_key(|(folder, _)| folder.components().count());
-        inner
-            .map(|(_, there)| there)
+        let real = Path::new(path).canonicalize();
+        let real = real.as_deref().unwrap_or(Path::new(path));
+        self.inside(real)
             .or_else(|| drives::into_box(real.to_str()?))
             .unwrap_or_else(|| path.to_owned())
+    }
+
+    /// The path in the box of a real one that is in one of its folders.
+    fn inside(&self, real: &Path) -> Option<String> {
+        let shared = self.shared.iter();
+        let inner = shared
+            .filter_map(|(folder, there)| Some((folder, below(there, folder, real)?)))
+            .max_by_key(|(folder, _)| folder.components().count());
+        inner.map(|(_, there)| there)
+    }
+
+    /// As Docker is asked for a folder that is there: by the name that its share has. `None`
+    /// if it is in none.
+    pub(super) fn name(&self, folder: &str) -> Option<String> {
+        let there = self.inside(&Path::new(folder).canonicalize().ok()?)?;
+        Some(path_here(&there))
+    }
+
+    pub(super) fn has(&self, folder: &str) -> bool {
+        self.name(folder).is_some()
+    }
+
+    /// Whether containers may be given it without a share: nothing of this computer.
+    pub(super) fn is_free(_: &str) -> bool {
+        false
     }
 
     /// Every path in the box that leads to something of these folders.

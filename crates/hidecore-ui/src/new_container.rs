@@ -14,6 +14,7 @@ use hidecore_client::containers::{
 };
 use hidecore_client::docker::Engine;
 use hidecore_client::model::Container;
+use hidecore_core::config::Config;
 use hidecore_core::paths::Paths;
 use hidecore_core::shared::Shared;
 
@@ -397,17 +398,17 @@ impl NewContainer {
 
     /// The engine has only those that are shared, and Docker's words on another would not
     /// say what to do.
-    fn look_at_folders(&mut self, asked: Asked, cx: &mut Context<Self>) {
+    fn look_at_folders(&mut self, mut asked: Asked, cx: &mut Context<Self>) {
         (self.creating, self.problem) = (true, None);
         cx.notify();
+        let engines = self.store.read(cx).snapshot().config.clone();
         let looked = cx.background_spawn(async move {
-            let shared = Paths::current().and_then(|paths| {
-                // What is wrong with the file, Settings says.
-                let config = config::read(&paths.config_file).ok()?;
-                Some(Shared::of(&config, &paths))
-            });
-            let found = shared.map_or(Ok(()), |shared| asked.check_folders(&shared));
-            found.map(|()| asked)
+            if let Some(shared) =
+                Paths::current().and_then(|paths| shared(engines.as_deref(), &paths))
+            {
+                asked.find_folders(&shared)?;
+            }
+            Ok::<_, String>(asked)
         });
         cx.spawn(async move |this, cx| {
             let looked = looked.await;
@@ -749,6 +750,17 @@ impl NewContainer {
             self.render_restart(cx),
         ]);
         groups
+    }
+}
+
+/// The shared folders, by the settings that the engine began with, and by the file. Without
+/// an answer from it, by the file alone. What is wrong with that, Settings says.
+fn shared(engines: Option<&str>, paths: &Paths) -> Option<Shared> {
+    let engines = engines.and_then(|text| Config::parse(text).ok());
+    let file = config::read(&paths.config_file).ok();
+    match (engines, file) {
+        (Some(engines), Some(file)) => Some(Shared::of(&engines, paths).soon(&file, paths)),
+        (one, other) => Some(Shared::of(&one.or(other)?, paths)),
     }
 }
 

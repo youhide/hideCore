@@ -2,155 +2,183 @@
 //! in them. Docker makes an empty folder in the place of any other, inside of the engine,
 //! and the container starts without the user's files. So whoever can, says it before.
 
-use std::path::{Component, Path, PathBuf};
+#[cfg(windows)]
+mod folders;
+#[cfg(not(windows))]
+mod unix;
+
+use std::io::ErrorKind;
+use std::path::Path;
 
 use crate::config::Config;
 use crate::paths::Paths;
 
-/// Of the system, and not of its user. Programs that look at the system ask for them, and
-/// go on with an empty one: `/lib/modules`, `/etc/timezone`.
-const SYSTEM: [&str; 18] = [
-    "/bin",
-    "/boot",
-    "/dev",
-    "/etc",
-    "/lib",
-    "/lib32",
-    "/lib64",
-    "/proc",
-    "/run",
-    "/sbin",
-    "/sys",
-    "/usr",
-    "/var/cache",
-    "/var/lib",
-    "/var/log",
-    "/var/run",
-    "/var/spool",
-    "/var/tmp",
-];
+#[cfg(windows)]
+pub use folders::{Folders, path_here};
+#[cfg(not(windows))]
+use unix::Folders;
 
-/// The shared folders, by their paths for the engine.
-pub struct Shared(Vec<PathBuf>);
+/// The shared folders: those that the engine has, and those that it gets.
+pub struct Shared {
+    now: Folders,
+    soon: Option<Folders>,
+}
 
 impl Shared {
+    /// By the settings that the engine began with.
     pub fn of(config: &Config, paths: &Paths) -> Self {
-        let folders = config.shares.paths.iter().map(|path| paths.expand(path));
-        Self(folders.filter_map(|folder| there(&folder)).collect())
-    }
-
-    /// Whether the engine is to have it. That it does not find it says nothing then: it may
-    /// have been made a moment ago.
-    fn has(&self, path: &Path) -> bool {
-        self.0.iter().any(|folder| path.starts_with(folder))
-    }
-
-    /// Whether this, by its path for the engine, is the user's on this computer and not
-    /// shared. It looks at the disk.
-    pub fn lacks(&self, folder: &str) -> bool {
-        let path = plain(Path::new(folder));
-        let of_system = SYSTEM.iter().any(|system| path.starts_with(system));
-        !of_system && !self.has(&path) && here(&path).is_some_and(|path| path.exists())
-    }
-
-    /// What is wrong with giving a container this folder, by its path on this computer. It
-    /// looks at the disk.
-    pub fn refusal(&self, folder: &str) -> Option<String> {
-        match there(Path::new(folder)).as_deref().map(Path::to_str) {
-            None => Some(format!(
-                "{folder} is on no drive of this computer, and containers can have no other \
-                 folders"
-            )),
-            Some(Some(there)) if self.lacks(there) => Some(why(there)),
-            Some(_) => None,
+        Self {
+            now: Folders::new(config, paths),
+            soon: None,
         }
     }
-}
 
-/// What to do about one that is not shared, by its path for the engine.
-pub fn why(folder: &str) -> String {
-    let path = here(Path::new(folder)).unwrap_or_else(|| folder.into());
-    format!(
-        "{} is on this computer, but not shared with containers. Add it, or a folder it is \
-         in, in Settings, Shared folders, and start hideCore again",
-        path.display()
-    )
-}
-
-/// Without `..` and the like, as Docker reads it.
-fn plain(path: &Path) -> PathBuf {
-    let mut plain = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                plain.pop();
-            }
-            Component::CurDir => {}
-            part => plain.push(part),
+    /// By the settings as they are by now, too: the engine has those once it starts again.
+    pub fn soon(self, config: &Config, paths: &Paths) -> Self {
+        Self {
+            soon: Some(Folders::new(config, paths)),
+            ..self
         }
     }
-    plain
+
+    /// The name to ask Docker by for what the user calls `folder`, or what is wrong with
+    /// giving it to a container. It looks at the disk.
+    pub fn find(&self, folder: &str) -> Result<String, String> {
+        #[cfg(not(windows))]
+        let here = folder.to_owned();
+        #[cfg(windows)]
+        let here = match place(folder)? {
+            Place::Engine(path) => return Ok(path),
+            Place::Here(path) => path,
+        };
+        if is_missing(&here) {
+            // Any other may be one inside of the engine.
+            let is_ours = cfg!(windows) || self.now.has(&here) || self.will_have(&here);
+            return match is_ours {
+                true => Err(format!("{folder} is not there")),
+                false => Ok(here),
+            };
+        }
+        if let Some(name) = self.now.name(&here) {
+            return Ok(name);
+        }
+        if self.will_have(&here) {
+            return Err(format!(
+                "The engine does not have {folder} yet. It is shared once hideCore starts again"
+            ));
+        }
+        if Folders::is_free(&here) {
+            return Ok(here);
+        }
+        Err(format!(
+            "{folder} is on this computer, but not shared with containers. Add it, or a folder \
+             it is in, in Settings, Shared folders, and start hideCore again"
+        ))
+    }
+
+    fn will_have(&self, here: &str) -> bool {
+        let soon = self.soon.as_ref();
+        soon.is_some_and(|soon| soon.has(here))
+    }
 }
 
-/// Where the engine has a folder of this computer.
-#[cfg(not(windows))]
-fn there(folder: &Path) -> Option<PathBuf> {
-    Some(folder.to_owned())
+/// Where a path that the user wrote leads.
+#[cfg(windows)]
+enum Place {
+    /// To this computer, by its own path.
+    Here(String),
+    /// Into the engine.
+    Engine(String),
 }
 
 #[cfg(windows)]
-fn there(folder: &Path) -> Option<PathBuf> {
-    crate::drives::into_box(folder.to_str()?).map(Into::into)
+fn place(folder: &str) -> Result<Place, String> {
+    use crate::drives;
+
+    /// As it is written in Git's shell, which takes one `/` for a folder of its own.
+    const SOCKET: &str = "//var/run/docker.sock";
+    if folder == SOCKET {
+        return Ok(Place::Engine(folder[1..].to_owned()));
+    }
+    // By its path in the box, or in any of Windows' ways.
+    let there = drives::into_box(folder);
+    if let Some(here) = drives::out_of_box(there.as_deref().unwrap_or(folder)) {
+        return Ok(Place::Here(here));
+    }
+    if folder.starts_with('/') && !folder.starts_with("//") {
+        return Ok(Place::Engine(folder.to_owned()));
+    }
+    Err(format!(
+        "{folder} is on no drive of this computer, and containers can have no other folders"
+    ))
 }
 
-/// Where this computer has a folder of the engine's.
-#[cfg(not(windows))]
-fn here(folder: &Path) -> Option<PathBuf> {
-    Some(folder.to_owned())
-}
-
-#[cfg(windows)]
-fn here(folder: &Path) -> Option<PathBuf> {
-    let folder = folder.to_str()?.replace('\\', "/");
-    crate::drives::out_of_box(&folder).map(Into::into)
+/// Whether nothing is there. What cannot be looked at is.
+fn is_missing(path: &str) -> bool {
+    // A link leads where the engine has it lead.
+    let found = Path::new(path).symlink_metadata();
+    found.is_err_and(|error| matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
 }
 
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
 
+    fn shared(folders: &[&Path]) -> Config {
+        let mut config = Config::default();
+        config.shares.paths = folders
+            .iter()
+            .map(|folder| folder.to_str().unwrap().to_owned())
+            .collect();
+        config
+    }
+
     #[test]
     fn what_is_here_and_not_shared() {
         let home = tempfile::tempdir().unwrap();
         // Not by a link, as the temporary folder is on a Mac.
         let home = home.path().canonicalize().unwrap();
-        for folder in ["shared/app", "shared-not", "other"] {
+        for folder in ["shared/app", "shared-not", "other", "later"] {
             std::fs::create_dir_all(home.join(folder)).unwrap();
         }
-        let shared = Shared(vec![home.join("shared")]);
-        let lacks = |folder: &str| shared.lacks(home.join(folder).to_str().unwrap());
-        for folder in ["shared", "shared/app", "shared/not/yet", "nowhere"] {
-            assert!(!lacks(folder), "{folder}");
+        std::os::unix::fs::symlink("/in/the/engine", home.join("shared/link")).unwrap();
+        let paths = Paths::for_home(&home);
+        let now = shared(&[&home.join("shared")]);
+        let shared = Shared::of(&now, &paths).soon(&shared(&[&home.join("later")]), &paths);
+        let find = |folder: &str| shared.find(home.join(folder).to_str().unwrap());
+        for folder in [
+            "shared",
+            "shared/app",
+            "shared/link",
+            "shared/../shared/app",
+        ] {
+            let name = home.join(folder).to_str().unwrap().to_owned();
+            assert_eq!(find(folder), Ok(name), "{folder}");
         }
         for folder in ["other", "shared-not", "shared/../other"] {
-            assert!(lacks(folder), "{folder}");
+            let why = find(folder).unwrap_err();
+            assert!(why.contains("Settings, Shared folders"), "{why}");
         }
-        // Of the system, or its root.
-        for folder in ["/etc", "/dev/null", "/usr/bin/env"] {
-            assert!(!lacks(folder), "{folder}");
+        assert!(find("later").unwrap_err().contains("starts again"));
+        for folder in ["shared/not/yet", "later/not"] {
+            assert!(find(folder).unwrap_err().ends_with(" is not there"));
         }
-        let other = home.join("other");
-        let why = shared.refusal(other.to_str().unwrap()).unwrap();
-        assert!(why.contains(other.to_str().unwrap()) && why.contains("Shared folders"));
-        assert_eq!(shared.refusal(home.join("shared").to_str().unwrap()), None);
+        // Of the system, its root, or for all we know in the engine.
+        for folder in ["/etc", "/dev/null", "/var/run/docker.sock", "/no/such"] {
+            assert_eq!(shared.find(folder).as_deref(), Ok(folder));
+        }
+        assert_eq!(
+            find("nowhere").as_deref().ok(),
+            home.join("nowhere").to_str()
+        );
     }
 
     #[test]
     fn the_shares_are_as_the_user_wrote_them() {
         let config = Config::parse("[shares]\npaths = ['~', '/srv/code']\n").unwrap();
-        let shared = Shared::of(&config, &Paths::for_home(Path::new("/home/ana")));
-        assert!(shared.has(Path::new("/home/ana/shop")) && shared.has(Path::new("/srv/code")));
-        assert!(!shared.has(Path::new("/srv")) && !shared.has(Path::new("/home/anabel")));
+        let shared = Folders::new(&config, &Paths::for_home(Path::new("/home/ana")));
+        assert!(shared.has("/home/ana/shop") && shared.has("/srv/code"));
+        assert!(!shared.has("/srv") && !shared.has("/home/anabel"));
     }
 }
 
@@ -158,18 +186,75 @@ mod tests {
 mod tests {
     use super::*;
 
+    fn shared(folders: &[&str]) -> Config {
+        let mut config = Config::default();
+        config.shares.paths = folders.iter().map(|&folder| folder.to_owned()).collect();
+        config
+    }
+
     #[test]
-    fn a_folder_that_is_not_shared_or_on_no_drive() {
-        let home = tempfile::tempdir().unwrap();
-        for folder in ["shared", "other"] {
-            std::fs::create_dir(home.path().join(folder)).unwrap();
+    fn a_folder_of_this_computer() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().canonicalize().unwrap();
+        let home = home.to_str().unwrap().trim_start_matches(r"\\?\");
+        for name in [r"Shop\src", "other", "later"] {
+            std::fs::create_dir_all(format!(r"{home}\{name}")).unwrap();
         }
-        let path = |name: &str| home.path().join(name).display().to_string();
-        let shared = Shared(vec![there(&home.path().join("shared")).unwrap()]);
-        assert_eq!(shared.refusal(&path("shared")), None);
-        let why = shared.refusal(&path("other")).unwrap();
-        assert!(why.contains("Shared folders"), "{why}");
-        let why = shared.refusal(r"\\server\share").unwrap();
-        assert!(why.contains("on no drive"), "{why}");
+        let at = |name: &str| format!(r"{home}\{name}");
+        let paths = Paths::for_home(Path::new(home));
+        let shared = Shared::of(&shared(&["~/Shop"]), &paths).soon(&shared(&["~/later"]), &paths);
+        // Whatever it is called, Docker is asked for the name that its share has.
+        let source = at(r"Shop\src");
+        for name in [
+            source.clone(),
+            source.to_uppercase(),
+            source.to_lowercase(),
+            source.replace('\\', "/"),
+            format!(r"\\?\{source}"),
+            at(r"other\..\Shop\.\src"),
+            crate::drives::into_box(&source).unwrap(),
+        ] {
+            assert_eq!(shared.find(&name).as_deref(), Ok(&*source), "{name}");
+        }
+        for name in ["other", r"Shop\..\other", ""] {
+            let why = shared.find(&at(name)).unwrap_err();
+            assert!(why.contains("Settings, Shared folders"), "{why}");
+        }
+        assert!(
+            shared
+                .find(&at("later"))
+                .unwrap_err()
+                .contains("starts again")
+        );
+        for name in [r"Shop\not", "not"] {
+            assert!(
+                shared
+                    .find(&at(name))
+                    .unwrap_err()
+                    .ends_with(" is not there")
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_of_the_engine_and_one_of_nobody() {
+        let shared = Shared::of(
+            &Config::default(),
+            &Paths::for_home(Path::new(r"C:\Users\ana")),
+        );
+        for path in ["/var/run/docker.sock", "/etc/localtime", "/proc", "/"] {
+            assert_eq!(shared.find(path).as_deref(), Ok(path));
+        }
+        let socket = shared.find("//var/run/docker.sock");
+        assert_eq!(socket.as_deref(), Ok("/var/run/docker.sock"));
+        for path in [
+            r"\\server\share",
+            "//server/share",
+            r"\\wsl$\Ubuntu\home",
+            r"\\.\pipe\docker_engine",
+        ] {
+            let why = shared.find(path).unwrap_err();
+            assert!(why.contains("on no drive"), "{why}");
+        }
     }
 }
