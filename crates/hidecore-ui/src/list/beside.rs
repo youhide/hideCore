@@ -3,6 +3,7 @@
 //! has a [`Line`] in the window.
 
 use super::*;
+use crate::form::AnyForm;
 
 /// What has a part of the width.
 pub(super) enum Beside<K: Kind> {
@@ -12,6 +13,11 @@ pub(super) enum Beside<K: Kind> {
         _events: Subscription,
     },
     Form,
+    /// About one item, from its menu.
+    Edit {
+        form: Entity<AnyForm>,
+        _events: Subscription,
+    },
     /// What nothing uses, before it is deleted.
     Unused {
         pane: Entity<UnusedPane>,
@@ -44,6 +50,7 @@ impl<K: Kind> List<K> {
         match self.beside.as_ref()? {
             Beside::Item { pane, .. } => self.instead(cx).is_none().then(|| pane.clone().into()),
             Beside::Form => self.form.as_ref().map(|(form, _)| form.clone().into()),
+            Beside::Edit { form, .. } => Some(form.clone().into()),
             Beside::Unused { pane, .. } => Some(pane.clone().into()),
             Beside::Work { work, .. } => Some(work.clone().into()),
         }
@@ -120,6 +127,44 @@ impl<K: Kind> List<K> {
             shown::in_window(cx, move |window, cx| {
                 let _ = this.update(cx, |this, cx| this.select(id, window, cx));
             });
+        }
+    }
+
+    /// Shows a form about an item, in the place of what is beside the list.
+    pub(super) fn show_edit(&mut self, form: Entity<AnyForm>, cx: &mut Context<Self>) {
+        let events = shown::subscribe(&form, cx, Self::edit_asked);
+        self.put_beside(
+            Some(Beside::Edit {
+                form,
+                _events: events,
+            }),
+            cx,
+        );
+    }
+
+    fn edit_asked(
+        &mut self,
+        form: &Entity<AnyForm>,
+        event: &FormEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // What it asked for may end after something else took its place.
+        let shows = matches!(&self.beside, Some(Beside::Edit { form: own, .. }) if own == form);
+        match event {
+            _ if !shows => {}
+            FormEvent::Failed => {}
+            FormEvent::Began(work) => self.show_work(work.clone(), cx),
+            FormEvent::Close | FormEvent::Made(_) => {
+                self.put_beside(None, cx);
+                if self.on_screen {
+                    window.focus(&self.focus, cx);
+                    if let FormEvent::Made(id) = event {
+                        self.awaited = Some(id.clone());
+                        self.open_awaited(cx);
+                    }
+                }
+            }
         }
     }
 
