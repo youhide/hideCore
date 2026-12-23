@@ -1,0 +1,60 @@
+name: WSL probe
+
+# Whether a hosted Windows runner can run WSL 2 (ADR 0033). Only on this branch, and
+# gone once it has answered.
+on:
+  push:
+    branches: [cloud/wsl-probe]
+    paths: [".github/workflows/wsl-probe.yml", "scripts/wsl/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, arch: x86_64 }
+          - { os: windows-11-arm, arch: aarch64 }
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      WSL_UTF8: 1
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: The computer
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem; "$($os.Caption) $($os.Version)"
+          Get-CimInstance Win32_ComputerSystem | Format-List Manufacturer, Model, HypervisorPresent, NumberOfLogicalProcessors, TotalPhysicalMemory
+          Get-CimInstance Win32_Processor | Format-List Name, VirtualizationFirmwareEnabled, VMMonitorModeExtensions, SecondLevelAddressTranslationExtensions
+          Get-Service vmcompute, WSLService, hns, vmms -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType
+          whoami /groups | Select-String "Label|Administrators|Hyper-V"
+      - name: WSL
+        run: |
+          wsl --version; "ended with $LASTEXITCODE"
+          wsl --status; "ended with $LASTEXITCODE"
+          wsl --list --verbose; "ended with $LASTEXITCODE"
+          exit 0
+      - name: A distribution of version 2
+        timeout-minutes: 5
+        run: |
+          $base = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/${{ matrix.arch }}"
+          $yaml = (Invoke-WebRequest "$base/latest-releases.yaml").Content
+          if ($yaml -is [byte[]]) { $yaml = [Text.Encoding]::UTF8.GetString($yaml) }
+          $file = [regex]::Match($yaml, 'alpine-minirootfs-[\d.]+-${{ matrix.arch }}\.tar\.gz').Value
+          Invoke-WebRequest "$base/$file" -OutFile root.tar.gz
+          $sum = -split [Text.Encoding]::UTF8.GetString((Invoke-WebRequest "$base/$file.sha256").Content)
+          if ((Get-FileHash root.tar.gz).Hash -ne $sum[0]) { throw "another checksum" }
+          "$file"
+          $time = Measure-Command { wsl --import probe "$env:RUNNER_TEMP\probe" root.tar.gz --version 2 | Out-Host }
+          "import ended with $LASTEXITCODE after $($time.TotalSeconds) s"
+          $time = Measure-Command { wsl -d probe -u root -- sh -c "uname -a; id; cat /proc/meminfo | head -1; nproc; ls -la /dev/kvm /dev/vsock" | Out-Host }
+          "command ended with $LASTEXITCODE after $($time.TotalSeconds) s"
+          wsl --list --verbose
+          wsl -d probe -u root -- sh -c "mount; cat /proc/cgroups; cat /sys/fs/cgroup/cgroup.controllers; zcat /proc/config.gz | grep -E 'VSOCK|HYPERV|OVERLAY|USER_NS|CGROUP_BPF|TUN='"
+          exit 0
