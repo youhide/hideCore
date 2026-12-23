@@ -262,12 +262,30 @@ What this design adds:
 
 - WSL missing or too old is said in the app, not in the installer, with the one command that
   helps: `wsl --install --no-distribution` or `wsl --update`. The first needs an administrator and a
-  restart [R23].
+  restart [R23]. The installer says it too where WSL is missing, on its last page, and turns
+  nothing on.
 - The oldest WSL that will do is the first with a kernel of 6.7 or newer, for programs of other
   processors in a user namespace, and with `wslinfo --vm-id`. Which release that is has to be
   looked up on a computer.
-- Closing the daemon before its files are replaced goes through `hidecore stop`, which ends the
-  distribution as well.
+- Closing the daemon before its files are replaced goes through `hidecore stop --for-update`, which
+  ends the distribution as well, and the app. The entry at login stays, and what ran runs again
+  after an update without questions.
+- Removing hideCore runs `hidecore leave`: it stops, and takes back the entry at login, its
+  folders in the `PATH`, the context and what Docker was told of Compose and buildx. The data
+  stays: the distribution, `~/.hidecore` and `config.toml`.
+- It is not for Windows on Arm. The programs would run there, but WSL's Linux is for that
+  processor, and the guest in the package is not.
+- `scripts/package-windows.ps1` builds it, and the sources that go with it (ADR 0025), from the
+  guest that the Guest workflow made.
+
+*Tried, 2026-12-23*, for a user of its own on a computer with WSL 3: installing, opening, a newer one
+over it, and removing it, with the app open and a container running. Nothing asked for an
+administrator. Docker answered some seconds after the app opened for the first time. During an
+update a container's site was away for 8.7 s and came back by itself. After the removal only the data was
+there, Docker's `config.json` was what it had been to the letter, and installing again brought the
+container back. Without a signature Windows says of a downloaded one that its publisher
+could not be verified. What SmartScreen shows in Explorer and in browsers was not seen, nor a
+computer without WSL: only the page that tells of it.
 
 ## What only a real Windows computer can tell
 

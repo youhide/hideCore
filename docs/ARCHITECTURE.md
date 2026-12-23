@@ -371,8 +371,8 @@ rest is the same code everywhere:
 
 Still for macOS and Linux only:
 
-- `hidecore-cli`: all its commands. `service/` has a file for each system, and needs one with
-  the login entry; `tools.rs` puts Docker's tools on the `PATH`.
+- `hidecore-cli`: machines and moving from another engine. The rest is there: `service/` has a file
+  for each system, and `tools/windows.rs` puts Docker's tools on the `PATH`.
 - `hidecore-session`: a program in a terminal of its own, and whoever is at the terminal. On
   Windows both are its console.
 - `hidecore-client`: free space on a disk, symlinks in copies out of a volume.

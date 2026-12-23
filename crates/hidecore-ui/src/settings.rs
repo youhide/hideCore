@@ -665,10 +665,6 @@ impl Settings {
 
     fn login_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
         const TITLE: &str = "Start at login";
-        // How it is on Windows comes with its engine.
-        if !cfg!(any(target_os = "macos", target_os = "linux")) {
-            return None;
-        }
         let on = config.app.login;
         let control = toggle("login", TITLE, on, Colors::get(cx)).on_click(cx.listener(
             move |this, _: &ClickEvent, _, cx| {

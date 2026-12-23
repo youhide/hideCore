@@ -25,7 +25,7 @@ macro_rules! println {
 }
 
 mod engine;
-// On Windows the engine these talk to is still to come (ADR 0033).
+// Still to come on Windows (ADR 0033).
 #[cfg(unix)]
 mod machines;
 #[cfg(unix)]
