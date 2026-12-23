@@ -4,6 +4,8 @@
 //!
 //! - [`activity`]: what the containers use, while somebody looks;
 //! - [`builds`]: what was built and what is being built;
+//! - [`command_line`]: Docker's own command line, for this engine;
+//! - [`containers`]: making a container, and making one again with other settings;
 //! - [`config`]: `config.toml`, changed without losing what the user wrote;
 //! - [`control`]: the daemon's control API;
 //! - [`docker`]: a Docker engine's API;
@@ -20,7 +22,9 @@
 pub mod activity;
 mod buildkit;
 pub mod builds;
+pub mod command_line;
 pub mod config;
+pub mod containers;
 pub mod context;
 pub mod control;
 pub mod docker;
