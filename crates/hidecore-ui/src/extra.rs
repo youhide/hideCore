@@ -1,0 +1,146 @@
+//! What the menu of an item has besides its [`Verb`]s: a [`Kind`](crate::list::Kind)
+//! says it as plain values, and the list turns them into the lines of a menu.
+
+use std::io;
+use std::rc::Rc;
+
+use gpui::{App, ClipboardItem, Entity, SharedString, Window};
+use hidecore_client::docker::Engine;
+
+use crate::icons::Icon;
+use crate::list::{ListEvent, Verb};
+use crate::store::{Deed, Store};
+
+/// One line of an item's menu.
+#[derive(Clone)]
+pub enum Extra {
+    Item(Offer),
+    /// A line between two groups.
+    Rule,
+}
+
+impl From<Offer> for Extra {
+    fn from(offer: Offer) -> Self {
+        Self::Item(offer)
+    }
+}
+
+/// Something the menu offers to do.
+#[derive(Clone)]
+#[must_use]
+pub struct Offer {
+    pub label: SharedString,
+    pub icon: Option<Icon>,
+    /// The keys that do the same.
+    pub keys: Option<&'static str>,
+    /// Why it cannot be done now.
+    pub off: Option<SharedString>,
+    pub does: Does,
+}
+
+#[derive(Clone)]
+pub enum Does {
+    /// A verb that has no button in the row. The rest is as with one: the question
+    /// before it, what is being done in the place of the state, and what went wrong.
+    Verb(Verb),
+    /// Asks the engine for something, and shows that as it does for a verb.
+    Ask(Asked),
+    /// Tells the window, for what is in another section.
+    Tell(ListEvent),
+    /// Anything else: a form, a page in the browser, the clipboard.
+    Call(Call),
+    /// Opens a menu of its own.
+    Open(Vec<Extra>),
+}
+
+type Call = Rc<dyn Fn(&Entity<Store>, &mut Window, &mut App)>;
+
+/// Something to ask the engine for that no verb stands for.
+#[derive(Clone)]
+pub struct Asked {
+    /// While it is being done, such as `Connecting`.
+    pub doing: &'static str,
+    /// What could not be done, if it cannot, such as `connect web to shared`.
+    pub what: String,
+    ask: Rc<dyn Fn() -> Deed>,
+}
+
+impl Asked {
+    pub fn deed(&self) -> Deed {
+        (self.ask)()
+    }
+}
+
+impl Offer {
+    pub fn new(label: impl Into<SharedString>, does: Does) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+            keys: None,
+            off: None,
+            does,
+        }
+    }
+
+    pub fn verb(verb: Verb) -> Self {
+        Self {
+            keys: verb.keys(),
+            ..Self::new(verb.label(), Does::Verb(verb)).icon(verb.icon())
+        }
+    }
+
+    /// Puts `text` in the clipboard.
+    pub fn copy(label: impl Into<SharedString>, text: String) -> Self {
+        let copy = move |_: &Entity<Store>, _: &mut Window, cx: &mut App| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        };
+        Self::new(label, Does::Call(Rc::new(copy))).icon(Icon::Copy)
+    }
+
+    /// Asks Docker. `doing` and `what` are as in [`Asked`].
+    pub fn docker(
+        label: impl Into<SharedString>,
+        doing: &'static str,
+        what: String,
+        ask: impl Fn(&Engine) -> io::Result<()> + Clone + Send + 'static,
+    ) -> Self {
+        let ask = Rc::new(move || Deed::docker(ask.clone()));
+        Self::new(label, Does::Ask(Asked { doing, what, ask }))
+    }
+
+    /// Opens a menu of its own, which is off for a reason while there is nothing in it.
+    pub fn open(label: impl Into<SharedString>, extras: Vec<Extra>, nothing: &'static str) -> Self {
+        let off = extras.is_empty().then(|| nothing.into());
+        Self {
+            off,
+            ..Self::new(label, Does::Open(extras))
+        }
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Whether it loses something.
+    pub fn loses(&self) -> bool {
+        matches!(self.does, Does::Verb(verb) if verb.asks())
+    }
+
+    /// Whether `verb` can be chosen in it.
+    pub fn offers(&self, verb: Verb) -> bool {
+        self.off.is_none()
+            && match &self.does {
+                Does::Verb(own) => *own == verb,
+                Does::Open(extras) => offered(extras, verb),
+                _ => false,
+            }
+    }
+}
+
+/// Whether `verb` can be chosen in one of `extras`.
+pub fn offered(extras: &[Extra], verb: Verb) -> bool {
+    extras
+        .iter()
+        .any(|extra| matches!(extra, Extra::Item(offer) if offer.offers(verb)))
+}

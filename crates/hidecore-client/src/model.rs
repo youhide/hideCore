@@ -355,6 +355,8 @@ pub struct Network {
     pub name: String,
     pub driver: String,
     pub subnets: Vec<String>,
+    /// Whether its containers reach nothing outside of it.
+    pub internal: bool,
     pub labels: Labels,
 }
 
@@ -369,6 +371,7 @@ impl Network {
                 .map(|config| text(&config["Subnet"]))
                 .filter(|subnet| !subnet.is_empty())
                 .collect(),
+            internal: value["Internal"].as_bool().unwrap_or(false),
             labels: labels(&value["Labels"]),
         }
     }

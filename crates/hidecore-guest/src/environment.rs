@@ -212,6 +212,11 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
     let inside = |path: &str| root.join(path.trim_start_matches('/'));
     if init::boxed() {
         fs::copy(init::BOXED, inside(init::BOXED))?;
+        // In a user's namespace the kernel mounts these only where one is in sight.
+        for (kept, from) in IN_SIGHT {
+            fs::create_dir_all(inside(kept))?;
+            mount_bind(from, inside(kept))?;
+        }
     }
     mount_bind_recursive("/dev", inside("/dev"))?;
     fs::create_dir_all(inside("/run"))?;
@@ -344,6 +349,9 @@ fn mount_remount_readonly(target: &Path) -> io::Result<()> {
         .map_err(io::Error::from)
 }
 
+/// The box's own, until the init has mounted those of the environment.
+const IN_SIGHT: [(&str, &str); 2] = [("/.proc", "/proc"), ("/.sys", "/sys")];
+
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 /// The init's entry point, PID 1 inside the environment.
@@ -393,6 +401,12 @@ fn init_inner(name: &str) -> io::Result<()> {
         }
         fs::create_dir_all(target)?;
         mount_fs(source, target, fstype, flags, data)?;
+    }
+    if init::boxed() {
+        for (kept, _) in IN_SIGHT {
+            unmount(kept, UnmountFlags::DETACH)?;
+            fs::remove_dir(kept)?;
+        }
     }
     // Out of the namespace's root cgroup, so it can hand controllers down.
     fs::create_dir_all("/sys/fs/cgroup/init")?;
