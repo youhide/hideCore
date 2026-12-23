@@ -50,15 +50,26 @@ and whenever `config.toml` changes, whoever changes it, and nothing that runs is
    Without a tray, as in GNOME without an extension, it ends. So it does if the tray goes before a
    window was opened, if another hideCore is open, and if the setting or its item is off.
 
-**On Windows** the app decides, as nothing else starts the daemon there (ADR 0033). The entry is a
-value in the user's own `Run` key, with the installed app's full path and `--at-login`.
+**On Windows** the app starts the daemon, as nothing else does there (ADR 0033). The entry is the
+value `hideCore` in the user's own `Run` key, with the installed app's full path and `--at-login`.
 
 1. The daemon keeps it to the setting, as on Linux: at its start and whenever `config.toml` changes.
-   `hidecore stop` takes it away, and so does removing hideCore. Only an installed hideCore writes one,
-   never a build that Cargo made.
-2. At login the app starts the daemon, waits for it and has its item in the tray, without a
-   window. With the item turned off it starts the daemon all the same, and ends.
-3. A value that the user changed or deleted is theirs, as the file is on Linux.
+   `hidecore stop` takes it away, and so does removing hideCore; the stop for an update leaves it.
+   Only an installed hideCore writes one, never a build that Cargo made.
+2. At login the app looks at the setting itself, since the entry may be older. It starts the daemon,
+   waits for it, a minute at most, and has its item in the tray, without a window. With the item turned
+   off it starts the daemon all the same, and ends.
+3. If another hideCore is open by then, the one that came at login ends and leaves that one's window as it is.
+   It finds it by a pipe of the user's, where Linux has a name on D-Bus.
+4. A value that the user changed or deleted is theirs, as the file is on Linux. Who turns hideCore off in
+   Windows' own list of startup apps has it stay off: Windows keeps that in another place, which hideCore neither
+   reads nor writes.
+
+**The item in the tray of Windows** is the same as elsewhere, with the same menu. A click opens the window, and the
+right button the menu. Windows does not color an icon, so hideCore draws it dark or light for the
+taskbar and in its size, and again when the theme, the scale or the display changes. When Explorer starts
+again, or comes later than the app, the item is put there again. While no window is open the app lets go of the graphics:
+GPUI would wake up at every refresh of the screen.
 
 ## Alternatives considered
 
@@ -83,6 +94,8 @@ value in the user's own `Run` key, with the installed app's full path and `--at-
   the setting off.
 - hideCore stays in System Settings, Login Items, with the setting off: macOS lists what may
   start, not what does.
-- On Linux a change of `config.toml` counts while the engine runs, and otherwise from the next
+- On Linux and Windows a change of `config.toml` counts while the engine runs, and otherwise from the next
   start on.
-- On Linux an app that came at login looks for new versions once its window was opened.
+- On Linux and Windows an app that came at login looks for new versions once its window was opened.
+- On Windows a daemon that crashed stays away until the app or `hidecore start` starts it: there is
+  nobody like launchd or systemd to do it.
