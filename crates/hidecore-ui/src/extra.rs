@@ -39,6 +39,8 @@ pub struct Offer {
     pub keys: Option<&'static str>,
     /// Why it cannot be done now.
     pub off: Option<SharedString>,
+    /// Whether it loses something, for what no [`Verb`] says that of.
+    pub losing: bool,
     pub does: Does,
 }
 
@@ -94,6 +96,7 @@ impl Offer {
             icon: None,
             keys: None,
             off: None,
+            losing: false,
             does,
         }
     }
@@ -162,9 +165,17 @@ impl Offer {
         self
     }
 
+    /// Puts it at the end of the menu, with the deleting: it loses something.
+    pub fn losing(self) -> Self {
+        Self {
+            losing: true,
+            ..self
+        }
+    }
+
     /// Whether it loses something.
     pub fn loses(&self) -> bool {
-        matches!(self.does, Does::Verb(verb) if verb.asks())
+        self.losing || matches!(self.does, Does::Verb(verb) if verb.asks())
     }
 
     /// Whether `verb` can be chosen in it.

@@ -209,8 +209,11 @@ impl<K: Kind> List<K> {
             ..Offer::verb(verb)
         });
         // What loses something is the last, away from where the menu opens.
-        let (losing, verbs) = losing_apart(verbs);
-        let extras = K::extras(&item, store.snapshot());
+        let (mut losing, verbs) = losing_apart(verbs);
+        let extras = K::extras(&item, store.snapshot()).into_iter();
+        let (more, extras): (Vec<_>, Vec<_>) =
+            extras.partition(|extra| matches!(extra, Extra::Item(offer) if offer.loses()));
+        losing.extend(more);
         let copies = copies(&[K::name(&item)], std::slice::from_ref(id));
         let mut groups = vec![&verbs[..]];
         groups.extend(extras.split(|extra| matches!(extra, Extra::Rule)));
