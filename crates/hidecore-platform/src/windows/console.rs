@@ -12,13 +12,13 @@ use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Globalization::CP_UTF8;
 use windows_sys::Win32::Storage::FileSystem::WriteFile;
 use windows_sys::Win32::System::Console::{
-    CONSOLE_MODE, CONSOLE_SCREEN_BUFFER_INFO, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_ECHO_INPUT,
-    ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT,
-    ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT,
-    GetConsoleMode, GetConsoleOutputCP, GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD,
-    KEY_EVENT, KEY_EVENT_RECORD, LEFT_CTRL_PRESSED, RIGHT_CTRL_PRESSED, ReadConsoleInputW,
-    STD_ERROR_HANDLE, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
-    SetConsoleMode, SetConsoleOutputCP, WINDOW_BUFFER_SIZE_EVENT,
+    CONSOLE_MODE, CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT,
+    DISABLE_NEWLINE_AUTO_RETURN, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT,
+    ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+    ENABLE_WINDOW_INPUT, GetConsoleMode, GetConsoleOutputCP, GetConsoleScreenBufferInfo,
+    GetStdHandle, INPUT_RECORD, KEY_EVENT, KEY_EVENT_RECORD, LEFT_CTRL_PRESSED, RIGHT_CTRL_PRESSED,
+    ReadConsoleInputW, STD_ERROR_HANDLE, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    SetConsoleCtrlHandler, SetConsoleMode, SetConsoleOutputCP, WINDOW_BUFFER_SIZE_EVENT,
 };
 use windows_sys::core::BOOL;
 
@@ -106,6 +106,22 @@ unsafe extern "system" fn ending(_: u32) -> BOOL {
     put_back();
     // It ends as it would have.
     0
+}
+
+/// Has Ctrl+C and Ctrl+Break end the other programs in the console, those that this one starts
+/// among them, and not this one.
+///
+/// A program may also ignore Ctrl+C by a mark that all that it starts gets, as Git's shell
+/// gives it to what runs in the background. If this process has that from somebody, it goes.
+pub fn interrupt_others() -> io::Result<()> {
+    unsafe extern "system" fn ignoring(what: u32) -> BOOL {
+        matches!(what, CTRL_C_EVENT | CTRL_BREAK_EVENT).into()
+    }
+    // SAFETY: the function is there for as long as the process.
+    unsafe {
+        worked(SetConsoleCtrlHandler(None, 0))?;
+        worked(SetConsoleCtrlHandler(Some(ignoring), 1))
+    }
 }
 
 /// The console shows what a program on Linux says, until this is dropped.

@@ -4,12 +4,9 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use hidecore_core::machine::{MAX_PIECE, Piece};
-use hidecore_platform::ipc::BlockingStream;
 use hidecore_platform::windows::console::{self, Keys, Said, Taken};
 
 use super::Sender;
-
-pub type Stream = BlockingStream;
 
 /// Not what the terminals of Unix programs have here, which is a pipe to Windows.
 pub fn is_at_one() -> bool {

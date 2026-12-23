@@ -1,7 +1,9 @@
 //! Who runs this process, and what is only theirs.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null_mut, read_unaligned};
 use std::sync::OnceLock;
@@ -12,9 +14,11 @@ use windows_sys::Win32::Security::Authorization::{
     SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SE_OBJECT_TYPE,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, OWNER_SECURITY_INFORMATION, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-    TOKEN_USER, TokenUser,
+    GetTokenInformation, OWNER_SECURITY_INFORMATION, PSID, SECURITY_ATTRIBUTES, TOKEN_ACCESS_MASK,
+    TOKEN_DUPLICATE, TOKEN_ELEVATION_TYPE, TOKEN_IMPERSONATE, TOKEN_QUERY, TOKEN_USER,
+    TokenElevationType, TokenElevationTypeFull, TokenUser,
 };
+use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use super::handle::{Local, wide, worked};
@@ -29,18 +33,66 @@ pub fn id() -> io::Result<&'static str> {
     Ok(ID.get_or_init(|| id))
 }
 
-fn ask() -> io::Result<String> {
-    // SAFETY: the token is ours alone once it is there. The buffer has as many bytes as
-    // the system asks for, and what it writes there begins with a `TOKEN_USER`, whose
-    // SID is in the buffer too.
+fn token(access: TOKEN_ACCESS_MASK) -> io::Result<OwnedHandle> {
+    let mut token = null_mut();
+    // SAFETY: the token is new, and ours alone.
     unsafe {
-        let mut token = null_mut();
-        worked(OpenProcessToken(
-            GetCurrentProcess(),
-            TOKEN_QUERY,
-            &mut token,
-        ))?;
-        let token = OwnedHandle::from_raw_handle(token);
+        worked(OpenProcessToken(GetCurrentProcess(), access, &mut token))?;
+        Ok(OwnedHandle::from_raw_handle(token))
+    }
+}
+
+/// Whether this process has an administrator's rights that the user's programs do not have by
+/// themselves: "Run as administrator".
+pub fn is_raised() -> io::Result<bool> {
+    let token = token(TOKEN_QUERY)?;
+    let mut kind: TOKEN_ELEVATION_TYPE = 0;
+    let mut size = 0;
+    // SAFETY: the answer is a number of this size, which is there until the call is over.
+    worked(unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenElevationType,
+            (&raw mut kind).cast(),
+            size_of_val(&kind) as u32,
+            &mut size,
+        )
+    })?;
+    Ok(kind == TokenElevationTypeFull)
+}
+
+/// The variables that a program gets which the user starts from the desktop now. This process
+/// may have older ones: the `PATH` from before something was installed.
+pub fn environment() -> io::Result<Vec<(OsString, OsString)>> {
+    let token = token(TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE)?;
+    let mut all = Vec::new();
+    // SAFETY: the block is texts that each end with a zero, and one more zero after the last.
+    // It is read before it is given back.
+    unsafe {
+        let mut block = null_mut();
+        worked(CreateEnvironmentBlock(&mut block, token.as_raw_handle(), 0))?;
+        let mut at: *const u16 = block.cast();
+        while *at != 0 {
+            let len = (0..).take_while(|&len| *at.add(len) != 0).count();
+            let line = std::slice::from_raw_parts(at, len);
+            at = at.add(len + 1);
+            // The first may be one of those that begin with `=`, which are no variables.
+            let equals = line.iter().position(|&unit| unit == u16::from(b'='));
+            if let Some(equals @ 1..) = equals {
+                let text = OsString::from_wide;
+                all.push((text(&line[..equals]), text(&line[equals + 1..])));
+            }
+        }
+        DestroyEnvironmentBlock(block);
+    }
+    Ok(all)
+}
+
+fn ask() -> io::Result<String> {
+    let token = token(TOKEN_QUERY)?;
+    // SAFETY: the buffer has as many bytes as the system asks for, and what it writes there
+    // begins with a `TOKEN_USER`, whose SID is in the buffer too.
+    unsafe {
         let mut size = 0;
         GetTokenInformation(token.as_raw_handle(), TokenUser, null_mut(), 0, &mut size);
         let mut buffer = vec![0u8; size as usize];

@@ -9,14 +9,14 @@ publish.workspace = true
 
 [dependencies]
 hidecore-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 hidecore-platform.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["event", "fs", "process", "pty", "stdio", "termios", "time"] }
-serde = { workspace = true }
-serde_json.workspace = true
 signal-hook.workspace = true
 
 [lints]

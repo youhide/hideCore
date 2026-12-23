@@ -12,7 +12,6 @@ pub use system::{
 };
 
 /// Where a machine's command is to run.
-#[cfg_attr(windows, expect(dead_code, reason = "no command runs there yet"))]
 pub struct Folder<'a> {
     /// Where it was asked for, in the machine.
     pub there: Option<&'a str>,

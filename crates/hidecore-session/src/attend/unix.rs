@@ -1,7 +1,6 @@
 //! macOS and Linux.
 
 use std::io::{self, IsTerminal, Write};
-use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
@@ -9,8 +8,6 @@ use signal_hook::consts::SIGWINCH;
 use signal_hook::iterator::Signals;
 
 use super::Sender;
-
-pub type Stream = UnixStream;
 
 pub fn is_at_one() -> bool {
     io::stdin().is_terminal() && io::stdout().is_terminal()

@@ -10,7 +10,7 @@ use hidecore_core::machine::{MAX_PIECE, Piece, Pieces, Size, Terminal};
 #[cfg_attr(windows, path = "attend/windows.rs")]
 mod system;
 
-use system::Stream;
+use crate::Stream;
 
 /// The terminal this process is at, if its input and output both are.
 pub fn terminal() -> Option<Terminal> {
