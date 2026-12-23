@@ -257,11 +257,13 @@ a.dl { display: flex; flex-direction: column; padding: 28px; border-radius: var(
 
 footer {
   display: flex; flex-wrap: wrap; align-items: center; gap: 20px 32px; max-width: var(--max);
-  margin: 140px auto 0; padding: 32px 24px 48px; border-top: 1px solid var(--line); color: #7a7c93; font-size: 14px;
+  margin: 140px auto 0; padding: 32px 24px 48px; border-top: 1px solid var(--line); color: #a3a5ba; font-size: 14px;
 }
 footer p { margin: 0; }
-footer nav { display: flex; gap: 22px; margin-left: auto; }
+footer .fineprint { flex-basis: 100%; }
+footer nav { display: flex; flex-wrap: wrap; gap: 22px; margin-left: auto; }
 footer a { color: var(--muted); text-decoration: none; }
+footer p a { text-decoration: underline; text-underline-offset: 3px; }
 footer a:hover { color: var(--fg); }
 
 /* Reveal on scroll */
