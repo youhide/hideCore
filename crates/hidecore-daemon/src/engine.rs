@@ -567,6 +567,16 @@ impl<B: Backend> Engine<B> {
         self.stop_locked(&mut slot).await
     }
 
+    /// [`Self::stop`], because the user wants nothing to run: it does not come back at
+    /// the next login by itself.
+    pub async fn put_to_sleep(&self) -> io::Result<()> {
+        let mut slot = self.machine.lock().await;
+        self.stop_locked(&mut slot).await?;
+        // Still under the lock: who wakes it up has the last word.
+        self.busy.send_replace(false);
+        Ok(())
+    }
+
     async fn stop_locked(&self, slot: &mut Option<Arc<B::Machine>>) -> io::Result<()> {
         let Some(machine) = slot.take() else {
             return Ok(());
@@ -883,6 +893,23 @@ pub(crate) mod tests {
         assert_eq!(live(Some((false, 0))).await, (1, true));
         assert_eq!(live(Some((true, 0))).await, (1, false));
         assert_eq!(live(None).await, (0, false));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_the_user_puts_to_sleep_does_not_return() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        for (asleep, returns) in [(false, true), (true, false)] {
+            engine.machine().await.expect("boots");
+            engine.note_containers(1, Mounts::default());
+            engine.note_busy(true);
+            if asleep {
+                engine.put_to_sleep().await.expect("stops");
+            } else {
+                engine.stop().await.expect("stops");
+            }
+            assert_eq!(engine.status().state, EngineState::Stopped);
+            assert_eq!(*engine.busy().borrow(), returns);
+        }
     }
 
     fn a_machine(running: bool) -> machine::Machine {

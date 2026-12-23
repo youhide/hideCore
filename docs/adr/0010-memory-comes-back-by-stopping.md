@@ -60,6 +60,7 @@ start of the engine.
   `~/.hidecore/returns`, while something runs, and boots the VM by itself if it finds
   one. Without a note nothing boots before it is used. The note goes only once Docker
   answers and nothing runs: before that, what is to return has not started yet.
+  It also goes when the user puts hideCore to sleep.
 - On Intel Macs, a VM with containers running holds the most memory its guest
   has ever used, until it stops. The app says so, and offers a restart that
   keeps the containers. This is documented, not hidden.

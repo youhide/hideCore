@@ -81,7 +81,7 @@ async fn session<B: Backend>(
                 ClientMessage::Status => ServerMessage::Status(engine.full_status().await),
                 ClientMessage::Costs => ServerMessage::Costs(engine.costs().await),
                 ClientMessage::Start => result(engine.machine().await.map(drop)),
-                ClientMessage::Stop => result(engine.stop().await),
+                ClientMessage::Stop => result(engine.put_to_sleep().await),
                 ClientMessage::Quit => {
                     let sent = send(&mut client, &ServerMessage::Done).await;
                     quit.notify_one();
