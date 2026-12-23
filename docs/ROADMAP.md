@@ -173,13 +173,15 @@ The sidebar, grouped:
       on macOS hideCore finds it by itself, not tried together yet; on Linux
       and Windows it does where the version can be read, tried only on Linux,
       with a stand-in.*
-- [x] Settings writing `config.toml` without losing its comments. *Changes
-      apply when the daemon starts again, and the window says so.*
-- [x] Onboarding: at the first start, one page shows how the start goes, offers
-      to switch the Docker context (never by itself), copies images and volumes
-      from another engine on the Mac, and explains the pages' names and macOS's
-      question about folders. It opens again from Settings and the Help menu.
-      *Tested on Linux between two real engines; to be seen on a Mac.*
+- [x] Settings writing `config.toml` without losing its comments. What the engine
+      only reads at its start has an Apply, which starts it again and says first
+      what that stops.
+- [x] Onboarding: at the first start, `docker` goes to hideCore and is there in
+      new terminals
+      ([ADR 0030](adr/0030-docker-commands-go-to-hidecore.md)). One page
+      shows how the start goes, copies images and volumes from the engine that was
+      used before, and explains the pages' names and macOS's question about folders.
+      It opens again from Settings and the Help menu.
 - [ ] On the M5, with the app installed from a release: the boot, a cold
       `docker version` within a second
       ([ADR 0010](adr/0010-memory-comes-back-by-stopping.md)), amd64 images
