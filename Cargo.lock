@@ -3037,6 +3037,7 @@ version = "0.3.0"
 dependencies = [
  "clap",
  "flate2",
+ "hidecore-client",
  "hidecore-core",
  "hidecore-platform",
  "hidecore-session",
