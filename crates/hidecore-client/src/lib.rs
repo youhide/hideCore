@@ -13,6 +13,7 @@
 //! - [`shell`]: a shell in a container, in the user's terminal;
 //! - [`terminal`]: hideCore's commands on the `PATH` of the user's terminals;
 //! - [`files`]: the files of volumes, images and containers;
+//! - [`images`]: naming, pulling, pushing, saving and loading images;
 //! - [`machines`]: Linux machines, and a program in one;
 //! - [`networks`]: making a network, and who is in it;
 //! - [`work`]: what takes time, with its progress and its output, until it is stopped;
@@ -31,6 +32,7 @@ pub mod context;
 pub mod control;
 pub mod docker;
 pub mod files;
+pub mod images;
 pub mod live;
 pub mod logs;
 pub mod machines;
