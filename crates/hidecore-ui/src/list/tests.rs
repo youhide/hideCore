@@ -129,9 +129,10 @@ fn the_right_button_opens_the_menu_of_what_is_under_it(cx: &mut TestAppContext) 
     assert_eq!(of.as_deref(), Some("three-id"));
     // It is about that row, and chooses none.
     assert!(list.read_with(cx, |list, _| list.selected.is_none()));
-    let first = cx.debug_bounds("menu: Delete…").expect("the verbs");
-    let last = cx.debug_bounds("menu: Copy ID").expect("the copies");
-    assert!(first.top() < last.top());
+    let copy = cx.debug_bounds("menu: Copy ID").expect("the copies");
+    let delete = cx.debug_bounds("menu: Delete…").expect("the verbs");
+    // What loses something is not where the keyboard begins.
+    assert!(copy.top() < delete.top());
     choose("menu: Copy Name", cx);
     assert_eq!(copied(cx).as_deref(), Some("three"));
     assert!(!is_open(&list, cx));
@@ -155,7 +156,7 @@ fn the_keyboard_does_what_the_mouse_does(cx: &mut TestAppContext) {
     for keys in ["shift-f10", "menu"] {
         cx.simulate_keystrokes(keys);
         assert!(is_open(&list, cx), "{keys}");
-        cx.simulate_keystrokes("end enter");
+        cx.simulate_keystrokes("end up enter");
         assert_eq!(copied(cx).as_deref(), Some("three-id"));
         // The arrows are the list's again.
         assert!(!is_open(&list, cx));
@@ -166,7 +167,7 @@ fn the_keyboard_does_what_the_mouse_does(cx: &mut TestAppContext) {
     assert_eq!(selected.as_deref(), Some("two-id"));
 
     // Deleting asks first, from the menu as from the key.
-    for keys in ["menu enter", "delete"] {
+    for keys in ["menu end enter", "delete"] {
         cx.simulate_keystrokes(keys);
         let (question, _) = cx.pending_prompt().expect(keys);
         assert_eq!(question, "Delete the network two?");
@@ -252,7 +253,7 @@ fn it_stays_inside_the_window(cx: &mut TestAppContext) {
         bounds.top() >= px(0.) && bounds.bottom() <= px(160.),
         "{bounds:?}"
     );
-    cx.simulate_keystrokes("end enter");
+    cx.simulate_keystrokes("end up enter");
     assert_eq!(copied(cx).as_deref(), Some("one-id"));
 }
 

@@ -4,8 +4,7 @@
 //! it. A [`Kind`] says what is its own about containers, images and the others.
 //!
 //! What can be done to an item is one list, [`Kind::verbs`]: the buttons of its
-//! row and its pane, the first lines of its menu and the keyboard all take it
-//! from there.
+//! row and its pane, its menu and the keyboard all take it from there.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -163,7 +162,7 @@ pub trait Kind: Sized + 'static {
     fn id(item: &Self::Item) -> &str;
     fn name(item: &Self::Item) -> String;
     fn cell(item: &Self::Item, column: Self::Column, snapshot: &Snapshot, now: i64) -> Cell;
-    /// What can be done to it now: a button each, and the first lines of its menu.
+    /// What can be done to it now: a button each, and a line of its menu.
     fn verbs(item: &Self::Item) -> Vec<Verb>;
     /// What cannot be done to it now, and why, such as `it runs`. The menu says so
     /// where it would be.
@@ -593,7 +592,7 @@ impl<K: Kind> List<K> {
     }
 
     /// Everything that can be done to an item: its verbs as its buttons have them, what
-    /// else its kind offers, and what can be copied.
+    /// else its kind offers, what can be copied, and at the end what loses something.
     fn menu_of(&self, id: &str, cx: &mut Context<Self>) -> Vec<menu::Entry> {
         let store = self.store.read(cx);
         let Some(item) = K::get(store.snapshot(), id) else {
@@ -607,7 +606,10 @@ impl<K: Kind> List<K> {
             off,
             ..Offer::verb(verb)
         });
-        let verbs: Vec<_> = verbs.map(Extra::Item).collect();
+        // What loses something is the last, away from where the menu opens.
+        let (losing, verbs): (Vec<_>, Vec<_>) = verbs.partition(Offer::loses);
+        let as_extras = |offers: Vec<_>| offers.into_iter().map(Extra::Item).collect::<Vec<_>>();
+        let (losing, verbs) = (as_extras(losing), as_extras(verbs));
         let name = K::name(&item);
         let mut copies = vec![Extra::Item(Offer {
             keys: Some(COPY_KEYS),
@@ -619,7 +621,7 @@ impl<K: Kind> List<K> {
         let extras = K::extras(&item, store.snapshot());
         let mut groups = vec![&verbs[..]];
         groups.extend(extras.split(|extra| matches!(extra, Extra::Rule)));
-        groups.push(&copies);
+        groups.extend([&copies[..], &losing]);
         groups.retain(|group| !group.is_empty());
         let entries = groups.join(&Extra::Rule);
         self.menu_entries(id, &entries, busy.as_ref(), cx)
@@ -654,7 +656,6 @@ impl<K: Kind> List<K> {
         let (this, id) = (cx.weak_entity(), id.to_owned());
         let asks = matches!(offer.does, Does::Verb(_) | Does::Ask(_));
         let busy_with = busy.filter(|_| asks).cloned();
-        let loses = matches!(offer.does, Does::Verb(verb) if verb.asks());
         let item = match offer.does.clone() {
             Does::Verb(verb) => MenuItem::new(label, move |window, cx| {
                 let _ = this.update(cx, |this, cx| this.ask(verb, &id, window, cx));
@@ -675,7 +676,7 @@ impl<K: Kind> List<K> {
         };
         item.icon(offer.icon)
             .keys(offer.keys)
-            .danger(loses)
+            .danger(offer.loses())
             .off(offer.off.clone().or(busy_with))
     }
 

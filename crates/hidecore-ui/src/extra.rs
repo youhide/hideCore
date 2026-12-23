@@ -122,6 +122,11 @@ impl Offer {
         self
     }
 
+    /// Whether it loses something.
+    pub fn loses(&self) -> bool {
+        matches!(self.does, Does::Verb(verb) if verb.asks())
+    }
+
     /// Whether `verb` can be chosen in it.
     pub fn offers(&self, verb: Verb) -> bool {
         self.off.is_none()
