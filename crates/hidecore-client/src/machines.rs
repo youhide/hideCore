@@ -8,9 +8,9 @@ use hidecore_core::machine::{
     Choices, DISTROS, Machine, NewMachine, Progress, Session, Share, check_name, find,
 };
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
+use hidecore_platform::ipc::BlockingStream as Socket;
 
 use crate::control::Client;
-use crate::socket::Socket;
 
 /// The machines there are. It does not start the VM.
 pub fn list(client: &mut Client) -> io::Result<Vec<Machine>> {

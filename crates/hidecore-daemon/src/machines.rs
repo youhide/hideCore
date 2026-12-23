@@ -12,8 +12,8 @@ use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, S
 use hidecore_core::machine::{Machine, NewMachine, Progress, Session, Share};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{FrameDecoder, ServerMessage, encode};
+use hidecore_platform::ipc::Stream;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
 
 use crate::agent::Agent;
 use crate::control::send;
@@ -197,7 +197,7 @@ async fn answer(mut agent: Agent, message: HostMessage) -> io::Result<()> {
 /// Makes a machine and tells the client how it goes. A client that leaves
 /// gives it up.
 pub async fn make<B: Backend>(
-    mut client: UnixStream,
+    mut client: Stream,
     engine: &Arc<Engine<B>>,
     machine: NewMachine,
 ) -> io::Result<()> {
@@ -254,7 +254,7 @@ pub async fn make<B: Backend>(
 
 /// Runs a program in a machine and carries it to its end.
 pub async fn session<B: Backend>(
-    client: UnixStream,
+    client: Stream,
     engine: &Arc<Engine<B>>,
     session: Session,
     host: &ForMachines,
@@ -272,7 +272,7 @@ pub async fn session<B: Backend>(
 
 /// Leads to an SSH server in a machine, until either end closes.
 pub async fn ssh<B: Backend>(
-    client: UnixStream,
+    client: Stream,
     engine: &Arc<Engine<B>>,
     machine: String,
     host: &ForMachines,
@@ -284,7 +284,7 @@ pub async fn ssh<B: Backend>(
 /// Joins a client to what runs in a machine, which is started first if it does
 /// not run.
 async fn carry<B: Backend>(
-    mut client: UnixStream,
+    mut client: Stream,
     engine: &Arc<Engine<B>>,
     machine: &str,
     target: StreamTarget,
@@ -335,7 +335,7 @@ async fn carry<B: Backend>(
     }
 }
 
-async fn open<B: Backend>(engine: &Arc<Engine<B>>, target: StreamTarget) -> io::Result<UnixStream> {
+async fn open<B: Backend>(engine: &Arc<Engine<B>>, target: StreamTarget) -> io::Result<Stream> {
     let mut guest = engine.connect(STREAM_PORT).await?;
     guest
         .write_all(&encode(&target).map_err(io::Error::other)?)
