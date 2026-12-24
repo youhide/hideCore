@@ -2,18 +2,29 @@
 //! missing, and how to wake it.
 
 use gpui::{AnyElement, App, ClickEvent, Entity, SharedString, div, prelude::*, px};
-use hidecore_client::live::{Action, Snapshot};
-use hidecore_client::show::{HOST, Mood};
+use hidecore_client::live::{Action, Far, Snapshot};
+use hidecore_client::remote::State;
+use hidecore_client::show::{self, HOST, Mood};
 use hidecore_core::disk::COMPACTING;
 use hidecore_core::model::EngineState;
 
 use crate::daemon::{self, Start};
+use crate::pane;
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{button, dot, late, spinner};
+use crate::widgets::{Tone, button, dot, late, spinner, strip};
 
 /// The engine's state in a word, and its mood.
 pub fn state(snapshot: &Snapshot, start: &Start) -> (&'static str, Mood) {
+    if let Some(far) = &snapshot.far {
+        return match far.connection {
+            State::Connecting => ("Connecting", Mood::Going),
+            State::Connected if snapshot.problem.is_some() => ("Trouble", Mood::Bad),
+            State::Connected => ("Connected", Mood::Good),
+            State::Away(_) => ("Out of reach", Mood::Waiting),
+            State::Stuck(_) => ("Not connected", Mood::Bad),
+        };
+    }
     match snapshot.engine {
         None if *start == Start::Going => ("Starting", Mood::Going),
         None if matches!(start, Start::Failed(_)) => ("Could not start", Mood::Bad),
@@ -48,10 +59,12 @@ pub fn footer(store: &Entity<Store>, cx: &App) -> impl IntoElement + use<> {
     let snapshot = store.read(cx).snapshot();
     let (text, mood) = state(snapshot, store.read(cx).start());
     let asleep = snapshot.engine == Some(EngineState::Stopped) && !snapshot.compacting;
+    let far = snapshot.far.as_ref().map(|far| far.name.clone());
+    let whose = far.clone().unwrap_or_else(|| "Engine".to_owned());
     div()
         .id("engine")
         .role(gpui::Role::Status)
-        .aria_label(SharedString::from(format!("Engine: {text}")))
+        .aria_label(SharedString::from(format!("{whose}: {text}")))
         .flex()
         .items_center()
         .justify_between()
@@ -66,8 +79,10 @@ pub fn footer(store: &Entity<Store>, cx: &App) -> impl IntoElement + use<> {
                 .gap_2()
                 .text_xs()
                 .text_color(colors.muted)
+                .min_w_0()
                 .child(dot(mood, colors))
-                .child(text),
+                .child(text)
+                .children(far.map(|name| pane::elsewhere(&name, colors))),
         )
         .when(asleep, |footer| {
             footer.child(button("wake", "Wake", colors).on_click(wake(store)))
@@ -79,6 +94,9 @@ pub fn footer(store: &Entity<Store>, cx: &App) -> impl IntoElement + use<> {
 pub fn instead_of_list(store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
     let colors = Colors::get(cx);
     let snapshot = store.read(cx).snapshot();
+    if let Some(far) = &snapshot.far {
+        return not_there(store, far, cx);
+    }
     if snapshot.engine.is_none() {
         return Some(not_running(store, cx));
     }
@@ -114,6 +132,85 @@ pub fn instead_of_list(store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
             })
             .into_any_element(),
     )
+}
+
+/// The same for another computer.
+fn not_there(store: &Entity<Store>, far: &Far, cx: &App) -> Option<AnyElement> {
+    let colors = Colors::get(cx);
+    let snapshot = store.read(cx).snapshot();
+    let name = &far.name;
+    if snapshot.loaded {
+        // The lists stay as last seen, under a line that says so.
+        return None;
+    }
+    let (title, text) = match &far.connection {
+        State::Connecting => {
+            return Some(waiting(format!("Connecting to {name}"), "", colors));
+        }
+        State::Connected => match &snapshot.problem {
+            None => return Some(waiting(format!("Asking Docker on {name}"), "", colors)),
+            Some(problem) => (format!("Docker on {name} does not answer"), problem.clone()),
+        },
+        State::Away(why) => (format!("{name} is out of reach"), why.clone()),
+        State::Stuck(why) => (
+            format!("hideCore is not connected to {name}"),
+            why.to_string(),
+        ),
+    };
+    let text = div().max_w(px(520.)).child(text);
+    let mut buttons = tries(store, far, colors);
+    // Why no terminal opened.
+    let problem = snapshot.problem.clone();
+    let problem = problem.filter(|_| far.connection != State::Connected);
+    let problem = problem.map(|why| div().text_sm().text_color(colors.bad).child(why));
+    buttons.reverse();
+    let words = message(title, "", colors);
+    let words = words.child(text.text_sm().text_color(colors.muted).text_center());
+    let words = words.child(div().flex().gap_2().children(buttons));
+    Some(words.children(problem).into_any_element())
+}
+
+/// What the user can do about a connection that is not there.
+fn tries(store: &Entity<Store>, far: &Far, colors: Colors) -> Vec<AnyElement> {
+    let mut buttons = Vec::new();
+    if let State::Stuck(why) = &far.connection
+        && why.is_for_a_terminal()
+    {
+        let store = store.clone();
+        let open = button("ssh-in-a-terminal", "Connect in a Terminal", colors);
+        let open = open.on_click(move |_, _, cx| store.update(cx, Store::open_terminal));
+        buttons.push(open.into_any_element());
+    }
+    if matches!(far.connection, State::Stuck(_) | State::Away(_)) {
+        let store = store.clone();
+        let again = button("try-again", "Try Now", colors);
+        let again = again.on_click(move |_, _, cx| store.read(cx).try_again());
+        buttons.push(again.into_any_element());
+    }
+    buttons
+}
+
+/// The line over a list of another computer that is as it was last seen.
+pub fn lost(store: &Entity<Store>, cx: &App) -> Option<impl IntoElement + use<>> {
+    let snapshot = store.read(cx).snapshot();
+    let far = snapshot.far.as_ref()?;
+    let seen = far.seen.filter(|_| snapshot.loaded)?;
+    let colors = Colors::get(cx);
+    let seen = show::ago(seen, pane::now());
+    let why = match &far.connection {
+        State::Connecting => "Connecting again.".to_owned(),
+        State::Connected => return None,
+        State::Away(why) => why.clone(),
+        State::Stuck(why) => why.to_string(),
+    };
+    let text = format!("{}, last seen {seen}. {why}", far.name);
+    let tone = match &far.connection {
+        State::Stuck(_) => Tone::Failed,
+        _ => Tone::News,
+    };
+    let line = strip("lost", text, tone, tries(store, far, colors), colors);
+    let line = line.debug_selector(|| "lost".into());
+    Some(line.border_t_0().border_b_1())
 }
 
 /// Without a daemon: it starts, or could not and why, or waits to be asked.

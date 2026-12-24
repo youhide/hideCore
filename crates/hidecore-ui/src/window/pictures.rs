@@ -125,16 +125,17 @@ impl MainWindow {
             return;
         }
         let Some(name) = open else { return };
-        let snapshot = self.store.read(cx).snapshot();
+        let snapshot = self.here.store.read(cx).snapshot();
         let container = snapshot.containers.iter().find(|one| one.name == name);
         let id = container.map_or(name, |container| &container.id).to_owned();
         let of_image = |build: &&Build| build.images.iter().any(|image| image.contains(name));
         let build = snapshot.builds.iter().find(of_image);
         match section {
             Section::Projects => self
+                .here
                 .projects
                 .update(cx, |list, cx| list.select(id, window, cx)),
-            Section::Containers => self.containers.update(cx, |list, cx| {
+            Section::Containers => self.here.containers.update(cx, |list, cx| {
                 if name == FORM {
                     let form = list.make(window, cx);
                     form.update(cx, |form, cx| form.show_example(window, cx));
@@ -144,7 +145,8 @@ impl MainWindow {
             }),
             Section::Builds => {
                 if let Some(id) = build.map(|build| build.id.clone()) {
-                    self.builds
+                    self.here
+                        .builds
                         .update(cx, |list, cx| list.select(id, window, cx));
                 }
             }

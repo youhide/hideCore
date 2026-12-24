@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use hidecore_client::live::MOST_ITEMS;
 
 use super::*;
-use crate::extra::{self, Asked, Does, Offer};
+use crate::extra::{Asked, Does, Offer};
 use crate::menu::{self, MenuItem};
 use crate::pane;
 
@@ -43,8 +43,8 @@ impl<K: Kind> List<K> {
     fn can(&self, verb: Verb, item: &K::Item, cx: &App) -> bool {
         let store = self.store.read(cx);
         store.doing(K::NAME, K::id(item)).is_none()
-            && (K::verbs(item).contains(&verb)
-                || extra::offered(&K::extras(item, store.snapshot()), verb))
+            && (self.verbs(item, cx).contains(&verb)
+                || extra::offered(&self.extras(item, cx), verb))
     }
 
     /// Does what was asked to those of the items it can be done to, after a question when
@@ -203,16 +203,20 @@ impl<K: Kind> List<K> {
             return Vec::new();
         };
         let busy = store.doing(K::NAME, id).map(SharedString::from);
-        let refused = K::refused(&item).into_iter();
+        let refused = match self.only_looks(cx) {
+            true => Vec::new(),
+            false => K::refused(&item),
+        };
+        let refused = refused.into_iter();
         let refused = refused.map(|(verb, why)| (verb, Some(why.into())));
-        let verbs = K::verbs(&item).into_iter().map(|verb| (verb, None));
+        let verbs = self.verbs(&item, cx).into_iter().map(|verb| (verb, None));
         let verbs = verbs.chain(refused).map(|(verb, off)| Offer {
             off,
             ..Offer::verb(verb)
         });
         // What loses something is the last, away from where the menu opens.
         let (mut losing, verbs) = losing_apart(verbs);
-        let extras = K::extras(&item, store.snapshot()).into_iter();
+        let extras = self.extras(&item, cx).into_iter();
         let (more, extras): (Vec<_>, Vec<_>) =
             extras.partition(|extra| matches!(extra, Extra::Item(offer) if offer.loses()));
         losing.extend(more);
@@ -232,7 +236,7 @@ impl<K: Kind> List<K> {
             if store.doing(K::NAME, K::id(&item)).is_some() {
                 continue;
             }
-            for verb in K::verbs(&item) {
+            for verb in self.verbs(&item, cx) {
                 *verbs.entry(verb).or_default() += 1;
             }
         }
@@ -263,13 +267,18 @@ impl<K: Kind> List<K> {
                 let _ = this.update(cx, |this, cx| act(this, window, cx));
             }))
         };
-        let mut entries = vec![item(K::MAKES, |this, window, cx| {
-            this.make(window, cx);
-        })];
-        for offer in K::of_page() {
-            entries.push(menu::Entry::Item(self.menu_item(&[], &offer, None, cx)));
+        let mut entries = Vec::new();
+        if !self.only_looks(cx) {
+            entries.push(item(K::MAKES, |this, window, cx| {
+                this.make(window, cx);
+            }));
+            for offer in K::of_page() {
+                entries.push(menu::Entry::Item(self.menu_item(&[], &offer, None, cx)));
+            }
+            let unused = K::UNUSED;
+            let unused = unused.map(|_| item(DELETE_UNUSED, |this, _, cx| this.show_unused(cx)));
+            entries.extend(unused);
         }
-        entries.extend(K::UNUSED.map(|_| item(DELETE_UNUSED, |this, _, cx| this.show_unused(cx))));
         if !self.shown.is_empty() {
             entries.push(item("Select All", |this, _, cx| this.choose_all(cx)));
         }
@@ -385,6 +394,9 @@ impl<K: Kind> List<K> {
                         .child(none),
                 ),
             );
+        }
+        if self.only_looks(cx) {
+            return Some(pane::bar(colors).child(self.counted(cx)));
         }
         let offers = K::of_page().into_iter().map(|offer| {
             let name = offer.label.clone();

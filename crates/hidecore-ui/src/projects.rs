@@ -343,7 +343,11 @@ impl Render for ProjectPane {
                         .children(services),
                 );
                 if let Some(folder) = project.folder.clone() {
-                    let folder = pane::pair("Folder", folder, colors);
+                    let name = match &snapshot.far {
+                        Some(far) => format!("Folder on {}", far.name),
+                        None => "Folder".to_owned(),
+                    };
+                    let folder = pane::pair(name, folder, colors);
                     groups.push(pane::group("Project", colors).child(folder));
                 }
                 pane::scrolling("services", &project.name, groups).into_any_element()
@@ -351,7 +355,7 @@ impl Render for ProjectPane {
         };
         let state = show::project_state(&project);
         let verbs = Projects::verbs(&project);
-        let doing = self.store.read(cx).doing(Projects::NAME, &self.name);
+        let can = pane::Can::of(self.store.read(cx), Projects::NAME, &self.name, verbs);
         div()
             .size_full()
             .flex()
@@ -360,8 +364,7 @@ impl Render for ProjectPane {
                 project.name,
                 Some(state),
                 String::new(),
-                verbs,
-                doing,
+                can,
                 window,
                 cx,
             ))

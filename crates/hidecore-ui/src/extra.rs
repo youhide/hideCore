@@ -66,6 +66,27 @@ pub enum Does {
 type Call = Rc<dyn Fn(&Entity<Store>, &mut Window, &mut App)>;
 pub type Edit = Rc<dyn Fn(&Entity<Store>, &mut Window, &mut App) -> Entity<AnyForm>>;
 
+/// What of it is left where nothing may be done, and nothing is on this computer: looking.
+pub fn only_looking(extras: Vec<Extra>) -> Vec<Extra> {
+    let left = extras.into_iter().filter_map(|extra| {
+        let Extra::Item(mut offer) = extra else {
+            return Some(extra);
+        };
+        let stays = match &mut offer.does {
+            // They are read by the agent, which is only in our own engine.
+            Does::Look(tab) => *tab != crate::pane::FILES,
+            Does::Tell(event) => !matches!(event, ListEvent::Run(_)),
+            Does::Open(inside) => {
+                *inside = only_looking(std::mem::take(inside));
+                !inside.is_empty()
+            }
+            _ => false,
+        };
+        stays.then_some(Extra::Item(offer))
+    });
+    left.collect()
+}
+
 /// Something to ask the engine for that no verb stands for.
 #[derive(Clone)]
 pub struct Asked {

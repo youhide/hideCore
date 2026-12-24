@@ -23,6 +23,7 @@ use hidecore_platform::Host;
 use crate::acknowledgements::{Acknowledgements, Closed};
 use crate::daemon::{self, Start};
 use crate::engine;
+use crate::engines::Engines;
 use crate::icons::Icon;
 use crate::scroll_bar;
 use crate::shown;
@@ -35,9 +36,11 @@ use crate::widgets::{
 };
 
 mod compact;
+mod computers;
 mod docker;
 
 use compact::Compact;
+use computers::Adding;
 use docker::Known;
 
 const REVEAL: &str = if cfg!(target_os = "macos") {
@@ -125,6 +128,9 @@ pub struct Settings {
     /// Reads and writes, one after the other.
     work: Option<Task<()>>,
     store: Entity<Store>,
+    engines: Entity<Engines>,
+    /// Another computer that is being added.
+    adding: Option<Adding>,
     updates: Entity<Updates>,
     /// Over the settings while it is open.
     acknowledgements: Option<(Entity<Acknowledgements>, Subscription)>,
@@ -132,7 +138,7 @@ pub struct Settings {
     /// Whether that is over the settings.
     compacts: bool,
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 /// Whether the engine runs in a VM of hideCore's own.
@@ -150,6 +156,7 @@ impl EventEmitter<SettingsEvent> for Settings {}
 impl Settings {
     pub fn new(
         store: &Entity<Store>,
+        engines: Entity<Engines>,
         updates: Entity<Updates>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -176,6 +183,8 @@ impl Settings {
             copying: None,
             work: None,
             store: store.clone(),
+            engines: engines.clone(),
+            adding: None,
             updates,
             acknowledgements: None,
             compact: compact.clone(),
@@ -187,6 +196,7 @@ impl Settings {
                     this.compacts = false;
                     cx.notify();
                 }),
+                cx.observe(&engines, |_, _, cx| cx.notify()),
                 cx.observe(store, |this: &mut Self, store, cx| {
                     let start = store.read(cx).start().clone();
                     if this
@@ -212,6 +222,7 @@ impl Settings {
                 shown::each(window, cx, |window, cx| {
                     cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                         if window.is_window_active() {
+                            this.look_at_computers(cx);
                             this.read(cx);
                         }
                     })
@@ -269,6 +280,7 @@ impl Settings {
         self.compacts = self.compact.read(cx).is_open();
         self.compact.update(cx, Compact::forget);
         scroll_bar::to_top(&self.scroll);
+        self.look_at_computers(cx);
         self.read(cx);
     }
 
@@ -1460,6 +1472,7 @@ impl Render for Settings {
                         self.machine(&config, cx),
                     ),
                     ("Docker", self.docker(cx)),
+                    ("Other computers", self.computers(cx)),
                     ("When idle", self.idle(&config, cx)),
                     ("Network", {
                         let mut rows = self.domains(&config, cx);

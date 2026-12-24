@@ -38,6 +38,7 @@ impl Kind for Volumes {
         (Column::Used, "Used by", Width::Fixed(130.)),
         (Column::Created, "Created", Width::Fixed(130.)),
     ];
+    const ONLY_HERE: Option<Column> = Some(Column::Size);
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Volumes,
         about: "No container has these, running or not. A project that was taken down may still have its data here, so those with a name are only deleted if you choose them.",

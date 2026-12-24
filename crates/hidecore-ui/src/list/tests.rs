@@ -520,3 +520,62 @@ fn beside_the_rows_the_menu_is_the_page_s(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-a secondary-c");
     assert_eq!(chosen(&list, cx).len(), 0);
 }
+
+/// The labels of what the open menu offers.
+fn offered<K: Kind>(list: &Entity<List<K>>, id: &str, cx: &mut VisualTestContext) -> Vec<String> {
+    let labels = list.update_in(cx, |list, window, cx| {
+        list.open_menu(
+            vec![id.to_owned()],
+            point(px(9.), px(9.)),
+            false,
+            window,
+            cx,
+        );
+        let menu = list.menu.as_ref().expect("a menu");
+        menu.view.read(cx).labels()
+    });
+    list.update(cx, |list, _| list.menu = None);
+    labels
+}
+
+#[gpui::test]
+fn on_another_computer_things_are_only_looked_at(cx: &mut TestAppContext) {
+    use hidecore_client::live::Far;
+    use hidecore_client::remote::State;
+
+    use crate::containers::Containers;
+    use crate::trial;
+
+    let mut now = snapshot(&["one"]);
+    let far = |connection, seen| Far {
+        name: "nas".into(),
+        connection,
+        seen,
+    };
+    now.far = Some(far(State::Connected, None));
+    let (trial, cx) = trial::open::<Containers>(now.clone(), cx);
+    let list = trial.read_with(cx, |trial, _| trial.list.clone());
+    let labels = offered(&list, "web-id", cx);
+    assert_eq!(labels, ["Logs", "Show Image", "Copy Name", "Copy ID"]);
+
+    // Nothing asks for anything by the keys or the page, either.
+    trial::press(trial::row(0), MouseButton::Left, cx);
+    cx.simulate_keystrokes("delete");
+    assert!(!cx.has_pending_prompt());
+    assert!(cx.debug_bounds("unused").is_none());
+    let of_page = list.update_in(cx, |list, window, cx| {
+        list.open_menu(Vec::new(), point(px(9.), px(9.)), false, window, cx);
+        list.menu.as_ref().expect("a menu").view.read(cx).labels()
+    });
+    assert_eq!(of_page, ["Select All"]);
+    list.update(cx, |list, _| list.menu = None);
+
+    // What was there stays in the list when the connection is lost.
+    now.engine = None;
+    now.far = Some(far(State::Away("no route".into()), Some(1)));
+    let store = trial.read_with(cx, |trial, _| trial.store.clone());
+    store.update(cx, |store, cx| store.hear_for_a_test(now, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("lost").is_some());
+    assert_eq!(list.read_with(cx, |list, _| list.shown.len()), 2);
+}

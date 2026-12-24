@@ -400,8 +400,12 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       next, then volumes.*
 - [ ] Kubernetes (k3s) as an environment, off until asked for
       ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)).
-- [ ] Remote engines over SSH, in the app and through a context of their own. hideOS's
-      computers (M10) need them.
+- [ ] Remote engines over SSH, in the app and through a context of their own
+      ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). hideOS's computers (M10)
+      need them. *Looking is there, on macOS and Linux: add a server in Settings, choose it in the
+      sidebar, see its lists, details, logs and builds. Tried on Linux against a real `sshd` and
+      Docker on the same computer, and not on a Mac. Missing: doing things there, a shell, SSH's
+      questions in the app, Activity, and Windows.*
 - [ ] Windows of graphical Linux programs, shown on the host
       ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)).
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full
