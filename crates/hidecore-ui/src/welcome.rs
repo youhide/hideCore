@@ -417,14 +417,23 @@ impl Welcome {
                 back,
             )
         } else {
-            (
-                "They go to another engine now.".to_owned(),
-                Some(
-                    button("switch", "Switch to hideCore", colors)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.switch(true, cx)))
-                        .into_any_element(),
-                ),
-            )
+            let store = self.store.read(cx);
+            // The start takes them once the engine answers.
+            let soon = facts.first && store.unfinished().is_none();
+            let switch = || {
+                button("switch", "Switch to hideCore", colors)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.switch(true, cx)))
+                    .into_any_element()
+            };
+            if soon {
+                let going = *store.start() == Start::Going;
+                (
+                    "They go to hideCore from its first start on.".to_owned(),
+                    (!going).then(switch),
+                )
+            } else {
+                ("They go to another engine now.".to_owned(), Some(switch()))
+            }
         };
         Row {
             icon: Icon::Terminal,
