@@ -11,9 +11,9 @@ commit. Major decisions, and the reasons for them, live in the
 |---|---|
 | The VM on macOS, its guest and the docker environment | Saving the VM's state on Apple silicon, to give memory back while containers wait |
 | On Linux a box of namespaces in the VM's place, without root (M7) | |
-| On Windows the same box in a WSL distribution of hideCore's own (M8), in no release yet | An installer for Windows that is signed |
+| On Windows the same box in a WSL distribution of hideCore's own (M8) | An installer for Windows that is signed; giving the disk's free space back to Windows |
 | The daemon: the Docker socket, published ports, idle stop and freeze, file events | |
-| The control API, the CLI, and the desktop app with its item in the menu bar or the tray | An app in which everything can be done (M9) |
+| The control API, the CLI, and the desktop app with its item in the menu bar or the tray | The rest of the machines' page (M9) |
 | Shares at the same paths, and hybrid folders | Copying hybrid folders back to the Mac |
 | Linux machines, `ssh` into them, and their commands on the host | Snapshots and clones of them ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)) |
 | Names under `localhost`, and HTTPS with a certificate of the user's | HTTPS with a CA of hideCore's own; container IPs, and the privileged helper they need |
@@ -387,7 +387,7 @@ sockets. Linux machines run in the same box.
 
 WSL has the VM, one for all of the user's distributions. hideCore's box runs in it, in a distribution
 of its own, and the daemon, the app and the command line are Windows programs
-([ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)). No release has it yet.
+([ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)).
 
 - **The distribution,** `hidecore`, is imported at the first start (`hidecore-wsl`), and never again: its disk
   has the images, volumes and machines. It holds little more than the launcher. The base system lies packed

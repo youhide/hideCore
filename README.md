@@ -24,10 +24,11 @@ start, light when idle, free and open source. Written in Rust, as a sibling of
 </div>
 
 > [!NOTE]
-> hideCore is young: it is made and tried on an Intel Mac, and on Linux in
-> virtual machines. It runs on Apple silicon too, where `amd64` images through
-> Rosetta are still to be checked.
-> The [roadmap](docs/ROADMAP.md) says what is done and what is next.
+> hideCore is young. It is made and used every day on an Intel Mac. It runs on Apple silicon too,
+> where `amd64` images through Rosetta are still to be checked. On Linux it was tried in virtual
+> machines, and on Windows on one computer with Windows 11.
+> If something is wrong on yours, [tell us](https://github.com/youhide/hideCore/issues). The
+> [roadmap](docs/ROADMAP.md) says what is done and what is next.
 
 ## Install
 
@@ -65,9 +66,9 @@ on Windows. No Electron, no QEMU. A small app drawn on the GPU with
 <td width="50%" valign="top">
 
 ### 💤 Light when idle
-With no container running, the VM stops and its memory goes back to the
+With no container running, everything stops and its memory goes back to the
 system. With idle containers it can freeze instead, costing no CPU. The next
-connection wakes it.
+connection wakes it. On Linux there is no VM at all.
 
 </td>
 </tr>
@@ -94,17 +95,18 @@ No account, no cloud, no telemetry.
 ### And more
 
 - **Fast dependencies.** In the projects you choose, `node_modules`, `target`
-  and `.venv` live on the VM's own disk while the code stays shared.
+  and `.venv` live on Linux' own disk while the code stays shared.
 - **Linux machines.** Ubuntu, Debian, Fedora, Arch or Alpine, with their own
-  init system, your user and your files at the same paths. `ssh`, `scp`, `git`
-  and editors reach them, with no port open. They share the VM with Docker.
+  init system, your user and your files, on a Mac and on Linux at the same paths. `ssh`, `scp`,
+  `git` and editors reach them, with no port open. They share one Linux kernel with Docker.
 - **Plays well with others.** Another Docker engine keeps running next to it, and going
   back is one click. `hidecore migrate` copies its images and volumes.
 - **Names, not port numbers.** A project, container or machine with a web page is at
   `http://shop.hidecore.localhost`, without `-p` (in Safari, from macOS 26 on).
-- **Commands of the Mac's from a machine.** Off, and turned on for one machine at a
-  time: `mac open report.pdf`. Web pages open in the Mac's browser either way.
-- **Activity that adds up.** What each container and machine uses, and where the VM's
+- **Your computer's commands from a machine.** Off, and turned on for one machine at a
+  time: `mac open report.pdf` on a Mac, `host-exec` on Windows and Linux. Web pages open in
+  your own browser either way.
+- **Activity that adds up.** What each container and machine uses, and where the rest of the
   memory goes, with what nobody uses
   ([ADR 0026](docs/adr/0026-memory-is-shown-by-who-holds-it.md)).
 - **Projects first.** The app groups containers by Compose project, with their
@@ -130,8 +132,8 @@ computers. The [roadmap](docs/ROADMAP.md) has the order.
 
 hideCore builds with stable Rust. On macOS, `cargo run` signs each binary ad
 hoc with the virtualization entitlement before running it. The Linux guest
-(kernel and initramfs) is built in a container, as described in
-[`guest/`](guest/); the Guest workflow publishes both architectures.
+(a kernel and a base image) is built in a container, as described in
+[`guest/`](guest/); the Guest workflow builds and boots it for both architectures.
 
 ```bash
 cargo test --workspace
