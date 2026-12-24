@@ -166,3 +166,6 @@ opens it in your editor, and checks it when you close it. A setting that is not 
 so the file has only what you changed.
 
 A mistake in it keeps hideCore from starting, and the app and `hidecore config` say on which line it is.
+
+If you go back to an older version, a setting that only the newer one knows does nothing and stays in the file.
+`hidecore status` and Settings name it.
