@@ -108,14 +108,15 @@ registered in the box's own namespace, and the VM's list does not change.
 ### 2. Importing and updating
 
 - **What we ship:** the base image and agent of the Linux packages, and a distribution of
-  3 MB with nothing but the launcher and `/etc/wsl.conf`: no drives mounted by
+  3 MB with nothing but the launcher and WSL's two settings files: no drives mounted by
   themselves, no Windows programs started from it, no systemd [R3]. There is no shell in it, and WSL needs none **[seen]**.
   It needs `/bin/mount`: WSL's `mount.drvfs` connects to the server of the drives and leaves the rest to that program
   [R25]. The launcher is it, too, for the one call that WSL makes, and puts itself there at each start.
 - **Importing:** `wsl --import hidecore FOLDER FILE --version 2` [R9], with the folder in
-  `%LOCALAPPDATA%\hideCore\wsl`. It needs no administrator (assumed). Imported this way
-  it gets no entry in the Start menu and none in Windows Terminal (assumed; the files
-  that would ask for them are left out [R10]). It is never made the default.
+  `%LOCALAPPDATA%\hideCore\wsl`. It needs no administrator (assumed). WSL gives
+  every distribution an entry in the Start menu and a profile in Windows Terminal, also one
+  imported this way, unless its `/etc/wsl-distribution.conf` turns both off [R10]: ours does
+  **[seen]**. It is never made the default.
 - **It is the data disk.** Importing makes an ext4 disk that grows, up to 1 TB [R11]. Images,
   volumes and machines live there, as in `~/.hidecore/data` on Linux.
 - **Updating** never imports again, since removing a distribution deletes its disk. As on
