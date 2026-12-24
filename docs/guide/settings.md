@@ -15,11 +15,11 @@ hidecore stop && hidecore start
 
 ## Processors, memory and disk
 
-| | On a Mac | On Linux |
-| --- | --- | --- |
-| Processors | all | all |
-| Memory | at most half of the Mac's | no limit |
-| Disk | may grow to 64 GiB | your own disk |
+| | On a Mac | On Windows | On Linux |
+| --- | --- | --- | --- |
+| Processors | all | all that WSL has | all |
+| Memory | at most half of the Mac's | all that WSL has | no limit |
+| Disk | may grow to 64 GiB | may grow to 1 TB | your own disk |
 
 They are limits, not reservations: what is not used is not taken.
 
@@ -33,7 +33,13 @@ disk = "128 GiB"
 You can raise the disk's at any time, and keep what is in it. It does not shrink: one that is already larger
 stays as it is.
 
-On Linux `cpus` and `memory` limit everything in hideCore together, and `disk` means nothing.
+On Linux and Windows `cpus` and `memory` limit everything in hideCore together, and `disk` means nothing.
+
+On Windows the file of hideCore's disk grows and does not shrink: deleting images makes room for new ones in it,
+and not on `C:`.
+
+What WSL itself may have is in Windows' own file, `%USERPROFILE%\.wslconfig`. It is for all your distributions, and
+hideCore does not change it.
 
 `rosetta = false` in the same group turns [Rosetta](processors.md#on-apple-silicon) off.
 
@@ -96,6 +102,8 @@ The folders that containers may mount. Your list takes the place of the default:
 [shares]
 paths = ["~", "/Volumes/Work"]
 ```
+
+On Windows, write a path between single quotes: `paths = ["~", 'D:\work']`.
 
 See [which folders can be mounted](files.md#which-folders-can-be-mounted).
 

@@ -3,7 +3,7 @@
 hideCore asks GitHub every hour whether there is a new version, and tells you in its window. Nothing is
 downloaded or changed until you say so. Docker, Linux and the tools in hideCore are updated with it.
 
-## On a Mac, and with an AppImage
+## On a Mac, on Windows, and with an AppImage
 
 1. Press **Install**. Containers go on.
 2. Press **Restart Now**. It says which containers stop, and asks.
@@ -16,6 +16,9 @@ hideCore has to be in a folder that you can write to: Applications on a Mac, not
 cannot replace itself, it says why and opens the page of the release.
 
 This is the same if you installed it with Homebrew.
+
+On Windows you can also open the installer of a newer version yourself, as you did [the first](install.md#on-windows).
+It takes the place of the old version, and says before it begins what stops meanwhile.
 
 ## With a .deb or an .rpm
 

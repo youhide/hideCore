@@ -21,6 +21,9 @@ of your own. For a shell other than zsh, bash and fish, add it yourself:
 export PATH="$PATH:$HOME/.hidecore/bin"
 ```
 
+On Windows, a new terminal also has to come from a window that was opened after the installation. If in doubt, log out
+and in again.
+
 ## Docker says it cannot connect
 
 - **Is it hideCore that Docker asks?** **Settings**, **Docker** says so, and **Use hideCore** changes it. In a
@@ -72,6 +75,7 @@ certificate that not everybody knows.
 - On Debian and Ubuntu: copy it to `/usr/local/share/ca-certificates/`, with a name that ends in `.crt`, and
   run `sudo update-ca-certificates`.
 - On Fedora: copy it to `/etc/pki/ca-trust/source/anchors/`, and run `sudo update-ca-trust`.
+- On Windows: open it, press **Install Certificate**, and put it in **Trusted Root Certification Authorities**.
 - For one registry only: save it as `~/.docker/certs.d/registry.example.com:5000/ca.crt`, with your
   registry's name.
 
@@ -99,6 +103,8 @@ On a Mac hideCore's disk is full. Delete [what nothing uses](images-volumes.md#d
 - **On a Mac it asks to be allowed.** In System Settings, General, Login Items, allow hideCore. Then start it
   again.
 - **A mistake in the settings.** `hidecore config` opens the file and says what is wrong with it.
+- **On Windows, WSL is missing or too old.** hideCore says which. `wsl --install --no-distribution`, in a terminal as
+  administrator, installs it, and the computer has to restart. `wsl --update` brings a newer one.
 - **On Linux, a problem with namespaces or IDs.** See [what Linux needs](install.md#what-linux-needs). On
   Ubuntu an AppImage needs the password it asks for once.
 - **Something else.** `hidecore logs` has the reason, near the end. `hidecore logs --vm` has what Linux and
@@ -140,7 +146,8 @@ Its image is for another processor, and your Linux is older than 6.7. One packag
 
 ## A mounted folder is empty, or not found
 
-- The folder may not be [shared](files.md#which-folders-can-be-mounted). Add it in Settings.
+- The folder may not be [shared](files.md#which-folders-can-be-mounted). Add it in Settings. On Windows only your user
+  folder is, to begin with: nothing on `D:`.
 - It may be a [fast folder](files.md#fast-folders): containers have their own copy.
 
 ## A port does not answer
@@ -161,6 +168,12 @@ Its image is for another processor, and your Linux is older than 6.7. One packag
 
 The watcher in the container has to look at the mounted folder, and not at a copy in the image. Check with
 `docker inspect` or in the app, under **Mounts**, that your folder is there.
+
+On Windows, see also [what watchers do not hear](files.md#reload-on-save).
+
+## It is slow on Windows
+
+See [projects on Windows](files.md#projects-on-windows).
 
 ## My containers stopped on Linux when I logged out
 

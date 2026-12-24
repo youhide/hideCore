@@ -1,6 +1,6 @@
 # Install hideCore
 
-hideCore is for macOS and Linux. It is free, and asks for no account.
+hideCore is for macOS, Windows and Linux. It is free, and asks for no account.
 
 ## On a Mac
 
@@ -32,6 +32,58 @@ hidecore status
 
 When a container first mounts a folder on another disk, or in Documents, Desktop or Downloads, macOS asks
 whether hideCore may read it. The container waits for your answer. It asks once.
+
+## On Windows
+
+Windows 11, or Windows 10 from version 2004 on, with an Intel or AMD processor. Windows on Arm is not
+possible yet. It was tried on Windows 11 only: if something is wrong on Windows 10,
+[tell us](https://github.com/youhide/hideCore/issues).
+
+hideCore runs Linux in **WSL 2**, which is part of Windows. If yours does not have it, open a terminal as
+administrator, run this, and restart the computer:
+
+```powershell
+wsl --install --no-distribution
+```
+
+Then take the file that ends in `-windows-x86_64-setup.exe` from the
+[latest release](https://github.com/youhide/hideCore/releases/latest) and open it. It installs hideCore for you
+alone, and asks for no administrator.
+
+In WSL hideCore has a distribution of its own, with the name `hidecore`. Your other distributions, and which one
+is the default, stay as they are.
+
+### Windows says that it does not know the publisher
+
+hideCore for Windows is not signed, so Windows warns of a file from an unknown publisher. A blue window may say
+that it protected your PC. Before you go on, see that the file is the one we made. In the folder you
+downloaded it to:
+
+```powershell
+Get-FileHash .\hideCore-*-setup.exe
+```
+
+The release has a file `SHA256SUMS`. If the line there with the same name has the same letters and digits, press
+**More info** and then **Run anyway**. If they differ, delete the file.
+
+Some computers let nothing run that is not signed, such as many of a company. hideCore cannot be installed there.
+
+### Commands in this guide
+
+They are the same in PowerShell, but for three things:
+
+- For the folder you are in, `"$PWD":/app` is `"${PWD}:/app"`.
+- Where two commands have `&&` between them, the PowerShell that comes with Windows wants a `;`.
+- `~/.config` and `~/.hidecore` are in your user folder, `C:\Users\you`.
+
+### Where things are
+
+| | |
+| --- | --- |
+| The program | `%LOCALAPPDATA%\Programs\hideCore` |
+| Containers, images and volumes | the distribution `hidecore`, whose disk is in `%LOCALAPPDATA%\hideCore\wsl` |
+| Settings | `%USERPROFILE%\.config\hidecore\config.toml` |
+| What hideCore wrote down | `%USERPROFILE%\.hidecore\logs` |
 
 ## On Debian and Ubuntu
 
