@@ -6,11 +6,11 @@ use std::net::TcpStream;
 use std::os::windows::io::{AsRawSocket, FromRawSocket, RawSocket};
 use std::ptr;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Networking::WinSock::{
     INVALID_SOCKET, SOCK_STREAM, WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED, WSADATA,
-    WSASocketW, WSAStartup, connect as connect_socket, setsockopt,
+    WSAENOBUFS, WSASocketW, WSAStartup, connect as connect_socket, setsockopt,
 };
 use windows_sys::core::GUID;
 
@@ -35,9 +35,27 @@ struct Address {
 /// does which is not about addresses: it reads, writes, and closes each way by itself.
 ///
 /// A port where nobody listens is not refused: without `limit` it took 30 s to say so.
+///
+/// Where many connect at once some are refused, because a queue is full. It empties within
+/// milliseconds, so they try again until `limit`, as TCP would have them wait.
 pub fn connect(vm: &str, port: u32, limit: Duration) -> io::Result<TcpStream> {
     let vm = id(vm).ok_or_else(|| io::Error::other(format!("no ID of a VM: {vm:?}")))?;
     begin()?;
+    let until = Instant::now() + limit;
+    let mut wait = Duration::from_millis(2);
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match once(vm, port, left.max(Duration::from_millis(1))) {
+            Err(error) if error.raw_os_error() == Some(WSAENOBUFS) && wait < left => {
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn once(vm: u128, port: u32, limit: Duration) -> io::Result<TcpStream> {
     // SAFETY: the pointers may be null, and a socket that comes back is ours alone.
     let stream = unsafe {
         let socket = WSASocketW(

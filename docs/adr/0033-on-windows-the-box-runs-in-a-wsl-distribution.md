@@ -197,6 +197,11 @@ else than the user, and WSL's distributions belong to a user.
   *Tried, 2026-12-24:* Docker's command line does read bytes, and heard no end if it was late:
   20 of 60 `docker exec -i` with 930 kB of output and the input held open hung. So the empty
   message is said again and again until the connection is let go, by a clock of its own.
+
+  *Tried, 2026-12-24:* 3,000 connections to a published port at once. Windows refuses to connect
+  into the VM while its queue is full (`WSAENOBUFS`), where TCP would have them wait: about
+  1,100 got nothing. They try again now, for as long as connecting may take, and the launcher
+  may open as many files as the agent. 9,000 of 9,000 got their answer, the slowest after 4 s.
 - **The context** `hidecore` is written as on the other systems, with the address
   `npipe:////./pipe/hidecore-docker-<user>` (ADR 0030). `docker.exe`, Compose and buildx come in the
   installer, and their folder goes into the user's `PATH`.

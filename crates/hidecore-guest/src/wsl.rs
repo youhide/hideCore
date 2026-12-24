@@ -33,7 +33,7 @@ use tokio::net::UnixStream;
 use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener};
 
 use crate::boxed::{self, Started};
-use crate::sys;
+use crate::{limits, sys};
 
 /// What the program is called, by which it knows that it is the launcher.
 pub const NAME: &str = "hidecore-launch";
@@ -548,6 +548,9 @@ impl Held {
     fn listen(&self) -> io::Result<Vec<(u32, u32)>> {
         /// As in the VM (`door.rs`).
         const QUEUE: i32 = 4096;
+        // Two files for each connection, as the agent has. What runs in the box begins with
+        // the usual number again.
+        limits::of_the_agent();
         let mut ports = Vec::new();
         for port in [AGENT_PORT, STREAM_PORT] {
             let any = VsockAddr::new(VMADDR_CID_ANY, libc::VMADDR_PORT_ANY);
