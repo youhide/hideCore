@@ -8,7 +8,8 @@
 //! tries the same on machines that run.
 //!
 //! Only root can give out IDs without `newuidmap`: for any other user this does
-//! nothing, unless `HIDECORE_MUST` is set, and then it fails.
+//! nothing, unless `HIDECORE_MUST` is set, and then it fails. It fails too where root
+//! has too few IDs, as in many a container.
 
 #[cfg(target_os = "linux")]
 #[path = "../src/sys.rs"]
@@ -106,6 +107,10 @@ mod escape {
             println!("escape: skipped, only root can run this");
             return Ok(ExitCode::SUCCESS);
         }
+        for which in ["uid_map", "gid_map"] {
+            let map = fs::read_to_string(format!("/proc/self/{which}"))?;
+            has_all(&map).map_err(|why| format!("{which}: {why}"))?;
+        }
         let folder = tempfile::tempdir()?;
         fs::set_permissions(folder.path(), Permissions::from_mode(0o755))?;
         // Who runs it next may not enter the folder that it was built in.
@@ -132,6 +137,47 @@ mod escape {
         } else {
             ExitCode::FAILURE
         })
+    }
+
+    /// Fails if this process, by its `map`, cannot give out what the box needs. The kernel
+    /// would only say that an argument is invalid.
+    fn has_all(map: &str) -> Result<()> {
+        let there = map
+            .lines()
+            .map(|line| {
+                let mut numbers = line.split_whitespace().map(str::parse::<u64>);
+                match (numbers.next(), numbers.nth(1)) {
+                    (Some(Ok(first)), Some(Ok(count))) => Ok(first..first + count),
+                    _ => Err(format!("what is `{line}`?")),
+                }
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let user = Range {
+            first: HOST,
+            count: 1,
+        };
+        let needed = [user, FOR_CONTAINERS, FOR_MACHINES]
+            .map(|range| u64::from(range.first)..u64::from(range.first) + u64::from(range.count));
+        // Each has to come from one line of the map whole.
+        let lacks = needed.iter().find(|range| {
+            let has =
+                |line: &std::ops::Range<u64>| line.start <= range.start && range.end <= line.end;
+            !there.iter().any(has)
+        });
+        let Some(lacks) = lacks else { return Ok(()) };
+        let highest = |ranges: &[std::ops::Range<u64>]| {
+            ranges.iter().map(|range| range.end - 1).max().unwrap_or(0)
+        };
+        Err(format!(
+            "root has too few IDs here to give out. The highest that is needed is {}, and the \
+             highest that is there is {}. {} to {} are not there in one piece. Run it as root of the \
+             computer itself, or in a container that has all of its IDs",
+            highest(&needed),
+            highest(&there),
+            lacks.start,
+            lacks.end - 1
+        )
+        .into())
     }
 
     /// The user's home, with what each has in it. Nothing but who a file belongs to
