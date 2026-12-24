@@ -3186,6 +3186,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tray-icon",
+ "ttf-parser",
  "unicode-segmentation",
  "zbus 5.19.0",
 ]

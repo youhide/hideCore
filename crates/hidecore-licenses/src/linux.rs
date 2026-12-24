@@ -75,10 +75,26 @@ pub fn gather(gathered: &mut Gathered, args: &Args) -> io::Result<PathBuf> {
     let ours = PROGRAMS.iter().map(|(_, program)| *program);
     let ours: Vec<_> = ours.chain([IN_FRONT]).collect();
     crates::gather(gathered, &ours, &[&args.target])?;
+    fonts(gathered);
     let about = include_str!("sources-linux.txt");
     fs::create_dir_all(&gathered.sources)?;
     fs::write(gathered.sources.join("README.txt"), about)?;
     Ok(list)
+}
+
+/// Those inside the app, for a computer without any: `scripts/subset-fonts.sh`.
+fn fonts(gathered: &mut Gathered) {
+    let program = Program {
+        part: Part::HideCore,
+        name: "DejaVu Sans and DejaVu Sans Mono".to_owned(),
+        version: "2.37".to_owned(),
+        license: "Bitstream-Vera".to_owned(),
+        from: "https://dejavu-fonts.github.io".to_owned(),
+        sources: false,
+        texts: Vec::new(),
+    };
+    let text = include_str!("../../../assets/fonts/LICENSE-DejaVu.txt");
+    gathered.add(program, vec![text.to_owned()]);
 }
 
 /// One of Docker's programs, with the libraries in it if it is static.
