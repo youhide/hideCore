@@ -64,7 +64,7 @@ fn main() -> ExitCode {
         }
     };
     match runtime.block_on(run::run(args)) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             log!("{error}");
             ExitCode::FAILURE
@@ -75,15 +75,18 @@ fn main() -> ExitCode {
 mod run {
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::process::ExitCode;
     use std::sync::Arc;
 
-    use hidecore_client::{context, logins};
-    use hidecore_core::config::Config;
+    use hidecore_client::{config, context, logins};
+    use hidecore_core::config::WRONG_EXIT;
     use hidecore_core::data;
     use hidecore_core::login;
     use hidecore_core::machine::Share;
     use hidecore_core::model::Https;
     use hidecore_core::paths::Paths;
+    #[cfg(target_os = "linux")]
+    use hidecore_core::service::Manager;
     use hidecore_platform::files::private_folder;
     use hidecore_platform::ipc::{self, Listener};
     use tokio::sync::Notify;
@@ -100,11 +103,13 @@ mod run {
         web,
     };
 
-    pub async fn run(args: Args) -> io::Result<()> {
+    pub async fn run(args: Args) -> io::Result<ExitCode> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
         paths.check_sockets().map_err(io::Error::other)?;
-        let (config, text) =
-            Config::load_with_text(&paths.config_file).map_err(io::Error::other)?;
+        let (config, text) = match config::check(&paths.config_file) {
+            Ok(read) => read,
+            Err(wrong) => return Ok(give_up(&paths, &wrong)),
+        };
         let guest = match args.guest {
             Some(guest) => guest,
             None => bundled_guest()?,
@@ -118,7 +123,7 @@ mod run {
         let at_login = by_launchd() && !login::is_asked(&paths.run_dir);
         #[cfg(target_os = "macos")]
         if at_login && !config.app.login {
-            return Ok(());
+            return Ok(ExitCode::SUCCESS);
         }
         login::ask(&paths.run_dir)?;
         // An older hideCore must not touch what a newer one changed (ADR 0022).
@@ -239,7 +244,37 @@ mod run {
             let _ = ipc::forget(socket);
         }
         login::forget(&paths.run_dir);
-        stopped
+        stopped.map(|()| ExitCode::SUCCESS)
+    }
+
+    /// Ends for settings that are wrong, which stay so until the user changes them: who
+    /// started this is not to try again. The app and `hidecore status` look at the file
+    /// themselves, and say the same.
+    fn give_up(paths: &Paths, wrong: &io::Error) -> ExitCode {
+        // At a login nobody sees what this says elsewhere.
+        let kept =
+            private_folder(&paths.data_dir).and_then(|()| os::log_to_file(&paths.daemon_log()));
+        if let Err(error) = kept {
+            log!("the log: {error}");
+        }
+        log!("not started: {wrong}");
+        #[cfg(target_os = "macos")]
+        if by_launchd() && !login::is_asked(&paths.run_dir) {
+            open_the_app();
+        }
+        #[cfg(target_os = "macos")]
+        let tries_again = by_launchd();
+        #[cfg(target_os = "linux")]
+        let tries_again =
+            Manager::Oxinit.has_started_this() && Manager::current() == Manager::Oxinit;
+        #[cfg(windows)]
+        let tries_again = false;
+        // launchd and oxinit know only one end that is final, and that is a good one.
+        if tries_again {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(WRONG_EXIT)
+        }
     }
 
     /// This processor's in `Contents/Resources/guest` of the app bundle the

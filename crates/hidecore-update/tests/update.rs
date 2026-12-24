@@ -178,6 +178,21 @@ fn what_changed_while_it_waited_stops_nothing() {
 }
 
 #[test]
+fn wrong_settings_stop_nothing_and_it_goes_on_once_they_are_right() {
+    let (world, ready) = World::ready();
+    world.fail("settings");
+    assert!(matches!(
+        world.updater.apply(&ready),
+        Err(Failure::NotYet(_))
+    ));
+    assert_eq!(world.done(), [""; 0]);
+    assert_eq!(world.state(), state("0.1.0", &[WAITING]));
+    *world.platform.fails.lock().unwrap() = None;
+    world.updater.apply(&ready).unwrap();
+    assert_eq!(world.state().0, "0.2.0");
+}
+
+#[test]
 fn an_engine_that_does_not_stop_is_started_again() {
     let (world, ready) = World::ready();
     world.fail("stop");

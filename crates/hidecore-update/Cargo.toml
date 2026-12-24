@@ -12,6 +12,8 @@ publish.workspace = true
 testing = []
 
 [dependencies]
+hidecore-client.workspace = true
+hidecore-core.workspace = true
 rustls.workspace = true
 semver.workspace = true
 serde.workspace = true
@@ -22,17 +24,10 @@ ureq.workspace = true
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-hidecore-client.workspace = true
-hidecore-core.workspace = true
-
 [target.'cfg(target_os = "linux")'.dependencies]
 hidecore-appimage.workspace = true
-hidecore-client.workspace = true
-hidecore-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-hidecore-core.workspace = true
 hidecore-platform.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

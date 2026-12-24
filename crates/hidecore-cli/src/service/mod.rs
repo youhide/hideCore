@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use hidecore_client::config;
 use hidecore_client::control::Client;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::ClientMessage;
@@ -20,9 +21,16 @@ mod system;
 pub use system::close_app;
 #[cfg(target_os = "linux")]
 pub use system::set_ids_aside;
-pub use system::{COMPUTER, Data, HOST, TOOLS, app, editor, is_due, is_ours, start, stop, tidy};
+pub use system::{COMPUTER, Data, HOST, TOOLS, app, editor, is_due, is_ours, stop, tidy};
 #[cfg(windows)]
 pub use system::{NOTHING_RAN, stop_for_update};
+
+/// Starts this app's daemon, in the place of one of another version. One that runs goes on
+/// where the new one would not start.
+pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
+    config::check(&paths.config_file)?;
+    system::start(paths, app)
+}
 
 /// An editor that the user named, through the shell, since many are set as `code --wait`.
 pub fn in_shell(editor: &str, file: &Path) -> Command {

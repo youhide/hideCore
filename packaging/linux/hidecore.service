@@ -8,6 +8,7 @@ DelegateSubgroup=daemon
 KillMode=mixed
 TimeoutStopSec=30
 Restart=on-failure
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=default.target

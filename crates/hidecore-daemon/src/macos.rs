@@ -2,11 +2,11 @@
 //! booted from the guest image (ADR 0011).
 
 use std::io;
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use hidecore_client::config::whole_mib;
 use hidecore_core::config::Config;
 use hidecore_core::guest::{BootConfig, BootShare, ROSETTA_TAG};
 use hidecore_core::model::VmUsage;
@@ -118,7 +118,6 @@ impl Host {
             .vm
             .memory
             .map_or_else(|| default_memory(host_memory), |size| whole_mib(size.0));
-        fits(cpus, memory, &hidecore_platform::macos::limits())?;
         let logs = paths.data_dir.join("logs");
         std::fs::create_dir_all(&logs)?;
         Ok(Self {
@@ -174,37 +173,6 @@ fn available_cpus() -> usize {
 /// Half the Mac's memory: a ceiling, not a reservation.
 fn default_memory(host: u64) -> u64 {
     whole_mib(host / 2)
-}
-
-/// Virtualization.framework wants a multiple of 1 MiB.
-fn whole_mib(bytes: u64) -> u64 {
-    const MIB: u64 = 1 << 20;
-    bytes / MIB * MIB
-}
-
-/// Says what is wrong in the user's words, which the framework would not.
-fn fits(
-    cpus: usize,
-    memory: u64,
-    (some_cpus, some_memory): &(RangeInclusive<usize>, RangeInclusive<u64>),
-) -> io::Result<()> {
-    if !some_cpus.contains(&cpus) {
-        return Err(io::Error::other(format!(
-            "config.toml asks for {cpus} processors, and this Mac lets a VM have {} to {}",
-            some_cpus.start(),
-            some_cpus.end()
-        )));
-    }
-    if !some_memory.contains(&memory) {
-        let mib = |bytes: &u64| bytes >> 20;
-        return Err(io::Error::other(format!(
-            "config.toml asks for {} MiB of memory, and this Mac lets a VM have {} to {} MiB",
-            mib(&memory),
-            mib(some_memory.start()),
-            mib(some_memory.end())
-        )));
-    }
-    Ok(())
 }
 
 impl Backend for Host {
@@ -282,21 +250,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_vm_this_mac_does_not_allow_is_named() {
-        const GIB: u64 = 1 << 30;
-        let limits = (1..=12, 128 << 20..=16 * GIB);
-        fits(12, 16 * GIB, &limits).unwrap();
-        let error = fits(13, GIB, &limits).unwrap_err().to_string();
-        assert!(error.contains("13 processors"), "{error}");
-        let error = fits(4, 32 * GIB, &limits).unwrap_err().to_string();
-        assert!(error.contains("128 to 16384 MiB"), "{error}");
-        assert!(fits(4, whole_mib(1), &limits).is_err());
-    }
-
-    #[test]
     fn the_default_size_is_allowed_here() {
         let host = hidecore_platform::detect().memory;
-        let limits = hidecore_platform::macos::limits();
-        fits(available_cpus(), default_memory(host), &limits).unwrap();
+        let (cpus, memory) = hidecore_platform::macos::limits();
+        assert!(cpus.contains(&available_cpus()));
+        assert!(memory.contains(&default_memory(host)));
     }
 }

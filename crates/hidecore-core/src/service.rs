@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 use rustix::net::sockopt::socket_peercred;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
 
+use crate::config::WRONG_EXIT;
 use crate::{boxed, cgroups};
 
 /// Where a package puts hideCore, with a service and a profile of its own.
@@ -306,9 +307,15 @@ pub fn is_of(app: &Path) -> bool {
         Manager::Systemd | Manager::Other => (unit_file(), unit(&daemon)),
     };
     match file.and_then(fs::read_to_string) {
-        Ok(unit) => ours.is_ok_and(|ours| ours == unit),
+        Ok(unit) => ours.is_ok_and(|ours| runs(&ours).is_some() && runs(&ours) == runs(&unit)),
         Err(_) => app == Path::new(PACKAGED),
     }
+}
+
+/// The line of a unit that says what it runs. The rest may be of another version.
+fn runs(unit: &str) -> Option<&str> {
+    let mut lines = unit.lines();
+    lines.find(|line| line.starts_with("ExecStart=") || line.starts_with("exec "))
 }
 
 /// The process that listens on oxinit's socket, which keeps messages apart.
@@ -379,6 +386,7 @@ pub fn unit(daemon: &Path) -> io::Result<String> {
          KillMode=mixed\n\
          TimeoutStopSec=30\n\
          Restart=on-failure\n\
+         RestartPreventExitStatus={WRONG_EXIT}\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n"
@@ -562,7 +570,13 @@ mod tests {
         let unit = unit(Path::new("/opt/100% mine/bin/hidecored")).unwrap();
         assert!(unit.contains("\nExecStart=\"/opt/100%% mine/bin/hidecored\"\n"));
         assert!(unit.contains("\nDelegate=yes\n"));
+        assert!(unit.contains("\nRestartPreventExitStatus=78\n"));
         assert!(super::unit(Path::new("/a\nb")).is_err());
+        // As 0.5.1 wrote it.
+        let older = unit.replace("RestartPreventExitStatus=78\n", "");
+        assert!(older != unit && runs(&older).is_some() && runs(&older) == runs(&unit));
+        let other = super::unit(Path::new("/opt/other/bin/hidecored")).unwrap();
+        assert_ne!(runs(&other), runs(&unit));
     }
 
     /// Whoever changes one changes the other.
@@ -577,6 +591,7 @@ mod tests {
     fn the_unit_of_oxinit() {
         let unit = oxinit_unit(Path::new("/opt/100% mine/bin/hidecored")).unwrap();
         assert!(unit.contains("\nexec     = '\"/opt/100%% mine/bin/hidecored\"'\n"));
+        assert!(runs(&unit).is_some_and(|line| line.contains("100%% mine")));
         for odd in ["/a\nb", "/a'b", "/a\"b", "/a\\b"] {
             assert!(oxinit_unit(Path::new(odd)).is_err(), "{odd}");
         }

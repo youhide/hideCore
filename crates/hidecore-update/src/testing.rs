@@ -61,6 +61,13 @@ impl Platform for Fake {
         Ok(())
     }
 
+    fn settings(&self) -> io::Result<()> {
+        if *self.fails.lock().unwrap() == Some("settings") {
+            return Err(io::Error::other("config.toml, line 2"));
+        }
+        Ok(())
+    }
+
     fn stop(&self, app: &Path) -> io::Result<()> {
         self.does("stop", app)
     }

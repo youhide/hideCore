@@ -76,6 +76,8 @@ pub struct Updates {
     state: State,
     /// The version the user does not want to hear of now.
     dismissed: Option<Version>,
+    /// Why what is ready could not take this one's place, for the user to put right.
+    not_yet: Option<SharedString>,
     cancel: Arc<AtomicBool>,
     work: Option<Task<()>>,
     _looking: Task<()>,
@@ -118,6 +120,7 @@ impl Updates {
             obstacle: None,
             state: State::Quiet,
             dismissed: None,
+            not_yet: None,
             cancel: Arc::default(),
             work: None,
             _looking: looking,
@@ -277,11 +280,13 @@ impl Updates {
         let Some(updater) = self.updater.clone() else {
             return;
         };
+        self.not_yet = None;
         self.state = State::Replacing(release.version.clone());
         #[cfg(target_os = "linux")]
         cx.set_global(Replacing(true));
         cx.notify();
         self.work = Some(cx.spawn(async move |this, cx| {
+            let waiting = ready.clone();
             let applied = cx.background_spawn(async move { updater.apply(&ready) });
             let result = applied.await;
             if result.is_ok() {
@@ -305,6 +310,11 @@ impl Updates {
                         "hideCore {version} is installed, and this one did not quit. Quit it: \
                          the new one opens then, or can be opened."
                     ),
+                    Err(Failure::NotYet(error)) => {
+                        this.not_yet = Some(error.to_string().into());
+                        this.state = State::Ready(release, waiting);
+                        return cx.notify();
+                    }
                     Err(Failure::Kept(error)) => {
                         format!("Could not update to hideCore {version}: {error}")
                     }
@@ -399,10 +409,17 @@ impl Updates {
                 (text, vec![cancel.into_any_element()])
             }
             State::Ready(release, ready) => {
-                let text = format!(
-                    "hideCore {} is ready. Restart to use it: nothing stops until then.",
-                    release.version
-                );
+                let version = &release.version;
+                let text = match &self.not_yet {
+                    None => format!(
+                        "hideCore {version} is ready. Restart to use it: nothing stops until then."
+                    ),
+                    Some(wrong) => {
+                        format!(
+                            "Nothing was stopped, because hideCore {version} would not start: {wrong}"
+                        )
+                    }
+                };
                 let (release, ready) = (release.clone(), ready.clone());
                 let update = accent_button("apply-update", "Restart Now", colors).on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -431,6 +448,7 @@ impl Render for Updates {
         };
         let tone = match &self.state {
             State::Failed(..) => Tone::Failed,
+            State::Ready(..) if self.not_yet.is_some() => Tone::Failed,
             State::Looking | State::Replacing(_) => Tone::Going(None),
             State::Downloading(release, bytes) => {
                 let size = release.package.as_ref().map(|package| package.size);

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use hidecore_client::config;
 use hidecore_client::control::Client;
+use hidecore_core::config::AppConfig;
 use hidecore_core::paths::Paths;
 #[cfg(target_os = "linux")]
 use zbus::blocking::{Connection, fdo::PropertiesProxy};
@@ -22,9 +23,10 @@ pub fn is_wanted() -> bool {
         return false;
     };
     // What opened this may be older than the choice, or the user's own by now.
-    let app = match config::read(&paths.config_file) {
-        Ok(config) => config.app,
-        Err(_) => return false,
+    // With a mistake in the file the daemon does not start, and the item says why.
+    let (app, wrong) = match config::check(&paths.config_file) {
+        Ok((config, _)) => (config.app, false),
+        Err(_) => (AppConfig::default(), true),
     };
     if !app.login {
         return false;
@@ -41,7 +43,8 @@ pub fn is_wanted() -> bool {
     }
     let deadline = Instant::now() + PATIENCE;
     // One that was stopped stays so: this is nobody's wish to start it.
-    wait(deadline, || Client::is_current(&paths.control_socket)) && wait(deadline, has_a_tray)
+    (wrong || wait(deadline, || Client::is_current(&paths.control_socket)))
+        && wait(deadline, has_a_tray)
 }
 
 fn wait(deadline: Instant, is_there: impl Fn() -> bool) -> bool {

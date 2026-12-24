@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use hidecore_core::paths::Paths;
+
 pub use release::{Package, RELEASES_PAGE, Release};
 pub use semver::Version;
 
@@ -34,6 +36,9 @@ pub trait Platform: Send + Sync {
     fn unpack(&self, package: &Path, new: &Path) -> io::Result<()>;
     /// Whether `new` is this version, whole, and from who made `app`.
     fn check(&self, app: &Path, new: &Path, version: &Version) -> io::Result<()>;
+    /// Whether the engine could start again with the user's settings. The new version takes
+    /// what this one does.
+    fn settings(&self) -> io::Result<()>;
     /// Stops the engine and all that runs of `app` but its window, for good.
     fn stop(&self, app: &Path) -> io::Result<()>;
     /// Starts the engine again.
@@ -87,6 +92,9 @@ pub struct Ready {
 /// Why the app is still the old one, or has to be opened by hand.
 #[derive(Debug)]
 pub enum Failure {
+    /// Nothing was touched, and the new one still waits: the user's settings are wrong, and
+    /// no engine would start with them.
+    NotYet(io::Error),
     /// The old app is in place. The engine was started again if it had to be.
     Kept(io::Error),
     /// The new one is in place, and could not be opened.
@@ -216,6 +224,7 @@ impl Updater {
     /// it. This process has to quit then.
     pub fn apply(&self, ready: &Ready) -> Result<(), Failure> {
         let _busy = self.busy.lock().expect("never poisoned");
+        self.platform.settings().map_err(Failure::NotYet)?;
         let new = self.waiting();
         // It may have waited for days, where others can write too.
         self.platform
@@ -230,6 +239,12 @@ fn cancelled(cancel: &AtomicBool) -> io::Result<()> {
         return Err(io::ErrorKind::Interrupted.into());
     }
     Ok(())
+}
+
+/// What [`Platform::settings`] is on every system.
+fn read_settings() -> io::Result<()> {
+    let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
+    hidecore_client::config::check(&paths.config_file).map(drop)
 }
 
 /// Gives each folder or file the other's name, in one step: there is never a moment

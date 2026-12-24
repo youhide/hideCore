@@ -3,6 +3,7 @@
 //! ```text
 //! hidecore start      the daemon, as the app's launch agent, and the VM
 //! hidecore stop       both, until the next `start`
+//! hidecore restart    both, for what changed in config.toml
 //! hidecore status
 //! hidecore logs [-f] [--vm]
 //! hidecore config     edit config.toml
@@ -89,6 +90,9 @@ enum Command {
         #[arg(long, hide = true)]
         for_update: bool,
     },
+    /// Stops hideCore and starts it again, with what `config.toml` holds now. Nothing stops
+    /// while something is wrong in that file.
+    Restart,
     /// Whether hideCore runs, and what runs in it.
     Status {
         /// Also say what the memory goes to.

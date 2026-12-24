@@ -4,11 +4,11 @@
 
 use std::fs::File;
 use std::io;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::path::Path;
 use std::time::Duration;
 
-use hidecore_core::config::{Appearance, ByteSize, Config, FreezePolicy};
+use hidecore_core::config::{Appearance, ByteSize, Config, FreezePolicy, VmConfig, Wrong};
 use hidecore_platform::files::new_private_file;
 use toml_edit::{Array, Document, DocumentMut, Item, Table, TableLike, Value};
 
@@ -146,6 +146,60 @@ pub fn read(file: &Path) -> Result<Config, String> {
     Config::load(file).map_err(|error| error.to_string())
 }
 
+/// Reads the file as the daemon does when it starts, with its text: what is wrong here would
+/// keep it from starting. For whoever is about to stop one that runs.
+pub fn check(file: &Path) -> io::Result<(Config, String)> {
+    let (config, text) = Config::load_with_text(file).map_err(io::Error::other)?;
+    #[cfg(target_os = "macos")]
+    fits(file, &text, &config.vm, &hidecore_platform::macos::limits()).map_err(io::Error::other)?;
+    Ok((config, text))
+}
+
+/// Whether this Mac lets a VM have what the file asks for. Says it in the user's words,
+/// which the framework would not.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "only a Mac has the VM")
+)]
+fn fits(
+    file: &Path,
+    text: &str,
+    vm: &VmConfig,
+    (some_cpus, some_memory): &(RangeInclusive<usize>, RangeInclusive<u64>),
+) -> Result<(), String> {
+    // The key's name is in no other group, and a line is all that is said.
+    let wrong = |key: &str, problem: &str| {
+        let mut at = 0;
+        let line = text.split_inclusive('\n').find_map(|line| {
+            let begin = at;
+            at += line.len();
+            line.trim_start().starts_with(key).then_some(begin)
+        });
+        Wrong::new(file, text, line, problem).to_string()
+    };
+    if let Some(cpus) = vm.cpus
+        && !some_cpus.contains(&(cpus as usize))
+    {
+        let (least, most) = some_cpus.clone().into_inner();
+        let problem = format!("this Mac lets a VM have {least} to {most} processors");
+        return Err(wrong("cpus", &problem));
+    }
+    if let Some(memory) = vm.memory
+        && !some_memory.contains(&whole_mib(memory.0))
+    {
+        let (least, most) = some_memory.clone().into_inner();
+        let (least, most) = (least >> 20, most >> 20);
+        let problem = format!("this Mac lets a VM have {least} to {most} MiB of memory");
+        return Err(wrong("memory", &problem));
+    }
+    Ok(())
+}
+
+/// Virtualization.framework wants a multiple of 1 MiB.
+pub fn whole_mib(bytes: u64) -> u64 {
+    bytes >> 20 << 20
+}
+
 /// Makes a change in the file, and gives what it holds then. Nothing is
 /// written if the file is wrong already, or would be.
 pub fn change(file: &Path, change: &Change) -> Result<Config, String> {
@@ -156,7 +210,7 @@ pub fn change(file: &Path, change: &Change) -> Result<Config, String> {
         Err(error) => return Err(problem("reading", error)),
     };
     let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
-    let before = Config::parse(&text).map_err(|error| wrong(&error))?;
+    let before = Config::parse_file(file, &text).map_err(|error| error.to_string())?;
     let text = edit(&text, change, &before).map_err(|error| wrong(&error))?;
     // The file is right, so what is wrong is the new value.
     let config = Config::parse(&text).map_err(|error| error.message().to_owned())?;
@@ -341,6 +395,31 @@ mod tests {
         let new = edit(text, &change, &Config::parse(text).unwrap()).unwrap();
         Config::parse(&new).unwrap_or_else(|error| panic!("{error}\n{new}"));
         new
+    }
+
+    #[test]
+    fn a_vm_this_mac_does_not_allow_is_named() {
+        const GIB: u64 = 1 << 30;
+        let limits = (1..=12, 128 << 20..=16 * GIB);
+        let look = |text: &str| {
+            let config = Config::parse(text).unwrap();
+            fits(Path::new("/a.toml"), text, &config.vm, &limits)
+        };
+        look("").unwrap();
+        look("[vm]\ncpus = 12\nmemory = \"16 GiB\"\n").unwrap();
+        assert_eq!(
+            look("[vm]\nmemory = \"1 GiB\"\n  cpus = 13\n").unwrap_err(),
+            "/a.toml, line 3 (`cpus = 13`): this Mac lets a VM have 1 to 12 processors"
+        );
+        let much = look("[vm]\nmemory = \"32 GiB\"\n").unwrap_err();
+        assert!(
+            much.contains("line 2") && much.contains("128 to 16384 MiB"),
+            "{much}"
+        );
+        assert!(look("[vm]\nmemory = 1\n").is_err());
+        // Said without the line where that is not found.
+        let inline = look("vm = { cpus = 13 }\n").unwrap_err();
+        assert!(inline.starts_with("/a.toml: this Mac"), "{inline}");
     }
 
     const MINE: &str = "\

@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use hidecore_client::control::Client;
 use hidecore_core::cgroups;
-use hidecore_core::config::Config;
 use hidecore_core::data;
 use hidecore_core::model::{EngineState, EnvironmentKind, Https};
 use hidecore_core::open_files;
@@ -15,7 +14,7 @@ use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
 use hidecore_client::activity;
-use hidecore_client::config::TEMPLATE;
+use hidecore_client::config::{self, TEMPLATE};
 use hidecore_client::context;
 use hidecore_client::migrate::{Side, find_source};
 use hidecore_client::show::{Size, trusted, why_lost};
@@ -38,9 +37,14 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
             Ok(())
         }
         Command::Stop { .. } => stop(paths),
+        Command::Restart => {
+            config::check(&paths.config_file)?;
+            service::stop(paths)?;
+            start(paths, home)
+        }
         Command::Status { memory } => status(paths, home, memory),
         Command::Logs { follow, console } => logs(paths, follow, console),
-        Command::Config => config(paths),
+        Command::Config => edit(paths),
         Command::Delete { yes } => delete(paths, home, yes),
         Command::Leave => leave(paths, home),
         Command::Migrate {
@@ -175,12 +179,18 @@ fn stop(paths: &Paths) -> io::Result<()> {
     } else {
         println!("hideCore is not running.");
     }
+    if let Err(wrong) = config::check(&paths.config_file) {
+        println!("It cannot start before this is right: {wrong}");
+    }
     Ok(())
 }
 
 fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
+    let wrong = config::check(&paths.config_file).err();
     let Some(mut client) = Client::connect(&paths.control_socket)? else {
-        if service::is_due(paths) {
+        if let Some(wrong) = wrong {
+            println!("hideCore does not run, and cannot start: {wrong}");
+        } else if service::is_due(paths) {
             println!("hideCore is starting, or failing to: see `hidecore logs`.");
         } else {
             println!("hideCore is stopped.");
@@ -209,6 +219,9 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
             "It is still version {theirs}. `hidecore start` changes to {ours}, which stops what \
              runs; Docker starts again the containers with a restart policy."
         );
+    }
+    if let Some(wrong) = wrong {
+        println!("It goes on with the settings it has, and could not start again: {wrong}");
     }
     if let Some(vm) = status.vm {
         println!("The {} takes {} of memory.", service::HOST, Size(vm.memory));
@@ -260,7 +273,7 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
         if certificates.changed {
             println!(
                 "The certificates of this computer have changed since the engine started. It takes \
-                 them after `hidecore stop && hidecore start`."
+                 them after `hidecore restart`."
             );
         }
     }
@@ -312,7 +325,7 @@ fn logs(paths: &Paths, follow: bool, console: bool) -> io::Result<()> {
     }
 }
 
-fn config(paths: &Paths) -> io::Result<()> {
+fn edit(paths: &Paths) -> io::Result<()> {
     let file = &paths.config_file;
     if !file.exists() {
         fs::create_dir_all(file.parent().expect("the configuration's folder"))?;
@@ -329,14 +342,10 @@ fn config(paths: &Paths) -> io::Result<()> {
     if !status.success() {
         return Err(io::Error::other("the editor failed"));
     }
-    match Config::load(file) {
-        Ok(_) => {
-            println!("{} is valid.", file.display());
-            println!("It applies at the next start: hidecore stop && hidecore start");
-            Ok(())
-        }
-        Err(error) => Err(io::Error::other(error.to_string())),
-    }
+    config::check(file)?;
+    println!("{} is valid.", file.display());
+    println!("It applies when hideCore starts again: hidecore restart");
+    Ok(())
 }
 
 /// What a package has each user's hideCore do before it is removed: it stops, and
