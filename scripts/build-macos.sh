@@ -20,7 +20,7 @@ flags=(
 )
 CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; echo "${flags[*]}")
 export CARGO_ENCODED_RUSTFLAGS
-# An xcrun that strips the shader library which GPUI's build makes with it.
+# An xcrun that keeps those of the shader library out, which GPUI's build makes with it.
 export PATH=$here/build-macos:$PATH
 
 cd "$root"
@@ -29,4 +29,6 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     # Cargo does not know which xcrun made the library that it kept.
     cargo clean --release --target "$target" -p gpui_platform_apple
     cargo build --release --locked --target "$target" -p hidecore-cli -p hidecore-daemon -p hidecore-ui
+    library=$(find "${CARGO_TARGET_DIR:-target}/$target/release/build" -path '*gpui_platform_apple*' -name shaders.metallib)
+    scripts/check-shaders.sh "$(dirname "$library")"
 done

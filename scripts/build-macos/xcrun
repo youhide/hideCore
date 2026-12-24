@@ -1,21 +1,42 @@
 #!/usr/bin/env bash
-# Stands before /usr/bin/xcrun in scripts/build-macos.sh. It does the same, and
-# strips a shader library once `metallib` has made it: the library names the
-# folders of the shaders and of the compiler, and no option of either leaves
-# that out.
+# Stands before /usr/bin/xcrun in scripts/build-macos.sh, and has the shader
+# library that GPUI's build makes with it name no folder of this Mac. The
+# library must not be stripped for that: without the shaders' names an AMD card
+# cannot compile those that draw text and images (scripts/check-shaders.sh).
 set -euo pipefail
 
-/usr/bin/xcrun "$@"
-
-library=false
-output=
-while (($#)); do
-    case $1 in
-        metallib) library=true ;;
-        -o) output=${2:-} ;;
+tool=
+for argument in "$@"; do
+    case $argument in
+        metal | metallib) tool=$argument; break ;;
     esac
-    shift
 done
-if $library && [[ -n $output ]]; then
-    /usr/bin/xcrun metal-strip "$output"
-fi
+
+case $tool in
+    metal)
+        # The table of lines names the folder of the source.
+        arguments=()
+        for argument in "$@"; do
+            [[ $argument == -gline-tables-only ]] || arguments+=("$argument")
+        done
+        exec /usr/bin/xcrun "${arguments[@]}"
+        ;;
+    metallib)
+        # It writes down how it was called, and where: so from a folder that says
+        # nothing, and by names alone. GPUI's build calls it with IN -o OUT.
+        input=${*: -3:1}
+        output=${*: -1}
+        [[ ${*: -2:1} == -o && -f $input ]] || { echo "xcrun: metallib is called in a new way: $*" >&2; exit 1; }
+        shim=$(/usr/bin/xcrun "${@:1:$#-4}" --find metallib)
+        real=$(dirname "$shim")/../metal/current
+        folder=$(mktemp -d /private/tmp/shaders.XXXXXX)
+        trap 'rm -r "$folder"' EXIT
+        mkdir "$folder/bin"
+        cp "$real/bin/metallib" "$folder/bin/"
+        ln -s "$(cd "$real/lib" && pwd -P)" "$folder/lib"
+        cp "$input" "$folder/shaders.air"
+        (cd "$folder" && bin/metallib shaders.air -o shaders.metallib)
+        cp "$folder/shaders.metallib" "$output"
+        ;;
+    *) exec /usr/bin/xcrun "$@" ;;
+esac
