@@ -73,7 +73,9 @@ ConfirmUninstall=Remove %1? What runs in it stops.%n%nYour containers, images, v
 
 [CustomMessages]
 NeedsWsl=hideCore needs WSL 2, which this computer does not have yet. In a terminal with the rights of an administrator, run%n%nwsl --install --no-distribution%n%nand then restart the computer.
-StopsMeanwhile=hideCore is installed already, and this takes its place.%n%nhideCore and what runs in it stop meanwhile. Docker then starts the containers that have a restart policy. Images, volumes, machines and settings stay as they are.
+IsNewer=hideCore %1 is installed, and %2 takes its place.
+IsOlder=hideCore %1 is installed, and %2, which is older, takes its place. If the newer one has changed your data, the older one does not open it. Nothing of it is lost: update again to use it.
+StopsMeanwhile=hideCore and what runs in it stop meanwhile. Docker then starts the containers that have a restart policy. Images, volumes, machines and settings stay as they are.
 StillRuns=The hideCore that is installed did not stop. Quit it, and try again.
 
 [Tasks]
@@ -107,7 +109,9 @@ Filename: "{app}\bin\hidecore.exe"; Parameters: "leave"; Flags: runhidden waitun
 
 [Code]
 var
-  Ran, Stopped, Done: Boolean;
+  { The engine ran, or the app, or perhaps: it did not say. }
+  Stopped: Boolean;
+  Ran, Done: Boolean;
 
 function ItRan: Boolean;
 begin
@@ -134,8 +138,22 @@ end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var
+  Old, New: Int64;
+  Major, Minor, Patch, Rest: Word;
+  Message, Installed: String;
 begin
   Result := CustomMessage('StopsMeanwhile');
+  if not GetPackedVersion(ExpandConstant('{app}\bin\hidecore-ui.exe'), Old)
+    or not StrToVersion('{#Version}', New) then
+    Exit;
+  Message := 'IsNewer';
+  if ComparePackedVersion(New, Old) < 0 then
+    Message := 'IsOlder';
+  UnpackVersionComponents(Old, Major, Minor, Patch, Rest);
+  Installed := Format('%d.%d.%d', [Major, Minor, Patch]);
+  Message := FmtMessage(CustomMessage(Message), [Installed, '{#Version}']);
+  Result := Message + NewLine + NewLine + Result;
 end;
 
 { The installed one stops as it should, containers and all, before Windows would close it. }
@@ -151,7 +169,8 @@ begin
     Code := 1;
   { 3: neither the engine nor the app ran. }
   Ran := Code = 0;
-  Stopped := Code <> 3;
+  { Or it ran before somebody went back and tried again. }
+  Stopped := Stopped or (Code <> 3);
   if (Code <> 0) and (Code <> 3) then
     Result := CustomMessage('StillRuns');
 end;
@@ -162,12 +181,12 @@ begin
     Done := True;
 end;
 
-{ An update that nobody watches and that failed: the old app was closed for it, and comes back. }
+{ An update that failed, or that somebody gave up: the old app was closed for it, and comes back. }
 procedure DeinitializeSetup;
 var
   Code: Integer;
 begin
-  if WizardSilent and Stopped and not Done then
+  if Stopped and not Done then
     Exec(ExpandConstant('{app}\bin\hidecore-ui.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
