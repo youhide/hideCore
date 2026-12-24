@@ -308,8 +308,9 @@ Not tried: Windows 10, a computer that slept, and Windows on ARM.*
 - [ ] The app updates itself in place, with the installer, which the Release workflow builds. It
       needs a signature, or SmartScreen warns. *Tried from 0.5.0 to 0.5.1 on a Windows computer,
       with installers that the workflow's own scripts made: containers, volumes, machines and
-      settings came through, and a changed or cut download was refused. The workflow made 0.6.0's.
-      Not tried: the way from a public version to the next.*
+      settings came through, and a changed or cut download was refused. The workflow makes the
+      installers since 0.6.0, and the app's own button brought 0.5.1 there. An installer ended by
+      force in the middle leaves the reason for the app to show, and the next one clears up.*
 
 ## M9: The app does, and not only shows
 
