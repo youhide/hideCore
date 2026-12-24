@@ -51,12 +51,28 @@ struct Asked {
 pub type Refuse = Arc<dyn Fn(Vec<String>) -> Refusal + Send + Sync>;
 pub type Refusal = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
 
+/// The path to ask the engine by instead of another of its paths. It may look at the disk.
+pub type Name = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// What is done to what goes through.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Reads {
     /// The engine has other paths.
     pub translate: bool,
+    /// What it is asked by, once translated.
+    pub name: Option<Name>,
     pub refuse: Option<Refuse>,
+}
+
+impl Default for Reads {
+    /// What this system cannot do without.
+    fn default() -> Self {
+        Self {
+            translate: cfg!(windows),
+            name: None,
+            refuse: None,
+        }
+    }
 }
 
 /// Carries a client's connection to the engine's, until both are done.
@@ -220,7 +236,8 @@ impl Through {
     /// The body of a request as the engine is to have it, unless it is refused.
     async fn look(&self, body: Bytes, holds: Holds) -> Result<Bytes, (StatusCode, String)> {
         let body = if self.reads.translate {
-            translate(body, holds, drives::translate_request)
+            self.name(translate(body, holds, drives::translate_request), holds)
+                .await
         } else {
             body
         };
@@ -236,6 +253,20 @@ impl Through {
             }
         }
         Ok(body)
+    }
+
+    async fn name(&self, body: Bytes, holds: Holds) -> Bytes {
+        let Some(name) = self.reads.name.clone() else {
+            return body;
+        };
+        let as_it_is = body.clone();
+        // The folders may be on a disk that has to wake up.
+        let named = tokio::task::spawn_blocking(move || {
+            translate(body, holds, |body, holds| {
+                drives::rename(body, holds, &*name)
+            })
+        });
+        named.await.unwrap_or(as_it_is)
     }
 }
 
@@ -318,7 +349,7 @@ impl hyper::body::Body for Begun {
 }
 
 /// The body translated, or the same bytes where there is nothing to.
-fn translate(body: Bytes, holds: Holds, how: fn(&mut Value, Holds) -> bool) -> Bytes {
+fn translate(body: Bytes, holds: Holds, how: impl Fn(&mut Value, Holds) -> bool) -> Bytes {
     // What is no JSON the engine says better.
     let Ok(mut value) = serde_json::from_slice(&body) else {
         return body;
@@ -355,8 +386,11 @@ mod tests {
     fn between() -> (DuplexStream, DuplexStream) {
         let (client, ours) = duplex(1 << 16);
         let (theirs, engine) = duplex(1 << 16);
+        // As on Windows, where the share is by its name in small letters.
+        let name: Name = Arc::new(|path| (path == "/mnt/c/SHOP").then(|| "/mnt/c/shop".into()));
         let reads = Reads {
             translate: true,
+            name: Some(name),
             refuse: None,
         };
         tokio::spawn(carry(ours, theirs, reads));
@@ -383,7 +417,7 @@ mod tests {
     #[tokio::test]
     async fn paths_there_and_back_over_one_connection() {
         let (mut client, mut engine) = between();
-        let body = r#"{"HostConfig":{"Binds":["C:\\shop:/app"]}}"#;
+        let body = r#"{"HostConfig":{"Binds":["C:\\SHOP:/app"]}}"#;
         let ask = format!(
             "POST /v1.52/containers/create?name=web HTTP/1.1\r\nHost: docker\r\n\
              X-Registry-Auth: e30=\r\nContent-Length: {}\r\n\r\n{body}",
@@ -540,6 +574,7 @@ mod tests {
         });
         let reads = Reads {
             translate: false,
+            name: None,
             refuse: Some(refuse),
         };
         tokio::spawn(carry(ours, theirs, reads));

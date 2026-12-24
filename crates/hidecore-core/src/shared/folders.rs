@@ -37,6 +37,21 @@ impl Folders {
             .unwrap_or_else(|| path.to_owned())
     }
 
+    /// The path by which the box has what `there` leads to on this computer, if that is in
+    /// a share by another of its names, such as `/mnt/c/USERS/ana`. Windows has one folder
+    /// for them all, and the box only the one of the share. Also of one that is not there
+    /// yet, which Docker makes. `None` if it is right as it is, or in no share.
+    pub fn by_its_share(&self, there: &str) -> Option<String> {
+        let is_right = |share: &str| {
+            let rest = there.strip_prefix(share);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        if self.shared.iter().any(|(_, share)| is_right(share)) {
+            return None;
+        }
+        self.inside(&real(Path::new(&drives::out_of_box(there)?)))
+    }
+
     /// The path in the box of a real one that is in one of its folders.
     fn inside(&self, real: &Path) -> Option<String> {
         let shared = self.shared.iter();
@@ -181,6 +196,31 @@ mod tests {
         assert_eq!(folders.there(&world.at(".hidecore")), other);
         assert!(folders.there(&world.at("gone")).ends_with("/gone"));
         assert_eq!(folders.there("/mnt/c/src"), "/mnt/c/src");
+    }
+
+    #[test]
+    fn docker_asks_by_the_name_that_the_share_has() {
+        let world = World::new();
+        let folders = world.folders(&["~"]);
+        let there = |path: &str| drives::into_box(path).unwrap();
+        let one = there(&world.at(r"Projects\One"));
+        let upper = there(&world.at(r"Projects\One").to_uppercase());
+        assert_eq!(folders.by_its_share(&upper), Some(one.clone()));
+        // Not there yet: only what is there has a real name.
+        let later = format!("{}/later", there(&world.home.to_uppercase()));
+        let expected = there(&world.at("later"));
+        assert_eq!(folders.by_its_share(&later), Some(expected));
+        // Right already. Below a share Windows finds it by any name.
+        let below = there(&world.at("PROJECTS"));
+        // In none, though its name begins as one does, or in the engine.
+        let beside = there(&format!("{} too", world.home));
+        for path in [&one, &below, &beside, "/mnt/c", "/var/run/docker.sock"] {
+            assert_eq!(folders.by_its_share(path), None, "{path}");
+        }
+        // The share has the odd name.
+        let folders = world.folders(&[&world.home.to_uppercase()]);
+        let expected = format!("{}/Projects/One", there(&world.home.to_uppercase()));
+        assert_eq!(folders.by_its_share(&one), Some(expected));
     }
 
     #[test]
