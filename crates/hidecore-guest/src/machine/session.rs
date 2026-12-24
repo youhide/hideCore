@@ -1,4 +1,4 @@
-//! A program in a machine, as its user (ADR 0023, 6). The machine's systemd
+//! A program in a machine, as its user or its root (ADR 0023, 6). The machine's systemd
 //! starts it, with PAM, so that it has all a login has: a user manager, a
 //! runtime folder, a place among the sessions.
 
@@ -13,7 +13,7 @@ use std::sync::{Arc, mpsc};
 
 use hidecore_core::machine::{Session, Size, Terminal};
 use hidecore_guest::root::Root;
-use hidecore_guest::users::{USER, User, user_in};
+use hidecore_guest::users::{USER, User, groups_of, user_in};
 use hidecore_session::{Program, resize};
 use rustix::fs::{Gid, Mode, OFlags, Uid, fchmod, fchown};
 use rustix::process::Signal;
@@ -80,8 +80,9 @@ impl Machines {
         let (pid, ids, init) = self.running(&session.machine)?;
         let root = Root::at(&PathBuf::from(format!("/proc/{pid}/root")))?;
         let passwd = root.read("/etc/passwd")?;
-        let user = user_in(&passwd)
-            .ok_or_else(|| io::Error::other(format!("{} has no user {USER}", session.machine)))?;
+        let id = if session.root { 0 } else { USER };
+        let user = user_in(&passwd, id)
+            .ok_or_else(|| io::Error::other(format!("{} has no user {id}", session.machine)))?;
         let folder = session
             .folder
             .as_deref()
@@ -90,7 +91,7 @@ impl Machines {
         let id = format!("session-{}", NEXT.fetch_add(1, Ordering::Relaxed));
 
         let give = |file: &OwnedFd, group: u32| {
-            let (user, group) = (ids.outside(USER), ids.outside(group));
+            let (user, group) = (ids.outside(user.id), ids.outside(group));
             fchown(file, Some(Uid::from_raw(user)), Some(Gid::from_raw(group)))
         };
         let mut streams = None;
@@ -108,8 +109,8 @@ impl Machines {
                 .map(|(reader, writer)| (OwnedFd::from(reader), OwnedFd::from(writer)));
             // A program may open its `/dev/stdin` again.
             for (reader, writer) in &pipes {
-                give(reader, USER)?;
-                give(writer, USER)?;
+                give(reader, user.group)?;
+                give(writer, user.group)?;
             }
             streams = Some(pipes);
         }
@@ -125,7 +126,7 @@ impl Machines {
         let unit = (init == Init::Systemd).then(|| format!("hidecore-{id}.service"));
         let run = match &unit {
             Some(unit) => by_systemd(unit, &user, folder, kind, path.as_deref(), &session.command),
-            None => by_su(&user, folder, kind, &session.command),
+            None => by_ourselves(&user, folder, kind, &session.command),
         };
         let beside = Beside {
             machine: session.machine.clone(),
@@ -134,7 +135,16 @@ impl Machines {
             // systemd opens it by its name, for a session of its own.
             terminal: unit.is_none() && terminal.is_some(),
         };
-        let mut command = beside.command(&run);
+        let mut command = if unit.is_some() {
+            beside.command(&run)
+        } else {
+            let mut who = vec![user.id, user.group];
+            who.extend(groups_of(
+                &user,
+                &root.read("/etc/group").unwrap_or_default(),
+            ));
+            beside.command_as(&who, &run)
+        };
         let begun = if let Some((master, slave)) = terminal {
             if beside.terminal {
                 command
@@ -215,7 +225,7 @@ fn by_systemd(
     .map(str::to_owned)
     .to_vec();
     run.push(format!("--unit={unit}"));
-    run.push(format!("--uid={USER}"));
+    run.push(format!("--uid={}", user.id));
     run.push(format!("--working-directory={folder}"));
     run.push(format!("--setenv={BROWSER}"));
     match terminal {
@@ -240,28 +250,32 @@ fn by_systemd(
     run
 }
 
-/// A login where there is no systemd.
-fn by_su(user: &User<'_>, folder: &str, kind: Option<&str>, program: &[String]) -> Vec<String> {
-    let kind = format!("TERM={}", kind.unwrap_or("dumb"));
-    // `su -l` starts the shell as a login's, but one that is given a command
-    // reads the user's profile only if it is told to again.
-    let script = if program.is_empty() {
-        format!("cd \"$1\"; exec env {BROWSER} \"$SHELL\" -l")
-    } else {
-        format!(
-            "folder=$1; shift; cd \"$folder\"; \
-             exec env {BROWSER} \"$SHELL\" -l -c 'exec \"$@\"' \"$SHELL\" \"$@\""
-        )
-    };
-    // What follows the name is the shell's, also when it looks like an option of
-    // `su`'s own.
-    let run = [
-        "env", &kind, "su", "-l", "--", user.name, "-c", &script, "sh", folder,
+/// A login where there is no systemd, for a process that is that user already. A machine need
+/// not have `su`.
+fn by_ourselves(
+    user: &User<'_>,
+    folder: &str,
+    kind: Option<&str>,
+    program: &[String],
+) -> Vec<String> {
+    let mut run = vec![
+        "env".to_owned(),
+        format!("HOME={}", user.home),
+        format!("SHELL={}", user.shell),
+        format!("USER={}", user.name),
+        format!("LOGNAME={}", user.name),
+        format!("TERM={}", kind.unwrap_or("dumb")),
+        BROWSER.to_owned(),
     ];
-    run.into_iter()
-        .map(str::to_owned)
-        .chain(program.iter().cloned())
-        .collect()
+    // Without the folder it begins where every login could.
+    // The user's shell is the first that counts itself.
+    let script = "cd \"$1\"; shift; unset SHLVL; exec \"$@\"";
+    run.extend(["sh", "-c", script, "sh", folder, user.shell, "-l"].map(str::to_owned));
+    if !program.is_empty() {
+        run.extend(["-c", "exec \"$@\"", user.shell].map(str::to_owned));
+        run.extend(program.iter().cloned());
+    }
+    run
 }
 
 /// A new terminal of the machine's own: our end of it, the program's, and the
@@ -342,22 +356,19 @@ mod tests {
     fn a_browser_for_who_has_said_no_other() {
         let home = tempfile::tempdir().unwrap();
         let user = User {
+            id: 1000,
+            group: 1000,
             name: "ana",
-            home: "/home/ana",
+            home: home.path().to_str().unwrap(),
             shell: "/bin/sh",
         };
         let program = ["sh", "-c", "echo $BROWSER in $PWD"].map(str::to_owned);
-        let run = by_su(&user, "/usr", None, &program);
-        // Without `su`, which is root's: what it would run, from the script on.
-        let script = run.iter().position(|word| word == "-c").unwrap() + 1;
+        let run = by_ourselves(&user, "/usr", None, &program);
         let said = || {
-            let output = std::process::Command::new("sh")
-                .arg("-c")
-                .args(&run[script..])
+            let output = std::process::Command::new(&run[0])
+                .args(&run[1..])
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")
-                .env("SHELL", "/bin/sh")
-                .env("HOME", home.path())
                 .output()
                 .unwrap();
             String::from_utf8(output.stdout).unwrap()

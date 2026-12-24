@@ -387,13 +387,16 @@ pub enum Progress {
     },
 }
 
-/// What to run in a machine, as its user.
+/// What to run in a machine, as its user or its root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub machine: String,
-    /// The program and its arguments. Empty: the user's shell.
+    /// As root instead of the user.
+    #[serde(default)]
+    pub root: bool,
+    /// The program and its arguments. Empty: the shell of whom it is for.
     pub command: Vec<String>,
-    /// The folder to begin in, if the machine has it. The user's home
+    /// The folder to begin in, if the machine has it. That one's home
     /// otherwise.
     pub folder: Option<String>,
     /// The terminal it runs in. `None`: its input, output and errors are three

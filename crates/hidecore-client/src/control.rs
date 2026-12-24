@@ -68,6 +68,17 @@ impl Client {
             .unwrap_or(&self.server)
     }
 
+    /// What to say of a daemon from before an update that is asked for something new.
+    pub fn outdated(version: &str) -> Option<io::Error> {
+        let ours = env!("CARGO_PKG_VERSION");
+        (version != ours).then(|| {
+            io::Error::other(format!(
+                "hideCore {version} is still running, and this is {ours}. Quit hideCore and \
+                 open it again: then the new one runs, and can do this"
+            ))
+        })
+    }
+
     /// Waits up to `timeout` for a daemon that is starting.
     pub fn wait(socket: &Path, timeout: Duration) -> io::Result<Self> {
         let deadline = std::time::Instant::now() + timeout;

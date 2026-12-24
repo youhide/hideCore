@@ -371,12 +371,18 @@ pub fn ssh_proxy(machine: String, paths: &Paths) -> io::Result<()> {
 }
 
 /// `hidecore shell`: ends as the program in the machine does.
-pub fn shell(machine: String, command: Vec<String>, paths: &Paths) -> io::Result<ExitCode> {
+pub fn shell(
+    machine: String,
+    root: bool,
+    command: Vec<String>,
+    paths: &Paths,
+) -> io::Result<ExitCode> {
     let folder = std::env::current_dir().ok();
     let terminal = hidecore_session::terminal();
     let is_at_one = terminal.is_some();
     let session = Session {
         machine,
+        root,
         command,
         folder: folder.map(|folder| folder.to_string_lossy().into_owned()),
         terminal,

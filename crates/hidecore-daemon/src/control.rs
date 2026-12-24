@@ -317,6 +317,7 @@ mod tests {
         let enter = |machine: &str| ClientMessage::Session {
             session: Session {
                 machine: machine.into(),
+                root: false,
                 command: vec![],
                 folder: None,
                 terminal: None,

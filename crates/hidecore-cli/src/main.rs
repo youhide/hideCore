@@ -145,8 +145,11 @@ enum Command {
     Machine(machines::MachineCommand),
     /// A shell in a Linux machine, or a program: hidecore shell ubuntu make.
     Shell {
+        /// As the machine's root instead of its user. Goes before the machine's name.
+        #[arg(long)]
+        root: bool,
         machine: String,
-        /// The program and its arguments. The user's shell without one.
+        /// The program and its arguments. A shell without one.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
@@ -184,7 +187,11 @@ fn run(command: Command) -> std::io::Result<ExitCode> {
         Command::Machine(command) => machines::run(command, &paths, home)?,
         Command::Ssh(command) => machines::ssh(command, &paths, home)?,
         Command::SshProxy { machine } => machines::ssh_proxy(machine, &paths)?,
-        Command::Shell { machine, command } => return machines::shell(machine, command, &paths),
+        Command::Shell {
+            root,
+            machine,
+            command,
+        } => return machines::shell(machine, root, command, &paths),
         command => engine::run(command, &paths, home)?,
     }
     Ok(ExitCode::SUCCESS)
@@ -227,6 +234,23 @@ mod tests {
     fn the_help_speaks_of_a_vm_only_where_there_is_one() {
         let help = help(&mut Args::command());
         assert_eq!(help.contains("VM"), cfg!(target_os = "macos"), "{help}");
+    }
+
+    #[test]
+    fn a_shell_for_root() {
+        let parse = |words: &[&str]| {
+            let words = ["hidecore", "shell"].iter().chain(words);
+            match Args::parse_from(words).command {
+                Command::Shell { root, command, .. } => (root, command.join(" ")),
+                _ => panic!("no shell"),
+            }
+        };
+        assert_eq!(parse(&["dev"]), (false, String::new()));
+        assert_eq!(parse(&["--root", "dev"]), (true, String::new()));
+        assert_eq!(parse(&["--root", "dev", "id"]), (true, "id".to_owned()));
+        // What follows the program is the program's.
+        let own = parse(&["dev", "podman", "--root", "x"]);
+        assert_eq!(own, (false, "podman --root x".to_owned()));
     }
 
     #[test]

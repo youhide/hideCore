@@ -282,7 +282,8 @@ namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
   the machine its user IDs, cgroup, files and network interface; *inside* is
   root only in the machine's user namespace and builds what it sees; *init*
   becomes its `/sbin/init`. A shell is a unit of the machine's own systemd, so
-  it is a login like any other (`machine/session.rs`); in Alpine it is `su -l`.
+  it is a login like any other (`machine/session.rs`); without systemd the agent becomes
+  the user itself, with the groups that the machine's files give it.
   `ssh` reaches a machine through `hidecore ssh-proxy`, for which the agent starts
   the machine's own `sshd` with that one connection (`machine/ssh.rs`): nothing
   listens. `mac` (or `host-exec`) and `xdg-open` in a machine ask the Mac through a socket that only

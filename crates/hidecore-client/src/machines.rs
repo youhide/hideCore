@@ -199,6 +199,12 @@ fn unexpected() -> io::Error {
 /// Starts a program in a machine, and the machine first if it does not run.
 /// Returns the stream of its pieces, and what of it already came.
 pub fn begin(mut client: Client, session: Session) -> io::Result<(Socket, Vec<u8>)> {
+    // An older one would not see that it is for root, and run it as the user.
+    if session.root
+        && let Some(error) = Client::outdated(client.version())
+    {
+        return Err(error);
+    }
     done(&mut client, &ClientMessage::Session { session })?;
     let early = client.take_early();
     Ok((client.stream, early))
