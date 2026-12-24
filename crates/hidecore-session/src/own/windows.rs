@@ -257,8 +257,20 @@ mod tests {
         }
     }
 
+    /// What a terminal shows of it: Windows says something to the terminal itself at any
+    /// moment, also in the middle of a word.
+    fn shown(output: &str) -> String {
+        let mut parts = output.split("\x1b[");
+        let first = parts.next().unwrap_or_default().to_owned();
+        parts.fold(first, |shown, part| {
+            let end = part.find(|c: char| matches!(c, '@'..='~'));
+            shown + end.map_or("", |end| &part[end + 1..])
+        })
+    }
+
     #[test]
     fn ctrl_c_is_for_the_program() {
+        assert_eq!(shown("a\x1b[?9001lb\x1b[1;1H\x1b[mc"), "abc");
         let program = system("ping.exe");
         let start = Instant::now();
         let (mut stream, _job) = begin(&program, &["-t", "127.0.0.1"], true);
@@ -278,7 +290,7 @@ mod tests {
         wait_for(&mut stream, "TTL");
         send(&mut stream, &[3]);
         let (output, ..) = all_of(&mut stream);
-        assert!(output.contains("Control-C"), "{output:?}");
+        assert!(shown(&output).contains("Control-C"), "{output:?}");
     }
 
     #[test]
