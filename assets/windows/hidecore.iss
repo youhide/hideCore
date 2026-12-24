@@ -97,7 +97,7 @@ Name: "{autodesktop}\hideCore"; Filename: "{app}\bin\hidecore-ui.exe"; Tasks: de
 [Run]
 Filename: "{app}\bin\hidecore-ui.exe"; Description: "{cm:LaunchProgram,hideCore}"; Flags: nowait postinstall skipifsilent
 ; Nobody is there to ask: it runs again if it ran.
-Filename: "{app}\bin\hidecore-ui.exe"; Flags: nowait skipifnotsilent; Check: ItRan
+Filename: "{app}\bin\hidecore-ui.exe"; Flags: nowait skipifnotsilent; Check: ItRan; BeforeInstall: ForgetUnfinished
 
 [UninstallDelete]
 ; A newer version that the app has downloaded, and that never took its place (hidecore-update).
@@ -165,6 +165,12 @@ begin
   Result := ExpandConstant('{%USERPROFILE}\.hidecore\unfinished-update');
 end;
 
+{ Also of an update that failed before, and that this one puts right. }
+procedure ForgetUnfinished;
+begin
+  DeleteFile(UnfinishedUpdate);
+end;
+
 { Why the update failed, for the app to say. It is in English, as the app. What somebody opened
   by hand has said so on its own pages, and nothing here is about it. }
 procedure Tell(Reason: String);
@@ -220,15 +226,54 @@ begin
   end;
 end;
 
+{ Whether Setup calls a file so while it writes it: `is-`, ten letters or digits, `.tmp`. }
+function IsHalfWritten(Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := (Length(Name) = 17) and (Copy(Name, 1, 3) = 'is-') and (Copy(Name, 14, 4) = '.tmp');
+  for I := 4 to 13 do
+    Result := Result and (((Name[I] >= 'A') and (Name[I] <= 'Z'))
+      or ((Name[I] >= '0') and (Name[I] <= '9')));
+end;
+
+{ Takes away what an installer that was ended by force had half written. Its next one takes
+  other names. Not through a link, which leads out of hideCore's folder. }
+procedure RemoveHalfWritten(Folder: String);
+var
+  Found: TFindRec;
+begin
+  if not FindFirst(Folder + '\*', Found) then
+    Exit;
+  try
+    repeat
+      if Found.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0 then
+        Continue;
+      if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then
+      begin
+        if IsHalfWritten(Found.Name) then
+          DeleteFile(Folder + '\' + Found.Name);
+      end
+      else if (Found.Name <> '.') and (Found.Name <> '..') then
+        RemoveHalfWritten(Folder + '\' + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
+  begin
     Began := True;
+    RemoveHalfWritten(ExpandConstant('{app}'));
+  end;
   if CurStep = ssPostInstall then
   begin
     Done := True;
-    { Also of an update that failed before, and that this one puts right. }
-    DeleteFile(UnfinishedUpdate);
+    { Too late for the app that a silent one has opened by now: it does so itself before. }
+    ForgetUnfinished;
   end;
 end;
 
