@@ -112,6 +112,8 @@ var
   { The engine ran, or the app, or perhaps: it did not say. }
   Stopped: Boolean;
   Ran, Done: Boolean;
+  { Its files are being put in place. }
+  Began: Boolean;
 
 function ItRan: Boolean;
 begin
@@ -156,29 +158,78 @@ begin
   Result := Message + NewLine + NewLine + Result;
 end;
 
+{ What the app wrote down before it started this one for an update, and reads when it opens
+  again (hidecore-update, unfinished.rs). }
+function UnfinishedUpdate: String;
+begin
+  Result := ExpandConstant('{%USERPROFILE}\.hidecore\unfinished-update');
+end;
+
+{ Why the update failed, for the app to say. It is in English, as the app. What somebody opened
+  by hand has said so on its own pages, and nothing here is about it. }
+procedure Tell(Reason: String);
+var
+  Lines: TArrayOfString;
+begin
+  if (ExpandConstant('{param:FromApp|}') = '') or not FileExists(UnfinishedUpdate) then
+    Exit;
+  SetArrayLength(Lines, 1);
+  Lines[0] := Reason;
+  SaveStringsToUTF8FileWithoutBOM(UnfinishedUpdate, Lines, True);
+end;
+
+{ The last thing that a program said, without its name. }
+function LastSaid(Lines: TArrayOfString): String;
+var
+  I: Integer;
+begin
+  for I := GetArrayLength(Lines) - 1 downto 0 do
+  begin
+    Result := Trim(Lines[I]);
+    if Result <> '' then
+      Break;
+  end;
+  if Pos('hidecore: ', Result) = 1 then
+    Delete(Result, 1, Length('hidecore: '));
+end;
+
 { The installed one stops as it should, containers and all, before Windows would close it. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Command: String;
+  Command, Said: String;
+  Output: TExecOutput;
   Code: Integer;
 begin
   if not IsInstalled then
     Exit;
   Command := ExpandConstant('{app}\bin\hidecore.exe');
-  if not Exec(Command, 'stop --for-update', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  if not ExecAndCaptureOutput(Command, 'stop --for-update', '', SW_HIDE, ewWaitUntilTerminated,
+    Code, Output) then
     Code := 1;
   { 3: neither the engine nor the app ran. }
   Ran := Code = 0;
   { Or it ran before somebody went back and tried again. }
   Stopped := Stopped or (Code <> 3);
   if (Code <> 0) and (Code <> 3) then
+  begin
     Result := CustomMessage('StillRuns');
+    Said := LastSaid(Output.StdErr);
+    if Said <> '' then
+      Said := ': ' + Said;
+    Tell('the one that is installed did not stop' + Said);
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+    Began := True;
   if CurStep = ssPostInstall then
+  begin
     Done := True;
+    { Also of an update that failed before, and that this one puts right. }
+    DeleteFile(UnfinishedUpdate);
+  end;
 end;
 
 { An update that failed, or that somebody gave up: the old app was closed for it, and comes back. }
@@ -186,6 +237,8 @@ procedure DeinitializeSetup;
 var
   Code: Integer;
 begin
+  if Began and not Done then
+    Tell('the installer could not put its files in place');
   if Stopped and not Done then
     Exec(ExpandConstant('{app}\bin\hidecore-ui.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;

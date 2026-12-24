@@ -20,6 +20,7 @@ pub struct Fake {
     pub done: Arc<Mutex<Vec<String>>>,
     pub fails: Arc<Mutex<Option<&'static str>>>,
     pub obstacle: Arc<Mutex<Option<String>>>,
+    pub tells_its_end: bool,
 }
 
 impl Fake {
@@ -66,6 +67,10 @@ impl Platform for Fake {
             return Err(io::Error::other("config.toml, line 2"));
         }
         Ok(())
+    }
+
+    fn tells_its_end(&self) -> bool {
+        self.tells_its_end
     }
 
     fn stop(&self, app: &Path) -> io::Result<()> {

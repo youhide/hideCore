@@ -108,6 +108,8 @@ impl Platform for Installer {
                     OsStr::new("/VERYSILENT"),
                     OsStr::new("/SUPPRESSMSGBOXES"),
                     OsStr::new("/NORESTART"),
+                    // It may write down for this app why it failed.
+                    OsStr::new("/FromApp=1"),
                     &log,
                 ],
                 // Nobody can replace a folder that somebody is in.
@@ -119,11 +121,19 @@ impl Platform for Installer {
         match run() {
             Ok(0) => Ok(()),
             Ok(code) => Err(Failure::Kept(io::Error::other(format!(
-                "the installer ended with {code}: see {}",
-                self.log.display()
+                "the installer ended with {code}"
             )))),
             Err(error) => Err(Failure::Kept(error)),
         }
+    }
+
+    /// The installer puts one file in place after the other.
+    fn tells_its_end(&self) -> bool {
+        true
+    }
+
+    fn log(&self) -> Option<PathBuf> {
+        Some(self.log.clone())
     }
 
     /// The installer opens the new app before it ends, and Windows keeps its file until then.
@@ -205,7 +215,7 @@ mod tests {
         let Err(Failure::Kept(error)) = failed else {
             panic!("{failed:?}");
         };
-        assert!(error.to_string().contains("update.log"), "{error}");
+        assert!(error.to_string().contains("ended with"), "{error}");
         let gone = installer.replace(&app, &folder.path().join("gone.exe"));
         assert!(matches!(gone, Err(Failure::Kept(_))));
     }

@@ -12,6 +12,7 @@ mod release;
 mod reopen;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod unfinished;
 #[cfg(windows)]
 pub mod windows;
 
@@ -25,6 +26,7 @@ use hidecore_core::paths::Paths;
 
 pub use release::{Package, RELEASES_PAGE, Release};
 pub use semver::Version;
+pub use unfinished::Unfinished;
 
 /// What differs from system to system.
 pub trait Platform: Send + Sync {
@@ -45,6 +47,17 @@ pub trait Platform: Send + Sync {
     fn start(&self, app: &Path) -> io::Result<()>;
     /// Opens the app, which starts its engine. It may wait for this one to be gone.
     fn open(&self, app: &Path) -> io::Result<()>;
+
+    /// Whether what puts the new app in place says itself when it is done, by taking away
+    /// what is known of the update. Until then the app may be a part of each.
+    fn tells_its_end(&self) -> bool {
+        false
+    }
+
+    /// Where to read more of an update that failed.
+    fn log(&self) -> Option<PathBuf> {
+        Paths::current().map(|paths| paths.daemon_log())
+    }
 
     /// Where the new app waits: beside the old one, on the same disk, and not
     /// under an app's name, or macOS would take it for another hideCore.
@@ -148,7 +161,46 @@ impl Updater {
 
     /// The latest release, if it is newer than this app.
     pub fn look(&self) -> io::Result<Option<Release>> {
-        release::latest(&self.feed, &self.current, self.platform.package())
+        self.newer_than(&self.current)
+    }
+
+    /// The same, after an update that did not finish: this app may have the number of the
+    /// new one already, and other parts of the old one.
+    pub fn look_again(&self, unfinished: &Unfinished) -> io::Result<Option<Release>> {
+        self.newer_than(&unfinished.from)
+    }
+
+    fn newer_than(&self, version: &Version) -> io::Result<Option<Release>> {
+        release::latest(&self.feed, version, self.platform.package())
+    }
+
+    /// Beside the folder for the download, which goes when the app starts.
+    fn mark(&self) -> PathBuf {
+        self.folder.with_file_name("unfinished-update")
+    }
+
+    /// The last update, if it did not end well and nobody has put it right since. It says so
+    /// until [`Self::forget`].
+    pub fn unfinished(&self) -> Option<Unfinished> {
+        let found = Unfinished::read(&self.mark());
+        let still = found.filter(|update| {
+            update.from == self.current
+                || (update.wanted == self.current && self.platform.tells_its_end())
+        });
+        if still.is_none() {
+            self.forget();
+        }
+        still
+    }
+
+    /// The user knows of it, or tries again.
+    pub fn forget(&self) {
+        let _ = fs::remove_file(self.mark());
+    }
+
+    /// Where to read more of an update that failed, if there is such a file.
+    pub fn log(&self) -> Option<PathBuf> {
+        self.platform.log().filter(|log| log.is_file())
     }
 
     fn waiting(&self) -> PathBuf {
@@ -225,12 +277,33 @@ impl Updater {
     pub fn apply(&self, ready: &Ready) -> Result<(), Failure> {
         let _busy = self.busy.lock().expect("never poisoned");
         self.platform.settings().map_err(Failure::NotYet)?;
+        // From here on this app can be gone at any moment. Without a place to write that
+        // down, the update is as good.
+        let mut update = Unfinished {
+            from: self.current.clone(),
+            wanted: ready.version.clone(),
+            reason: None,
+        };
+        let _ = update.write(&self.mark());
         let new = self.waiting();
         // It may have waited for days, where others can write too.
-        self.platform
+        let result = self
+            .platform
             .check(&self.app, &new, &ready.version)
-            .map_err(Failure::Kept)?;
-        self.platform.replace(&self.app, &new)
+            .map_err(Failure::Kept)
+            .and_then(|()| self.platform.replace(&self.app, &new));
+        match &result {
+            Err(Failure::Kept(error)) => {
+                // Who did the work may have said why, and knows better.
+                let said = Unfinished::read(&self.mark()).and_then(|update| update.reason);
+                if said.is_none() {
+                    update.reason = Some(error.to_string());
+                    let _ = update.write(&self.mark());
+                }
+            }
+            _ => self.forget(),
+        }
+        result
     }
 }
 
