@@ -46,6 +46,11 @@ them.
 | `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running` or `commands` |
 | `hidecore machine start NAME` | Starts it |
 | `hidecore machine stop NAME` | Turns it off |
+| `hidecore machine snapshot NAME [SNAPSHOT]` | Keeps its files as they are now. `--stop` shuts it down for that without asking, where the disk needs it |
+| `hidecore machine snapshots NAME` | Its snapshots, when they were taken and their sizes |
+| `hidecore machine back NAME SNAPSHOT` | Has its files be as they were then, after asking. `--keep` keeps it as it is now, too |
+| `hidecore machine copy NAME SECOND` | Makes a second machine of it, or `--from` a snapshot |
+| `hidecore machine forget NAME SNAPSHOT` | Deletes a snapshot, after asking |
 | `hidecore machine delete NAME` | Deletes it and everything in it, after asking |
 | `hidecore shell NAME` | A shell in it |
 | `hidecore shell NAME COMMAND` | One program in it. It ends as that program does, so scripts can use it |

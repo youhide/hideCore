@@ -190,10 +190,53 @@ A program in it that can run commands on your computer can do all that you can. 
 Web addresses open in your computer's browser from any machine, with `xdg-open`. That is how command-line tools
 sign in.
 
+## Keep it as it is now, and go back
+
+Before an upgrade, or anything else you may regret:
+
+```bash
+hidecore machine snapshot ubuntu before-upgrade
+```
+
+And if it went wrong:
+
+```bash
+hidecore machine back ubuntu before-upgrade
+```
+
+Everything that changed in the machine since then is gone, so it asks first. With `--keep` the machine as it
+is now becomes one more snapshot. In the app, both are in the machine's pane, under **Snapshots**, and
+**Take a Snapshot…** is in its menu too.
+
+- **What is in it:** all of the machine's own files. Your computer's folders that it sees are not: going back
+  leaves them as they are.
+- **How long it takes** depends on the disk that hideCore's data is on. On Linux with Btrfs or XFS the files
+  are cloned: a machine that runs stands still for a moment, and a snapshot takes little space. On a Mac, on
+  Windows, and on Linux with ext4 they are copied. That takes the space of the machine once more, and it has to be off
+  meanwhile: hideCore says how much it is, and asks before it shuts the machine down. It starts it again after.
+- **A machine that ran while it was cloned** is, in the snapshot, as if the power had gone at that moment. Databases
+  come back from that. The surest snapshot is of a machine that is off.
+- **It is no backup.** It is on the same disk as the machine, and goes when you delete the machine.
+
+`hidecore machine snapshots ubuntu` lists them, and `hidecore machine forget ubuntu before-upgrade` deletes one.
+
+## Make a second one of it
+
+```bash
+hidecore machine copy ubuntu second
+```
+
+With `--from before-upgrade` it has the files of that snapshot. In the app it is **Duplicate…** in the
+machine's menu, or **New Machine…** beside a snapshot.
+
+The second one has a name, an address, a machine ID and SSH host keys of its own, and sees the same folders of your
+computer. It may not run commands there until you allow it. What hideCore cannot know is the same in both:
+your SSH keys and tokens in it, a VPN's identity, the name of a member of a cluster.
+
 ## Delete it
 
 ```bash
 hidecore machine delete ubuntu
 ```
 
-Everything in it goes: its programs, its settings and its own home. Your computer's folders stay.
+Everything in it goes: its programs, its settings, its own home and its snapshots. Your computer's folders stay.
