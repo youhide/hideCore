@@ -1,0 +1,3 @@
+# drop-ins.sh: what systemd makes of two files that both say Delegate=
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+mkdir -p ~/.config/systemd/user/hct.service.d; cd ~/.config/systemd/user; for first in yes "pids memory cpu" no; do for f in a z; do rm -f hct.service.d/*; printf '[Service]\nExecStart=/bin/true\n' > hct.service; printf "[Service]\nDelegate=$first\n" > hct.service.d/$f.conf; printf '[Service]\nDelegate=cpuset\n' > hct.service.d/hidecore.conf; systemctl --user daemon-reload; echo "$f.conf '$first' + hidecore.conf cpuset: $(systemctl --user show hct -p Delegate -p DelegateControllers | tr '\n' ' ')"; done; done; rm -r hct.service hct.service.d; systemctl --user daemon-reload
