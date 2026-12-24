@@ -475,8 +475,7 @@ fn finish(
     if let (Some(ours), Some(theirs)) = (ours, theirs) {
         tokio::spawn(async move {
             if let (Ok(ours), Ok(theirs)) = tokio::join!(ours, theirs) {
-                let (mut ours, mut theirs) = (TokioIo::new(ours), TokioIo::new(theirs));
-                let _ = tokio::io::copy_bidirectional(&mut ours, &mut theirs).await;
+                hidecore_stream::join(TokioIo::new(ours), TokioIo::new(theirs)).await;
             }
         });
     }

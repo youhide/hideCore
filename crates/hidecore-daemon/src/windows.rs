@@ -130,13 +130,9 @@ fn carry(stream: std::net::TcpStream) -> io::Result<BlockingStream> {
     let runtime = Handle::current();
     let _inside = runtime.enter();
     stream.set_nonblocking(true)?;
-    let mut stream = TcpStream::from_std(stream)?;
+    let stream = TcpStream::from_std(stream)?;
     let (near, far) = BlockingStream::pair()?;
-    let mut far = ipc::adopt(far)?;
-    runtime.spawn(async move {
-        // Either side has heard of an error as the end of what it reads.
-        let _ = tokio::io::copy_bidirectional(&mut stream, &mut far).await;
-    });
+    runtime.spawn(hidecore_stream::join(stream, ipc::adopt(far)?));
     Ok(near)
 }
 

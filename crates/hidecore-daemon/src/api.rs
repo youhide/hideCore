@@ -78,7 +78,7 @@ impl Default for Reads {
 /// Carries a client's connection to the engine's, until both are done.
 pub async fn carry(
     mut client: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
-    mut engine: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    engine: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     reads: Reads,
 ) -> io::Result<()> {
     let mut early = Vec::new();
@@ -88,12 +88,11 @@ pub async fn carry(
         }
     }
     let is_http_2 = early.starts_with(HTTP_2);
-    let mut client = ports::with_early(early, client);
+    let client = ports::with_early(early, client);
     if is_http_2 {
         // There is no way to it, but it need not fail for that.
-        return tokio::io::copy_bidirectional(&mut client, &mut engine)
-            .await
-            .map(drop);
+        hidecore_stream::join(client, engine).await;
+        return Ok(());
     }
     let end = Arc::new(End::default());
     let client = Client::new(client);
@@ -225,8 +224,7 @@ impl Through {
             let theirs = upgrade::on(&mut response);
             let after = tokio::spawn(async move {
                 if let (Ok(ours), Ok(theirs)) = tokio::join!(ours, theirs) {
-                    let (mut ours, mut theirs) = (TokioIo::new(ours), TokioIo::new(theirs));
-                    let _ = tokio::io::copy_bidirectional(&mut ours, &mut theirs).await;
+                    hidecore_stream::join(TokioIo::new(ours), TokioIo::new(theirs)).await;
                 }
             });
             *self.after.lock().expect("never poisoned") = Some(after);

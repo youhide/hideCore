@@ -9,7 +9,7 @@
 //! nothing else here.
 //!
 //! Docker's command line does read bytes, though it listens for the empty message. So a
-//! [`Stream`] says it again and again while the other way is still open.
+//! [`Stream`] says it again and again until it is dropped.
 //!
 //! **Who may open them.** The user alone, from this computer. A name can be taken by any
 //! program before hideCore begins, so a listener wants to be the first of its name, and
@@ -27,12 +27,12 @@ use std::pin::Pin;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll, Waker, ready};
+use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::windows::named_pipe::NamedPipeServer;
-use tokio::time::Sleep;
+use tokio::task::JoinHandle;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_MORE_DATA, ERROR_NO_DATA,
     ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ,
@@ -494,44 +494,54 @@ fn give(pipe: OwnedHandle) -> io::Result<NamedPipeServer> {
 
 /// One end of a pipe, for tokio.
 pub struct Stream {
-    pipe: NamedPipeServer,
+    pipe: Arc<NamedPipeServer>,
     /// What it has in common with the [`BlockingStream`]s that lead to the same end.
     end: Arc<End>,
-    /// When to say again that this was all, and how long that waited.
-    again: Option<(Pin<Box<Sleep>>, Duration)>,
-    /// Who waits to read, and has to look at that clock.
-    reader: Option<Waker>,
+    /// Says again that this was all, until this is dropped.
+    again: Option<JoinHandle<()>>,
 }
 
 impl Stream {
     fn new(pipe: NamedPipeServer, end: Arc<End>) -> Self {
         Self {
-            pipe,
+            pipe: Arc::new(pipe),
             end,
             again: None,
-            reader: None,
         }
     }
+}
 
-    /// Says again that this was all, for as long as somebody here waits for what the other end
-    /// says. One that reads bytes, as Docker's command line does, has not heard it if it was
-    /// late: it took the empty message together with what came before. Sooner or later one
-    /// comes alone. Who did hear it reads no more.
-    fn poll_again(&mut self, cx: &mut Context<'_>) {
-        while let Some((sleep, waited)) = &mut self.again {
-            if !sleep.is_elapsed() && sleep.as_mut().poll(cx).is_pending() {
+impl Drop for Stream {
+    fn drop(&mut self) {
+        if let Some(again) = self.again.take() {
+            again.abort();
+        }
+    }
+}
+
+/// Says again that this was all, as long as the other end is there. One that reads bytes, as
+/// Docker's command line does, has not heard it if it was late: it took the empty message
+/// together with what came before. Sooner or later one comes alone. Who did hear it reads no
+/// more.
+///
+/// It has a clock of its own: nobody here may be reading meanwhile, if what the other end
+/// says finds no room where it goes.
+async fn say_again(pipe: Arc<NamedPipeServer>) {
+    let mut wait = AGAIN;
+    loop {
+        tokio::time::sleep(wait).await;
+        loop {
+            // No room yet: what is there was not read.
+            if pipe.writable().await.is_err() {
                 return;
             }
-            let next = (*waited * 2).min(AGAIN_AT_MOST);
-            match Pin::new(&mut self.pipe).poll_write(cx, &[]) {
-                // No room yet: what is there was not read.
-                Poll::Pending => return,
-                Poll::Ready(Ok(_)) => {
-                    self.again = Some((Box::pin(tokio::time::sleep(next)), next));
-                }
-                Poll::Ready(Err(_)) => self.again = None,
+            match pipe.try_write(&[]) {
+                Ok(_) => break,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(_) => return,
             }
         }
+        wait = (wait * 2).min(AGAIN_AT_MOST);
     }
 }
 
@@ -565,21 +575,22 @@ impl AsyncRead for Stream {
         cx: &mut Context<'_>,
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        let this = self.get_mut();
-        this.poll_again(cx);
-        let Self {
-            pipe, end, reader, ..
-        } = this;
+        let Self { pipe, end, .. } = self.get_mut();
         let over = || end.no_more.load(Ordering::SeqCst) || end.is_over.load(Ordering::SeqCst);
         if buffer.remaining() == 0 || over() {
             return Poll::Ready(Ok(()));
         }
         let before = buffer.filled().len();
-        let read = Pin::new(pipe).poll_read(cx, buffer);
-        if read.is_pending() && !end.said_all.load(Ordering::SeqCst) {
-            *reader = Some(cx.waker().clone());
-        }
-        match ready!(read) {
+        let read = loop {
+            if let Err(error) = ready!(pipe.poll_read_ready(cx)) {
+                break Err(error);
+            }
+            match pipe.try_read_buf(buffer) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                read => break read.map(drop),
+            }
+        };
+        match read {
             Ok(()) => {
                 if buffer.filled().len() == before {
                     end.no_more.store(true, Ordering::SeqCst);
@@ -588,6 +599,16 @@ impl AsyncRead for Stream {
             }
             Err(error) if is_gone(&error) || over() => Poll::Ready(Ok(())),
             Err(error) => Poll::Ready(Err(error)),
+        }
+    }
+}
+
+fn write(pipe: &NamedPipeServer, cx: &mut Context<'_>, bytes: &[u8]) -> Poll<io::Result<usize>> {
+    loop {
+        ready!(pipe.poll_write_ready(cx))?;
+        match pipe.try_write(bytes) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            written => return Poll::Ready(written),
         }
     }
 }
@@ -606,7 +627,7 @@ impl AsyncWrite for Stream {
         if end.said_all.load(Ordering::SeqCst) {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
         }
-        Pin::new(pipe).poll_write(cx, bytes).map_err(gone)
+        write(pipe, cx, bytes).map_err(gone)
     }
 
     /// tokio has what was written, and sees to it also after this is dropped.
@@ -615,23 +636,15 @@ impl AsyncWrite for Stream {
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let Self {
-            pipe,
-            end,
-            again,
-            reader,
-        } = self.get_mut();
+        let Self { pipe, end, again } = self.get_mut();
         if end.said_all.load(Ordering::SeqCst) || !end.messages {
             return Poll::Ready(Ok(()));
         }
-        let said = ready!(Pin::new(pipe).poll_write(cx, &[]));
+        let said = ready!(write(pipe, cx, &[]));
         end.said_all.store(true, Ordering::SeqCst);
         Poll::Ready(match said {
             Ok(_) => {
-                *again = Some((Box::pin(tokio::time::sleep(AGAIN)), AGAIN));
-                if let Some(reader) = reader.take() {
-                    reader.wake();
-                }
+                *again = Some(tokio::spawn(say_again(pipe.clone())));
                 Ok(())
             }
             // Nobody is there to be told.
@@ -852,6 +865,33 @@ mod tests {
         // What it says after that still arrives.
         (&client).write_all(b"more").unwrap();
         assert_eq!(listening.await.unwrap().unwrap(), 4);
+    }
+
+    /// Nobody here reads what a client says while it finds no room where it goes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn who_reads_late_hears_the_end_though_nobody_listens() {
+        let path = PathBuf::from(format!(r"{OURS}deaf-{}", std::process::id()));
+        let mut listener = Listener::bind(&path).unwrap();
+        let client = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let mut server = listener.accept().await.unwrap();
+        server.write_all(&[7; 1000]).await.unwrap();
+        server.shutdown().await.unwrap();
+
+        let (tell, told) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            let mut buffer = [0; 4096];
+            let data = (&client).read(&mut buffer).unwrap();
+            let end = (&client).read(&mut buffer).unwrap();
+            let _ = tell.send((data, end));
+        });
+        let told = tokio::time::timeout(BUSY, told).await;
+        assert_eq!(told.expect("it waits for ever").unwrap(), (1000, 0));
+        drop(server);
     }
 
     #[test]

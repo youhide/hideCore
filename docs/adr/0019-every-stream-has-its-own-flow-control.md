@@ -32,8 +32,13 @@ at both ends:
   connection, and on Windows what carries the tunnel dropped those bytes. 3 of 100
   `docker exec` with 930 kB of output lost up to 195 kB, and ended with 0. The
   connection itself is let go at once, and nothing waits for the tunnel.
-- A tunnel that breaks is told from a client that leaves: the first is an error, and
-  is logged.
+- Who takes no more is still heard to the end: a program may end without reading all
+  of its input, and what it said is on its way. The input that nobody takes is dropped
+  as it comes, with credit given for it, so it never piles up; no more of it is taken
+  once the output has ended.
+- A connection that breaks at one end is told to the other in a frame of its own
+  (`BROKEN`). So a tunnel that breaks is told from a client that leaves and from a
+  server that resets: only the first is an error, and is logged.
 
 The Docker socket and TCP ports use it. UDP ports do not: they drop what does
 not fit, as a network does.
