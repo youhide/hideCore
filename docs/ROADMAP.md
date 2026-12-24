@@ -280,16 +280,15 @@ How they work is decided in
 
 Decided in [ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md).
 
-*First trial on 2026-12-23, on a Windows computer with WSL 3: containers, builds, Compose,
-shared folders and published ports work, hideCore stops and comes back cleanly, programs hear
-of changed files, and the app lives in the tray. It is in no release: that waits for the open
-items here.*
+*In hideCore since 0.6.0, tried on one Windows 11 computer with an x64 processor and WSL 3.
+Not tried: Windows 10, a computer that slept, and Windows on ARM.*
 
 - [x] The WSL2 backend: a hideCore-owned distribution running the same guest
       agent and environments.
 - [x] Docker on a named pipe; Docker context set up.
 - [x] Ports, shares and file events measured and fixed where WSL2 falls short.
-- [ ] Certificates that were added to Windows reach the engine, as on the others.
+- [ ] Certificates that were added to Windows reach the engine, as on the others. *Built, and in
+      0.6.0. Not yet tried with a certificate of a company's own.*
 - [x] Linux machines on Windows, in the app and with `machine`, `shell` and `ssh`, `host-exec`,
       and `migrate`. *Tried with Alpine, Arch, Fedora and Ubuntu, with Docker in three of them;
       not with a computer that slept.*
@@ -309,8 +308,8 @@ items here.*
 - [ ] The app updates itself in place, with the installer, which the Release workflow builds. It
       needs a signature, or SmartScreen warns. *Tried from 0.5.0 to 0.5.1 on a Windows computer,
       with installers that the workflow's own scripts made: containers, volumes, machines and
-      settings came through, and a changed or cut download was refused. Not tried: the workflow
-      itself.*
+      settings came through, and a changed or cut download was refused. The workflow made 0.6.0's.
+      Not tried: the way from a public version to the next.*
 
 ## M9: The app does, and not only shows
 
