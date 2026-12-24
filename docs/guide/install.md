@@ -47,7 +47,8 @@ wsl --install --no-distribution
 ```
 
 Then take the file that ends in `-windows-x86_64-setup.exe` from the
-[latest release](https://github.com/youhide/hideCore/releases/latest) and open it. It installs hideCore for you
+[latest release](https://github.com/youhide/hideCore/releases/latest). See
+[that it is ours](#windows-says-that-it-does-not-know-the-publisher), and open it. It installs hideCore for you
 alone, and asks for no administrator.
 
 In WSL hideCore has a distribution of its own, with the name `hidecore`. Your other distributions, and which one
@@ -55,16 +56,24 @@ is the default, stay as they are.
 
 ### Windows says that it does not know the publisher
 
-hideCore for Windows is not signed, so Windows warns of a file from an unknown publisher. A blue window may say
-that it protected your PC. Before you go on, see that the file is the one we made. In the folder you
-downloaded it to:
+hideCore for Windows is not signed, so nothing in the file tells Windows who made it, and Windows warns of it.
+The warning is right to ask. What answers it is the file's checksum: see it before you open the file.
+
+Some browsers hold the download back until you say that you want it. Edge may say that the file "isn't commonly
+downloaded". To have it in its folder, where you can check it, choose **More actions**, **Keep**, the arrow beside
+**Delete**, and **Keep anyway**. That does not open it.
+
+Then, in the folder you downloaded it to:
 
 ```powershell
 Get-FileHash .\hideCore-*-setup.exe
 ```
 
-The release has a file `SHA256SUMS`. If the line there with the same name has the same letters and digits, press
-**More info** and then **Run anyway**. If they differ, delete the file.
+The release has a file `SHA256SUMS`. The line there with the same name must have the same letters and digits;
+capitals do not matter. **If they differ, delete the file, and do not open it.**
+
+If they are the same, the file is the one we made: open it. A window may say "Windows protected your PC". It
+has **Run anyway** under **More info**.
 
 Some computers let nothing run that is not signed, such as many of a company. hideCore cannot be installed there.
 
