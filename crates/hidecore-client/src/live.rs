@@ -29,6 +29,7 @@ use crate::activity::{self, Looker, Looking, Sample, Stop};
 pub use crate::answer::MOST_ITEMS;
 use crate::answer::{self, COUNT, shown};
 use crate::builds::{self, Build, BuildState, History, Progress};
+use crate::config;
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
 use crate::files::{self, Copied, Entry, Files, Name, Place, Shown};
@@ -545,7 +546,10 @@ impl Shared {
         let mut retry = RETRY.0;
         loop {
             let ended = self.daemon_session(&mut retry);
-            self.set_engine(None, ended.err().map(|error| error.to_string()));
+            // Where it cannot start, that is what the user has to know.
+            let wrong = Paths::current().and_then(|paths| config::check(&paths.config_file).err());
+            let problem = wrong.or(ended.err()).map(|error| error.to_string());
+            self.set_engine(None, problem);
             if !self.wait(Some(retry), |_| false) {
                 return;
             }

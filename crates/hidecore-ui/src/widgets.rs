@@ -73,14 +73,19 @@ pub fn button(
     label: impl Into<SharedString>,
     colors: Colors,
 ) -> Stateful<Div> {
-    worded(id, label, colors)
-        .px_3()
-        .h(px(26.))
+    small(id, label, colors)
         .border_color(colors.border)
         .bg(colors.card)
-        .text_xs()
         .text_color(colors.text)
         .hover(move |button| button.bg(colors.hover))
+}
+
+fn small(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    colors: Colors,
+) -> Stateful<Div> {
+    worded(id, label, colors).px_3().h(px(26.)).text_xs()
 }
 
 /// The button that goes on, of which a view has one at most.
@@ -116,7 +121,7 @@ pub fn accent_button(
     label: &'static str,
     colors: Colors,
 ) -> Stateful<Div> {
-    button(id, label, colors).map(|button| accented(button, colors))
+    small(id, label, colors).map(|button| accented(button, colors))
 }
 
 fn accented(button: Stateful<Div>, colors: Colors) -> Stateful<Div> {

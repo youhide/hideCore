@@ -66,6 +66,10 @@ impl Platform for Packaged {
         Err(io::ErrorKind::Unsupported.into())
     }
 
+    fn settings(&self) -> io::Result<()> {
+        crate::read_settings()
+    }
+
     fn stop(&self, _: &Path) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
@@ -165,6 +169,10 @@ impl Platform for AppImage {
             )));
         }
         Ok(())
+    }
+
+    fn settings(&self) -> io::Result<()> {
+        crate::read_settings()
     }
 
     fn stop(&self, _: &Path) -> io::Result<()> {

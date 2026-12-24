@@ -162,6 +162,10 @@ impl Platform for Mac {
         Ok(())
     }
 
+    fn settings(&self) -> io::Result<()> {
+        crate::read_settings()
+    }
+
     fn stop(&self, app: &Path) -> io::Result<()> {
         // It unregisters the agent and waits for the daemon to be gone.
         hidecore(app, "stop")?;

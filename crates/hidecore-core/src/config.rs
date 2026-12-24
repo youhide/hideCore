@@ -14,6 +14,10 @@ use std::time::Duration;
 use crate::paths::Paths;
 use serde::{Deserialize, Deserializer};
 
+/// What the daemon ends with when the file is wrong, `EX_CONFIG` of `sysexits.h`: to start
+/// it again is of no use before the user has changed the file.
+pub const WRONG_EXIT: u8 = 78;
+
 /// The whole configuration file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -282,11 +286,45 @@ pub enum ConfigError {
         path: String,
         source: std::io::Error,
     },
-    #[error("{path}: {source}")]
-    Parse {
-        path: String,
-        source: Box<toml::de::Error>,
-    },
+    #[error("{0}")]
+    Wrong(Wrong),
+}
+
+/// What is wrong in the file, and where, in one line for who has to put it right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wrong {
+    pub path: String,
+    /// The line's number, from 1, and what it says.
+    pub line: Option<(usize, String)>,
+    pub problem: String,
+}
+
+impl Wrong {
+    /// `at` is where in `text`, in bytes.
+    pub fn new(path: &Path, text: &str, at: Option<usize>, problem: &str) -> Self {
+        let line = at.and_then(|at| text.get(..at)).map(|before| {
+            let index = before.matches('\n').count();
+            let line = text.lines().nth(index).unwrap_or_default();
+            (index + 1, line.trim().to_owned())
+        });
+        Self {
+            path: path.display().to_string(),
+            line,
+            problem: problem.trim().replace('\n', ", "),
+        }
+    }
+}
+
+impl fmt::Display for Wrong {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.path)?;
+        match &self.line {
+            Some((number, line)) if line.is_empty() => write!(f, ", line {number}")?,
+            Some((number, line)) => write!(f, ", line {number} (`{line}`)")?,
+            None => {}
+        }
+        write!(f, ": {}", self.problem)
+    }
 }
 
 impl Config {
@@ -313,6 +351,14 @@ impl Config {
         toml::from_str(text)
     }
 
+    /// The same for the text of the file at `path`, which what is wrong is told of.
+    pub fn parse_file(path: &Path, text: &str) -> Result<Self, ConfigError> {
+        Self::parse(text).map_err(|error| {
+            let at = error.span().map(|span| span.start);
+            ConfigError::Wrong(Wrong::new(path, text, at, error.message()))
+        })
+    }
+
     /// Reads the configuration file. A missing file means the defaults.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         Self::load_with_text(path).map(|(config, _)| config)
@@ -330,13 +376,7 @@ impl Config {
                 });
             }
         };
-        match Self::parse(&text) {
-            Ok(config) => Ok((config, text)),
-            Err(source) => Err(ConfigError::Parse {
-                path: path.display().to_string(),
-                source: Box::new(source),
-            }),
-        }
+        Ok((Self::parse_file(path, &text)?, text))
     }
 }
 
@@ -540,6 +580,126 @@ mod tests {
         let error = Config::parse("[vm]\ncpu = 4\n").unwrap_err().to_string();
         assert!(error.contains("cpu"), "{error}");
         assert!(Config::parse("[network]\n").is_err());
+    }
+
+    #[test]
+    fn what_is_wrong_is_told_with_its_line() {
+        let said = |text: &str| {
+            let error = Config::parse_file(Path::new("/a/config.toml"), text);
+            error.unwrap_err().to_string()
+        };
+        let unknown = said("# mine\n\n[vm]\n  cpu = 4 # not all\n");
+        assert!(
+            unknown
+                .starts_with("/a/config.toml, line 4 (`cpu = 4 # not all`): unknown field `cpu`"),
+            "{unknown}"
+        );
+        for (text, line) in [
+            ("[engine]\n", "line 1 (`[engine]`)"),
+            ("[vm]\ncpus = \"four\"\n", "line 2 (`cpus = \"four\"`)"),
+            ("[vm]\nmemory = \"8 parsecs\"\n", "line 2 ("),
+            ("[idle]\nfreeze = \"often\"\n", "line 2 ("),
+            ("[vm]\r\ncpus = 4\r\ndisk 4\r\n", "line 3 (`disk 4`)"),
+            ("[vm]\ncpus = 1\ncpus = 2\n", "line 3 ("),
+            ("[domains.https]\nkey = \"a\"\n", "line 1 ("),
+            ("[vm]\ncpus =", "line 2 ("),
+        ] {
+            let said = said(text);
+            assert!(said.contains(line), "{said}");
+            assert_eq!(said.lines().count(), 1, "{said}");
+        }
+    }
+
+    /// Every key that a released version took, with every kind of value. A newer one takes
+    /// them all, or it would not start where the older one did: nothing here is ever changed
+    /// or taken out, whatever becomes of the setting. New ones are added at the release.
+    const RELEASED: &[&str] = &[
+        // 0.1.0 to 0.3.0
+        r#"
+        [vm]
+        cpus = 4
+        memory = "8 GiB"
+        disk = 68719476736
+        rosetta = false
+        [idle]
+        freeze = "no-containers"
+        after = 600
+        [shares]
+        paths = ["~", "/Volumes/Work"]
+        [machines]
+        shares = ["~", "~/Git:ro"]
+        sleep = false
+        [hybrid.projects]
+        "~/Git/shop" = ["node_modules", "packages/web/node_modules"]
+        [domains]
+        enabled = true
+        port = 7080
+        [domains.https]
+        certificate = "~/own.pem"
+        key = "~/own.key"
+        port = 7443
+        [updates]
+        check = false
+        [app]
+        terminal = "iTerm"
+        menu_bar = true
+        "#,
+        "[idle]\nfreeze = \"no-traffic\"\nafter = \"90s\"\n[vm]\nmemory = \"512M\"\ndisk = \"1tb\"\n",
+        "[idle]\nfreeze = \"never\"\nafter = \"1h\"\n[vm]\nmemory = 4294967296\ndisk = \"64 g\"\n",
+        "domains.https = { certificate = \"a\", key = \"b\" }\n[hybrid]\n[machines]\n[shares]\n",
+        // 0.4.0
+        "[app]\nlogin = false\ntheme = \"system\"\n",
+        "[app]\nlogin = true\ntheme = \"dark\"\n",
+        "[app]\ntheme = \"light\"\n",
+        // 0.5.0
+        "[certificates]\nfrom_computer = false\n",
+    ];
+
+    #[test]
+    fn what_an_older_version_took_is_taken() {
+        for text in RELEASED {
+            Config::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        }
+    }
+
+    /// Each key that there is, which the errors list, is in the texts above.
+    #[test]
+    fn every_key_is_among_the_released() {
+        fn has(table: &toml::Table, path: &[&str]) -> bool {
+            let Some((first, rest)) = path.split_first() else {
+                return true;
+            };
+            let value = table.get(*first);
+            value.is_some_and(|value| {
+                rest.is_empty() || value.as_table().is_some_and(|table| has(table, rest))
+            })
+        }
+        let released: Vec<toml::Table> =
+            RELEASED.iter().map(|text| text.parse().unwrap()).collect();
+        let mut found = 0;
+        let mut left = vec![Vec::<String>::new()];
+        while let Some(path) = left.pop() {
+            let mut inside = path.clone();
+            inside.push("no_such_key".into());
+            let text = format!("{} = 1\n", inside.join("."));
+            let error = Config::parse(&text).unwrap_err().to_string();
+            // Of one that holds a value instead of keys.
+            let Some((_, keys)) = error.split_once("unknown field `no_such_key`, expected ") else {
+                continue;
+            };
+            for key in keys.split('`').skip(1).step_by(2) {
+                let mut path = path.clone();
+                path.push(key.to_owned());
+                let names: Vec<&str> = path.iter().map(String::as_str).collect();
+                assert!(released.iter().any(|table| has(table, &names)), "{names:?}");
+                found += 1;
+                left.push(path);
+            }
+        }
+        assert_eq!(
+            found, 31,
+            "how many there are, or the errors list them no more"
+        );
     }
 
     #[test]

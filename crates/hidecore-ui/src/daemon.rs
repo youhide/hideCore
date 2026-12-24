@@ -95,10 +95,10 @@ pub fn set_up(command: &Path) -> io::Result<()> {
     run(command, &["set-up"])
 }
 
-/// Stops the daemon and starts it again, with what `config.toml` holds now.
+/// Stops the daemon and starts it again, with what `config.toml` holds now. Nothing stops
+/// if that is wrong.
 pub fn restart(command: &Path) -> io::Result<()> {
-    run(command, &["stop"])?;
-    run(command, &["start"])
+    run(command, &["restart"])
 }
 
 /// Whether this computer lets hideCore make machines.

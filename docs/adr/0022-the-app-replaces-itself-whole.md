@@ -142,8 +142,24 @@ work from a list of files that are not there.
    that finds a larger number does not start**, and says which version it takes:
    an old engine on newer data may damage it. With the same number, going back
    works.
-17. A `config.toml` with a setting that an older version does not know stops
-   that one too, with the setting's name. It is not changed.
+17. A `config.toml` with a setting that an older version does not know keeps
+   that one from starting too, with the file, the line and the setting's name.
+   It is not changed.
+18. The other way there is no such surprise: **a version takes every setting that
+   an older one took.** One that has no use any more is still read. A test holds
+   all of them since 0.1.0, and nothing is taken out of it.
+19. **Nothing is stopped for settings that are wrong.** Whatever is about to stop a
+   daemon to start one reads the file first, with the daemon's own code:
+   `hidecore start` in the place of an older version, `hidecore restart`, **Apply**
+   in Settings, and an update before the new app takes its place. The update says
+   what is wrong and goes on waiting. On a Mac that code also knows how many
+   processors and how much memory a VM may have.
+20. A daemon that finds the file wrong when it starts, as at a login, ends for good:
+   nobody can put it right by trying again. systemd is told so with an exit status
+   (78, `RestartPreventExitStatus=`). launchd and oxinit know no such status and
+   leave alone only what ended well, so for them it ends well. The app and
+   `hidecore status` read the file themselves where no daemon answers, and give the
+   reason; at a login the app comes with its item for that.
 
 ## The trial on a Mac
 
