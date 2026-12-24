@@ -62,8 +62,11 @@ images, volumes, networks and logs are there as your own are, with the server's 
   loading images and volumes. For those use `docker --context NAME` in a terminal.
 - A port that you publish there is open to whoever reaches the server, unless you put an address before it, as in
   `127.0.0.1:8080`.
-- hideCore uses your own `ssh`, with its settings and keys, and keeps none of them. Where SSH needs an answer from
-  you, such as for a server it does not know, **Connect in a Terminal** opens it.
+- hideCore uses your own `ssh`, with its settings and keys, and keeps none of them. What SSH asks, such as a
+  passphrase or a password, you answer in the app. It goes to SSH, and hideCore does not keep it. **Connect in a
+  Terminal** has SSH ask there. Without OpenSSH 8.4 or later that is the only way.
+- For a server that SSH does not know, compare the fingerprint with the server's own before you choose **Trust This
+  Server**. If a server's key has changed, hideCore does not connect.
 - If the connection is lost, you see what was there last, and nothing can be changed until it is back.
 - Pulling and pushing give the server the login that Docker has on your computer for that registry.
 - Your Docker contexts over `ssh://` are listed too. Switch on those that you want in the sidebar.
