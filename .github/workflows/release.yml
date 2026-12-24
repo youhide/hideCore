@@ -2,8 +2,8 @@ name: Release
 
 # scripts/release.sh, run on the Mac, builds the macOS app, puts it in a draft
 # release and pushes a tag like v0.1.0. That tag runs this: it builds hideCore
-# for Linux, adds the packages to the draft and publishes it. No macOS runner:
-# one costs ten times a Linux one.
+# for Linux and Windows, adds the packages to the draft and publishes it. No macOS
+# runner: one costs ten times a Linux one.
 #
 # Run by hand, it only builds the packages, as artifacts of the run, to try them
 # before a release. The guest is then the one built for the same branch.
@@ -62,10 +62,63 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  windows:
+    name: Windows
+    permissions:
+      contents: read
+      actions: read
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: The guest of these sources
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GUEST_BRANCH: ${{ github.ref_type == 'tag' && 'main' || github.ref_name }}
+        run: scripts/fetch-guest.sh target/release-guest windows
+
+      # Installs the toolchain from rust-toolchain.toml.
+      - run: rustup show active-toolchain || rustup toolchain install
+        shell: bash
+
+      # The runner's own is older. The checksum is the one that its release has.
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $installer
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash
+          if ($hash -ne "8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0") {
+            throw "unexpected Inno Setup installer: $hash"
+          }
+          Start-Process $installer -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$env:RUNNER_TEMP\inno"
+          "ISCC=$env:RUNNER_TEMP\inno\ISCC.exe" >> $env:GITHUB_ENV
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (Select-String '^version = "(.*)"' Cargo.toml | Select-Object -First 1).Matches.Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "the tag $env:GITHUB_REF_NAME does not match the version in Cargo.toml, $version"
+          }
+          scripts\package-windows.ps1 $version target\release-guest\x86_64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
   publish:
     name: Publish
     if: github.ref_type == 'tag'
-    needs: linux
+    needs: [linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -101,6 +154,7 @@ jobs:
             cp hidecore-*-1.$arch.rpm hidecore.$arch.rpm
             cp hideCore-*-$arch.AppImage hideCore-$arch.AppImage
           done
+          cp hideCore-*-windows-x86_64-setup.exe hideCore-windows-x86_64-setup.exe
 
       - name: Checksums
         run: |

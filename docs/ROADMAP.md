@@ -295,8 +295,9 @@ items here.*
       one upgrades an installed copy. It
       says so where WSL2 is missing: turning that on does need an administrator.
       Removing it stops hideCore and keeps its data, as on macOS.
-- [ ] The app updates itself in place, with the installer, and the Release workflow builds that.
-      It needs a signature, or SmartScreen warns.
+- [ ] The app updates itself in place, with the installer, which the Release workflow builds. It
+      needs a signature, or SmartScreen warns. *Neither the workflow's build nor an update has
+      been tried.*
 
 ## M9: The app does, and not only shows
 
