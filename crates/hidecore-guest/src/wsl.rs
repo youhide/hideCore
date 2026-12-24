@@ -47,6 +47,10 @@ const DRIVES: &str = "/mnt";
 const CGROUPS: &str = "/sys/fs/cgroup";
 const CGROUP: &str = "hidecore";
 
+/// What WSL reads before it starts the distribution, and what this version wants there.
+const SETTINGS: &str = "/etc/wsl.conf";
+const WANTED: &str = include_str!("../../../guest/wsl/wsl.conf");
+
 /// How long the box may take to have its agent listen.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 fn failed(what: impl std::fmt::Display, error: impl std::fmt::Display) -> io::Error {
@@ -220,6 +224,10 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
     let cgroup = make_cgroup(memory, cpus)?;
     leave_drives()?;
     be_mount(guest)?;
+    if let Err(error) = settle(Path::new(SETTINGS), WANTED) {
+        // It runs as well with those it has.
+        log!("box: {error}");
+    }
     let room = Path::new(ROOM);
     for share in &shares {
         mount_drive(share, Path::new(&share.there))?;
@@ -265,6 +273,24 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
     }
     let held = Held { vm, cgroup, door };
     Ok((held, child))
+}
+
+/// Gives the distribution the settings of this version. It is imported once and stays, so it
+/// may have those of an older one. WSL reads them at the distribution's next start.
+fn settle(file: &Path, wanted: &str) -> io::Result<()> {
+    match fs::read(file) {
+        Ok(there) if there == wanted.as_bytes() => return Ok(()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return Err(failed(file.display(), error));
+        }
+        _ => {}
+    }
+    // In one step: WSL never finds half of them.
+    let partial = file.with_extension("partial");
+    let written = fs::write(&partial, wanted)
+        .and_then(|()| fs::set_permissions(&partial, fs::Permissions::from_mode(0o644)))
+        .and_then(|()| fs::rename(&partial, file));
+    written.map_err(|error| failed(file.display(), error))
 }
 
 /// The IDs of the box's others: next to its owner, and as many as machines can have.
@@ -579,6 +605,27 @@ mod tests {
         ] {
             assert_eq!(ours(others), None, "{others}");
         }
+    }
+
+    #[test]
+    fn an_older_distribution_gets_the_settings_of_this_version() {
+        let folder = std::env::temp_dir().join(format!("hidecore-settings-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("a folder");
+        let file = folder.join("wsl.conf");
+        for before in [None, Some("[interop]\nenabled = false\n"), Some(WANTED)] {
+            if let Some(before) = before {
+                fs::write(&file, before).expect("written");
+            }
+            settle(&file, WANTED).expect("settled");
+            assert_eq!(fs::read_to_string(&file).expect("read"), WANTED);
+            assert_eq!(fs::read_dir(&folder).expect("listed").count(), 1);
+        }
+        fs::remove_dir_all(&folder).expect("removed");
+    }
+
+    #[test]
+    fn it_wants_no_display_server() {
+        assert!(WANTED.contains("[general]\nguiApplications = false\n"));
     }
 
     #[test]
