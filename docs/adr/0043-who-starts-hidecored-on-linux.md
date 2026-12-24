@@ -26,6 +26,7 @@ daemon to keep to **Start at login**, and both to tell whether hideCore is meant
 |---|---|---|---|
 | **systemd** | `/run/systemd/system` is, as `sd_booted` tells it | `systemctl --user`, unit `hidecore.service`, as before | The user's choice (ADR 0035) |
 | **oxinit** | `$XDG_RUNTIME_DIR/oxinit/control.sock` is | `oxctl --user`, unit `hidecore` | The system's: oxinit has nothing to enable. What its units ask for starts |
+| **an older oxinit** | the same, and it is older than 0.2.3 | `hidecore start` runs the daemon by itself. `hidecore stop` ends it | Not at login |
 | **another** | None of these is | A daemon that runs is used as it is. `hidecore stop` ends it. `hidecore start` says which program has to be started, and that it needs a cgroup of its own | Whoever starts it decides |
 
 Where the system decides about the login, Settings says so and has no switch.
@@ -33,11 +34,16 @@ Where the system decides about the login, Settings says so and has no switch.
 With oxinit, a package has the unit in `/usr/lib/oxinit/user-units`. An AppImage writes it to
 `~/.config/oxinit/user-units`, and `hidecore stop` takes it away, as with systemd.
 
-The unit needs oxinit 0.2.2, for what a daemon that was killed leaves (below). The daemon moves itself
-into a cgroup below the service's, to have the service's hand its controllers on. oxinit loses sight of
-it there before 0.2.1: it waits half a minute and then kills it. `hidecore stop` asks the daemon to quit
-before it asks oxinit, and so works with those too. When it ends, the daemon takes back what the
-service's cgroup handed on, since the kernel lets nothing start in one that does.
+**The unit needs oxinit 0.2.3**, for `subgroup = "daemon"`: the daemon starts below the service's cgroup,
+whose controllers it hands on to the box. An older oxinit refuses the unit for that word, and goes on with
+the others. Then hideCore runs without it: `hidecore start` starts the daemon by itself, in a cgroup that
+it makes beside oxinit's own, and says which version would keep it running. Nobody starts it again if it
+breaks, and it does not start with the session. There is no second unit for those, since no hideCore with
+this one was released before oxinit 0.2.3 was. Which one it is, the oxinit that runs says
+(`oxctl --user version`), and one that does not know the question is an older one.
+
+When it ends, the daemon takes back what the service's cgroup handed on, and `hidecore stop` asks it to
+quit before it asks oxinit.
 
 #### After a daemon that was killed
 
@@ -54,18 +60,15 @@ the user's ([ADR 0031](0031-on-linux-a-machine-has-ids-of-its-own.md)). Three wa
    `hidecore start` and the app can, since they are not in the service's cgroup, and take only the box's
    own, by the service's name, with no process in it. The manager's own restart cannot use it, unless it
    starts the daemon below the service's cgroup, as systemd does since 254 if told so
-   (`DelegateSubgroup`). oxinit has no such setting. With it, a killed daemon came back alone on
-   systemd 257.
+   (`DelegateSubgroup`), and oxinit since 0.2.3 (`subgroup`).
 3. **They do not come to be.** A machine's system needs cgroups that it may divide, or it is no whole
    system. Elsewhere, outside the service's, they would escape its limits, and `hidecore stop` or a
    logout could leave them behind. A new cgroup for each start does not help either: what stops the next
    one is that the service's is divided, not the name of the box's.
 
-We do 2 everywhere, and 1 is what makes it unnecessary. So with systemd a killed daemon comes back by
-itself, or with `hidecore start` before 254. With oxinit 0.2.2 it comes back by itself where no machine
-with a system of its own ran, and with `hidecore start` or by opening the app where one did. For the
-rest oxinit needs one of the two: its system instance removing the cgroups, or a setting like
-`DelegateSubgroup`. The second is the smaller one, and hideCore is ready for it.
+We do 2 everywhere, and 1 is what would make it unnecessary. So a killed daemon comes back by itself, also
+with a machine running, and the machine with it. Only with a systemd before 254 it takes `hidecore start`,
+or opening the app.
 
 ### 2. Without some controllers it runs, and says what is missing
 

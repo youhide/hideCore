@@ -711,8 +711,13 @@ impl Settings {
         const TITLE: &str = "Start at login";
         #[cfg(target_os = "linux")]
         if !hidecore_core::service::Manager::current().asks_about_login() {
-            let text = "This system decides that, by the services that it starts with your \
-                        session.";
+            let text = match hidecore_core::service::Manager::current() {
+                hidecore_core::service::Manager::OlderOxinit => {
+                    "hideCore starts when you open it. To start with your session it needs \
+                     oxinit 0.2.3 or newer."
+                }
+                _ => "This system decides that, by the services that it starts with your session.",
+            };
             return self.row(TITLE, text, None, div(), cx);
         }
         let on = config.app.login;
