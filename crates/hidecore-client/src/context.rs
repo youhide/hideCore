@@ -187,6 +187,12 @@ fn before(data_dir: &Path) -> Option<Before> {
     Some(serde_json::from_str(&text).unwrap_or_default())
 }
 
+/// Whether Docker commands have gone to hideCore before. Until then its first start
+/// takes them ([`take_once`]).
+pub fn was_taken(data_dir: &Path) -> bool {
+    before(data_dir).is_some()
+}
+
 /// Sends Docker commands to hideCore, and keeps where they went.
 pub fn take(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
     let context = current(docker_config);
@@ -208,7 +214,7 @@ fn keep(data_dir: &Path, before: &Before) -> io::Result<()> {
 /// The same, but only the first time: after that the user has chosen. Returns
 /// whether it was the first.
 pub fn take_once(docker_config: &Path, data_dir: &Path) -> io::Result<bool> {
-    if before(data_dir).is_some() {
+    if was_taken(data_dir) {
         return Ok(false);
     }
     take(docker_config, data_dir)?;
@@ -278,7 +284,9 @@ mod tests {
         fs::write(other.join("meta.json"), meta).unwrap();
         switch_to(&docker, Some("other")).unwrap();
 
+        assert!(!was_taken(&data));
         assert!(take_once(&docker, &data).unwrap());
+        assert!(was_taken(&data));
         assert_eq!(current(&docker).as_deref(), Some(NAME));
         assert!(has_other(&docker, &data));
         assert_eq!(others(&docker, &data).as_deref(), Some("other"));

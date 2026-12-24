@@ -16,6 +16,8 @@ use crate::{config, context, terminal};
 pub struct Facts {
     /// Whether Docker commands use hideCore.
     pub in_use: bool,
+    /// Whether they never have: the first start sees to it.
+    pub first: bool,
     /// Whether they can go back to another engine.
     pub other: bool,
     /// Whether pages have names, which the user can turn off.
@@ -71,6 +73,7 @@ impl Facts {
         ));
         Self {
             in_use: context::is_current(&docker_config),
+            first: !context::was_taken(&paths.data_dir),
             other: context::has_other(&docker_config, &paths.data_dir),
             pages: domains.enabled,
             add_to_path: missing.then_some(bin),
