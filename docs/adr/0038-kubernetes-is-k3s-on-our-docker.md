@@ -168,7 +168,7 @@ Later on, a cluster comes back from a loss of power, but with k3s's own settings
 what it had said yes to:** 61 of 175 objects, 8 of 155, 38 of 228 and 4 of 275, each time the newest and
 none before them. Its database does not go to the disk at each write (`synchronous=NORMAL`). So k3s is
 given the address of the same file with `_synchronous=FULL`: then none was lost of 181, of 42 and of 254.
-What a write costs by that is still to be measured.
+It costs one `fsync` for each write: half a millisecond more on a cloud VM's disk.
 
 Sleep loses nothing: a computer that slept for five minutes in the middle of such
 writes, and woke with its clock set right, had all 400 of them.
@@ -323,7 +323,8 @@ hideCore's folder.
 ## Open
 
 1. **Any Mac,** arm64, the kernel's boot time with the options, and k3s on Windows.
-2. **What `_synchronous=FULL` costs** (8), at each write and in an idle minute.
+2. **What `_synchronous=FULL` costs on a Mac** (8). On Linux it was half a millisecond more for each write, and
+   an `fsync` every two seconds while nothing happens.
 3. **What to do when the node's address (3) is one of the user's networks'.** It is `10.41.0.1`, and pods
    and services have `10.42.0.0/16` and `10.43.0.0/16`.
 4. **What counts as nothing of the user's** (7) was tried with an empty cluster only. The agent has to

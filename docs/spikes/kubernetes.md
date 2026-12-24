@@ -247,6 +247,16 @@ its other options as they are by default:
 
 k3s then makes no folder for the database: `server/db` has to be there before.
 
+What it costs, on the cloud VM, whose disk takes 0.16 ms for an `fsync` of 4 KB. 300 config maps of 3 KB, one after
+the other through the API, and a minute with nothing of the user's in the cluster:
+
+| | A write, median | 95 of 100 below | `fsync` in the idle minute | Written in it | k3s's processor time |
+|---|---:|---:|---:|---:|---:|
+| `NORMAL`, three times | 3.3, 3.6 and 3.7 ms | 4.3, 7.1 and 8.4 ms | none (looked at once) | 1.7 MB | 4.1 to 4.2% |
+| `FULL`, once | 4.2 ms | 5.1 ms | 32 | 1.9 MB | 4.2% |
+
+So it is one `fsync` for each write, and what that takes is the disk's. No Mac and no hard disk was measured.
+
 The same writes, and the computer asleep in the middle of them: QEMU stopped for five minutes, and the
 clock set right after it. 152 had been accepted before, the writing went on by itself, and all 400
 that were accepted by the end were there. The node was `Ready` and a new pod ran.
