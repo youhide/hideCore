@@ -1,8 +1,9 @@
 #!/bin/sh
 # Tries that Kubernetes leaves nothing behind (ADR 0038): what is there before it is turned on
 # for the first time is compared with what is there after it was used and turned off, and after
-# the cluster was deleted. hideCore has to run, and must have no cluster: this deletes the one
-# that it makes.
+# the cluster was deleted. Files of the user's that a pod had, by the folder and by a part of
+# it, have to stay as they are. hideCore has to run, and must have no cluster: this deletes the
+# two that it makes.
 # Needs docker and hidecore, and best no kubectl: then hideCore has to bring one and take it
 # away again.
 # Usage: scripts/check-kubernetes-gone.sh
@@ -31,11 +32,16 @@ yes=
 [ "$(uname)" = Linux ] && yes=--yes
 failed=0
 folder=$(mktemp -d)
+# Of the user's, where the computer shares it.
+mine=$(mktemp -d "$HOME/hidecore-gone.XXXXXX")
+mkdir "$mine/part"
+echo one >"$mine/one"
+echo two >"$mine/part/two"
 name=hidecore-gone-$$
 clean() {
   docker rm -fv "$name" >/dev/null 2>&1 || true
   docker volume rm "$name" >/dev/null 2>&1 || true
-  rm -rf "$folder"
+  rm -rf "$folder" "$mine"
 }
 trap clean EXIT
 trap 'exit 1' INT TERM
@@ -104,6 +110,42 @@ compare() {
   fi
 }
 
+# What is in the user's folder, and whose it is.
+files() { (cd "$mine" && find . -exec ls -ld {} + && find . -type f -exec cksum {} +) | sort; }
+
+# A pod that has the user's folder, and a part of it once more.
+borrow() {
+  kubectl --context hidecore apply -f - >/dev/null <<IN
+apiVersion: v1
+kind: Pod
+metadata: {name: borrower}
+spec:
+  volumes: [{name: mine, hostPath: {path: "$mine", type: Directory}}]
+  containers:
+  - name: a
+    image: $small
+    command: [sleep, inf]
+    volumeMounts:
+    - {name: mine, mountPath: /all}
+    - {name: mine, mountPath: /part, subPath: part}
+IN
+  kubectl --context hidecore wait pod borrower --for condition=Ready --timeout 300s >/dev/null
+  seen
+}
+
+# Without this the check would pass for a pod that had nothing.
+seen() {
+  seen=$(kubectl --context hidecore exec borrower -- cat /all/one /all/part/two /part/two | tr '\n' ' ')
+  [ "$seen" = 'one two two ' ] && return
+  echo "FAILED  the pod does not have the user's files: $seen"
+  failed=1
+}
+
+untouched() {
+  files >"$folder/files-now"
+  compare "$1" files files-now
+}
+
 # A pod with a volume, one that ends, a service and a policy.
 use() {
   kubectl --context hidecore apply -f - >/dev/null <<IN
@@ -144,11 +186,14 @@ IN
   sleep 5
 }
 
+files >"$folder/files"
 look before
 hidecore kubernetes on $yes >/dev/null
 use
+borrow
 hidecore kubernetes off --yes >/dev/null
 look off
+untouched "off, the user's files are as they were"
 # Off keeps the cluster, and nothing that is not in this list.
 grep -vE '/(kubernetes\.json|kubernetes-(images|given|program)|kubernetes(\.log(\.old)?)?|bin/kubectl)$' \
   "$folder/off" | grep -vE 'rancher/' >"$folder/off-but-kept"
@@ -174,7 +219,18 @@ else
   echo "FAILED  it was deleted without an answer"
   failed=1
 fi
+kubectl --context hidecore wait pod borrower --for condition=Ready --timeout 300s >/dev/null
+seen
 hidecore kubernetes off --delete --yes >/dev/null
 look deleted
 compare "deleted, all is as before" before deleted
+untouched "deleted while a pod had them, the user's files are as they were"
+
+hidecore kubernetes on $yes >/dev/null
+borrow
+hidecore kubernetes off --yes >/dev/null
+hidecore kubernetes delete --yes >/dev/null
+look deleted
+compare "turned off and then deleted, all is as before" before deleted
+untouched "and so are the user's files"
 exit "$failed"
