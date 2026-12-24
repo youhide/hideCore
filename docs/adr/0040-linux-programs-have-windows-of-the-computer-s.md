@@ -158,11 +158,9 @@ program as more than a window. Second, after Wayland works.
 2. **Whether WSL's sockets work from inside of our box,** whose mounts and user IDs are its own, and what WSL's
    display server takes while no window is open. For the Windows PC. On that one, WSL's compositor crashed again
    every 102 seconds, with hideCore and without: if that is common, Windows waits.
-3. **User IDs on Linux:** the desktop sees the box's processes with IDs of the user's range. No compositor was
-   seen to look at them, and it was not tried with a machine.
-4. **Icons in the Dock.** At first all windows are one program's, hideCore's. One icon for each Linux program needs
+3. **Icons in the Dock.** At first all windows are one program's, hideCore's. One icon for each Linux program needs
    an app bundle for each.
-5. **Desktop files:** whether programs of a machine can be found in the computer's own menu or Spotlight.
+4. **Desktop files:** whether programs of a machine can be found in the computer's own menu or Spotlight.
 
 ## In which order
 

@@ -182,6 +182,8 @@ pub struct WindowsConfig {
     pub without_limits: bool,
 }
 
+// On Windows alone it is what could be derived.
+#[allow(clippy::derivable_impls)]
 impl Default for WindowsConfig {
     fn default() -> Self {
         Self {

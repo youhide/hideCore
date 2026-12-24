@@ -61,14 +61,38 @@ One whole picture of 1920×1200, 9.2 MB, on one processor:
 They all show the same line of text again and again, which zstd finds and LZ4, which looks back 64 kB, does
 less. Real pages compress less than this, and photographs and films hardly at all: neither was tried.
 
+## With hideCore, on Linux
+
+Fedora 45 with SELinux, as a VM without a screen, and hideCore as a user installs it. For each desktop the number
+of globals that `wayland-info` counts in a machine:
+
+| Desktop | How | Globals | In a machine and in a container |
+|---|---|---:|---|
+| sway 1.12 | the second socket | 35 | a terminal opened its window, which sway knew as `al`, the machine's name, and as `containers` |
+| KWin 6.8.4 | the second socket | 59 | reached |
+| Mutter 51.2 | a second name for its own | 41 | reached |
+| Weston 15.0.2 | none, and `hidecore status` says why | 0 | |
+| Weston, with `without_limits` | a second name for its own | 21 | reached |
+
+- Pictures of the screen, made-up keys and the like were not among sway's and KWin's.
+- A machine's switch, turned off, took the socket away and left the window that was open. Turned on, the same
+  machine reached the desktop again. All of it with no new start.
+- The desktop was ended and started again: the machine and the container, which had run on, reached the new
+  one.
+- A machine made with `--no-share` had none until its switch was turned on, and with `enabled = false`
+  nobody had one.
+- Machines were Alpine 3.25 and Debian 13, whose window stood under its own name, and which reached the desktop
+  after a stop and a start too.
+- The desktops looked at nobody's user ID, though those of a machine are others than the desktop's.
+
+`scripts/check-desktop.sh` does the part without a machine again, with KWin, sway and Mutter in a container.
+
 ## Not tried
 
 - Anything on macOS: how fast vsock carries this, how a window there feels, and the time from a key to the
   letter.
 - X11 programs, sound, and drawing with a graphics processor.
-- A machine or a container of hideCore's in place of the program in the same container, with user IDs of
-  its own.
-- GNOME, KDE or sway on a real screen. KWin and Mutter ran without one.
+- GNOME, KDE or sway on a real screen. All of them ran without one.
 
 ## Again
 

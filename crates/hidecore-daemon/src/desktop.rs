@@ -153,7 +153,9 @@ impl Keeper {
             let desktop = self.find();
             if let Ok(desktop) = desktop {
                 tell(None);
-                self.serve(desktop)?;
+                if !self.serve(desktop)? {
+                    return Ok(());
+                }
                 tries = TRIES;
                 continue;
             }
@@ -168,8 +170,15 @@ impl Keeper {
             if self.has_come()? {
                 tries = TRIES;
             }
-            drain(&self.woken, fds_ready(&fds[1]))?;
+            if fds_ready(&fds[1]) && !self.is_wanted()? {
+                return Ok(());
+            }
         }
+    }
+
+    /// Takes what was written to wake the thread. `false` once the daemon ends.
+    fn is_wanted(&self) -> io::Result<bool> {
+        Ok(rustix::io::read(&self.woken, &mut [0; 64])? > 0)
     }
 
     /// Whether a desktop's socket was made since this was asked last.
@@ -204,8 +213,8 @@ impl Keeper {
         Err(why)
     }
 
-    /// Has the sockets there until the desktop goes.
-    fn serve(&self, mut desktop: Desktop) -> io::Result<()> {
+    /// Has the sockets there until the desktop goes. `false` if the daemon ends before it.
+    fn serve(&self, mut desktop: Desktop) -> io::Result<bool> {
         let mut open: BTreeMap<For, Listener> = BTreeMap::new();
         loop {
             let wanted = self.wanted.lock().expect("never poisoned").clone();
@@ -222,7 +231,7 @@ impl Keeper {
                         log!("windows for {one:?}: {error}");
                         // The connection is of no use after an error of its own.
                         if desktop.is_gone() {
-                            return Ok(());
+                            return Ok(true);
                         }
                     }
                 }
@@ -235,9 +244,11 @@ impl Keeper {
                 ];
                 wait_for(&mut fds, None)?;
                 let (said, chosen) = (fds_ready(&fds[0]), fds_ready(&fds[1]));
-                drain(&self.woken, chosen)?;
+                if chosen && !self.is_wanted()? {
+                    return Ok(false);
+                }
                 if said && !desktop.hear() {
-                    return Ok(());
+                    return Ok(true);
                 }
                 if chosen {
                     break;
@@ -257,14 +268,6 @@ fn wait_for(fds: &mut [PollFd<'_>], time: Option<Duration>) -> io::Result<()> {
 
 fn fds_ready(fd: &PollFd<'_>) -> bool {
     !fd.revents().is_empty()
-}
-
-/// Takes what was written to wake the thread.
-fn drain(woken: &OwnedFd, ready: bool) -> io::Result<()> {
-    if ready && rustix::io::read(woken, &mut [0; 64])? == 0 {
-        return Err(io::Error::other("the engine is gone"));
-    }
-    Ok(())
 }
 
 /// Whether a file in the login's folder is a desktop's socket, and not its lock.

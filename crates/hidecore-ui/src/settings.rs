@@ -742,8 +742,8 @@ impl Settings {
                 this.change(Change::Windows(on.then_some(false)), cx);
             },
         ));
-        let text = "Of the machines that may, which each has a switch for, and of containers that \
-                    are given /run/hidecore/windows.";
+        let text = "Those in machines, which have a switch each, and in containers that are given \
+                    /run/hidecore/windows.";
         let row = self.row(TITLE, text, None, control, cx);
         let why = self.no_windows.as_ref().filter(|_| on && row.is_some());
         let why = why.map(|why| {
@@ -763,9 +763,9 @@ impl Settings {
                     this.change(Change::WindowsWithoutLimits((!all).then_some(true)), cx);
                 },
             ));
-            let text = "This desktop cannot keep a program from the rest of it. With this on, a \
-                        program in a machine or container that has windows may also see your \
-                        screen, and type as you.";
+            let text = "For a desktop that cannot keep a program to its windows. There a program in \
+                        a machine or container that has windows may also see your screen, and \
+                        type as you.";
             self.row(LIMITS, text, None, control, cx)
         });
         row.into_iter().chain(why).chain(limits.flatten()).collect()

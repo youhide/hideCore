@@ -82,8 +82,8 @@ pub fn map_owners(mount: BorrowedFd, users: BorrowedFd) -> io::Result<()> {
     )
 }
 
-/// Sets and clears limits (`MOUNT_ATTR_RDONLY` and such) of a mount that is not
-/// attached yet, and has it share nothing with other mounts.
+/// Sets and clears limits (`MOUNT_ATTR_RDONLY` and such) of a mount, attached or not yet,
+/// whose others stay, and has it share nothing with other mounts.
 pub fn limit_mount(mount: BorrowedFd, set: u64, clear: u64) -> io::Result<()> {
     set_mount(
         mount,

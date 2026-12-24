@@ -198,8 +198,11 @@ fn give(launch: &Launch) -> io::Result<()> {
     if Path::new(WINDOWS).is_dir() {
         // Whether the socket is in there is the user's choice, at any time.
         let windows = For::Machine(launch.name.clone()).folder(Path::new(WINDOWS));
-        fs::create_dir_all(&windows)?;
-        table.add(&windows, PLACE, true)?;
+        if let Err(error) =
+            fs::create_dir_all(&windows).and_then(|()| table.add(&windows, PLACE, true))
+        {
+            log!("machine {}: windows of its programs: {error}", launch.name);
+        }
     }
     let gifts = serde_json::to_vec(&table.gifts).map_err(io::Error::other)?;
     fs::write(launch.gifts(), gifts)
