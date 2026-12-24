@@ -37,9 +37,13 @@ pub struct Line {
     pub of: Away,
 }
 
+pub type Dismiss = Rc<dyn Fn(&mut App)>;
+
 #[derive(Clone)]
 pub enum Away {
     Form,
+    /// What could not be done to items, which the list itself says.
+    Problem,
     Work(Entity<Work>),
 }
 
@@ -256,7 +260,12 @@ impl<K: Kind> List<K> {
         let works = works.filter(|work| in_sight != Some(*work));
         let works =
             works.filter_map(|work| Some((work.read(cx).line()?, Away::Work(work.clone()))));
+        // The user turns away from another computer for good, and may never see it there.
+        let is_told = self.on_screen || !self.is_far(cx);
+        let problem = self.problem.as_ref().filter(|_| !is_told);
+        let problem = problem.map(|problem| ((problem.to_string(), Tone::Failed), Away::Problem));
         form.into_iter()
+            .chain(problem)
             .chain(works)
             .map(|((text, tone), of)| Line { text, tone, of })
             .collect()
@@ -267,10 +276,14 @@ impl<K: Kind> List<K> {
 pub trait Page {
     /// The list, and what is open beside it.
     fn views(&self, cx: &App) -> (AnyView, Option<AnyView>);
-    /// What its **+** says.
-    fn makes(&self) -> Option<&'static str>;
+    /// What its **+** says, if it can make one now.
+    fn makes(&self, cx: &App) -> Option<&'static str>;
     fn make(&self, window: &mut Window, cx: &mut App);
     fn lines(&self, cx: &App) -> Vec<Line>;
+    /// Has a line not told again, once it was read. `None` for one that is not over.
+    fn dismiss(&self, line: &Line) -> Option<Dismiss>;
+    /// Whether something is being done, or could not be, and was not read yet.
+    fn has_news(&self, cx: &App) -> bool;
     /// Shows what a line is of.
     fn show(&self, away: Away, window: &mut Window, cx: &mut App);
     fn set_on_screen(&self, on_screen: bool, cx: &mut App);
@@ -282,8 +295,8 @@ impl<K: Kind> Page for Entity<List<K>> {
         (self.clone().into(), self.read(cx).pane(cx))
     }
 
-    fn makes(&self) -> Option<&'static str> {
-        Some(K::MAKES)
+    fn makes(&self, cx: &App) -> Option<&'static str> {
+        self.read(cx).can_make(cx).then_some(K::MAKES)
     }
 
     fn make(&self, window: &mut Window, cx: &mut App) {
@@ -296,9 +309,37 @@ impl<K: Kind> Page for Entity<List<K>> {
         self.read(cx).lines(cx)
     }
 
+    fn dismiss(&self, line: &Line) -> Option<Dismiss> {
+        match &line.of {
+            _ if line.tone != Tone::Failed => None,
+            Away::Form => None,
+            Away::Problem => {
+                let list = self.clone();
+                Some(Rc::new(move |cx| {
+                    list.update(cx, |list, cx| {
+                        list.problem = None;
+                        cx.notify();
+                    });
+                }))
+            }
+            Away::Work(work) => {
+                let work = work.clone();
+                Some(Rc::new(move |cx| {
+                    work.update(cx, |work, cx| work.dismiss(cx));
+                }))
+            }
+        }
+    }
+
+    fn has_news(&self, cx: &App) -> bool {
+        let list = self.read(cx);
+        list.begun > 0 || list.problem.is_some()
+    }
+
     fn show(&self, away: Away, window: &mut Window, cx: &mut App) {
         match away {
             Away::Form => self.make(window, cx),
+            Away::Problem => {}
             Away::Work(work) => self.update(cx, |list, cx| list.show_work(work, cx)),
         }
     }

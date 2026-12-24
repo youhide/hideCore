@@ -13,6 +13,8 @@ hidecore_find() {
         [ -n "$denied" ] || denied=$1
         return 1
     }
+    # Only a shell in a container needs it.
+    command -v docker >/dev/null 2>&1 || say without
     id=$(id -u)
     if [ -n "$asked" ]; then
         try "$asked" && return

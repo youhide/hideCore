@@ -75,14 +75,13 @@ impl<K: Kind> List<K> {
                 )
             }
         };
+        let store = self.store.read(cx);
+        let (question, yes) = (store.on_it(&question), store.on_it(verb.name()));
         let answer = window.prompt(
             PromptLevel::Warning,
             &question,
             Some(&lost),
-            &[
-                PromptButton::ok(verb.name()),
-                PromptButton::cancel("Cancel"),
-            ],
+            &[PromptButton::ok(yes), PromptButton::cancel("Cancel")],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -94,13 +93,15 @@ impl<K: Kind> List<K> {
     }
 
     fn act(&mut self, verb: Verb, items: &[K::Item], cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
         let tasks = items.iter().map(|item| Task {
             id: K::id(item).to_owned(),
             doing: verb.doing(),
-            what: format!("{} {}", verb.name().to_lowercase(), K::name(item)),
+            what: store.on_it(&format!("{} {}", verb.name().to_lowercase(), K::name(item))),
             deed: K::action(verb, item),
         });
-        self.begin(tasks.collect(), cx);
+        let tasks = tasks.collect();
+        self.begin(tasks, cx);
     }
 
     /// Does all of it at once, and says what could not be done.
@@ -113,6 +114,7 @@ impl<K: Kind> List<K> {
         });
         let done: Vec<_> = done.collect();
         self.problem = None;
+        self.begun += 1;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let mut problems = Vec::new();
@@ -127,6 +129,7 @@ impl<K: Kind> List<K> {
                 problems.push(format!("And {more} more."));
             }
             let _ = this.update(cx, |this, cx| {
+                this.begun -= 1;
                 if !problems.is_empty() {
                     this.problem = Some(problems.join("\n").into());
                 }
@@ -141,7 +144,7 @@ impl<K: Kind> List<K> {
             let task = Task {
                 id: id.to_owned(),
                 doing: asked.doing,
-                what: asked.what.clone(),
+                what: self.store.read(cx).on_it(&asked.what),
                 deed: asked.deed(),
             };
             self.begin(vec![task], cx);
@@ -203,9 +206,9 @@ impl<K: Kind> List<K> {
             return Vec::new();
         };
         let busy = store.doing(K::NAME, id).map(SharedString::from);
-        let refused = match self.only_looks(cx) {
-            true => Vec::new(),
-            false => K::refused(&item),
+        let refused = match store.can_act() {
+            true => K::refused(&item),
+            false => Vec::new(),
         };
         let refused = refused.into_iter();
         let refused = refused.map(|(verb, why)| (verb, Some(why.into())));
@@ -268,16 +271,19 @@ impl<K: Kind> List<K> {
             }))
         };
         let mut entries = Vec::new();
-        if !self.only_looks(cx) {
+        if self.can_make(cx) {
             entries.push(item(K::MAKES, |this, window, cx| {
                 this.make(window, cx);
             }));
-            for offer in K::of_page() {
-                entries.push(menu::Entry::Item(self.menu_item(&[], &offer, None, cx)));
-            }
-            let unused = K::UNUSED;
-            let unused = unused.map(|_| item(DELETE_UNUSED, |this, _, cx| this.show_unused(cx)));
-            entries.extend(unused);
+        }
+        for offer in self.of_page(cx) {
+            entries.push(menu::Entry::Item(self.menu_item(&[], &offer, None, cx)));
+        }
+        if let Some(label) = self.delete_unused(cx) {
+            let this = this.clone();
+            entries.push(menu::Entry::Item(MenuItem::new(label, move |_, cx| {
+                let _ = this.update(cx, |this, cx| this.show_unused(cx));
+            })));
         }
         if !self.shown.is_empty() {
             entries.push(item("Select All", |this, _, cx| this.choose_all(cx)));
@@ -310,7 +316,10 @@ impl<K: Kind> List<K> {
         busy: Option<&SharedString>,
         cx: &mut Context<Self>,
     ) -> MenuItem {
-        let label = offer.label.clone();
+        let label = match offer.loses() {
+            true => self.store.read(cx).on_it(&offer.label).into(),
+            false => offer.label.clone(),
+        };
         let (this, ids) = (cx.weak_entity(), ids.to_vec());
         let asks = matches!(offer.does, Does::Verb(_) | Does::Ask(_));
         let busy_with = busy.filter(|_| asks).cloned();
@@ -376,7 +385,12 @@ impl<K: Kind> List<K> {
                     let ids = this.chosen.ids().to_vec();
                     this.ask(verb, &ids, window, cx);
                 });
-                button(verb.name(), of_several(verb, count), colors)
+                let label = of_several(verb, count);
+                let label = match verb.asks() {
+                    true => self.store.read(cx).on_it(&label),
+                    false => label,
+                };
+                button(verb.name(), label, colors)
                     .debug_selector(|| format!("several: {}", verb.name()))
                     .on_click(ask)
             });
@@ -395,10 +409,7 @@ impl<K: Kind> List<K> {
                 ),
             );
         }
-        if self.only_looks(cx) {
-            return Some(pane::bar(colors).child(self.counted(cx)));
-        }
-        let offers = K::of_page().into_iter().map(|offer| {
+        let offers = self.of_page(cx).into_iter().map(|offer| {
             let name = offer.label.clone();
             button(name.clone(), name.clone(), colors)
                 .debug_selector(|| format!("page: {name}"))
@@ -407,12 +418,12 @@ impl<K: Kind> List<K> {
                 }))
         });
         let mut buttons: Vec<_> = offers.collect();
-        buttons.extend(K::UNUSED.map(|_| {
-            button("unused", DELETE_UNUSED, colors)
+        buttons.extend(self.delete_unused(cx).map(|label| {
+            button("unused", label, colors)
                 .debug_selector(|| "unused".into())
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_unused(cx)))
         }));
-        if buttons.is_empty() {
+        if buttons.is_empty() && !self.is_far(cx) {
             return None;
         }
         let count = div().min_w_0().truncate().child(self.counted(cx));
@@ -427,6 +438,26 @@ impl<K: Kind> List<K> {
             Some(all) => format!("{shown}. Only the first {MOST_ITEMS} of {all} are listed"),
             None => shown,
         }
+    }
+
+    /// What the menu of some items offers, or that of the page.
+    #[cfg(test)]
+    pub fn menu_for_a_test(
+        &mut self,
+        ids: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        self.open_menu(ids, gpui::Point::default(), false, window, cx);
+        let menu = self.menu.take().expect("a menu");
+        menu.view.read(cx).labels()
+    }
+
+    /// The words for deleting what nothing uses, where that can be done.
+    fn delete_unused(&self, cx: &gpui::App) -> Option<String> {
+        let store = self.store.read(cx);
+        let can = K::UNUSED.is_some() && store.can_act();
+        can.then(|| store.on_it(DELETE_UNUSED))
     }
 
     /// As the menu does it, once that has closed.

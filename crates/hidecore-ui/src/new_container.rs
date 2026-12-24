@@ -36,8 +36,17 @@ use crate::work::Job;
 #[derive(Clone, Default)]
 struct Kept(Arc<Mutex<Option<Failed>>>);
 
-/// The ID of the container that was to be made again, and what it was to be.
-type Failed = (Option<String>, Asked);
+/// Which container was to be made again or run, and what it was to be.
+type Failed = (Which, Asked);
+
+/// What a form is for.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Which {
+    /// The other computer it is on.
+    computer: Option<String>,
+    /// The ID of the one that is made again. `None` for a new one.
+    id: Option<String>,
+}
 
 impl Global for Kept {}
 
@@ -46,14 +55,13 @@ impl Kept {
         cx.default_global::<Self>().clone()
     }
 
-    /// Of the container with this ID, or of a new one.
-    fn take(&self, of: Option<&str>) -> Option<Asked> {
+    fn take(&self, of: &Which) -> Option<Asked> {
         let mut kept = self.0.lock().expect("never poisoned");
-        let kept = kept.take_if(|(kept, _)| kept.as_deref() == of);
+        let kept = kept.take_if(|(kept, _)| kept == of);
         kept.map(|(_, asked)| asked)
     }
 
-    fn put(&self, of: Option<String>, asked: Asked) {
+    fn put(&self, of: Which, asked: Asked) {
         *self.0.lock().expect("never poisoned") = Some((of, asked));
     }
 }
@@ -91,13 +99,15 @@ enum Rows {
 
 impl Rows {
     /// What the two fields are.
-    fn hints(self) -> [&'static str; 2] {
+    fn hints(self, is_here: bool) -> [&'static str; 2] {
         match self {
-            Self::Ports => ["Here: chosen by Docker", "In the container: 80"],
-            Self::Mounts => [
+            Self::Ports if is_here => ["Here: chosen by Docker", "In the container: 80"],
+            Self::Ports => ["There: chosen by Docker", "In the container: 80"],
+            Self::Mounts if is_here => [
                 "Folder here, or name of a volume",
                 "In the container: /data",
             ],
+            Self::Mounts => ["Name of a volume", "In the container: /data"],
             Self::Variables => ["Name", "Value"],
         }
     }
@@ -134,7 +144,7 @@ impl EventEmitter<FormEvent> for NewContainer {}
 impl Form for NewContainer {
     fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut form = Self::empty(store, None, window, cx);
-        if let Some(asked) = Kept::get(cx).take(None) {
+        if let Some(asked) = Kept::get(cx).take(&form.which(cx)) {
             form.fill(&asked, window, cx);
         }
         form
@@ -249,7 +259,6 @@ impl NewContainer {
         let Some(again) = &mut self.again else {
             return;
         };
-        let id = again.id.clone();
         again.read = Some(match &settings {
             Ok(settings) if settings.removes_itself => Err(
                 "It was run with --rm, and goes as soon as it stops: another cannot take its place."
@@ -259,7 +268,7 @@ impl NewContainer {
             Err(error) => Err(error.to_string().into()),
         });
         if let Ok(settings) = settings {
-            let kept = Kept::get(cx).take(Some(&id));
+            let kept = Kept::get(cx).take(&self.which(cx));
             self.fill(&kept.unwrap_or(settings.made_with), window, cx);
             self.focus(window, cx);
         }
@@ -285,6 +294,19 @@ impl NewContainer {
         (self.network, self.restart) = (asked.network.clone(), asked.restart);
     }
 
+    /// The other computer that it runs on.
+    fn computer(&self, cx: &App) -> Option<String> {
+        let far = self.store.read(cx).elsewhere();
+        far.map(|far| far.name.clone())
+    }
+
+    fn which(&self, cx: &App) -> Which {
+        Which {
+            computer: self.computer(cx),
+            id: self.again.as_ref().map(|again| again.id.clone()),
+        }
+    }
+
     fn rows(&mut self, of: Rows) -> &mut Vec<Row> {
         match of {
             Rows::Ports => &mut self.ports,
@@ -302,7 +324,7 @@ impl NewContainer {
         cx: &mut Context<Self>,
     ) -> &Row {
         let [first, second] = texts;
-        let [about_first, about_second] = of.hints();
+        let [about_first, about_second] = of.hints(self.computer(cx).is_none());
         let fields = [(first, about_first), (second, about_second)]
             .map(|(text, hint)| cx.new(|cx| TextField::new(text, hint, window, cx)));
         self.rows += 1;
@@ -407,6 +429,13 @@ impl NewContainer {
             restart: self.restart,
         };
         asked.check()?;
+        if let Some(computer) = self.computer(cx)
+            && asked.mounts.iter().any(Mount::is_folder)
+        {
+            return Err(format!(
+                "A folder cannot be given to a container on {computer} from here, only a volume"
+            ));
+        }
         Ok(asked)
     }
 
@@ -424,6 +453,8 @@ impl NewContainer {
                 self.problem = Some(format!("{problem}.").into());
                 cx.notify();
             }
+            // It has none.
+            Ok(asked) if self.computer(cx).is_some() => self.run(asked, cx),
             Ok(asked) => self.look_at_folders(asked, cx),
         }
     }
@@ -494,7 +525,7 @@ impl NewContainer {
     /// The image is not here, and may take long to come.
     fn pull_and_run(&mut self, asked: Asked, cx: &mut Context<Self>) {
         let image = asked.image.clone();
-        let kept = Kept::get(cx);
+        let (kept, which) = (Kept::get(cx), self.which(cx));
         let job = Job::new(
             format!("Running {image}"),
             format!("run {image}"),
@@ -507,7 +538,7 @@ impl NewContainer {
                 };
                 let result = run();
                 if result.is_err() {
-                    kept.put(None, asked);
+                    kept.put(which, asked);
                 }
                 result
             },
@@ -549,7 +580,7 @@ impl NewContainer {
     fn replace(&mut self, asked: Asked, cx: &mut Context<Self>) {
         let Some(again) = &self.again else { return };
         let (id, name) = (again.id.clone(), again.name.clone());
-        let kept = Kept::get(cx);
+        let (kept, which) = (Kept::get(cx), self.which(cx));
         let job = Job::new(
             format!("Making {name} again"),
             format!("make {name} again"),
@@ -559,7 +590,7 @@ impl NewContainer {
                     containers::make_again(&engine, &sockets.docker, &id, &asked, worker)
                 });
                 if result.is_err() {
-                    kept.put(Some(id), asked);
+                    kept.put(which, asked);
                 }
                 result
             },
@@ -571,7 +602,7 @@ impl NewContainer {
         &self,
         of: Rows,
         title: &'static str,
-        about: &'static str,
+        about: SharedString,
         buttons: Vec<gpui::Stateful<Div>>,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -713,11 +744,20 @@ impl NewContainer {
                 cx.notify();
             });
         };
+        let is_here = self.computer(cx).is_none();
         let about = match self.restart {
             Restart::Never => "It stays as it ended.",
             Restart::OnFailure => "Only if it ended with an error.",
-            Restart::UnlessStopped => "Also when hideCore starts, unless you stopped it before.",
-            Restart::Always => "Also when hideCore starts, even if you stopped it before.",
+            Restart::UnlessStopped if is_here => {
+                "Also when hideCore starts, unless you stopped it before."
+            }
+            Restart::Always if is_here => {
+                "Also when hideCore starts, even if you stopped it before."
+            }
+            Restart::UnlessStopped => {
+                "Also when Docker starts there, unless it was stopped before."
+            }
+            Restart::Always => "Also when Docker starts there, even if it was stopped before.",
         };
         group(TITLE, colors)
             .child(
@@ -733,6 +773,18 @@ impl NewContainer {
         let folder = button("add-folder", "Add Folder…", colors)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_for_folder(cx)));
         let volume = self.adds("add-volume", "Add Volume", Rows::Mounts, cx);
+        let computer = self.computer(cx);
+        let about_ports = match &computer {
+            None => "A port of this computer, and the one of the container it leads to.".to_owned(),
+            Some(computer) => format!(
+                "A port of {computer}, and the one of the container it leads to. Whoever reaches \
+                 {computer} can use it, unless an address is before it, as in 127.0.0.1:8080."
+            ),
+        };
+        let (mounts, add_mounts) = match &computer {
+            None => ("Folders and volumes", vec![folder, volume]),
+            Some(_) => ("Volumes", vec![volume]),
+        };
         let port = self.adds("add-port", "Add Port", Rows::Ports, cx);
         let variable = self.adds("add-variable", "Add Variable", Rows::Variables, cx);
         let project = self.again.as_ref().and_then(|again| again.project.as_ref());
@@ -748,7 +800,11 @@ impl NewContainer {
             form::field(
                 "Image",
                 &self.image,
-                "One that is not here is pulled first.",
+                if computer.is_none() {
+                    "One that is not here is pulled first."
+                } else {
+                    "One that is not there is pulled first."
+                },
                 colors,
             ),
             form::field(
@@ -757,24 +813,18 @@ impl NewContainer {
                 "Letters, digits, dashes, dots and underscores.",
                 colors,
             ),
-            self.render_rows(
-                Rows::Ports,
-                "Ports",
-                "A port of this computer, and the one of the container it leads to.",
-                vec![port],
-                cx,
-            ),
+            self.render_rows(Rows::Ports, "Ports", about_ports.into(), vec![port], cx),
             self.render_rows(
                 Rows::Mounts,
-                "Folders and volumes",
-                "What it writes there stays when the container goes.",
-                vec![folder, volume],
+                mounts,
+                "What it writes there stays when the container goes.".into(),
+                add_mounts,
                 cx,
             ),
             self.render_rows(
                 Rows::Variables,
                 "Variables",
-                "Besides those that its image has.",
+                "Besides those that its image has.".into(),
                 vec![variable],
                 cx,
             ),
@@ -801,7 +851,7 @@ impl Render for NewContainer {
         let colors = Colors::get(cx);
         let title = match &self.again {
             Some(again) => format!("Make {} again", again.name),
-            None => "Run an image".to_owned(),
+            None => self.store.read(cx).on_it("Run an image"),
         };
         let instead = match self.again.as_ref().map(|again| &again.read) {
             None | Some(Some(Ok(()))) => None,

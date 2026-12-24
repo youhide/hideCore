@@ -176,7 +176,18 @@ computer that connected, without a delay. The app was used by hand there, under 
 - With another host key, it did not connect, and said why.
 - Switched off, removed, or with the app killed by `kill -9`: no `ssh` was left.
 
-Not tried: macOS, two computers with a network between them, sleep, Podman and rootless Docker in the app.
+Then the same with doing things there:
+
+- A volume was deleted, a container started, and a shell opened in it with `xterm`.
+- While an image was pulled on one server, another was chosen. The pull went on, with a line at the foot. It failed, as
+  it was made to, and the line said on which server. Its `ssh` ended then.
+- Quitting asked about a pull on a server, with this computer in the window.
+- With `sshd` killed during a pull, that failed, and the lists had no buttons any more.
+- In the tests: a deletion in two parts went on after the server was turned away from; an answer that was lost was not asked
+  for again, and was said to be unknown.
+
+Not tried: macOS, two computers with a network between them, sleep, Podman and rootless Docker in the app, a registry
+with a login, Fish or another unusual shell on the server for the terminal's command.
 
 ## To repeat it
 

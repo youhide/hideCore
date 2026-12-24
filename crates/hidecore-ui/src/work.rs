@@ -17,7 +17,7 @@ use gpui::{
     Window, div, prelude::*, px, uniform_list,
 };
 use hidecore_client::docker::Engine;
-use hidecore_client::live::Sockets;
+use hidecore_client::live::{self, Sockets};
 use hidecore_client::logs::LogLine;
 use hidecore_client::show::{self, Mood, Size};
 use hidecore_client::work::{self, News, Part, Worker, Working};
@@ -59,6 +59,18 @@ impl Job {
             doing: doing.into(),
             what: what.into(),
             run: Box::new(run),
+        }
+    }
+
+    /// The same on another computer, which it names whatever it says.
+    pub fn on(self, computer: &str) -> Self {
+        let (run, name) = (self.run, computer.to_owned());
+        Self {
+            doing: format!("{} on {computer}", self.doing).into(),
+            what: format!("{} on {computer}", self.what),
+            run: Box::new(move |sockets, worker| {
+                run(sockets, worker).map_err(|error| live::lost(Some(&name), error))
+            }),
         }
     }
 
@@ -176,6 +188,7 @@ impl Work {
             control: "control".into(),
             watch: "watch".into(),
             docker: "docker".into(),
+            held: Default::default(),
         };
         Self::begin(job, Some(nowhere), cx)
     }

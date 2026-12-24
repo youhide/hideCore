@@ -13,7 +13,9 @@
 //! The engine may be one on another computer ([`Live::far`]). Then its connection stands for
 //! the daemon: what is known stays when that is lost, since containers go on over there.
 
+use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -71,6 +73,17 @@ const FAR_LINES: usize = 1_000;
 /// Between two words about a copy.
 const TELL: Duration = Duration::from_millis(100);
 
+/// Keeps the connection to another computer for as long as something goes on there, also after
+/// nobody looks at that computer any more.
+#[derive(Clone, Default)]
+pub struct Held(#[allow(dead_code)] Option<Arc<dyn Any + Send + Sync>>);
+
+impl fmt::Debug for Held {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(if self.0.is_some() { "Held" } else { "Nothing" })
+    }
+}
+
 /// The daemon's sockets.
 #[derive(Clone, Debug)]
 pub struct Sockets {
@@ -79,6 +92,7 @@ pub struct Sockets {
     pub watch: PathBuf,
     /// The Docker API, for doing: a connection wakes the VM.
     pub docker: PathBuf,
+    pub held: Held,
 }
 
 impl Sockets {
@@ -87,6 +101,7 @@ impl Sockets {
             control: paths.control_socket.clone(),
             watch: paths.docker_watch_socket.clone(),
             docker: paths.docker_socket.clone(),
+            held: Held::default(),
         }
     }
 }
@@ -200,10 +215,43 @@ pub enum Action {
     ForgetSnapshot(String, String),
 }
 
+impl Action {
+    /// Whether it is Docker that is asked, which another computer has too. The rest is
+    /// hideCore's own, and only here.
+    fn is_dockers(&self) -> bool {
+        match self {
+            Self::OpenShell(place) => matches!(place, shell::Place::Container(_)),
+            Self::StartContainer(_)
+            | Self::StopContainer(_)
+            | Self::RestartContainer(_)
+            | Self::UnpauseContainer(_)
+            | Self::RemoveContainer(_)
+            | Self::StartProject(_)
+            | Self::StopProject(_)
+            | Self::RestartProject(_)
+            | Self::RemoveProject(_)
+            | Self::RemoveImage(_)
+            | Self::RemoveVolume(_)
+            | Self::RemoveNetwork(_)
+            | Self::RemoveBuild(_) => true,
+            Self::StartEngine
+            | Self::StopEngine
+            | Self::StartMachine(_)
+            | Self::StopMachine(_)
+            | Self::RestartMachine(_)
+            | Self::DeleteMachine(_)
+            | Self::SetMachine(..)
+            | Self::AllowCommands(..)
+            | Self::ForgetSnapshot(..) => false,
+        }
+    }
+}
+
 pub struct Live {
     shared: Arc<Shared>,
+    /// The connection to another computer, and what it was made to.
     #[cfg(unix)]
-    remote: Option<Remote>,
+    remote: Option<(Arc<Remote>, Address)>,
 }
 
 struct Shared {
@@ -238,7 +286,7 @@ impl Live {
     }
 
     /// The same for the engine at `address`, which the user calls `name`. The files of the
-    /// connection are in the folder `within`. It is only looked at: nothing is done there.
+    /// connection are in the folder `within`.
     #[cfg(unix)]
     pub fn far(
         name: &str,
@@ -261,6 +309,7 @@ impl Live {
             control: place.docker().with_file_name("none"),
             watch: place.docker(),
             docker: place.docker(),
+            held: Held::default(),
         };
         let snapshot = Snapshot {
             far: Some(Far {
@@ -272,7 +321,7 @@ impl Live {
         };
         let shared = Shared::new(sockets, snapshot, changed);
         let tells = Arc::downgrade(&shared);
-        let remote = Remote::at(address, place, move |connection| {
+        let remote = Remote::at(address.clone(), place, move |connection| {
             if let Some(shared) = tells.upgrade() {
                 shared.set_connection(connection);
             }
@@ -281,7 +330,7 @@ impl Live {
         shared.follow("builds", Shared::follow_builds);
         Ok(Self {
             shared,
-            remote: Some(remote),
+            remote: Some((Arc::new(remote), address)),
         })
     }
 
@@ -300,7 +349,7 @@ impl Live {
     /// Somebody looks: the connection to another computer has to be there, or is tried now.
     pub fn look(&self) {
         #[cfg(unix)]
-        if let Some(remote) = &self.remote {
+        if let Some((remote, _)) = &self.remote {
             remote.look();
         }
     }
@@ -308,33 +357,86 @@ impl Live {
     /// The user did something about a connection that waits for them.
     pub fn try_again(&self) {
         #[cfg(unix)]
-        if let Some(remote) = &self.remote {
+        if let Some((remote, _)) = &self.remote {
             remote.again();
         }
     }
 
-    /// Whether anything may be done, and not only looked at.
-    fn is_ours(&self) -> io::Result<()> {
-        if self.shared.state().snapshot.far.is_some() {
-            return Err(io::Error::other(
-                "hideCore only looks at other computers so far",
-            ));
+    /// Whether the engine is there to be asked. That of this computer is woken instead.
+    fn is_there(&self) -> io::Result<()> {
+        match &self.shared.state().snapshot.far {
+            Some(far) if far.connection != Connection::Connected => Err(not_connected(&far.name)),
+            _ => Ok(()),
         }
-        Ok(())
+    }
+
+    /// The name of the other computer that this is of.
+    fn computer(&self) -> Option<String> {
+        let state = self.shared.state();
+        state.snapshot.far.as_ref().map(|far| far.name.clone())
+    }
+
+    /// `action` as it is to be done here. On another computer that is only what its Docker
+    /// does, and a shell gets there by the address that this connection was made to.
+    fn allowed(&self, action: Action) -> io::Result<Action> {
+        // What `ssh` asks in a terminal is how the user lets hideCore in.
+        let is_ssh = matches!(action, Action::OpenShell(shell::Place::Server(_)));
+        let Some(computer) = self.computer().filter(|_| !is_ssh) else {
+            return Ok(action);
+        };
+        if !action.is_dockers() {
+            return Err(io::Error::other(format!(
+                "that is hideCore's own, and {computer} has only its Docker here"
+            )));
+        }
+        self.is_there()?;
+        match action {
+            Action::OpenShell(shell::Place::Container(name)) => {
+                self.shell_there(computer, name).map(Action::OpenShell)
+            }
+            action => Ok(action),
+        }
+    }
+
+    #[cfg(unix)]
+    fn shell_there(&self, computer: String, name: String) -> io::Result<shell::Place> {
+        let (remote, address) = self.remote.as_ref().ok_or(io::ErrorKind::NotConnected)?;
+        let there = remote.there();
+        if !there.has_command {
+            return Err(io::Error::other(format!(
+                "a shell there needs a docker command, and SSH finds none on {computer}"
+            )));
+        }
+        let state = self.shared.state();
+        let mut containers = state.snapshot.containers.iter();
+        let container = containers.find(|one| one.name == name);
+        let container = container.ok_or_else(|| io::Error::other("the container is gone"))?;
+        Ok(shell::Place::There(shell::There {
+            address: address.clone(),
+            computer,
+            socket: there.socket,
+            id: container.id.clone(),
+            name,
+            shell: "sh",
+        }))
+    }
+
+    #[cfg(windows)]
+    fn shell_there(&self, _: String, _: String) -> io::Result<shell::Place> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 
     pub fn snapshot(&self) -> Snapshot {
         self.shared.state().snapshot.clone()
     }
 
-    /// Does `action` on a thread of its own, then calls `done` there.
+    /// Does `action` on a thread of its own, then calls `done` there. It goes on if this is
+    /// dropped meanwhile.
     pub fn act(&self, action: Action, done: impl FnOnce(io::Result<()>) + Send + 'static) {
-        // What `ssh` asks in a terminal is how the user lets hideCore in.
-        let is_ssh = matches!(action, Action::OpenShell(shell::Place::Server(_)));
-        let ours = if is_ssh { Ok(()) } else { self.is_ours() };
-        let sockets = self.shared.sockets.clone();
+        let (action, sockets, far) = (self.allowed(action), self.sockets(), self.computer());
         spawn("action", move || {
-            done(ours.and_then(|()| act(&sockets, &action)));
+            let result = action.and_then(|action| act(&sockets, action));
+            done(result.map_err(|error| lost(far.as_deref(), error)));
         });
     }
 
@@ -345,16 +447,26 @@ impl Live {
         ask: impl FnOnce(&Engine) -> io::Result<T> + Send + 'static,
         done: impl FnOnce(io::Result<T>) + Send + 'static,
     ) {
-        let (docker, ours) = (self.shared.sockets.docker.clone(), self.is_ours());
+        let (is_there, sockets, far) = (self.is_there(), self.sockets(), self.computer());
         spawn("ask", move || {
-            let engine = ours.and_then(|()| Engine::connect(&docker));
-            done(engine.and_then(|engine| ask(&engine)));
+            // All of it, and not only the path: it holds the connection.
+            let sockets = sockets;
+            let engine = is_there.and_then(|()| Engine::connect(&sockets.docker));
+            let result = engine.and_then(|engine| ask(&engine));
+            done(result.map_err(|error| lost(far.as_deref(), error)));
         });
     }
 
-    /// The daemon's sockets, for [work](crate::work) that goes on by itself.
-    pub fn sockets(&self) -> &Sockets {
-        &self.shared.sockets
+    /// The daemon's sockets, for [work](crate::work) that goes on by itself. The connection to
+    /// another computer stays for as long as they do.
+    pub fn sockets(&self) -> Sockets {
+        let sockets = self.shared.sockets.clone();
+        #[cfg(unix)]
+        if let Some((remote, _)) = &self.remote {
+            let held = Held(Some(remote.clone()));
+            return Sockets { held, ..sockets };
+        }
+        sockets
     }
 
     /// Looks closer at a container, on a thread of its own.
@@ -641,6 +753,32 @@ impl Drop for Live {
         state.events = None;
         state.builds = None;
         self.shared.news.notify_all();
+    }
+}
+
+fn not_connected(computer: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotConnected,
+        format!("there is no connection to {computer}"),
+    )
+}
+
+/// What an error means that something met on another computer: without a connection nothing
+/// was asked. Of an answer that was lost, [`answer`](crate::answer) says that nobody knows;
+/// one that ends in its middle is of something that was not over.
+pub fn lost(computer: Option<&str>, error: io::Error) -> io::Error {
+    use io::ErrorKind::{BrokenPipe, ConnectionRefused, ConnectionReset, UnexpectedEof};
+    let Some(computer) = computer else {
+        return error;
+    };
+    match error.kind() {
+        ConnectionRefused => not_connected(computer),
+        // Those that say more than their kind have words of their own.
+        kind @ (UnexpectedEof | ConnectionReset | BrokenPipe) if error.get_ref().is_none() => {
+            let why = format!("the connection to {computer} was lost before it was over");
+            io::Error::new(kind, why)
+        }
+        _ => error,
     }
 }
 
@@ -1236,7 +1374,18 @@ fn details(engine: &Engine, id: &str) -> io::Result<Details> {
         .map(|value| Details::read(&value))
 }
 
-fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
+fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
+    if let Action::OpenShell(mut place) = action {
+        if let shell::Place::There(there) = &mut place {
+            there.find_shell(&Engine::connect(&sockets.docker)?);
+        }
+        let paths = Paths::current().ok_or_else(|| io::Error::other("there is no home folder"))?;
+        // Without a file it can read, the system's own terminal still does.
+        let config = Config::load(&paths).unwrap_or_default();
+        let terminal = config.app.terminal.as_deref();
+        return shell::open(&place, &paths.data_dir, terminal);
+    }
+    let action = &action;
     if let Action::StartEngine | Action::StopEngine = action {
         let mut client = Client::connect(&sockets.control)?
             .ok_or_else(|| io::Error::other("hideCore is not running"))?;
@@ -1271,13 +1420,6 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
             return machine(&|client| machines::forget(client, name, snapshot));
         }
         _ => {}
-    }
-    if let Action::OpenShell(place) = action {
-        let paths = Paths::current().ok_or_else(|| io::Error::other("there is no home folder"))?;
-        // Without a file it can read, the system's own terminal still does.
-        let config = Config::load(&paths).unwrap_or_default();
-        let terminal = config.app.terminal.as_deref();
-        return shell::open(place, &paths.data_dir, terminal);
     }
     let engine = Engine::connect(&sockets.docker)?;
     let container = |id: &str, what: &str| {

@@ -6,8 +6,9 @@ use gpui::{App, Global, PromptButton, PromptLevel, WeakEntity};
 use crate::shown;
 use crate::store::Store;
 
-/// Where the work is.
-struct Works(WeakEntity<Store>);
+/// Where the work is: on this computer, and on others.
+#[derive(Default)]
+struct Works(Vec<WeakEntity<Store>>);
 
 impl Global for Works {}
 
@@ -17,16 +18,21 @@ struct Asking(bool);
 
 impl Global for Asking {}
 
-/// Has [`quit`] ask about the work of `store`.
+/// Has [`quit`] ask about the work of `store` too, for as long as that is there.
 pub fn follow(store: WeakEntity<Store>, cx: &mut App) {
-    cx.set_global(Works(store));
+    let stores = &mut cx.default_global::<Works>().0;
+    stores.retain(|store| store.upgrade().is_some());
+    stores.push(store);
 }
 
 /// What goes on that would stop with the app.
 pub fn under_way(cx: &App) -> Vec<String> {
-    let works = cx.try_global::<Works>();
-    let store = works.and_then(|works| works.0.upgrade());
-    store.map_or_else(Vec::new, |store| store.read(cx).under_way(cx))
+    let stores = cx.try_global::<Works>().into_iter();
+    let stores = stores.flat_map(|works| &works.0);
+    let stores = stores.filter_map(WeakEntity::upgrade);
+    stores
+        .flat_map(|store| store.read(cx).under_way(cx))
+        .collect()
 }
 
 /// Quits, after a question if something goes on.

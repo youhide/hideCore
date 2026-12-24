@@ -452,7 +452,8 @@ impl Render for NewVolume {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
         let name = |about| form::field("Name", &self.name, about, colors);
-        let (title, go, groups) = match &self.purpose {
+        let is_here = self.store.read(cx).elsewhere().is_none();
+        let (title, go, groups): (_, _, Vec<_>) = match &self.purpose {
             Purpose::New | Purpose::Import => (
                 "New volume".to_owned(),
                 if self.file.is_some() {
@@ -460,10 +461,10 @@ impl Render for NewVolume {
                 } else {
                     "Create Volume"
                 },
-                vec![
-                    name("Containers mount it by this name."),
-                    self.render_file(cx),
-                ],
+                std::iter::once(name("Containers mount it by this name."))
+                    // The agent writes the files of a volume, and is only in our own engine.
+                    .chain(is_here.then(|| self.render_file(cx)))
+                    .collect(),
             ),
             Purpose::Duplicate(from) => (
                 format!("Duplicate {from}"),
@@ -499,7 +500,7 @@ impl Render for NewVolume {
             )
         };
         let frame = form::frame(
-            title.into(),
+            self.store.read(cx).on_it(&title).into(),
             self.problem.clone(),
             Content::Groups(groups),
             Some(foot),

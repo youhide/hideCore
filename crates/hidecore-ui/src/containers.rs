@@ -58,6 +58,7 @@ impl Kind for Containers {
         (Column::Created, "Created", Width::Fixed(120.)),
     ];
     const MAKES: &'static str = "Run an Image";
+    const ELSEWHERE: bool = true;
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Containers,
         about: "These do not run.",
@@ -140,6 +141,7 @@ impl Kind for Containers {
             Offer::edit("Rename…", move |store, window, cx| {
                 Rename::new(store, one.clone(), name.clone(), window, cx)
             })
+            .anywhere()
             .icon(Icon::Edit)
             .into(),
         );

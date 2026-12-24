@@ -192,10 +192,18 @@ Off until the user adds a server ([ADR 0039](adr/0039-remote-engines-through-the
 - For this connection the agent and X11 are not forwarded, and the user's other forwards are off.
 - **What a server answers is not believed:** it has the same limits as our own engine's answers. Nothing it says is
   run, opened or made a path here, and a context's address that `ssh` could take for an option is refused.
+- **What is done there names the server:** every question and every button that loses something. Each server has
+  lists and a connection of its own, and an action goes only through the one it was asked for.
+- **Pulling or pushing an image gives the server** the login that Docker has on this computer for that registry, and
+  no other. Docker's own command does the same.
+- A port that a new container publishes there is open to whoever reaches the server, as Docker does it. The form says so.
+- A shell in a container there is the user's `ssh` in their terminal. Its command has a container's ID and the socket's
+  path, and is refused if a shell could read one of its words as something else.
 - Contexts over `tcp://` are listed and never followed.
 
 Tried against a real `sshd`, on Linux: an unknown key, a changed one, a jump host with an unknown key and settings that
-accept all of them, a user who is not let in, an answer without an end, and an app that was killed. Not tried on
+accept all of them, a user who is not let in, an answer without an end, a server that goes while it does something,
+and an app that was killed. Not tried on
 a Mac.
 
 ## Files that the agent reads

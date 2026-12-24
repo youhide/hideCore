@@ -119,7 +119,10 @@ impl Render for Rename {
             div().child(main_button("rename", "Rename", colors).on_click(rename))
         };
         form::frame(
-            format!("Rename {}", self.old).into(),
+            self.store
+                .read(cx)
+                .on_it(&format!("Rename {}", self.old))
+                .into(),
             self.problem.clone(),
             Content::Groups(vec![name]),
             Some(foot),

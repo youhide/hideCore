@@ -104,8 +104,9 @@ impl Store {
         }
     }
 
-    /// The Docker at `address`, which is only looked at, for as long as this is there.
+    /// The Docker at `address`, for as long as this is there.
     pub fn far(name: &str, address: Address, cx: &mut Context<Self>) -> Self {
+        quit::follow(cx.weak_entity(), cx);
         let (tell, told) = news();
         let live = Paths::current()
             .ok_or_else(|| io::Error::other("there is no home folder"))
@@ -279,6 +280,33 @@ impl Store {
         self.snapshot.far.as_ref()
     }
 
+    /// Whether anything can be asked of the engine. The one of this computer is woken for it;
+    /// another computer has to be connected.
+    pub fn can_act(&self) -> bool {
+        let far = self.elsewhere();
+        far.is_none_or(|far| far.connection == State::Connected)
+    }
+
+    /// `text` with the computer that it is about, if that is another one: `Delete web-1 on
+    /// nas?`. Every question and what loses something says it this way.
+    pub fn on_it(&self, text: &str) -> String {
+        let Some(far) = self.elsewhere() else {
+            return text.to_owned();
+        };
+        let end = text.strip_suffix(['?', '…']).unwrap_or(text).len();
+        format!("{} on {}{}", &text[..end], far.name, &text[end..])
+    }
+
+    /// Whether the user has to hear of something that goes on here, or that failed.
+    pub fn has_news(&self) -> bool {
+        !self.doing.is_empty() || !self.works.is_empty()
+    }
+
+    /// Ends the connection to another computer. What failed there can still be read.
+    pub fn hang_up(&mut self) {
+        self.live = None;
+    }
+
     /// Somebody looks at another computer again, maybe after a while.
     pub fn look(&mut self) {
         // The user comes back from the terminal, where they may have let `ssh` in.
@@ -360,7 +388,11 @@ impl Store {
     /// Begins work that takes time. It goes on while something else shows, and the page of
     /// `kind` can show it: [`List::show_work`](crate::list::List::show_work).
     pub fn begin(&mut self, kind: &'static str, job: Job, cx: &mut Context<Self>) -> Entity<Work> {
-        let sockets = self.live.as_ref().map(|live| live.sockets().clone());
+        let sockets = self.live.as_ref().map(Live::sockets);
+        let job = match self.elsewhere() {
+            Some(far) => job.on(&far.name),
+            None => job,
+        };
         let work = cx.new(|cx| Work::begin(job, sockets, cx));
         self.follow(kind, work.clone(), cx);
         work

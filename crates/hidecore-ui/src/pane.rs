@@ -11,7 +11,6 @@ use gpui::{
 };
 use hidecore_client::files::Place;
 use hidecore_client::live::{Logs, Snapshot};
-use hidecore_client::remote::State;
 use hidecore_client::show::{self, Mood};
 use hidecore_client::time::Time;
 
@@ -48,23 +47,26 @@ pub trait Pane: Render + EventEmitter<PaneEvent> + Sized {
     fn look(&mut self, _tab: &'static str, _: &mut Context<Self>) {}
 }
 
-/// What a [`header`] has besides the item's name.
-pub enum Can {
-    Do(Vec<Verb>),
-    /// It is being done now, and nothing else can be asked for.
-    Wait(&'static str),
-    /// It is on the computer of this name, and is only looked at. Without a connection, it
+/// What can be done to an item now, and where it is.
+pub struct Can {
+    verbs: Vec<Verb>,
+    /// What is being done to it, instead.
+    doing: Option<&'static str>,
+    /// The other computer that it is on, and whether there is a connection. Without one, it
     /// is as it was last seen.
-    Look(String, State),
+    far: Option<(String, bool)>,
 }
 
 impl Can {
     /// For an item of a kind, to which `verbs` could be done.
     pub fn of(store: &Store, kind: &'static str, id: &str, verbs: Vec<Verb>) -> Self {
-        match (store.elsewhere(), store.doing(kind, id)) {
-            (Some(far), _) => Self::Look(far.name.clone(), far.connection.clone()),
-            (None, Some(doing)) => Self::Wait(doing),
-            (None, None) => Self::Do(verbs),
+        let doing = store.doing(kind, id);
+        let can = store.can_act() && doing.is_none();
+        let far = store.elsewhere();
+        Self {
+            verbs: if can { verbs } else { Vec::new() },
+            doing,
+            far: far.map(|far| (far.name.clone(), store.can_act())),
         }
     }
 }
@@ -94,17 +96,19 @@ pub fn header<P: Pane>(
     cx: &mut Context<P>,
 ) -> impl IntoElement + use<P> {
     let colors = Colors::get(cx);
-    let is_old = matches!(&can, Can::Look(_, connection) if *connection != State::Connected);
-    let (state, verbs, far) = match can {
-        Can::Do(verbs) => (state, verbs, None),
+    let is_old = matches!(can.far, Some((_, false)));
+    let far = can.far.map(|(computer, _)| computer);
+    let state = match can.doing {
         // It stands for the state.
-        Can::Wait(doing) => (Some((doing.to_owned(), Mood::Going)), Vec::new(), None),
-        Can::Look(name, _) => (state, Vec::new(), Some(name)),
+        Some(doing) => Some((doing.to_owned(), Mood::Going)),
+        None => state,
     };
-    let buttons: Vec<_> = verbs
+    let on = far.as_ref().map(|computer| format!(" on {computer}"));
+    let on = on.unwrap_or_default();
+    let buttons: Vec<_> = (can.verbs)
         .into_iter()
         .map(|verb| {
-            let label = format!("{} {name}", verb.name());
+            let label = format!("{} {name}{on}", verb.name());
             icon_button(verb.name(), verb.icon(), label, colors)
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(PaneEvent::Do(verb))))
         })

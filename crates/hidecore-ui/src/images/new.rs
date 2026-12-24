@@ -90,7 +90,7 @@ impl NewImage {
         if name.holder(images).is_none() {
             return self.begin(&name, cx);
         }
-        let yes = pull_over(&name.to_string(), window, cx);
+        let yes = pull_over(&self.store, &name.to_string(), window, cx);
         cx.spawn(async move |this, cx| {
             if yes.await {
                 let _ = this.update(cx, |this, cx| this.begin(&name, cx));
@@ -120,30 +120,47 @@ impl Render for NewImage {
                 cx.notify();
             });
         };
-        let processors = segmented(PROCESSOR, &PROCESSORS, self.processor, choose, colors);
+        let store = self.store.read(cx);
+        let title = store.on_it("Pull an image");
+        let is_here = store.elsewhere().is_none();
+        let mut processors = PROCESSORS;
+        if !is_here {
+            processors[0].1 = "The server's";
+        }
+        let processors = segmented(PROCESSOR, &processors, self.processor, choose, colors);
         let load = cx.listener(|this, _: &ClickEvent, _, cx| file::ask_and_load(&this.store, cx));
         let load = button("load", "Load File…", colors).on_click(load);
-        let groups = vec![
-            form::field(
-                "Name",
-                &self.name,
-                "From Docker Hub, unless another registry is before it, as in ghcr.io/ana/shop:1.",
-                colors,
-            ),
+        // As with a Docker context: the engine that pulls is given it.
+        let about_name = if is_here {
+            "From Docker Hub, unless another registry is before it, as in ghcr.io/ana/shop:1."
+        } else {
+            "From Docker Hub, unless another registry is before it, as in ghcr.io/ana/shop:1. If \
+             that wants a login, the server is given the one that Docker has on this computer."
+        };
+        let mut groups = vec![
+            form::field("Name", &self.name, about_name, colors),
             group(PROCESSOR, colors)
                 .child(div().flex().child(processors))
-                .child(about(
-                    "Images for the other processor run too, slower. Not every image is there for \
-                     both.",
-                )),
-            group("From a file", colors)
-                .child(div().flex().child(load))
-                .child(about("One that an image was saved to, here or elsewhere.")),
+                .child(about(if is_here {
+                    "Images for the other processor run too, slower. Not every image is \
+                         there for both."
+                } else {
+                    "Images for another processor run only if the server has what that takes. \
+                         Not every image is there for both."
+                })),
         ];
+        // It would go there, and a file of this computer is not for another.
+        if is_here {
+            groups.push(
+                group("From a file", colors)
+                    .child(div().flex().child(load))
+                    .child(about("One that an image was saved to, here or elsewhere.")),
+            );
+        }
         let pull = cx.listener(|this, _: &ClickEvent, window, cx| this.pull(window, cx));
         let foot = div().child(main_button("pull", "Pull", colors).on_click(pull));
         form::frame(
-            "Pull an image".into(),
+            title.into(),
             self.problem.clone(),
             Content::Groups(groups),
             Some(foot),

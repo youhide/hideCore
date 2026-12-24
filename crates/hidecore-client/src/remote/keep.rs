@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::tunnel::{Place, Trouble, Tunnel, ping};
+use super::tunnel::{Place, There, Trouble, Tunnel, ping};
 use super::{Address, State};
 
 /// How long to wait before the next try, at first and at most.
@@ -36,6 +36,8 @@ struct Now {
     look: bool,
     /// The user did something about it.
     again: bool,
+    /// As of the last connection.
+    there: There,
 }
 
 impl Remote {
@@ -67,6 +69,7 @@ impl Remote {
                 ended: false,
                 look: false,
                 again: false,
+                there: There::default(),
             }),
             news: Condvar::new(),
             changed: Box::new(changed),
@@ -86,6 +89,11 @@ impl Remote {
 
     pub fn state(&self) -> State {
         self.shared.now().state.clone()
+    }
+
+    /// Where the engine is over there, for a command that is run there.
+    pub(crate) fn there(&self) -> There {
+        self.shared.now().there.clone()
     }
 
     /// Somebody looks, maybe after a while in which this computer slept: a connection that
@@ -155,6 +163,7 @@ impl Shared {
             };
             let trouble = match Tunnel::open(place, address, wants, ended) {
                 Ok(tunnel) => {
+                    self.now().there = tunnel.there().clone();
                     self.set(State::Connected);
                     let Some(trouble) = self.stay(&tunnel, place) else {
                         return;

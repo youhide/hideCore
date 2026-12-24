@@ -40,6 +40,9 @@ pub struct Offer {
     pub off: Option<SharedString>,
     /// Whether it loses something, for what no [`Verb`] says that of.
     pub losing: bool,
+    /// Whether a form or something else that is opened is of use for another computer too: it
+    /// touches no file, page or program of this one. What Docker is asked for always is.
+    pub anywhere: bool,
     pub does: Does,
 }
 
@@ -66,8 +69,9 @@ pub enum Does {
 type Call = Rc<dyn Fn(&Entity<Store>, &mut Window, &mut App)>;
 pub type Edit = Rc<dyn Fn(&Entity<Store>, &mut Window, &mut App) -> Entity<AnyForm>>;
 
-/// What of it is left where nothing may be done, and nothing is on this computer: looking.
-pub fn only_looking(extras: Vec<Extra>) -> Vec<Extra> {
+/// What of it is left for another computer, where nothing is of this one. Without a
+/// connection to it, that is only what looks at what is known.
+pub fn elsewhere(extras: Vec<Extra>, can_act: bool) -> Vec<Extra> {
     let left = extras.into_iter().filter_map(|extra| {
         let Extra::Item(mut offer) = extra else {
             return Some(extra);
@@ -75,12 +79,13 @@ pub fn only_looking(extras: Vec<Extra>) -> Vec<Extra> {
         let stays = match &mut offer.does {
             // They are read by the agent, which is only in our own engine.
             Does::Look(tab) => *tab != crate::pane::FILES,
-            Does::Tell(event) => !matches!(event, ListEvent::Run(_)),
+            Does::Tell(event) => can_act || !matches!(event, ListEvent::Run(_)),
             Does::Open(inside) => {
-                *inside = only_looking(std::mem::take(inside));
+                *inside = elsewhere(std::mem::take(inside), can_act);
                 !inside.is_empty()
             }
-            _ => false,
+            Does::Verb(_) | Does::Ask(_) => can_act,
+            Does::Edit(_) | Does::Call(_) => can_act && offer.anywhere,
         };
         stays.then_some(Extra::Item(offer))
     });
@@ -111,6 +116,7 @@ impl Offer {
             keys: None,
             off: None,
             losing: false,
+            anywhere: false,
             does,
         }
     }
@@ -168,6 +174,14 @@ impl Offer {
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
+    }
+
+    /// Offers it for another computer too: see [`Self::anywhere`].
+    pub fn anywhere(self) -> Self {
+        Self {
+            anywhere: true,
+            ..self
+        }
     }
 
     /// Puts it at the end of the menu, with the deleting: it loses something.

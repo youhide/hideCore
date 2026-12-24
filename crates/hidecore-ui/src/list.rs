@@ -24,7 +24,7 @@ use hidecore_client::live::Snapshot;
 use hidecore_client::show::Mood;
 
 use self::beside::Beside;
-pub use self::beside::{Away, Line, Page};
+pub use self::beside::{Line, Page};
 use self::doing::OpenMenu;
 use crate::SelectAll;
 use crate::chosen::Chosen;
@@ -170,6 +170,8 @@ pub trait Kind: Sized + 'static {
     const BESIDE: usize = 2;
     /// What its **+** says, such as `New Network`.
     const MAKES: &'static str;
+    /// Whether one can be made on another computer, with nothing of this one.
+    const ELSEWHERE: bool = false;
     /// What is said of those that nothing uses, for a page that can delete them together.
     const UNUSED: Option<&'static Leftovers> = None;
     /// The most verbs an item can have at once.
@@ -256,7 +258,7 @@ pub enum ListEvent {
 }
 
 pub struct List<K: Kind> {
-    store: Entity<Store>,
+    pub store: Entity<Store>,
     filter: String,
     sort: (K::Column, bool),
     /// What the table shows.
@@ -273,6 +275,8 @@ pub struct List<K: Kind> {
     /// Whether its section shows.
     on_screen: bool,
     problem: Option<SharedString>,
+    /// How many of those things are being done that a problem may come of.
+    begun: usize,
     menu: Option<OpenMenu>,
     /// Draws the table again every second, while it moves.
     clock: Option<Task<()>>,
@@ -303,6 +307,7 @@ impl<K: Kind> List<K> {
             awaited: None,
             on_screen: false,
             problem: None,
+            begun: 0,
             menu: None,
             clock: None,
             focus: cx.focus_handle().tab_stop(true),
@@ -324,34 +329,47 @@ impl<K: Kind> List<K> {
         engine::instead_of_list(&self.store, cx)
     }
 
-    /// Whether it is of another computer, where nothing is done.
-    fn only_looks(&self, cx: &App) -> bool {
+    /// Whether it is of another computer.
+    fn is_far(&self, cx: &App) -> bool {
         self.store.read(cx).elsewhere().is_some()
+    }
+
+    /// Whether the page can make one now.
+    fn can_make(&self, cx: &App) -> bool {
+        let store = self.store.read(cx);
+        store.elsewhere().is_none() || K::ELSEWHERE && store.can_act()
     }
 
     /// What can be done to an item now.
     fn verbs(&self, item: &K::Item, cx: &App) -> Vec<Verb> {
-        if self.only_looks(cx) {
-            return Vec::new();
+        match self.store.read(cx).can_act() {
+            true => K::verbs(item),
+            false => Vec::new(),
         }
-        K::verbs(item)
     }
 
     /// What else its menu offers.
     fn extras(&self, item: &K::Item, cx: &App) -> Vec<Extra> {
-        let extras = K::extras(item, self.store.read(cx).snapshot());
-        if self.only_looks(cx) {
-            return extra::only_looking(extras);
-        }
-        extras
+        self.there_is(K::extras(item, self.store.read(cx).snapshot()), cx)
     }
 
-    /// The width of the buttons.
-    fn actions(&self, cx: &App) -> Width {
-        if self.only_looks(cx) {
-            return Width::Fixed(8.);
+    /// What can be done on the page besides.
+    fn of_page(&self, cx: &App) -> Vec<Offer> {
+        let offers = K::of_page().into_iter().map(Extra::Item).collect();
+        let offers = self.there_is(offers, cx).into_iter();
+        let offers = offers.filter_map(|extra| match extra {
+            Extra::Item(offer) => Some(offer),
+            Extra::Rule => None,
+        });
+        offers.collect()
+    }
+
+    /// Those of `extras` that there are on the computer it is of.
+    fn there_is(&self, extras: Vec<Extra>, cx: &App) -> Vec<Extra> {
+        match self.is_far(cx) {
+            true => extra::elsewhere(extras, self.store.read(cx).can_act()),
+            false => extras,
         }
-        K::actions(self.is_narrow())
     }
 
     /// Whether the list has only part of the width.
@@ -364,7 +382,7 @@ impl<K: Kind> List<K> {
         self.on_screen = on_screen;
         if on_screen {
             // Sizes take a server long: Docker reads every file for them.
-            if !self.only_looks(cx) {
+            if !self.is_far(cx) {
                 K::opened(self.store.read(cx));
             }
         } else {
@@ -621,7 +639,10 @@ impl<K: Kind> List<K> {
             .into_iter()
             .map(|verb| {
                 let id = id.clone();
-                let label = format!("{} {name}", verb.name());
+                let label = self
+                    .store
+                    .read(cx)
+                    .on_it(&format!("{} {name}", verb.name()));
                 icon_button(verb.name(), verb.icon(), label, colors)
                     // The arrows reach the row, and its pane has them too.
                     .tab_stop(false)
@@ -634,7 +655,7 @@ impl<K: Kind> List<K> {
         table::row(index, self.shown.len(), label.join(", "), selected, colors)
             .children(cells)
             .child(
-                table::cell(self.actions(cx))
+                table::cell(K::actions(self.is_narrow()))
                     .pr_0()
                     .flex()
                     .justify_end()
@@ -666,10 +687,14 @@ impl<K: Kind> List<K> {
     /// What an empty page says, and the button that makes the first one.
     fn render_nothing(&self, cx: &mut Context<Self>) -> gpui::Div {
         let colors = Colors::get(cx);
-        if let Some(far) = self.store.read(cx).elsewhere() {
-            return engine::message(format!("No {} on {}", K::NAME, far.name), "", colors);
+        let message = match self.store.read(cx).elsewhere() {
+            // The hint is about this computer.
+            Some(far) => engine::message(format!("No {} on {}", K::NAME, far.name), "", colors),
+            None => engine::message(format!("No {} yet", K::NAME), K::HINT, colors),
+        };
+        if !self.can_make(cx) {
+            return message;
         }
-        let message = engine::message(format!("No {} yet", K::NAME), K::HINT, colors);
         let make = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.make(window, cx);
         });
@@ -704,7 +729,7 @@ impl<K: Kind> List<K> {
         table::row(count, count + 1, format!("{name}, {DOING}"), false, colors)
             .flex_none()
             .children(cells)
-            .child(table::cell(self.actions(cx)).pr_0())
+            .child(table::cell(K::actions(self.is_narrow())).pr_0())
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.make(window, cx);
             }))
@@ -713,7 +738,7 @@ impl<K: Kind> List<K> {
     fn render_table(&self, cx: &mut Context<Self>) -> impl IntoElement + use<K> {
         let colors = Colors::get(cx);
         // Next to the pane there is room for the essential.
-        let is_far = self.store.read(cx).elsewhere().is_some();
+        let is_far = self.is_far(cx);
         let most = if self.is_narrow() {
             K::BESIDE
         } else {
@@ -769,7 +794,7 @@ impl<K: Kind> List<K> {
             .child(
                 table::header_row(colors)
                     .children(headers)
-                    .child(table::cell(self.actions(cx)).pr_0()),
+                    .child(table::cell(K::actions(self.is_narrow())).pr_0()),
             )
             .children(new.as_ref().map(|name| self.new_row(name, &columns, cx)))
             .child(
