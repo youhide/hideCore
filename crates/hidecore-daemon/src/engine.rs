@@ -286,22 +286,11 @@ impl<B: Backend> Engine<B> {
     /// The running machine, started if it is not.
     pub async fn machine(&self) -> io::Result<Arc<B::Machine>> {
         let mut slot = self.machine.lock().await;
-        if let Some(machine) = slot.as_ref() {
-            let machine = machine.clone();
+        if let Some(machine) = self.live(&mut slot).await? {
             if *self.state.borrow() == EngineState::Frozen {
                 self.resume(&machine).await?;
-                return Ok(machine);
             }
-            if blocking({
-                let machine = machine.clone();
-                move || Ok(machine.running())
-            })
-            .await?
-            {
-                return Ok(machine);
-            }
-            log!("the {HOST} stopped on its own");
-            *slot = None;
+            return Ok(machine);
         }
         self.state.send_replace(EngineState::Starting);
         let begin = Instant::now();
@@ -327,6 +316,30 @@ impl<B: Backend> Engine<B> {
                 Err(error)
             }
         }
+    }
+
+    /// The machine in `slot`, if it still runs, frozen or not. One that ended without being
+    /// asked to, as WSL's `--shutdown` ends it, has stopped like any other: nothing waits for
+    /// it any more, and the next use starts it again.
+    async fn live(
+        &self,
+        slot: &mut Option<Arc<B::Machine>>,
+    ) -> io::Result<Option<Arc<B::Machine>>> {
+        let Some(machine) = slot.clone() else {
+            return Ok(None);
+        };
+        let runs = blocking({
+            let machine = machine.clone();
+            move || Ok(machine.running())
+        });
+        if runs.await? {
+            return Ok(Some(machine));
+        }
+        log!("the {HOST} stopped on its own");
+        *slot = None;
+        self.state.send_replace(EngineState::Stopped);
+        self.forget_containers();
+        Ok(None)
     }
 
     async fn boot(&self) -> io::Result<Arc<B::Machine>> {
@@ -386,10 +399,10 @@ impl<B: Backend> Engine<B> {
             return Ok(None);
         }
         // Held until connected, so that it does not freeze meanwhile.
-        let slot = self.machine.lock().await;
-        match slot.as_ref() {
+        let mut slot = self.machine.lock().await;
+        match self.live(&mut slot).await? {
             Some(machine) if *self.state.borrow() == EngineState::Running => {
-                connect(machine, port).await.map(Some)
+                connect(&machine, port).await.map(Some)
             }
             _ => Ok(None),
         }
@@ -399,8 +412,8 @@ impl<B: Backend> Engine<B> {
     /// if it is frozen, but never starting it.
     pub async fn connect_up(&self, port: u32) -> io::Result<Option<Stream>> {
         let machine = {
-            let slot = self.machine.lock().await;
-            let Some(machine) = slot.as_ref().cloned() else {
+            let mut slot = self.machine.lock().await;
+            let Some(machine) = self.live(&mut slot).await? else {
                 return Ok(None);
             };
             if *self.state.borrow() == EngineState::Frozen {
@@ -587,7 +600,15 @@ impl<B: Backend> Engine<B> {
         let tick = (idle.after / 4).clamp(Duration::from_secs(1), Duration::from_secs(30));
         loop {
             tokio::time::sleep(tick).await;
-            if *self.state.borrow() != EngineState::Running {
+            let state = *self.state.borrow();
+            if state == EngineState::Frozen {
+                // Nobody has a connection to it that would break.
+                let mut slot = self.machine.lock().await;
+                if let Err(error) = self.live(&mut slot).await {
+                    log!("idle: {error}");
+                }
+            }
+            if state != EngineState::Running {
                 continue;
             }
             if !self.quiet_for().is_some_and(|quiet| quiet >= idle.after) {
@@ -625,8 +646,8 @@ impl<B: Backend> Engine<B> {
     }
 
     async fn freeze_if_idle(&self, after: Duration) -> io::Result<()> {
-        let slot = self.machine.lock().await;
-        let Some(machine) = slot.as_ref() else {
+        let mut slot = self.machine.lock().await;
+        let Some(machine) = self.live(&mut slot).await? else {
             return Ok(());
         };
         if !self.quiet_for().is_some_and(|quiet| quiet >= after)
@@ -634,7 +655,6 @@ impl<B: Backend> Engine<B> {
         {
             return Ok(());
         }
-        let machine = machine.clone();
         blocking(move || machine.pause()).await?;
         self.state.send_replace(EngineState::Frozen);
         log!(
@@ -682,9 +702,10 @@ impl<B: Backend> Engine<B> {
     }
 
     async fn stop_locked(&self, slot: &mut Option<Arc<B::Machine>>) -> io::Result<()> {
-        let Some(machine) = slot.take() else {
+        let Some(machine) = self.live(slot).await? else {
             return Ok(());
         };
+        *slot = None;
         // A frozen guest cannot take the power off.
         if *self.state.borrow() == EngineState::Frozen {
             let machine = machine.clone();
@@ -989,6 +1010,67 @@ pub(crate) mod tests {
         machine.kill().expect("stops");
         engine.machine().await.expect("boots again");
         assert_eq!(backend.boots.load(Ordering::SeqCst), 2);
+    }
+
+    /// As `wsl --shutdown` ends it, or a box that is killed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_that_ends_by_itself_has_stopped_also_while_frozen() {
+        let backend = Arc::new(FakeBackend::default());
+        let engine = Engine::new(backend.clone());
+        for (boots, frozen) in [(1, false), (3, true)] {
+            let boot = async || {
+                let machine = engine.machine().await.expect("boots");
+                engine.note_containers(1, Mounts::default());
+                engine.note_busy(true);
+                if frozen {
+                    engine
+                        .freeze_if_idle(Duration::ZERO)
+                        .await
+                        .expect("freezes");
+                    assert_eq!(engine.status().state, EngineState::Frozen);
+                }
+                machine.kill().expect("ends");
+            };
+            boot().await;
+            // Who only wants it while it runs finds out, and does not start it.
+            assert!(
+                engine
+                    .connect_up(AGENT_PORT)
+                    .await
+                    .expect("no error")
+                    .is_none()
+            );
+            assert_eq!(engine.status().state, EngineState::Stopped);
+            assert_eq!(engine.running(), 0);
+            // It is to return with the daemon.
+            assert!(*engine.busy().borrow());
+            assert_eq!(backend.boots.load(Ordering::SeqCst), boots);
+            // The next use starts it, and one that has ended can be stopped.
+            boot().await;
+            assert_eq!(backend.boots.load(Ordering::SeqCst), boots + 1);
+            engine.stop().await.expect("stops");
+            assert_eq!(engine.status().state, EngineState::Stopped);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_feeds_notice_that_it_ended() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        let machine = engine.machine().await.expect("boots");
+        assert!(engine.connect_running(AGENT_PORT).await.unwrap().is_some());
+        machine.kill().expect("ends");
+        assert!(engine.connect_running(AGENT_PORT).await.unwrap().is_none());
+        assert_eq!(engine.status().state, EngineState::Stopped);
+
+        // Frozen, no feed is there to notice.
+        let machine = engine.machine().await.expect("boots");
+        engine.note_containers(1, Mounts::default());
+        tokio::spawn(engine.clone().watch_idle(idle(FreezePolicy::NoTraffic)));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(engine.status().state, EngineState::Frozen);
+        machine.kill().expect("ends");
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(engine.status().state, EngineState::Stopped);
     }
 
     fn idle(freeze: FreezePolicy) -> IdleConfig {
