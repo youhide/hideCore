@@ -23,7 +23,7 @@ use toml::de::{DeTable, DeValue};
 pub const WRONG_EXIT: u8 = 78;
 
 /// Every setting, by its place in the file. What is below one belongs to it.
-pub const SETTINGS: [&str; 23] = [
+pub const SETTINGS: [&str; 25] = [
     "vm.cpus",
     "vm.memory",
     "vm.disk",
@@ -42,6 +42,8 @@ pub const SETTINGS: [&str; 23] = [
     "machines.sleep",
     "kubernetes.enabled",
     "kubernetes.port",
+    "desktop.windows",
+    "desktop.without_limits",
     "updates.check",
     "app.terminal",
     "app.theme",
@@ -61,6 +63,7 @@ pub struct Config {
     pub certificates: CertificatesConfig,
     pub machines: MachinesConfig,
     pub kubernetes: KubernetesConfig,
+    pub desktop: DesktopConfig,
     pub updates: UpdatesConfig,
     pub app: AppConfig,
     /// Settings in the file that do nothing here, which is no mistake.
@@ -167,6 +170,28 @@ impl Default for CertificatesConfig {
     fn default() -> Self {
         Self {
             from_computer: true,
+        }
+    }
+}
+
+/// What Linux programs get of this computer's desktop (ADR 0040).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DesktopConfig {
+    /// Whether machines and containers can open windows. Which of them do is chosen for each.
+    /// On Windows it starts a display server of WSL's, which takes memory by itself.
+    pub windows: bool,
+    /// Also on a desktop that then gives them the screen and the keyboard.
+    pub without_limits: bool,
+}
+
+// On Windows alone it is what could be derived.
+#[allow(clippy::derivable_impls)]
+impl Default for DesktopConfig {
+    fn default() -> Self {
+        Self {
+            windows: cfg!(not(windows)),
+            without_limits: false,
         }
     }
 }
@@ -931,6 +956,7 @@ mod tests {
         "[certificates]\nfrom_computer = false\n",
         // After 0.6.0
         "[kubernetes]\nenabled = true\nport = 6443\n",
+        "[desktop]\nwindows = false\nwithout_limits = true\n",
     ];
 
     #[test]
@@ -975,7 +1001,7 @@ mod tests {
             }
         }
         assert_eq!(
-            found, 34,
+            found, 37,
             "how many there are, or the errors list them no more"
         );
     }

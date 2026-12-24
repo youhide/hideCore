@@ -261,6 +261,7 @@ mod tests {
                 kvm_refuses: false,
                 compacting: false,
                 waits: None,
+                no_windows: None,
                 config: None,
                 vm: None,
                 kubernetes: Default::default(),

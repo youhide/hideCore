@@ -17,6 +17,8 @@ mod api;
 mod commands;
 mod compact;
 mod control;
+#[cfg(target_os = "linux")]
+mod desktop;
 mod docker;
 mod engine;
 mod files;
@@ -211,6 +213,8 @@ mod run {
         if at_login && config.app.menu_bar {
             std::thread::spawn(open_the_app);
         }
+        #[cfg(target_os = "linux")]
+        crate::desktop::keep(&engine, &config.desktop);
         tokio::spawn(commands::answer(engine.clone(), for_machines.clone()));
         tokio::spawn(ssh::keep(engine.clone(), for_machines.clone()));
         let web = config

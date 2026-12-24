@@ -1,0 +1,180 @@
+# 0040. Linux programs have windows of the computer's
+
+- **Status:** Proposed
+- **Date:** 2026-12-24
+
+## Context
+
+A browser to test in, an editor, a database's own program: some of what runs in a machine or a container has a
+window. Today it has nowhere to open it. The user wants to start it in the machine and see it among the other
+windows of the computer, not in a second desktop inside of one.
+
+Linux programs draw through Wayland, a protocol over a Unix socket that passes memory between processes. Older
+ones speak X11, which Xwayland turns into Wayland. The three systems start from different places:
+
+- On Linux the desktop has that socket already. It is only a question of who gets it, and of what else it opens.
+- On Windows, WSL has a compositor of its own, which shows each window on the Windows desktop and gives every
+  distribution its sockets ([WSLg](https://github.com/microsoft/wslg)).
+- On macOS there is nothing. The programs are in a VM, and no memory is shared with it.
+
+### What was tried
+
+In containers with no screen, on no Mac. The numbers and the scripts are in
+[the spike](../spikes/linux-windows.md).
+
+- A program that has the desktop's socket can do more than open a window: under sway it can take pictures of the
+  screen and make up keys, under KDE it can too, unless the desktop asks. Both offer a second socket for
+  programs that are trusted less (`wp_security_context_v1`), and through it none of that is there. GNOME offers no
+  such socket, and gives those things to nobody.
+- An editor, a terminal and Firefox opened their windows through the second socket as usual.
+- A program does not say truly what it redrew: with each letter the editor called its whole window new,
+  9.3 MB, some 21 times a second.
+- A whole window of text of 1920×1200 is 9.2 MB, and 0.5 to 0.6 MB with LZ4, which took 3 to 4 ms on one
+  processor of a cloud VM. A window in which nothing moves sent nothing.
+
+## Decision
+
+### 1. Windows, not a desktop
+
+Each window of a Linux program is a window of the computer's, with its name in the title. There is no
+Linux desktop to look into, and none is planned: `ssh` and a remote desktop program do that already.
+
+### 2. Who may open windows
+
+- **A new machine may, unless told not to,** by a switch beside its shared folders (`windows`). It gives less away
+  than the folders do: a program can open windows, and read the clipboard while one of them has the focus. A
+  machine that is made with `--no-share` is to be apart from the computer, and starts with the switch off.
+- **A machine that was there before this came may not,** until the user turns the switch on. Whoever made it did
+  not choose this, and it may run what the user does not trust.
+- **The switch works at once,** with no new start of the machine. Every machine has the folder for the socket, and
+  the socket is in it or is not. Turned off, it takes no window away that is open: it says so, and that a
+  new start does. A shell that is open since before does not know the way: a new one does.
+- **A container only when it is asked for,** like all that a container gets from the computer. The place is in the
+  engine, at the same path everywhere:
+
+  ```bash
+  docker run -v /run/hidecore/windows:/run/windows -e WAYLAND_DISPLAY=/run/windows/wayland-0 IMAGE
+  ```
+
+- **Never a pod,** and never a machine that was made light for running something else.
+- **On Windows nobody, until the user says so once** (4).
+- In a machine, `WAYLAND_DISPLAY` is set in every session, and `DISPLAY` once X11 programs work.
+
+### 3. On Linux: the desktop's own, by the second socket
+
+- The daemon asks the compositor for a listener with `wp_security_context_v1`, names itself as the sandbox and the
+  machine as the program, and gives the listener's socket to the box. It never listens itself: the desktop does,
+  and knows whose window it is. There is one socket for each machine, and one for the containers.
+- Where the compositor does not offer that and is GNOME's, the box gets the user's socket: a second name for it
+  (a hard link), so that the programs reach the desktop and not something of ours. A machine's users are others
+  than the desktop's, so the socket is opened to all. Its folder, that of the login, stays closed to them.
+- The sockets are below `$XDG_RUNTIME_DIR/hidecore/windows`, in the folder of the login, for a second name can only
+  be beside the first.
+- Where it is neither, there are no windows, and Settings says why. The user can allow it with a sentence that says
+  what it gives away (`[desktop] without_limits`).
+- A session with X11 has none: its socket lets every program read every key. The user can still pass it on by
+  hand, as with any Docker.
+- When the desktop ends its session, the listener goes. The daemon asks again at the next one.
+
+### 4. On Windows: WSL's own
+
+The box is given the sockets that WSL puts into our distribution. Nothing of ours draws there. But WSL then runs a
+display server beside our distribution, which takes memory also while nobody has a window. So from 0.6.1 on
+`/etc/wsl.conf` in our distribution has `guiApplications = false`, and that stays as it is by default:
+
+- **One setting for the computer turns it on,** "Windows of Linux programs" in Settings and `[desktop] windows` in
+  `config.toml`. Until then the switches of the machines are there and say what is missing.
+- **It asks first,** because our distribution has to start again for it: containers and machines stop, and those
+  with a restart policy come back. The daemon writes the line in the distribution, ends that distribution and no
+  other one, and starts it.
+- Turned off, it goes the same way back, and the display server is gone.
+- What the user turned off for all of WSL in `.wslconfig` stays off. We never write that file, and `hidecore status`
+  says that this is why.
+- **The box gets the folder of the sockets, and not a socket,** for a display server that crashed makes a new one.
+  **It gets it read-only:** everybody may write in that folder, and one machine could put a socket of its own there
+  for all the others. Drawing needs no more than that.
+- **The daemon asks the display server for its list of protocols,** and says so if no answer comes. A socket that is
+  there proves nothing: on the PC of the trial WSL's own took every connection and answered none.
+- **It has no `wp_security_context_v1`,** so nothing tells it that a program is to get less. The two protocols of its own
+  that were tried, `weston_rdprail_shell` and `weston_screenshooter`, it refuses to programs by itself.
+
+On Linux and macOS the setting is there too, and on: nothing runs for it until a program opens a window.
+
+### 5. On macOS: a compositor in the VM, and a small program that shows its windows
+
+- **In the VM** a compositor of ours, made with [Smithay](https://github.com/Smithay/smithay) (MIT, in Rust), answers
+  the Linux programs. It keeps the last picture of each window, compares each new one with it in tiles, and sends
+  the tiles that differ, with LZ4. It starts with the first program that connects, and ends some time after the
+  last.
+- **On the Mac** a program of its own in the app's bundle has one native window for each of theirs. It gets
+  windows, sizes, titles, tiles, pointers and the clipboard, and sends keys, the mouse, sizes and what was
+  closed. It is not the app, so that closing hideCore's window closes nobody's program, and not the daemon, which
+  has no screen.
+- **Between them** is a protocol of ours in a stream of
+  [ADR 0019](0019-every-stream-has-its-own-flow-control.md), so that a window that is slow to take its
+  tiles holds up nothing else. A window has at most two pictures on the way: with
+  a slow one the next picture replaces the one that waits.
+- **What Wayland means stays in the VM.** The Mac's side knows no Wayland, and so it stays small.
+- Pictures have the Mac's pixels: on a Retina display programs draw at twice the size.
+- The Mac's keyboard layout goes over with the keys, and ⌘ is what the user chooses, Ctrl at first, so that
+  ⌘C copies.
+
+### 6. X11 programs
+
+Through Xwayland, which the machine's own distribution has, with
+[xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) (MPL-2.0) between it and the compositor. So
+X11 is the same on all systems but Windows, where WSL has its own, and no compositor of the user's sees an X11
+program as more than a window. Second, after Wayland works.
+
+### 7. Drawing
+
+- On Linux a machine or a container gets the graphics processor with `/dev/dri`, as an option of its own.
+- On macOS programs draw on the processor. Virtualization.framework has a graphics device for Linux, a screen of
+  the VM's, and offers no drawing in 3D through it as far as we know. So editors, browsers and tools are for
+  this, and games and films are not. The guide says it.
+
+## Alternatives considered
+
+- **The Mac's side as the compositor,** with Wayland itself sent over, as `waypipe` does between two Linux
+  computers. Then nothing of ours is in the VM. But a compositor on macOS has all of Wayland to answer for, from
+  menus to drag and drop, each request of a program waits for the way over, and X11 would need a second one.
+- **A screen of the VM's in one window,** with the framework's own graphics device. Little to write, and what 1
+  rules out.
+- **RDP or VNC,** with a server in the machine and the user's own client. RDP can do single windows, and WSL does
+  it so. It is a large protocol for what a dozen messages do, and nothing for a client on macOS that could be put
+  into the app is known to us.
+- **An X server on the Mac** (XQuartz). Another program to install, with X11's rights to everything, blurry on
+  Retina displays, and nothing for programs that speak only Wayland.
+- **The user's socket for all, on Linux.** One line, and what most instructions for Docker say. Under sway and
+  its like it gives each container the screen and the keyboard.
+- **Believing what programs say they redrew.** The editor's 200 MB a second say no.
+
+## Consequences
+
+- On Linux it is little to write, on Windows as well, and nothing to draw. On macOS it is a compositor, a
+  protocol and a Mac program.
+- The guest's system grows by the compositor: to be measured, and nothing runs until a program opens a window.
+- A program in a machine can show a window that looks like another program's. Its title says which machine it is
+  from.
+- Sound is not in here. It needs a decision of its own, since a sound server's socket gives the microphone too.
+
+## Open
+
+1. **vsock with this load,** and the time from a key to the letter, on both Macs. If a window that scrolls stays
+   below 30 pictures a second on the Intel one, tiles have to get smaller before anything else is made.
+2. **A window on the Windows desktop.** WSL's sockets do work from inside of our box, from a container and from a
+   machine, against a second copy of WSL's compositor
+   ([the trial](../spikes/linux-windows.md#on-windows-as-far-as-it-went)). WSL's own answered nobody on that PC, with
+   hideCore or without. So nobody has seen a window yet, nor tried keys, the mouse or the clipboard. That takes one
+   PC on which WSL's windows work, and Windows waits for it.
+3. **Icons in the Dock.** At first all windows are one program's, hideCore's. One icon for each Linux program needs
+   an app bundle for each.
+4. **Desktop files:** whether programs of a machine can be found in the computer's own menu or Spotlight.
+
+## In which order
+
+1. Linux, Wayland: the listener, the switch of a machine, the place for containers.
+2. Windows, once the rest of 2 above was tried.
+3. X11 programs on Linux.
+4. macOS: first the way over alone, with pictures that a test makes, and its numbers. Then the compositor and one
+   window with keys and mouse. Then menus, the clipboard, Retina and X11.

@@ -3086,6 +3086,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "wayland-client",
+ "wayland-protocols",
  "x509-parser",
 ]
 

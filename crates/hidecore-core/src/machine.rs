@@ -220,6 +220,19 @@ pub struct Choices {
     /// `true`: it starts with the VM and never goes to sleep. `false`: it goes
     /// to sleep when nobody uses it. `None`: it does as the setting says.
     pub keep_running: Option<bool>,
+    /// Whether its programs can open windows on this computer's desktop (ADR 0040). Not
+    /// for a machine that was made before there was the choice.
+    pub windows: bool,
+}
+
+impl Choices {
+    /// What a new machine has unless the user chooses otherwise.
+    pub fn of_a_new_one() -> Self {
+        Self {
+            windows: true,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for Choices {
@@ -228,6 +241,7 @@ impl Default for Choices {
             shares: None,
             ports: true,
             keep_running: None,
+            windows: false,
         }
     }
 }

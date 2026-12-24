@@ -427,7 +427,19 @@ impl Render for MachinePane {
             .into_iter()
             .chain(Self::render_ports(&machine, snapshot, colors))
             .chain([
-                div().child(self.editor.clone()),
+                div().child(self.editor.clone()).children(
+                    snapshot
+                        .no_windows
+                        .as_ref()
+                        .filter(|_| machine.choices.windows)
+                        .map(|why| {
+                            div()
+                                .pt_2()
+                                .text_xs()
+                                .text_color(colors.muted)
+                                .child(why.to_string())
+                        }),
+                ),
                 self.render_snapshots(&machine, colors, cx),
                 Self::render_commands(&machine, colors, cx),
                 group("Machine", colors).children(facts),

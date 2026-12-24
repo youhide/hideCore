@@ -27,7 +27,10 @@ export DOCKER_CLI_CACHE=/build/docker-cli
 # Rustup's own programs stay in the image.
 export RUSTUP_HOME=/root/.rustup
 musl=$arch-unknown-linux-musl
-cargo build --locked --release -p hidecore-cli -p hidecore-daemon -p hidecore-ui
+# The app by itself: beside it the daemon would get the app's way to speak Wayland, which is a C
+# library that a server may not have, and that keeps a desktop's own words to itself.
+cargo build --locked --release -p hidecore-cli -p hidecore-daemon
+cargo build --locked --release -p hidecore-ui
 cargo build --locked --release -p hidecore-appimage --target "$musl"
 built=$CARGO_TARGET_DIR/release
 

@@ -14,10 +14,12 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
+use hidecore_core::desktop::{For, PLACE};
 use hidecore_guest::places::Engine;
 use hidecore_guest::volumes;
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -29,7 +31,7 @@ use rustix::process::{chroot, getpid, pivot_root};
 use rustix::thread::UnshareFlags;
 
 use crate::init::{
-    self, AGENT, BASE, DATA, HOLD, NETWORK, TRUST, delegate_controllers, mount_fs, shared,
+    self, AGENT, BASE, DATA, HOLD, NETWORK, TRUST, WINDOWS, delegate_controllers, mount_fs, shared,
 };
 use crate::reaper::{reaper, supervise};
 use crate::trust;
@@ -286,6 +288,11 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
         mount_bind(folder, inside(folder))?;
         mount_remount_readonly(&inside(folder))?;
     }
+    if Path::new(WINDOWS).is_dir()
+        && let Err(error) = give_windows(&inside(PLACE))
+    {
+        log!("environment {name}: windows of Linux programs: {error}");
+    }
     fs::write(inside("/etc/hostname"), format!("{name}\n"))?;
     fs::write(
         inside("/etc/hosts"),
@@ -380,10 +387,21 @@ pub fn remove_cgroup(dir: &Path) -> io::Result<()> {
         .map_err(|error| io::Error::other(format!("removing {}: {error}", dir.display())))
 }
 
-/// Makes a bind mount read-only: it takes a second call, after the bind.
+/// Has the containers' folder with the desktop's socket at `target`. A container is given it
+/// only when the user says so.
+fn give_windows(target: &Path) -> io::Result<()> {
+    let windows = For::Containers.folder(Path::new(WINDOWS));
+    fs::create_dir_all(&windows)?;
+    fs::create_dir_all(target)?;
+    mount_bind(&windows, target)?;
+    mount_remount_readonly(target)
+}
+
+/// Makes a bind mount read-only: it takes a second call, after the bind. The limits it has
+/// stay, which in a box nobody may take from a folder of the computer's.
 fn mount_remount_readonly(target: &Path) -> io::Result<()> {
-    rustix::mount::mount_remount(target, MountFlags::BIND | MountFlags::RDONLY, "")
-        .map_err(io::Error::from)
+    let mount = open(target, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?;
+    crate::sys::limit_mount(mount.as_fd(), libc::MOUNT_ATTR_RDONLY, 0)
 }
 
 /// The box's own, until the init has mounted those of the environment.

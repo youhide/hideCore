@@ -14,6 +14,7 @@ use gpui::{
 use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
 use hidecore_core::config::{Appearance, ByteSize, Config, FreezePolicy};
+use hidecore_core::desktop::NoWindows;
 use hidecore_core::machine::Share;
 use hidecore_core::model::{Certificates, Https};
 use hidecore_core::paths::Paths;
@@ -103,6 +104,7 @@ pub struct Settings {
     https: Option<Https>,
     /// Those of this computer that the engine trusts, as it last said.
     certificates: Option<Certificates>,
+    no_windows: Option<NoWindows>,
     /// The controllers that the engine has to do without, as it last said.
     lacking: Vec<String>,
     host: Host,
@@ -155,6 +157,7 @@ impl Settings {
             menu_bar: None,
             https: None,
             certificates: None,
+            no_windows: None,
             lacking: Vec::new(),
             host: hidecore_platform::detect(),
             terminals: Vec::new(),
@@ -236,17 +239,28 @@ impl Settings {
     pub fn read(&mut self, cx: &mut Context<Self>) {
         let look = |paths: &Paths| {
             let status = daemon::status();
-            let of_engine = status.map(|status| (status.certificates, status.lacking));
-            let (certificates, lacking) = of_engine.unwrap_or_default();
+            let of_engine =
+                status.map(|status| (status.certificates, status.lacking, status.no_windows));
+            let (certificates, lacking, no_windows) = of_engine.unwrap_or_default();
             (
                 (config::read(paths), config::check(paths).is_ok()),
-                (shell::terminals(), certificates, lacking),
+                (shell::terminals(), certificates, lacking, no_windows),
             )
         };
         self.work(cx, look, |this, ((result, right), looked), cx| {
-            let known = (&this.terminals, &this.certificates, &this.lacking);
-            if known != (&looked.0, &looked.1, &looked.2) {
-                (this.terminals, this.certificates, this.lacking) = looked;
+            let known = (
+                &this.terminals,
+                &this.certificates,
+                &this.lacking,
+                &this.no_windows,
+            );
+            if known != (&looked.0, &looked.1, &looked.2, &looked.3) {
+                (
+                    this.terminals,
+                    this.certificates,
+                    this.lacking,
+                    this.no_windows,
+                ) = looked;
                 cx.notify();
             }
             this.show(result, cx);
@@ -712,6 +726,49 @@ impl Settings {
             )
         });
         row.into_iter().chain(names).collect()
+    }
+
+    /// ADR 0040. On the other systems there is no way for them yet.
+    fn windows(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        const TITLE: &str = "Linux programs open windows here";
+        const LIMITS: &str = "Also without limits";
+        if !cfg!(target_os = "linux") {
+            return Vec::new();
+        }
+        let colors = Colors::get(cx);
+        let (on, all) = (config.desktop.windows, config.desktop.without_limits);
+        let control = toggle("windows", TITLE, on, colors).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                this.change(Change::DesktopWindows(on.then_some(false)), cx);
+            },
+        ));
+        let text = "Those in machines, which have a switch each, and in containers that are given \
+                    /run/hidecore/windows.";
+        let row = self.row(TITLE, text, None, control, cx);
+        let why = self.no_windows.as_ref().filter(|_| on && row.is_some());
+        let why = why.map(|why| {
+            line().child(
+                div()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(colors.muted)
+                    .child(why.to_string()),
+            )
+        });
+        // Only where it makes a difference, or was chosen.
+        let limits = all || self.no_windows == Some(NoWindows::NoLimits);
+        let limits = (on && limits).then(|| {
+            let control = toggle("windows-limits", LIMITS, all, colors).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.change(Change::DesktopWithoutLimits((!all).then_some(true)), cx);
+                },
+            ));
+            let text = "For a desktop that cannot keep a program to its windows. There a program in \
+                        a machine or container that has windows may also see your screen, and \
+                        type as you.";
+            self.row(LIMITS, text, None, control, cx)
+        });
+        row.into_iter().chain(why).chain(limits.flatten()).collect()
     }
 
     fn theme_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
@@ -1378,6 +1435,7 @@ impl Render for Settings {
                     ("Updates", self.new_versions(&config, cx)),
                     ("Shared folders", self.shares(&config, cx)),
                     ("Linux machines", self.machines(&config, cx)),
+                    ("Windows of Linux programs", self.windows(&config, cx)),
                     ("Fast folders", self.hybrid(&config, window, cx)),
                     ("Configuration file", self.file_row(cx)),
                     ("Help", self.help(cx)),

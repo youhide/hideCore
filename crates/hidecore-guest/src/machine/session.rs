@@ -6,11 +6,12 @@ use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
+use hidecore_core::desktop::{For, PLACE, SOCKET};
 use hidecore_core::machine::{Session, Size, Terminal};
 use hidecore_guest::root::Root;
 use hidecore_guest::users::{USER, User, groups_of, user_in};
@@ -23,6 +24,7 @@ use super::launch::Beside;
 use super::look::each_process;
 use super::system::Init;
 use super::{Kept, Machines};
+use crate::init::WINDOWS;
 use crate::reaper::{Exit, reaper, signal};
 
 /// The group of terminals, the same number in every distribution.
@@ -123,10 +125,23 @@ impl Machines {
                 _ => "linux",
             }
         });
+        let windows = For::Machine(session.machine.clone()).folder(Path::new(WINDOWS));
+        let windows = windows.join(SOCKET).exists();
         let unit = (init == Init::Systemd).then(|| format!("hidecore-{id}.service"));
         let run = match &unit {
-            Some(unit) => by_systemd(unit, &user, folder, kind, path.as_deref(), &session.command),
-            None => by_ourselves(&user, folder, kind, &session.command),
+            Some(unit) => {
+                let terminal = path.as_deref();
+                by_systemd(
+                    unit,
+                    &user,
+                    folder,
+                    kind,
+                    terminal,
+                    windows,
+                    &session.command,
+                )
+            }
+            None => by_ourselves(&user, folder, kind, windows, &session.command),
         };
         let beside = Beside {
             machine: session.machine.clone(),
@@ -204,6 +219,11 @@ fn code_of(exit: mpsc::Receiver<Exit>) -> Box<dyn FnOnce() -> i32 + Send> {
 /// otherwise.
 const BROWSER: &str = "BROWSER=xdg-open";
 
+/// Where programs find the desktop. With a whole path they need nothing else of it.
+fn way_to_windows() -> String {
+    format!("WAYLAND_DISPLAY={PLACE}/{SOCKET}")
+}
+
 /// A unit of the machine's own systemd, which logs the user in with PAM.
 fn by_systemd(
     unit: &str,
@@ -211,6 +231,7 @@ fn by_systemd(
     folder: &str,
     kind: Option<&str>,
     terminal: Option<&str>,
+    windows: bool,
     program: &[String],
 ) -> Vec<String> {
     let mut run: Vec<String> = [
@@ -231,6 +252,7 @@ fn by_systemd(
     run.push(format!("--uid={}", user.id));
     run.push(format!("--working-directory={folder}"));
     run.push(format!("--setenv={BROWSER}"));
+    run.extend(windows.then(|| format!("--setenv={}", way_to_windows())));
     match terminal {
         Some(terminal) => {
             for property in ["StandardInput", "StandardOutput", "StandardError"] {
@@ -259,6 +281,7 @@ fn by_ourselves(
     user: &User<'_>,
     folder: &str,
     kind: Option<&str>,
+    windows: bool,
     program: &[String],
 ) -> Vec<String> {
     let mut run = vec![
@@ -270,6 +293,7 @@ fn by_ourselves(
         format!("TERM={}", kind.unwrap_or("dumb")),
         BROWSER.to_owned(),
     ];
+    run.extend(windows.then(way_to_windows));
     // Without the folder it begins where every login could.
     // The user's shell is the first that counts itself.
     let script = "cd \"$1\"; shift; unset SHLVL; exec \"$@\"";
@@ -366,7 +390,7 @@ mod tests {
             shell: "/bin/sh",
         };
         let program = ["sh", "-c", "echo $BROWSER in $PWD"].map(str::to_owned);
-        let run = by_ourselves(&user, "/usr", None, &program);
+        let run = by_ourselves(&user, "/usr", None, false, &program);
         let said = || {
             let output = std::process::Command::new(&run[0])
                 .args(&run[1..])
@@ -379,8 +403,26 @@ mod tests {
         assert_eq!(said(), "xdg-open in /usr\n");
         std::fs::write(home.path().join(".profile"), "export BROWSER=lynx\n").unwrap();
         assert_eq!(said(), "lynx in /usr\n");
-        let run = by_systemd("unit", &user, "/usr", None, None, &program);
+        let run = by_systemd("unit", &user, "/usr", None, None, false, &program);
         assert!(run.contains(&"--setenv=BROWSER=xdg-open".to_owned()));
+    }
+
+    #[test]
+    fn programs_know_the_desktop_where_there_is_one() {
+        let user = User {
+            id: 1000,
+            group: 1000,
+            name: "ana",
+            home: "/home/ana",
+            shell: "/bin/sh",
+        };
+        const WAY: &str = "WAYLAND_DISPLAY=/run/hidecore/windows/wayland-0";
+        for windows in [true, false] {
+            let run = by_ourselves(&user, "/", None, windows, &[]);
+            assert_eq!(run.iter().any(|word| word == WAY), windows);
+            let run = by_systemd("unit", &user, "/", None, None, windows, &[]);
+            assert_eq!(run.contains(&format!("--setenv={WAY}")), windows);
+        }
     }
 
     #[test]
@@ -393,7 +435,15 @@ mod tests {
                 home: "/home/ana",
                 shell: "/bin/bash",
             };
-            let run = by_systemd("unit", &user, "/", Some("xterm"), Some("/dev/pts/0"), &[]);
+            let run = by_systemd(
+                "unit",
+                &user,
+                "/",
+                Some("xterm"),
+                Some("/dev/pts/0"),
+                false,
+                &[],
+            );
             let shell = run.iter().position(|word| word == "--").unwrap();
             let asked = run
                 .iter()

@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
+use hidecore_core::desktop::For;
 use hidecore_core::machine::{
     Archive, Choices, Machine, NewMachine, Progress, Rest, STEPS, Share, Ssh, check_name, find,
 };
@@ -28,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::environment;
-use crate::init::{AGENT, DATA, boxed};
+use crate::init::{AGENT, DATA, WINDOWS, boxed};
 use crate::reaper::{reaper, signal};
 use launch::{AGAIN, Launch};
 use system::Init;
@@ -463,6 +464,7 @@ impl Machines {
         })();
         if made.is_err() {
             remove(&place);
+            remove_windows(&new.name);
         }
         made
     }
@@ -768,6 +770,7 @@ impl Machines {
         self.stop_locked(&kept, &mut run, DOWN)?;
         let place = deleted(name);
         fs::rename(folder().join(name), &place)?;
+        remove_windows(name);
         self.kept.lock().expect("never poisoned").remove(name);
         drop(run);
         self.tell();
@@ -1018,6 +1021,11 @@ fn remove(path: &Path) {
         }
         _ => {}
     }
+}
+
+/// The way of a machine that is gone to the computer's desktop.
+fn remove_windows(name: &str) {
+    remove(&For::Machine(name.to_owned()).folder(Path::new(WINDOWS)));
 }
 
 /// The user's name in new machines, from the host's.

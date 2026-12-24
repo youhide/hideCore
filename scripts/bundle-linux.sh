@@ -20,8 +20,12 @@ command -v fsck.erofs >/dev/null || {
 }
 
 musl=$(uname -m)-unknown-linux-musl
+# The app by itself: beside it the daemon would get the app's way to speak Wayland, which is a C
+# library that a server may not have, and that keeps a desktop's own words to itself.
 # shellcheck disable=SC2086 # Nothing, or one word.
-cargo build --locked $release -p hidecore-cli -p hidecore-daemon -p hidecore-ui
+cargo build --locked $release -p hidecore-cli -p hidecore-daemon
+# shellcheck disable=SC2086
+cargo build --locked $release -p hidecore-ui
 # shellcheck disable=SC2086
 cargo build --locked $release -p hidecore-guest --target "$musl"
 
