@@ -52,11 +52,25 @@ them.
 | `hidecore shell --root NAME` | The same as its `root`, with or without a command |
 | `hidecore ssh setup` | Lets `ssh` reach machines as `NAME.hidecore` |
 
+## Kubernetes
+
+[Kubernetes](kubernetes.md) explains it.
+
+| Command | What it does |
+| --- | --- |
+| `hidecore kubernetes on` | Turns it on. The first time downloads it |
+| `hidecore kubernetes status` | Whether it is on, its pods, and how much room it takes |
+| `hidecore kubernetes off` | Turns it off, and keeps the cluster and its volumes |
+| `hidecore kubernetes off --delete` | Deletes them too, after asking |
+| `hidecore kubernetes delete` | The same, for a cluster that is off |
+
+`--yes` answers what they ask.
+
 ## Remove
 
 | Command | What it does |
 | --- | --- |
-| `hidecore delete` | Deletes every container, image, volume and machine, after asking. The settings stay |
+| `hidecore delete` | Deletes every container, image, volume and machine, and the Kubernetes cluster, after asking. The settings stay |
 | `hidecore leave` | Before you remove the program: stops it and takes its context out of Docker |
 
 [Removing hideCore](removing.md) says when to use which.
