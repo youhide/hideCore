@@ -102,8 +102,9 @@ The numbers and how they were taken are in [the spike](../spikes/m9-volumes.md).
   the next start.
 - In the box on Linux without root, on Debian 13, with no image for it in Docker.
 - In the VM on an Intel Mac, also with the VM killed in the middle.
+- In WSL on Windows 11, also with the engine ended in the middle.
 
-Not yet: on Apple silicon, and in WSL.
+Not yet: on Apple silicon.
 
 ## Consequences
 

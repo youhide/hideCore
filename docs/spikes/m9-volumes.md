@@ -61,7 +61,18 @@ builds had the Mac very busy, so no times are given:
 - The VM's process killed with SIGKILL during a copy: the app said "hideCore stopped before the end of
   it", the next `docker` command started the VM, the source was whole, and nothing was left.
 
+## In WSL
+
+Windows 11 on the owner's computer, with the guest that GitHub built, on 2026-12-24:
+
+- A volume with owners, links, a `user` attribute, a file capability, setuid, setgid and sticky bits, a
+  pipe, a sparse file of 1 GB, 3,000 files in one folder, names with accents, and times to the nanosecond. The
+  duplicate, and new volumes from its `.tar` and its `.tar.gz`, were the same.
+- Stopped at 40% of 3.6 GB: no volume, no file, and the disk's space as before.
+- The engine ended during a copy in four ways (its `wsl.exe`, `hidecored`, `wsl --terminate hidecore`,
+  `hidecore stop`): the copy ended within 30 ms, and after the next start nothing was left.
+
 ## Not tried
 
-- Apple silicon, and WSL.
+- Apple silicon.
 - `trusted.*` attributes in the box, where nobody is root of the machine itself.
