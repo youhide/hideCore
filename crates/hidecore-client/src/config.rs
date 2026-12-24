@@ -2,6 +2,7 @@
 //! user wrote it: comments, order and spacing. The daemon reads the file when
 //! it starts.
 
+use std::fs::File;
 use std::io;
 use std::ops::Range;
 use std::path::Path;
@@ -184,11 +185,21 @@ pub(crate) fn save(file: &Path, text: &str) -> io::Result<()> {
     let _ = std::fs::remove_file(&temporary);
     // Docker's configuration may hold passwords: never readable by others,
     // unless it already was.
-    std::io::Write::write_all(&mut new_private_file(&temporary)?, text.as_bytes())?;
+    let new = new_private_file(&temporary)?;
+    replace(&file, new, &temporary, text).inspect_err(|_| {
+        // It has what the file has, passwords too. What went wrong first is what is told.
+        let _ = std::fs::remove_file(&temporary);
+    })
+}
+
+fn replace(file: &Path, mut new: File, temporary: &Path, text: &str) -> io::Result<()> {
+    std::io::Write::write_all(&mut new, text.as_bytes())?;
+    // Windows neither renames nor removes a file that is open.
+    drop(new);
     if let Ok(old) = file.metadata() {
-        std::fs::set_permissions(&temporary, old.permissions())?;
+        std::fs::set_permissions(temporary, old.permissions())?;
     }
-    std::fs::rename(&temporary, &file)
+    std::fs::rename(temporary, file)
 }
 
 fn edit(text: &str, change: &Change, before: &Config) -> Result<String, toml_edit::TomlError> {
@@ -503,6 +514,20 @@ paths = [
         assert_eq!(read(&dotfiles).unwrap(), config);
         let mode = dotfiles.metadata().unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_could_not_be_put_in_place_does_not_stay() {
+        let folder = tempdir("fails");
+        // A file takes no folder's place.
+        let file = folder.join("config.json");
+        std::fs::create_dir(&file).unwrap();
+        std::fs::write(file.join("theirs"), "").unwrap();
+        let error = save(&file, "a password").unwrap_err();
+        assert_ne!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        assert!(file.join("theirs").exists());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
