@@ -15,6 +15,7 @@ use crate::costs::Costs;
 use crate::files::Place;
 use crate::machine::{Choices, Machine, NewMachine, Progress, Session};
 use crate::model::Status;
+use crate::volumes::VolumeJob;
 
 /// Bumped whenever a message changes incompatibly.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -54,6 +55,12 @@ pub enum ClientMessage {
         /// keeps it up until the end. Looking is not.
         #[serde(default)]
         wake: bool,
+    },
+    /// Copies a volume, which is use: it wakes the VM, and keeps it up until the end.
+    /// Answered with [`ServerMessage::Done`]; from then on the connection leads to the
+    /// guest's agent, with the messages of [`crate::volumes`].
+    Volume {
+        job: VolumeJob,
     },
     /// The machines there are, without waking the VM: as it last said.
     Machines,

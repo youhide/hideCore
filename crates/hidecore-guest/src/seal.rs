@@ -2,6 +2,8 @@
 //! WSL from making a socket of vsock (ADR 0033, 1), and one that keeps the kernel's log from
 //! machines.
 //!
+//! A third is for the `tar` that copies volumes (ADR 0044, 2), which reads what strangers wrote.
+//!
 //! WSL serves the user's drives to its VM over vsock, and a container with `--privileged`
 //! could connect there, around everything that says which folders are shared: namespaces do
 //! not separate vsock. So the kernel refuses such a socket to the box, by every way there is
@@ -188,6 +190,79 @@ pub fn against_log() -> Vec<sock_filter> {
     filter(Kind::syslog)
 }
 
+/// What the `tar` that copies volumes has no use for (ADR 0044, 2). It has the right to all
+/// attributes of files, which Linux has under one name with much else
+/// (`CAP_SYS_ADMIN`): with this it cannot make use of the rest.
+pub fn against_leaving() -> Vec<sock_filter> {
+    // `libc` does not have it for arm64.
+    const KEXEC_FILE_LOAD: libc::c_long = if cfg!(target_arch = "x86_64") {
+        320
+    } else {
+        294
+    };
+    const REFUSED: [libc::c_long; 43] = [
+        libc::SYS_mount,
+        libc::SYS_umount2,
+        libc::SYS_pivot_root,
+        libc::SYS_chroot,
+        libc::SYS_open_tree,
+        libc::SYS_move_mount,
+        libc::SYS_fsopen,
+        libc::SYS_fsconfig,
+        libc::SYS_fsmount,
+        libc::SYS_fspick,
+        libc::SYS_mount_setattr,
+        libc::SYS_open_by_handle_at,
+        libc::SYS_unshare,
+        libc::SYS_setns,
+        libc::SYS_clone3,
+        libc::SYS_ptrace,
+        libc::SYS_process_vm_readv,
+        libc::SYS_process_vm_writev,
+        libc::SYS_pidfd_getfd,
+        libc::SYS_bpf,
+        libc::SYS_perf_event_open,
+        libc::SYS_userfaultfd,
+        libc::SYS_io_uring_setup,
+        libc::SYS_socket,
+        libc::SYS_socketpair,
+        libc::SYS_add_key,
+        libc::SYS_request_key,
+        libc::SYS_keyctl,
+        libc::SYS_init_module,
+        libc::SYS_finit_module,
+        libc::SYS_delete_module,
+        libc::SYS_kexec_load,
+        KEXEC_FILE_LOAD,
+        libc::SYS_reboot,
+        libc::SYS_swapon,
+        libc::SYS_swapoff,
+        libc::SYS_quotactl,
+        libc::SYS_acct,
+        libc::SYS_syslog,
+        libc::SYS_sethostname,
+        libc::SYS_setdomainname,
+        libc::SYS_settimeofday,
+        libc::SYS_clock_settime,
+    ];
+    let own = if cfg!(target_arch = "x86_64") {
+        X86_64
+    } else {
+        AARCH64
+    };
+    let number = |call: libc::c_long| u32::try_from(call).expect("a small number");
+    // As a pipe answers it: `tar` asks whether it has a tape.
+    let mut refused = when(number(libc::SYS_ioctl), vec![refuse(libc::ENOTTY)]);
+    for call in REFUSED {
+        refused.extend(when(number(call), vec![refuse(libc::EPERM)]));
+    }
+    let mut all = vec![load(KIND)];
+    all.extend(when(own.is, own.filter(refused)));
+    // Nor any program of another kind.
+    all.push(refuse(libc::ENOSYS));
+    all
+}
+
 /// The ways to a socket of vsock that are open to this program, which is to be none in the
 /// box (`hidecore-guest vsock-ways`).
 pub fn ways() -> std::process::ExitCode {
@@ -245,5 +320,6 @@ mod tests {
         // A jump is a byte, and the kernel takes 4,096.
         assert!(against_vsock().len() < 100);
         assert!(against_log().len() < 100);
+        assert!(against_leaving().len() < 200);
     }
 }

@@ -1,25 +1,30 @@
-//! Volumes made, duplicated, written to a tar file and made from one. What there is goes
-//! through [`carry`](crate::carry), so owners, attributes and holes stay as they are.
+//! Volumes made, duplicated, written to a tar file and made from one. The guest's agent does
+//! it ([`tape`](crate::tape)), so owners, attributes and holes stay as they are, and nothing
+//! has to be downloaded for it.
 //!
-//! What is written is always new: no volume that is there is written to. One that is being
-//! filled is held by a container named `unfinished-` and its name until it is whole.
+//! What is written is always new: no volume that is there is written to, and one that is
+//! being filled is there only once it is whole.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub use hidecore_core::volumes::{NAMES, is_name};
+use hidecore_core::volumes::{NewVolume, PIECE};
 use serde_json::{Value, json};
 
 use crate::answer::COUNT;
-use crate::carry::{self, CHANGED, Definition, Helper, NOT_EMPTY, remove_container};
+use crate::carry::{self, CHANGED, Definition, Helper, remove_container};
 use crate::docker::{Engine, Payload, text};
 use crate::model::{Container, ContainerState, array};
 use crate::show::Size;
+use crate::tape::Tape;
 use crate::unfinished::Unfinished;
 use crate::work::{Part, Worker};
 
-/// On the containers that copy; its value is the volume's name.
+/// On a container that reads; its value is the volume's name.
 const LABEL: &str = "io.github.youhide.hidecore.volume";
 
 /// These say what a volume is to a project, or that it is a container's alone: a copy with
@@ -75,113 +80,119 @@ pub fn create(engine: &Engine, name: &str) -> io::Result<String> {
     Ok(text(&made["Name"]))
 }
 
-/// Copies all that is in the volume `from` into a new one, `to`.
+/// Copies all that is in the volume `from` into a new one, `to`. `control` is where the daemon
+/// in front of `engine` listens.
 pub fn duplicate(
     engine: &Engine,
+    control: &Path,
     from: &str,
     to: &str,
     care: Care,
     worker: &Worker,
 ) -> io::Result<()> {
     check_new(engine, to)?;
-    let source = definition(engine, from)?;
-    let copy = Definition {
+    let source = Source::find(engine, from, worker)?;
+    let new = NewVolume {
         name: to.to_owned(),
-        // Its files are its own, wherever those of the other are.
-        driver: "local".to_owned(),
-        options: Value::Null,
-        labels: labels_of_copy(&source.labels),
+        labels: labels_of_copy(&source.definition.labels),
     };
     let size = size(engine, from)?;
-    with_helper(engine, worker, |helper| {
-        let (copied, left) = quietly(engine, from, care, worker, || {
-            worker.step(format!("Copying {from}"));
-            let mut progress = Progress::new(worker, size);
-            make(engine, helper, &copy, false, |input| {
-                read(engine, helper, &source, false, care, worker, |bytes| {
+    let (copied, left) = quietly(engine, from, care, worker, || {
+        worker.step(format!("Copying {from}"));
+        let mut progress = Progress::new(worker, size);
+        if source.helper.is_some() {
+            return fill(control, new, false, worker, |input| {
+                source.read(engine, control, false, care, worker, |bytes| {
                     input.write_all(bytes)?;
                     progress.add(bytes.len())
                 })
-            })
-        });
-        settle(copied, left)
-    })?;
+            });
+        }
+        let tape = Tape::duplicate(control, from, new, care == Care::AsIs)?;
+        worker.hold(tape.stopper()?)?;
+        let changed = tape.follow(|_| Ok(()), |bytes| progress.at(bytes))?;
+        say_changed(changed, care, worker)
+    });
+    source.done(engine);
+    settle(copied, left)?;
     worker.say(format!("{to} has all that is in {from}"));
     Ok(())
 }
 
-/// Writes all that is in a volume to a tar file, which `gzip` compresses. The file has its name only once it is whole.
+/// Writes all that is in a volume to a tar file, which `gzip` compresses. The file has its
+/// name only once it is whole.
 pub fn export(
     engine: &Engine,
+    control: &Path,
     name: &str,
     to: &Path,
     gzip: bool,
     care: Care,
     worker: &Worker,
 ) -> io::Result<()> {
-    let source = definition(engine, name)?;
+    let source = Source::find(engine, name, worker)?;
     let size = if gzip { None } else { size(engine, name)? };
     // What is in a volume was for its containers only.
     let mut file = Unfinished::private(to)?;
-    with_helper(engine, worker, |helper| {
-        let (copied, left) = quietly(engine, name, care, worker, || {
-            worker.step(format!("Reading {name}"));
-            let mut progress = Progress::new(worker, size);
-            read(engine, helper, &source, gzip, care, worker, |bytes| {
-                file.write(bytes)?;
-                progress.add(bytes.len())
-            })
-        });
-        // The containers go on by now.
-        settle(copied.and_then(|()| file.finish()), left)
-    })?;
+    let (copied, left) = quietly(engine, name, care, worker, || {
+        worker.step(format!("Reading {name}"));
+        let mut progress = Progress::new(worker, size);
+        source.read(engine, control, gzip, care, worker, |bytes| {
+            file.write(bytes)?;
+            progress.add(bytes.len())
+        })
+    });
+    source.done(engine);
+    // The containers go on by now.
+    settle(copied.and_then(|()| file.finish()), left)?;
     worker.say(format!("Saved {}", to.display()));
     Ok(())
 }
 
 /// Makes a volume with all that is in a tar file, plain or compressed with gzip.
-pub fn import(engine: &Engine, from: &Path, name: &str, worker: &Worker) -> io::Result<()> {
+pub fn import(
+    engine: &Engine,
+    control: &Path,
+    from: &Path,
+    name: &str,
+    worker: &Worker,
+) -> io::Result<()> {
     check_new(engine, name)?;
     let (mut file, total, gzip) = open_tar(from)?;
-    let new = Definition {
+    let new = NewVolume {
         name: name.to_owned(),
-        driver: "local".to_owned(),
-        options: Value::Null,
-        labels: Value::Null,
+        ..NewVolume::default()
     };
-    with_helper(engine, worker, |helper| {
-        worker.step(format!("Filling {name}"));
-        let mut progress = Progress::new(worker, Some(total));
-        make(engine, helper, &new, gzip, |input| {
-            let mut buffer = vec![0; 256 * 1024];
-            loop {
-                let read = match file.read(&mut buffer) {
-                    Ok(0) => return Ok(()),
-                    Ok(read) => read,
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(error) => return Err(error),
-                };
-                input.write_all(&buffer[..read])?;
-                progress.add(read)?;
-            }
-        })
+    worker.step(format!("Filling {name}"));
+    let mut progress = Progress::new(worker, Some(total));
+    fill(control, new, gzip, worker, |input| {
+        let mut buffer = vec![0; PIECE];
+        loop {
+            let read = match file.read(&mut buffer) {
+                Ok(0) => return Ok(()),
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            input.write_all(&buffer[..read])?;
+            progress.add(read)?;
+        }
     })?;
     worker.say(format!("{name} has all that is in {}", from.display()));
     Ok(())
 }
 
-/// What a name has to be, for one that is not.
-pub const NAMES: &str = "a name has two characters or more: letters without accents, digits, and \
-                         after the first also dots, dashes and underscores";
-
-/// Whether Docker takes it, so that it can be part of a request's path.
-pub fn is_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    name.len() > 1
-        && bytes
-            .next()
-            .is_some_and(|first| first.is_ascii_alphanumeric())
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+/// Makes a volume, filled with the tar that `feed` sends. If that fails, there is none.
+fn fill(
+    control: &Path,
+    new: NewVolume,
+    gzip: bool,
+    worker: &Worker,
+    feed: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    let tape = Tape::make(control, new, gzip)?;
+    worker.hold(tape.stopper()?)?;
+    tape.fill(feed)
 }
 
 fn check_new(engine: &Engine, name: &str) -> io::Result<()> {
@@ -208,11 +219,9 @@ fn definition(engine: &Engine, name: &str) -> io::Result<Definition> {
     })
 }
 
-fn labels_of_copy(labels: &Value) -> Value {
-    let mut labels = labels.clone();
-    if let Some(labels) = labels.as_object_mut() {
-        labels.retain(|label, _| !NOT_COPIED.iter().any(|not| label.starts_with(not)));
-    }
+fn labels_of_copy(labels: &Value) -> HashMap<String, String> {
+    let mut labels = carry::labels(labels);
+    labels.retain(|label, _| !NOT_COPIED.iter().any(|not| label.starts_with(not)));
     labels
 }
 
@@ -222,18 +231,6 @@ fn size(engine: &Engine, name: &str) -> io::Result<Option<u64>> {
     let mut volumes = array(&usage["Volumes"]).iter();
     let volume = volumes.find(|volume| volume["Name"] == name);
     Ok(volume.and_then(|volume| volume["UsageData"]["Size"].as_u64()))
-}
-
-fn with_helper(
-    engine: &Engine,
-    worker: &Worker,
-    run: impl FnOnce(&Helper) -> io::Result<()>,
-) -> io::Result<()> {
-    let pulls = || worker.step("Docker downloads what copies volumes");
-    let helper = Helper::fetch(engine, "Docker", pulls, || !worker.is_stopped())?;
-    let done = run(&helper);
-    helper.remove(engine);
-    done
 }
 
 /// The running containers that can write to a volume, the newest first: those that others
@@ -341,65 +338,80 @@ fn settle(copied: io::Result<()>, left: Vec<String>) -> io::Result<()> {
     }))
 }
 
-/// Hands a volume's tar to `sink`.
-fn read(
-    engine: &Engine,
-    helper: &Helper,
-    volume: &Definition,
-    gzip: bool,
-    care: Care,
-    worker: &Worker,
-    sink: impl FnMut(&[u8]) -> io::Result<()>,
-) -> io::Result<()> {
-    let marks = [(LABEL, volume.name.as_str())];
-    let script = carry::reading(gzip);
-    let reader = carry::create_container(engine, helper, volume, false, &script, "", &marks)?;
-    let ended = carry::drain(engine, &reader, sink);
-    // It removes itself when it ends well.
-    let _ = remove_container(engine, &reader);
-    match ended? {
-        (0, _) => Ok(()),
-        (CHANGED, errors) if care == Care::AsIs => {
-            for line in errors.to_string().lines() {
-                worker.say(line);
-            }
-            Ok(())
+/// A volume to read, and with what.
+struct Source {
+    definition: Definition,
+    /// For one whose files the guest's agent does not see, because they are there only while
+    /// a container has them, as those on another computer: a container then.
+    helper: Option<Helper>,
+}
+
+impl Source {
+    fn find(engine: &Engine, name: &str, worker: &Worker) -> io::Result<Self> {
+        let definition = definition(engine, name)?;
+        let elsewhere = definition.driver != "local" || !definition.options["device"].is_null();
+        let helper = elsewhere.then(|| {
+            let pulls = || worker.step("Docker downloads what copies volumes");
+            Helper::fetch(engine, "Docker", pulls, || !worker.is_stopped())
+        });
+        Ok(Self {
+            definition,
+            helper: helper.transpose()?,
+        })
+    }
+
+    fn done(self, engine: &Engine) {
+        if let Some(helper) = self.helper {
+            helper.remove(engine);
         }
-        (CHANGED, errors) => Err(io::Error::other(format!(
-            "its files changed during the copy: {errors}"
-        ))),
-        (code, errors) => Err(io::Error::other(format!(
-            "reading it failed ({code}): {errors}"
-        ))),
+    }
+
+    /// Hands its tar to `sink`.
+    fn read(
+        &self,
+        engine: &Engine,
+        control: &Path,
+        gzip: bool,
+        care: Care,
+        worker: &Worker,
+        mut sink: impl FnMut(&[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let name = self.definition.name.as_str();
+        let Some(helper) = &self.helper else {
+            let tape = Tape::read(control, name, gzip)?;
+            worker.hold(tape.stopper()?)?;
+            let changed = tape.follow(&mut sink, |_| Ok(()))?;
+            return say_changed(changed, care, worker);
+        };
+        let marks = [(LABEL, name)];
+        let reader = carry::create_container(engine, helper, &self.definition, gzip, &marks)?;
+        let ended = carry::drain(engine, &reader, sink);
+        // It removes itself when it ends well.
+        let _ = remove_container(engine, &reader);
+        match ended? {
+            (0, _) => Ok(()),
+            (CHANGED, errors) => say_changed(Some(errors.to_string()), care, worker),
+            (code, errors) => Err(io::Error::other(format!(
+                "reading it failed ({code}): {errors}"
+            ))),
+        }
     }
 }
 
-/// Makes a volume, filled with the tar that `feed` sends. If that fails, there is none.
-fn make(
-    engine: &Engine,
-    helper: &Helper,
-    new: &Definition,
-    gzip: bool,
-    feed: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<()> {
-    // The image that copies may have taken a while to come.
-    check_new(engine, &new.name)?;
-    let marks = [(LABEL, new.name.as_str())];
-    let mark = format!("unfinished-{}", new.name);
-    let script = carry::writing(gzip, false);
-    let writer = carry::create_container(engine, helper, new, true, &script, &mark, &marks)?;
-    let filled = carry::fill(engine, &writer, feed);
-    remove_container(engine, &writer)?;
-    let error = match filled {
-        Ok((0, _)) => return Ok(()),
-        // Somebody made and filled one meanwhile.
-        Ok((NOT_EMPTY, _)) => return Err(already_there(&new.name)),
-        Ok((code, errors)) => io::Error::other(format!("writing it failed ({code}): {errors}")),
-        Err(error) => error,
+/// What to do about files that changed while they were read.
+fn say_changed(changed: Option<String>, care: Care, worker: &Worker) -> io::Result<()> {
+    let Some(changed) = changed else {
+        return Ok(());
     };
-    // Half a volume must not pass for a whole one.
-    engine.delete(&format!("/volumes/{}", new.name), &[])?;
-    Err(error)
+    if care != Care::AsIs {
+        return Err(io::Error::other(format!(
+            "its files changed during the copy: {changed}"
+        )));
+    }
+    for line in changed.lines() {
+        worker.say(line);
+    }
+    Ok(())
 }
 
 /// Opens a file to make a volume from, with its size and whether it is compressed, which
@@ -451,10 +463,14 @@ impl<'a> Progress<'a> {
     }
 
     fn add(&mut self, bytes: usize) -> io::Result<()> {
+        self.at(self.done + bytes as u64)
+    }
+
+    fn at(&mut self, bytes: u64) -> io::Result<()> {
         if self.worker.is_stopped() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        self.done += bytes as u64;
+        self.done = bytes;
         if let Some(total) = self.total {
             // A tar is a little larger than what is in it.
             let done = self.done.min(total);
@@ -470,26 +486,6 @@ impl<'a> Progress<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn names_that_docker_takes() {
-        for name in ["data", "shop_db-1.old", "0f"] {
-            assert!(is_name(name), "{name}");
-        }
-        for name in [
-            "",
-            "a",
-            ".hidden",
-            "-x",
-            "a/b",
-            "a b",
-            "caf\u{e9}",
-            "..",
-            "a?x",
-        ] {
-            assert!(!is_name(name), "{name}");
-        }
-    }
 
     #[test]
     fn a_copy_has_a_name_of_its_own() {
@@ -509,8 +505,9 @@ mod tests {
             "com.docker.volume.anonymous": "",
             "owner": "me",
         });
-        assert_eq!(labels_of_copy(&labels), json!({ "owner": "me" }));
-        assert_eq!(labels_of_copy(&Value::Null), Value::Null);
+        let owner = ("owner".to_owned(), "me".to_owned());
+        assert_eq!(labels_of_copy(&labels), HashMap::from([owner]));
+        assert!(labels_of_copy(&Value::Null).is_empty());
     }
 
     #[test]

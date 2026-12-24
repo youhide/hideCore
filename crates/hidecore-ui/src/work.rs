@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -67,8 +68,18 @@ impl Job {
         what: impl Into<String>,
         run: impl FnOnce(&Engine, &Worker) -> io::Result<()> + Send + 'static,
     ) -> Self {
+        Self::guest(doing, what, |engine, _, worker| run(engine, worker))
+    }
+
+    /// [`Self::docker`], also with where hideCore's daemon listens, through which the
+    /// guest's agent is asked.
+    pub fn guest(
+        doing: impl Into<SharedString>,
+        what: impl Into<String>,
+        run: impl FnOnce(&Engine, &Path, &Worker) -> io::Result<()> + Send + 'static,
+    ) -> Self {
         Self::new(doing, what, |sockets, worker| {
-            run(&Engine::connect(&sockets.docker)?, worker)
+            run(&Engine::connect(&sockets.docker)?, &sockets.control, worker)
         })
     }
 }

@@ -19,6 +19,7 @@ use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 use hidecore_guest::places::Engine;
+use hidecore_guest::volumes;
 use rustix::fs::{Mode, OFlags, open, openat};
 use rustix::mount::{
     MountFlags, MountPropagationFlags, UnmountFlags, mount_bind, mount_bind_recursive,
@@ -105,7 +106,23 @@ pub fn engine() -> io::Result<Engine> {
         containerd: run.join("docker/containerd/containerd.sock"),
         root: root(name)?,
         here: kept_here,
+        system: BASE.into(),
+        filling: filling(),
     })
+}
+
+/// Where volumes are filled: on the disk that Docker's are on.
+fn filling() -> PathBuf {
+    kept_at("docker", "/var/lib/hidecore").join("volumes")
+}
+
+/// Sees to the volumes that were being made when the VM went, before Docker looks at them.
+pub fn recover_volumes() {
+    let volumes = kept_at("docker", "/var/lib/docker").join("volumes");
+    match volumes::recover(&filling(), &volumes) {
+        Ok(done) => done.iter().for_each(|done| log!("{done}")),
+        Err(error) => log!("volumes that were being made: {error}"),
+    }
 }
 
 /// Where a path the docker environment keeps is on the data disk.

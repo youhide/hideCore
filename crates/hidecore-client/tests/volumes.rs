@@ -11,9 +11,10 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use hidecore_client::docker::Engine;
-use hidecore_client::testing::Daemon;
+use hidecore_client::testing::{Daemon, FakeDaemon};
 use hidecore_client::volumes::{self, Care};
 use hidecore_client::work::{self, News, Worker};
+use hidecore_core::model::EngineState;
 
 const BUSYBOX: &str = "public.ecr.aws/docker/library/busybox:stable";
 
@@ -26,14 +27,14 @@ enum Heard {
 
 /// Runs a job to its end, and stops it at the first news for which `stops` says so.
 fn run(
-    engine: &Engine,
+    daemon: &FakeDaemon,
     stops: impl Fn(&Heard) -> bool,
-    job: impl FnOnce(&Engine, &Worker) -> io::Result<()> + Send + 'static,
+    job: impl FnOnce(&Engine, &Path, &Worker) -> io::Result<()> + Send + 'static,
 ) -> (Vec<Heard>, io::Result<()>) {
     let (tell, told) = mpsc::channel();
-    let engine = engine.clone();
+    let sockets = daemon.sockets();
     let working = work::begin(
-        move |worker| job(&engine, worker),
+        move |worker| job(&Engine::connect(&sockets.docker)?, &sockets.control, worker),
         move |news| {
             let _ = tell.send(news);
         },
@@ -60,10 +61,10 @@ fn run(
 }
 
 fn whole(
-    engine: &Engine,
-    job: impl FnOnce(&Engine, &Worker) -> io::Result<()> + Send + 'static,
+    daemon: &FakeDaemon,
+    job: impl FnOnce(&Engine, &Path, &Worker) -> io::Result<()> + Send + 'static,
 ) -> io::Result<()> {
-    run(engine, |_| false, job).1
+    run(daemon, |_| false, job).1
 }
 
 fn steps(heard: &[Heard]) -> Vec<&str> {
@@ -117,6 +118,7 @@ fn files(folder: &Path) -> Vec<String> {
 #[ignore = "starts a Docker engine"]
 fn a_volume_goes_to_a_copy_and_to_files_and_back() {
     let docker = Daemon::start(&[]);
+    let daemon = FakeDaemon::start(&docker, EngineState::Running);
     let engine = Engine::connect(&docker.socket()).unwrap();
     let folder = tempfile::tempdir().unwrap();
 
@@ -134,8 +136,8 @@ fn a_volume_goes_to_a_copy_and_to_files_and_back() {
     docker.docker(&[&["volume", "create"], &labels[..], &["data"]].concat());
     fill(&docker.files("data"));
 
-    whole(&engine, |engine, worker| {
-        volumes::duplicate(engine, "data", "copy", Care::Unused, worker)
+    whole(&daemon, |engine, control, worker| {
+        volumes::duplicate(engine, control, "data", "copy", Care::Unused, worker)
     })
     .unwrap();
     check(&docker.files("copy"));
@@ -145,8 +147,8 @@ fn a_volume_goes_to_a_copy_and_to_files_and_back() {
     // Never over one that is there, empty or not.
     docker.docker(&["volume", "create", "empty"]);
     for name in ["copy", "empty"] {
-        let result = whole(&engine, move |engine, worker| {
-            volumes::duplicate(engine, "data", name, Care::Unused, worker)
+        let result = whole(&daemon, move |engine, control, worker| {
+            volumes::duplicate(engine, control, "data", name, Care::Unused, worker)
         });
         assert!(result.unwrap_err().to_string().contains("already"));
     }
@@ -156,9 +158,11 @@ fn a_volume_goes_to_a_copy_and_to_files_and_back() {
         let file = folder.path().join(name);
         let to = file.clone();
         let (heard, result) = run(
-            &engine,
+            &daemon,
             |_| false,
-            move |engine, worker| volumes::export(engine, "data", &to, gzip, Care::Unused, worker),
+            move |engine, control, worker| {
+                volumes::export(engine, control, "data", &to, gzip, Care::Unused, worker)
+            },
         );
         result.unwrap();
         let said = Heard::Line(format!("Saved {}", file.display()));
@@ -168,8 +172,8 @@ fn a_volume_goes_to_a_copy_and_to_files_and_back() {
         let list = Command::new("tar").arg("tf").arg(&file).output().unwrap();
         let list = String::from_utf8(list.stdout).unwrap();
         assert!(list.contains("./folder/file"), "{list}");
-        whole(&engine, move |engine, worker| {
-            volumes::import(engine, &file, "back", worker)
+        whole(&daemon, move |engine, control, worker| {
+            volumes::import(engine, control, &file, "back", worker)
         })
         .unwrap();
         check(&docker.files("back"));
@@ -184,14 +188,14 @@ fn a_volume_goes_to_a_copy_and_to_files_and_back() {
     for bytes in [&b"no tar at all, but some text"[..], &tar[..60_000]] {
         let broken = folder.path().join("broken");
         fs::write(&broken, bytes).unwrap();
-        let result = whole(&engine, move |engine, worker| {
-            volumes::import(engine, &broken, "broken", worker)
+        let result = whole(&daemon, move |engine, control, worker| {
+            volumes::import(engine, control, &broken, "broken", worker)
         });
         let error = result.unwrap_err().to_string();
         assert!(error.contains("writing it failed (2): tar:"), "{error}");
     }
-    let gone = whole(&engine, |engine, worker| {
-        volumes::duplicate(engine, "gone", "other", Care::Unused, worker)
+    let gone = whole(&daemon, |engine, control, worker| {
+        volumes::duplicate(engine, control, "gone", "other", Care::Unused, worker)
     });
     assert!(gone.unwrap_err().to_string().contains("no such volume"));
     assert_eq!(docker.volumes(), ["copy", "data", "empty"]);
@@ -202,7 +206,7 @@ fn a_volume_goes_to_a_copy_and_to_files_and_back() {
 #[ignore = "starts a Docker engine"]
 fn containers_that_write_stand_still_and_go_on() {
     let docker = Daemon::start(&[]);
-    let engine = Engine::connect(&docker.socket()).unwrap();
+    let daemon = FakeDaemon::start(&docker, EngineState::Running);
     let folder = tempfile::tempdir().unwrap();
     docker.have(BUSYBOX);
     let run_one = |name: &str, args: &[&str], mount: &str| {
@@ -220,9 +224,11 @@ fn containers_that_write_stand_still_and_go_on() {
 
     let duplicate = |to: &'static str, care| {
         run(
-            &engine,
+            &daemon,
             |_| false,
-            move |engine, worker| volumes::duplicate(engine, "data", to, care, worker),
+            move |engine, control, worker| {
+                volumes::duplicate(engine, control, "data", to, care, worker)
+            },
         )
     };
     let error = duplicate("copy", Care::Unused).1.unwrap_err().to_string();
@@ -231,18 +237,14 @@ fn containers_that_write_stand_still_and_go_on() {
     let (heard, result) = duplicate("paused", Care::Pause);
     result.unwrap();
     let steps = steps(&heard);
-    let steps: Vec<_> = steps
-        .iter()
-        .filter(|step| !step.starts_with("Docker"))
-        .collect();
     assert_eq!(
         steps,
         [
-            &"Pausing web",
-            &"Pausing db",
-            &"Copying data",
-            &"Resuming db",
-            &"Resuming web"
+            "Pausing web",
+            "Pausing db",
+            "Copying data",
+            "Resuming db",
+            "Resuming web"
         ]
     );
     assert_eq!(states(), all_run);
@@ -266,18 +268,22 @@ fn containers_that_write_stand_still_and_go_on() {
     fs::write(&to, "the one before").unwrap();
     let file = to.clone();
     let (heard, result) = run(
-        &engine,
+        &daemon,
         |heard| *heard == Heard::Part,
-        move |engine, worker| volumes::export(engine, "data", &file, false, Care::Pause, worker),
+        move |engine, control, worker| {
+            volumes::export(engine, control, "data", &file, false, Care::Pause, worker)
+        },
     );
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
     assert!(heard.contains(&Heard::Step("Resuming db".into())));
     assert_eq!(files(folder.path()), ["data.tar"]);
     assert_eq!(fs::read(&to).unwrap(), b"the one before");
     let (_, result) = run(
-        &engine,
+        &daemon,
         |heard| *heard == Heard::Part,
-        |engine, worker| volumes::duplicate(engine, "data", "half", Care::Stop, worker),
+        |engine, control, worker| {
+            volumes::duplicate(engine, control, "data", "half", Care::Stop, worker)
+        },
     );
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
     assert_eq!(states(), all_run);

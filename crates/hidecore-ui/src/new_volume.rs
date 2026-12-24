@@ -228,10 +228,12 @@ impl NewVolume {
         match (self.purpose.clone(), self.file.clone()) {
             (Purpose::New | Purpose::Import, None) => self.create(name, cx),
             (Purpose::New | Purpose::Import, Some(file)) => {
-                let job = Job::docker(
+                let job = Job::guest(
                     format!("Importing {name}"),
                     format!("import {name}"),
-                    move |engine, worker| volumes::import(engine, &file, &name, worker),
+                    move |engine, control, worker| {
+                        volumes::import(engine, control, &file, &name, worker)
+                    },
                 );
                 self.begin(job, cx);
             }
@@ -239,10 +241,12 @@ impl NewVolume {
                 let Some(care) = self.care(&from, cx) else {
                     return;
                 };
-                let job = Job::docker(
+                let job = Job::guest(
                     format!("Duplicating {from}"),
                     format!("duplicate {from}"),
-                    move |engine, worker| volumes::duplicate(engine, &from, &name, care, worker),
+                    move |engine, control, worker| {
+                        volumes::duplicate(engine, control, &from, &name, care, worker)
+                    },
                 );
                 self.begin(job, cx);
             }
@@ -312,10 +316,12 @@ impl NewVolume {
             return;
         };
         let gzip = self.gzip;
-        let job = Job::docker(
+        let job = Job::guest(
             format!("Exporting {volume}"),
             format!("export {volume}"),
-            move |engine, worker| volumes::export(engine, &volume, &to, gzip, care, worker),
+            move |engine, control, worker| {
+                volumes::export(engine, control, &volume, &to, gzip, care, worker)
+            },
         );
         self.begin(job, cx);
     }

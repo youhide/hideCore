@@ -1,6 +1,7 @@
 # 0016. Migrating copies between two Docker APIs, volumes through GNU tar
 
-- **Status:** Accepted
+- **Status:** Accepted; since [ADR 0044](0044-a-volume-is-copied-by-the-guest-s-own-tar.md) hideCore's side of a volume
+  needs no container
 - **Date:** 2026-12-21
 
 ## Context
@@ -76,9 +77,6 @@ It first plans, which changes nothing, and then copies what the plan says. Nothi
 - A volume defined by options that mount something (NFS, a bind, tmpfs) is
   defined again, without copying files. Volumes of other drivers are not
   copied.
-- The first volume needs the network, for about 30 MB on each side. An
-  interrupted run can leave the helper image in both engines, and later
-  runs then treat it as the user's.
-- Deleting a failed copy takes two calls, the container and then the volume.
-  Being killed exactly between them leaves a partial volume without its
-  mark.
+- The first volume needs the network, for about 30 MB in the other engine. An
+  interrupted run can leave the helper image there, and later runs then treat
+  it as the user's.

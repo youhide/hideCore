@@ -31,6 +31,7 @@ pub mod protocol;
 pub mod service;
 pub mod shared;
 pub mod subids;
+pub mod volumes;
 pub mod wsl;
 
 pub use config::Config;

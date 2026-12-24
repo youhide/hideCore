@@ -4,13 +4,14 @@
 //!
 //! - Images go through `docker save` and `docker load`'s own API calls, so
 //!   they keep their tags.
-//! - Volumes go from a `tar` in a container on one side to a `tar` in a
-//!   container on the other ([`carry`](crate::carry)).
+//! - Volumes go from a `tar` in a container on the source's side
+//!   ([`carry`](crate::carry)) to the agent in hideCore's guest
+//!   ([`tape`](crate::tape)).
 //!
 //! Nothing in the source is changed, and nothing the target already has is
-//! overwritten. A volume being copied is held by a container labelled
-//! [`LABEL`] until it is whole: finding one says that an earlier run was cut
-//! short there, and that volume starts over.
+//! overwritten. A volume is there only once it is whole. In older
+//! versions a container labelled [`LABEL`] held one that was being copied: finding
+//! such a container says that a run was cut short there, and that volume starts over.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -21,14 +22,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hidecore_core::paths::{docker_socket, is_pipe};
+use hidecore_core::volumes::NewVolume;
 use serde_json::{Value, json};
 
 use crate::answer::{COUNT, shown};
-use crate::carry::{self, CHANGED, Definition, Helper, NOT_EMPTY, remove_container};
+use crate::carry::{self, CHANGED, Definition, Helper, remove_container};
 use crate::context;
 use crate::docker::{Engine, Payload, text};
 use crate::model::array;
 use crate::show::Size;
+use crate::tape::Tape;
 
 /// On the containers that copy; its value is the volume's name.
 const LABEL: &str = "io.github.youhide.hidecore.migrate";
@@ -399,9 +402,11 @@ impl Watch<'_> {
 
 /// Copies what the plan says. Setting `stop` ends it soon, and leaves nothing
 /// half copied. What fails on its own is in the report, and the rest goes on.
+/// `control` is where the daemon in front of `target` listens.
 pub fn copy(
     source: &Side,
     target: &Side,
+    control: &Path,
     plan: &Plan,
     stop: &AtomicBool,
     tell: &mut dyn FnMut(Event),
@@ -424,8 +429,8 @@ pub fn copy(
         };
         report.add(item, copied, &mut watch);
     }
-    // Both engines need the image that copies only if something is copied.
-    let mut helpers = None;
+    // The source needs the image that copies only if something is copied.
+    let mut helper = None;
     for (volume, step) in &plan.volumes {
         let Some(item) = volume_item(volume, step) else {
             continue;
@@ -443,18 +448,28 @@ pub fn copy(
                     VolumeStep::StartOver(containers) => &containers[..],
                     _ => &[],
                 };
-                match helpers.get_or_insert_with(|| Helpers::fetch(source, target, &mut watch)) {
-                    Ok(helpers) => copy_volume(source, target, helpers, volume, stale, &mut watch),
+                match helper.get_or_insert_with(|| fetch_helper(source, &mut watch)) {
+                    Ok(helper) => {
+                        copy_volume(source, helper, target, control, volume, stale, &mut watch)
+                    }
                     Err(error) => Err(io::Error::other(error.to_string())),
                 }
             }
         };
         report.add(item, copied, &mut watch);
     }
-    if let Some(Ok(helpers)) = helpers {
-        helpers.remove(source, target);
+    if let Some(Ok(helper)) = helper {
+        helper.remove(&source.engine);
     }
     report
+}
+
+fn fetch_helper(source: &Side, watch: &mut Watch) -> io::Result<Helper> {
+    let Watch { tell, stop } = watch;
+    let pulls = || tell(Event::Prepares(source.name.clone()));
+    Helper::fetch(&source.engine, &source.name, pulls, || {
+        !stop.load(Ordering::Relaxed)
+    })
 }
 
 impl Report {
@@ -886,117 +901,31 @@ fn define_volume(target: &Side, volume: &Volume) -> io::Result<()> {
         .map(drop)
 }
 
-/// The image that copies, in both engines.
-struct Helpers {
-    source: Helper,
-    target: Helper,
-}
-
-impl Helpers {
-    fn fetch(source: &Side, target: &Side, watch: &mut Watch) -> io::Result<Self> {
-        let mut fetch = |side: &Side| {
-            let Watch { tell, stop } = &mut *watch;
-            let pulls = || tell(Event::Prepares(side.name.clone()));
-            Helper::fetch(&side.engine, &side.name, pulls, || {
-                !stop.load(Ordering::Relaxed)
-            })
-        };
-        Ok(Self {
-            source: fetch(source)?,
-            target: fetch(target)?,
-        })
-    }
-
-    fn remove(self, source: &Side, target: &Side) {
-        self.source.remove(&source.engine);
-        self.target.remove(&target.engine);
-    }
-}
-
+/// Copies one that the guest's agent fills on hideCore's side ([`tape`](crate::tape)): it is
+/// there once it is whole, and not before.
 fn copy_volume(
     source: &Side,
+    helper: &Helper,
     target: &Side,
-    helpers: &Helpers,
+    control: &Path,
     volume: &Volume,
     stale: &[String],
     watch: &mut Watch,
 ) -> io::Result<u64> {
-    let fresh = stale.is_empty();
-    if fresh {
-        // It may be hours since the plan.
-        if target
-            .engine
-            .find(&format!("/volumes/{}", volume.of.name))?
-            .is_some()
-        {
-            return Err(io::Error::other(format!(
-                "{} has a volume with that name now",
-                target.name
-            )));
-        }
-    } else {
-        let filters = json!({ "volume": [volume.of.name] }).to_string();
-        let users = target
-            .engine
-            .get("/containers/json", &[("all", "1"), ("filters", &filters)])?;
-        if let Some(user) = array(&users)
-            .iter()
-            .find(|container| container["Labels"][LABEL].is_null())
-        {
-            return Err(io::Error::other(format!(
-                "an earlier copy was cut short, and the container {} in {} uses what there is: \
-                 delete that container first",
-                text(&user["Names"][0]).trim_start_matches('/'),
-                target.name
-            )));
-        }
+    let name = volume.of.name.as_str();
+    if !stale.is_empty() {
+        remove_stale(target, name, stale)?;
     }
-    let marks = [(LABEL, volume.of.name.as_str())];
-    let container = |side: &Side, helper, writes, script: &str| {
-        carry::create_container(&side.engine, helper, &volume.of, writes, script, "", &marks)
+    let new = NewVolume {
+        name: name.to_owned(),
+        labels: carry::labels(&volume.of.labels),
     };
-    let script = carry::writing(false, !fresh);
-    let writer = container(target, &helpers.target, true, &script)?;
-    // The new container marks the volume from here on.
-    for container in stale {
-        remove_container(&target.engine, container)?;
-    }
-    let mut touched = true;
-    let copied =
-        container(source, &helpers.source, false, &carry::reading(false)).and_then(|reader| {
-            let copied = pipe(
-                (source, &reader),
-                (target, &writer),
-                volume,
-                &mut touched,
-                watch,
-            );
-            // It removes itself when it ends well.
-            let _ = remove_container(&source.engine, &reader);
-            copied
-        });
-    remove_container(&target.engine, &writer)?;
-    if copied.is_err() && touched {
-        // Half a volume must not pass for a whole one.
-        target
-            .engine
-            .delete(&format!("/volumes/{}", volume.of.name), &[])?;
-    }
-    copied
-}
-
-/// Runs both containers, the reader's output into the writer's input.
-/// `touched` turns false when the volume turned out to be someone else's.
-fn pipe(
-    (source, reader): (&Side, &str),
-    (target, writer): (&Side, &str),
-    volume: &Volume,
-    touched: &mut bool,
-    watch: &mut Watch,
-) -> io::Result<u64> {
+    let tape = Tape::make(control, new, false)?;
+    let marks = [(LABEL, name)];
+    let reader = carry::create_container(&source.engine, helper, &volume.of, false, &marks)?;
     let mut progress = Progress::new(watch);
-    let written = carry::fill(&target.engine, writer, |input| {
-        let (code, errors) = carry::drain(&source.engine, reader, |bytes| {
+    let copied = tape.fill(|input| {
+        let (code, errors) = carry::drain(&source.engine, &reader, |bytes| {
             input.write_all(bytes)?;
             progress.add(bytes.len())
         })?;
@@ -1015,18 +944,38 @@ fn pipe(
             ))),
         }
     });
-    match written? {
-        (0, _) => Ok(progress.done),
-        (NOT_EMPTY, _) => {
-            *touched = false;
-            Err(io::Error::other(format!(
-                "{} has a volume with that name now",
-                target.name
-            )))
-        }
-        (code, errors) => Err(io::Error::other(format!(
-            "writing it failed ({code}): {errors}"
-        ))),
+    // It removes itself when it ends well.
+    let _ = remove_container(&source.engine, &reader);
+    copied.map(|()| progress.done)
+}
+
+/// Deletes what an older version left of a volume when a copy was cut short, with the
+/// containers that say so.
+fn remove_stale(target: &Side, name: &str, containers: &[String]) -> io::Result<()> {
+    let filters = json!({ "volume": [name] }).to_string();
+    let users = target
+        .engine
+        .get("/containers/json", &[("all", "1"), ("filters", &filters)])?;
+    if let Some(user) = array(&users)
+        .iter()
+        .find(|container| container["Labels"][LABEL].is_null())
+    {
+        return Err(io::Error::other(format!(
+            "an earlier copy was cut short, and the container {} in {} uses what there is: \
+             delete that container first",
+            text(&user["Names"][0]).trim_start_matches('/'),
+            target.name
+        )));
+    }
+    // The volume goes last: until then its containers say what it is.
+    let (last, others) = containers.split_last().expect("one at least");
+    for container in others {
+        remove_container(&target.engine, container)?;
+    }
+    remove_container(&target.engine, last)?;
+    match target.engine.delete(&format!("/volumes/{name}"), &[]) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 

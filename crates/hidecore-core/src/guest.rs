@@ -25,6 +25,7 @@ use crate::costs::Inside;
 use crate::domains::Site;
 use crate::files::Place;
 use crate::machine::{Choices, Machine, NewMachine, Session, Share};
+use crate::volumes::VolumeJob;
 
 /// The vsock port the agent listens on.
 pub const AGENT_PORT: u32 = 1024;
@@ -33,7 +34,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 18;
+pub const GUEST_PROTOCOL_VERSION: u32 = 19;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -55,6 +56,9 @@ pub enum StreamTarget {
     Container { id: String, port: u16 },
     /// The files of a volume, an image, a container or a machine, in the frames of [`crate::files`].
     Files { place: Place },
+    /// Copies a volume, in the frames of [`crate::files`] with the messages of
+    /// [`crate::volumes`].
+    Volume { job: VolumeJob },
     /// A port a machine listens on, from inside its network. UDP is carried as
     /// for [`Self::UdpPort`].
     MachinePort {

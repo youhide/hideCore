@@ -3,7 +3,6 @@
 use std::io;
 use std::sync::Arc;
 
-use hidecore_core::files::Place;
 use hidecore_core::guest::{HostMessage, STREAM_PORT, StreamTarget};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{
@@ -89,7 +88,12 @@ async fn session<B: Backend>(
                 }
                 ClientMessage::Watch => return watch(client, engine).await,
                 ClientMessage::Files { place, wake } => {
-                    return files(client, engine, place, wake).await;
+                    let target = StreamTarget::Files { place };
+                    return ask_agent(client, engine, target, wake).await;
+                }
+                ClientMessage::Volume { job } => {
+                    let target = StreamTarget::Volume { job };
+                    return ask_agent(client, engine, target, true).await;
                 }
                 ClientMessage::Machines => ServerMessage::Machines {
                     machines: engine.machines().borrow().clone(),
@@ -171,13 +175,13 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
     }
 }
 
-/// Joins the client to the guest's agent, which reads the files (ADR 0020),
-/// until either leaves or the VM stops. Like watching, it is not use, unless
-/// the client says so with `wake`.
-async fn files<B: Backend>(
+/// Joins the client to the guest's agent, which reads files (ADR 0020) or
+/// copies a volume (ADR 0044), until either leaves or the VM stops. Like
+/// watching, it is not use, unless `wake` says so.
+async fn ask_agent<B: Backend>(
     mut client: Stream,
     engine: &Arc<Engine<B>>,
-    place: Place,
+    target: StreamTarget,
     wake: bool,
 ) -> io::Result<()> {
     let mut state = engine.state();
@@ -197,7 +201,6 @@ async fn files<B: Backend>(
             return send(&mut client, &ServerMessage::Error { message }).await;
         }
     };
-    let target = StreamTarget::Files { place };
     guest
         .write_all(&encode(&target).map_err(io::Error::other)?)
         .await?;
@@ -238,7 +241,9 @@ fn result(outcome: io::Result<()>) -> ServerMessage {
 
 #[cfg(test)]
 mod tests {
+    use hidecore_core::files::Place;
     use hidecore_core::machine::{Choices, NewMachine, Progress, Session};
+    use hidecore_core::volumes::VolumeJob;
     use hidecore_platform::ipc;
 
     use super::*;
@@ -353,6 +358,18 @@ mod tests {
         assert!(engine.quiet_for().is_some(), "looking is not use");
         engine.stop().await.expect("stops");
         assert_eq!(client.read(&mut [0; 8]).await.expect("reads"), 0);
+
+        // So is copying a volume, all along.
+        let volume = "db".to_owned();
+        let job = VolumeJob::Read {
+            volume,
+            gzip: false,
+        };
+        let (copying, _, reply) = ask(&engine, &ClientMessage::Volume { job }).await;
+        assert_eq!(reply, ServerMessage::Done);
+        assert_eq!(engine.status().state, EngineState::Running);
+        assert!(engine.quiet_for().is_none());
+        drop(copying);
 
         // Saving a copy is use.
         let (copying, reply) = open(true).await;

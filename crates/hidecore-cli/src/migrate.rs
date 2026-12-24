@@ -1,12 +1,19 @@
 //! `hidecore migrate`: what the copy from another engine says in a terminal.
 
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use hidecore_client::migrate::{self, Event, Plan, Report, Side};
 use hidecore_client::show::Size;
 
-pub fn run(source: &Side, target: &Side, dry_run: bool, anonymous_volumes: bool) -> io::Result<()> {
+pub fn run(
+    source: &Side,
+    target: &Side,
+    control: &Path,
+    dry_run: bool,
+    anonymous_volumes: bool,
+) -> io::Result<()> {
     let plan = migrate::plan(source, target, anonymous_volumes)?;
     for (volume, containers) in plan.in_use() {
         eprintln!(
@@ -18,7 +25,7 @@ pub fn run(source: &Side, target: &Side, dry_run: bool, anonymous_volumes: bool)
     let report = if dry_run {
         would(&plan)
     } else {
-        copy(source, target, &plan)
+        copy(source, target, control, &plan)
     };
     let (from, to) = (&source.name, &target.name);
     println!(
@@ -73,7 +80,7 @@ fn would(plan: &Plan) -> Report {
     report
 }
 
-fn copy(source: &Side, target: &Side, plan: &Plan) -> Report {
+fn copy(source: &Side, target: &Side, control: &Path, plan: &Plan) -> Report {
     // A line that writes over itself, only for a person: a log gets the
     // finished lines alone.
     let person = io::stderr().is_terminal();
@@ -86,6 +93,7 @@ fn copy(source: &Side, target: &Side, plan: &Plan) -> Report {
     migrate::copy(
         source,
         target,
+        control,
         plan,
         &AtomicBool::new(false),
         &mut |event| match event {
