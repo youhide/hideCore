@@ -40,6 +40,7 @@ It is there in every terminal opened after hideCore's first start. If yours does
 | `hidecore machine delete NAME` | Deletes it and everything in it, after asking |
 | `hidecore shell NAME` | A shell in it |
 | `hidecore shell NAME COMMAND` | One program in it. It ends as that program does, so scripts can use it |
+| `hidecore shell --root NAME` | The same as its `root`, with or without a command |
 | `hidecore ssh setup` | Lets `ssh` reach machines as `NAME.hidecore` |
 
 ## Remove
