@@ -7,7 +7,8 @@ use gpui::{
     Context, Entity, IntoElement, Modifiers, MouseButton, Pixels, Point, Render, Subscription,
     TestAppContext, VisualTestContext, Window, WindowAppearance, div, point, prelude::*, px, size,
 };
-use hidecore_client::live::Snapshot;
+use hidecore_client::live::{Far, Snapshot};
+use hidecore_client::remote::State;
 
 use crate::list::{self, Kind, List, ListEvent, Page};
 use crate::store::Store;
@@ -67,6 +68,35 @@ pub fn open<K: Kind>(
     cx.simulate_resize(size(px(900.), px(900.)));
     cx.run_until_parked();
     (trial, cx)
+}
+
+/// Turns the page into the one of another computer, `nas`.
+pub fn go_far<K: Kind>(trial: &Entity<Trial<K>>, cx: &mut VisualTestContext) {
+    let store = trial.read_with(cx, |trial, _| trial.store.clone());
+    store.update(cx, |store, cx| {
+        let far = Some(Far {
+            name: "nas".into(),
+            connection: State::Connected,
+            seen: None,
+        });
+        let now = Snapshot {
+            far,
+            ..store.snapshot().clone()
+        };
+        store.hear_for_a_test(now, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// What the menu of an item offers.
+pub fn menu_of<K: Kind>(
+    list: &Entity<List<K>>,
+    id: &str,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
+    list.update_in(cx, |list, window, cx| {
+        list.menu_for_a_test(vec![id.to_owned()], window, cx)
+    })
 }
 
 /// The middle of a row, counted from 0.

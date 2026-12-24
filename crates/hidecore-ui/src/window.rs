@@ -26,7 +26,7 @@ use crate::engines::Engines;
 use crate::icons::{Icon, icon};
 use crate::images::Images;
 use crate::layout::{Layout, Split, Splits};
-use crate::list::{Away, Kind, Line, List, ListEvent, Page};
+use crate::list::{Kind, Line, List, ListEvent, Page};
 use crate::machines::Machines;
 #[cfg(not(target_os = "macos"))]
 use crate::menu_bar::Early;
@@ -47,7 +47,7 @@ use crate::theme::Colors;
 use crate::updates::Updates;
 use crate::volumes::Volumes;
 use crate::welcome::{Welcome, WelcomeEvent};
-use crate::widgets::{Tone, button, caption, icon_button, pressable, strip};
+use crate::widgets::{button, caption, icon_button, pressable, strip};
 use crate::{
     CheckForUpdates, CloseWindow, FocusNext, FocusPrevious, OpenSettings, Search, ShowSection,
     ShowWelcome, ToggleSidebar, chrome,
@@ -163,6 +163,8 @@ pub struct MainWindow {
     /// The Docker of this computer.
     here: Docker,
     elsewhere: Option<Elsewhere>,
+    /// Other computers that the user turned away from before all was done or read.
+    left: Vec<Elsewhere>,
     engines: Entity<Engines>,
     machines: Entity<List<Machines>>,
     activity: Entity<Activity>,
@@ -360,6 +362,7 @@ impl MainWindow {
             search,
             here,
             elsewhere: None,
+            left: Vec::new(),
             engines,
             machines,
             activity,
@@ -391,7 +394,10 @@ impl MainWindow {
     fn follow<K: Kind>(list: &Entity<List<K>>, cx: &mut Context<Self>) -> [Subscription; 2] {
         [
             shown::subscribe(list, cx, Self::show_in_place),
-            cx.observe(list, |_, _, cx| cx.notify()),
+            cx.observe(list, |this, _, cx| {
+                this.let_go(cx);
+                cx.notify();
+            }),
         ]
     }
 
@@ -611,30 +617,38 @@ impl MainWindow {
     fn render_away(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement + use<>> {
         let colors = Colors::get(cx);
         let mut strips = Vec::new();
-        for (_, section) in Section::numbered() {
-            // Nothing is made or done on another computer.
-            let list = self.list_of(&self.here, section);
-            let lines = list.map(|list| list.lines(cx));
-            for Line { text, tone, of } in lines.unwrap_or_default() {
-                let mut actions = Vec::new();
-                if let (Tone::Failed, Away::Work(work)) = (tone, &of) {
-                    let work = work.clone();
-                    let dismiss = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        work.update(cx, |work, cx| work.dismiss(cx));
-                    };
-                    let dismiss = button("dismiss-away", "Dismiss", colors).on_click(dismiss);
-                    actions.push(dismiss.into_any_element());
+        for (docker, computer) in self.all_dockers() {
+            for (_, section) in Section::numbered() {
+                // The machines are only here.
+                if computer.is_some() && !section.is_docker() {
+                    continue;
                 }
-                let show = cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.choose_computer(None, cx);
-                    this.select(section, cx);
-                    if let Some(list) = this.list(section) {
-                        list.show(of.clone(), window, cx);
+                let Some(list) = self.list_of(docker, section) else {
+                    continue;
+                };
+                for line in list.lines(cx) {
+                    let mut actions = Vec::new();
+                    if let Some(dismiss) = list.dismiss(&line) {
+                        let dismiss = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                            dismiss(cx);
+                        };
+                        let dismiss = button("dismiss-away", "Dismiss", colors).on_click(dismiss);
+                        actions.push(dismiss.into_any_element());
                     }
-                });
-                let show = button("show-away", "Show", colors).on_click(show);
-                actions.push(show.into_any_element());
-                strips.push(strip(("away", strips.len()), text, tone, actions, colors));
+                    let Line { text, tone, of } = line;
+                    if let Some(there) = self.way_to(computer, cx) {
+                        let show = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.choose_computer(there.as_deref(), cx);
+                            this.select(section, cx);
+                            if let Some(list) = this.list(section) {
+                                list.show(of.clone(), window, cx);
+                            }
+                        });
+                        let show = button("show-away", "Show", colors).on_click(show);
+                        actions.push(show.into_any_element());
+                    }
+                    strips.push(strip(("away", strips.len()), text, tone, actions, colors));
+                }
             }
         }
         let settings = self.section == Section::Settings && !self.welcoming;
@@ -784,9 +798,9 @@ impl MainWindow {
         } else {
             0.
         };
-        let makes = self.list(self.section).and_then(|list| list.makes());
+        let makes = self.list(self.section).and_then(|list| list.makes(cx));
         let store = self.docker().store.read(cx);
-        let makes = makes.filter(|_| store.live().is_some() && store.elsewhere().is_none());
+        let makes = makes.filter(|_| store.live().is_some());
         let far = self.shown_elsewhere().filter(|_| self.section.is_docker());
         let far = far.map(|name| pane::elsewhere(name, colors));
         let new = makes.map(|label| {

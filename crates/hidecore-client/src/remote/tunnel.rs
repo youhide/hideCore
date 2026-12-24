@@ -172,6 +172,16 @@ pub struct Tunnel {
     hold: Option<ChildStdin>,
     ended: Arc<AtomicBool>,
     said: Arc<Mutex<Vec<u8>>>,
+    there: There,
+}
+
+/// What the other computer said of its Docker.
+#[derive(Clone, Debug, Default)]
+pub struct There {
+    /// A plain path.
+    pub socket: String,
+    /// Whether the user of the connection finds a `docker`.
+    pub has_command: bool,
 }
 
 impl Tunnel {
@@ -211,6 +221,7 @@ impl Tunnel {
             hold,
             ended: Arc::default(),
             said: Arc::default(),
+            there: There::default(),
         };
         let said = tunnel.said.clone();
         let errors = errors.expect("piped");
@@ -238,8 +249,10 @@ impl Tunnel {
             .write_all(format!("asked='{asked}'\n{FIND}").as_bytes());
 
         let until = Instant::now() + FOUND;
+        let mut has_command = true;
         let word = loop {
             match told.recv_timeout(LOOK) {
+                Ok(word) if word == "without" => has_command = false,
                 Ok(word) => break word,
                 Err(RecvTimeoutError::Disconnected) => return Err(tunnel.why()),
                 Err(RecvTimeoutError::Timeout) if !wants() => {
@@ -291,7 +304,15 @@ impl Tunnel {
                 _ => format!("Docker does not answer there: {error}"),
             })));
         }
+        tunnel.there = There {
+            socket,
+            has_command,
+        };
         Ok(tunnel)
+    }
+
+    pub fn there(&self) -> &There {
+        &self.there
     }
 
     pub fn has_ended(&self) -> bool {

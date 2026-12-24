@@ -154,9 +154,12 @@ impl NameForm {
             For::Tag => "Take Name",
             For::Push => "Take Name and Push",
         };
+        let store = self.store.read(cx);
+        let question = store.on_it(&format!("Take the name {name} from another image?"));
+        let go = store.on_it(go);
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!("Take the name {name} from another image?"),
+            &question,
             Some(&format!(
                 "The image that has it was made {made}. It stays, without this name."
             )),
@@ -216,15 +219,25 @@ impl NameForm {
             return Vec::new();
         };
         let line = |text: String| div().text_sm().child(text);
-        let word = |text: &'static str| div().text_xs().text_color(colors.muted).child(text);
+        let word = |text: SharedString| div().text_xs().text_color(colors.muted).child(text);
+        // As with a Docker context: the engine that pushes is given it.
+        let login = match self.store.read(cx).elsewhere() {
+            Some(far) => format!(
+                "The login for that registry that Docker has on this computer is given to the \
+                 Docker on {}.",
+                far.name
+            ),
+            None => "Docker's login for that registry is used.".to_owned(),
+        };
         let goes = (self.what == For::Push).then(|| {
             group("Where it goes", colors)
                 .child(line(format!("To {}, as {name}.", name.registry())))
                 .child(word(
                     "Whoever may read it there can get it: everybody, if it is public. It takes \
-                     the place of what has this name there.",
+                     the place of what has this name there."
+                        .into(),
                 ))
-                .child(word("Docker's login for that registry is used."))
+                .child(word(login.into()))
         });
         let holder = self.holder(&name, cx).map(|(_, own)| own);
         let here = match (holder, self.what) {
@@ -264,7 +277,7 @@ impl Render for NameForm {
             div().child(main_button("name-it", go, colors).on_click(go_on))
         };
         form::frame(
-            title.into(),
+            self.store.read(cx).on_it(&title).into(),
             self.problem.clone(),
             Content::Groups(groups),
             Some(foot),

@@ -226,7 +226,28 @@ impl Engine {
     }
 
     fn open(&self) -> io::Result<Socket> {
-        Socket::connect(&self.socket)
+        Socket::connect(&self.socket).map_err(|error| match error.kind() {
+            // The same as a socket nobody listens on, and not what Docker says of something
+            // that does not exist.
+            io::ErrorKind::NotFound => io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                format!("no engine answers at {}", self.socket.display()),
+            ),
+            _ => error,
+        })
+    }
+
+    /// Whether a container has this file. Nothing runs in it for that.
+    pub fn has_file(&self, container: &str, path: &str) -> io::Result<bool> {
+        let target = self.target(
+            &format!("/containers/{container}/archive"),
+            &[("path", path)],
+        );
+        match self.exchange("HEAD", &target, Payload::Nothing, Some(TELL)) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn exchange(

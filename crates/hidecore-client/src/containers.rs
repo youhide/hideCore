@@ -65,7 +65,7 @@ impl Published {
         let address = address.trim_start_matches('[').trim_end_matches(']');
         if !is_port || !(address.is_empty() || address.parse::<std::net::IpAddr>().is_ok()) {
             return Err(format!(
-                "“{host}” is not a port of this computer, such as 8080 or 127.0.0.1:8080"
+                "“{host}” is not a port, such as 8080 or 127.0.0.1:8080"
             ));
         }
         Ok(Self {

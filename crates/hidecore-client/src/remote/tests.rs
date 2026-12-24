@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use super::keep::Remote;
 use super::tunnel::Place;
 use super::{Address, State, Stuck};
-use crate::docker::Engine;
+use crate::docker::{Engine, Payload};
 use crate::live::{Action, Live};
 use crate::testing::Daemon;
 
@@ -424,21 +424,6 @@ fn the_lists_stay_when_the_server_goes() {
     eventually("the lists", || volumes(&live) == ["kept"]);
     assert_eq!((far(&live).name.as_str(), far(&live).seen), ("nas", None));
 
-    // Nothing is done there, whatever asks for it.
-    let (tell, told) = mpsc::channel();
-    let also = tell.clone();
-    live.act(Action::RemoveVolume("kept".to_owned()), move |done| {
-        tell.send(done.is_err()).unwrap();
-    });
-    live.docker(
-        |engine| engine.delete("/volumes/kept", &[]),
-        move |done| {
-            also.send(done.is_err()).unwrap();
-        },
-    );
-    assert!(told.recv().unwrap() && told.recv().unwrap());
-    assert_eq!(docker.volumes(), ["kept"]);
-
     server.fall();
     eventually("it is away", || {
         matches!(far(&live).connection, State::Away(_))
@@ -455,6 +440,118 @@ fn the_lists_stay_when_the_server_goes() {
     assert_eq!(far(&live).seen, None);
     drop(live);
     eventually("nothing is left", || server.left().is_empty());
+}
+
+/// Asks for something, and waits for how it went.
+fn ask(live: &Live, action: Action) -> std::io::Result<()> {
+    let (tell, told) = mpsc::channel();
+    live.act(action, move |done| tell.send(done).unwrap());
+    told.recv_timeout(Duration::from_secs(60)).unwrap()
+}
+
+#[test]
+fn a_lost_connection_is_named() {
+    use std::io::{Error, ErrorKind};
+
+    let said = |computer, error| crate::live::lost(computer, error).to_string();
+    let ended = || Error::from(ErrorKind::UnexpectedEof);
+    assert!(said(Some("nas"), ended()).contains("connection to nas was lost"));
+    assert_eq!(said(None, ended()), ended().to_string());
+    let refused = Error::new(ErrorKind::ConnectionRefused, "no engine answers");
+    assert_eq!(said(Some("nas"), refused), "there is no connection to nas");
+    // What may have been done is not said to be lost.
+    let unknown = said(Some("nas"), crate::answer::unknown(ended()));
+    assert!(unknown.contains("may have done it"), "{unknown}");
+}
+
+#[test]
+#[ignore = "needs root, sshd and dockerd"]
+fn what_is_asked_for_a_computer_is_done_there() {
+    let docker = Daemon::start(&[]);
+    for name in ["one", "two", "three", "four"] {
+        docker.docker(&["volume", "create", name]);
+    }
+    let mut server = Server::start("");
+    let place = Place::by(
+        &server.folder.path().join("run"),
+        vec![server.path("ssh_config").into()],
+    );
+    let address = format!("ssh://far{}", docker.socket().display());
+    let address = Address::parse(&address).unwrap();
+    let live = Live::far_at("nas", address, place.unwrap(), || {}).unwrap();
+    let connection = |live: &Live| live.snapshot().far.unwrap().connection;
+    // Before it is there, nothing is asked, and nothing waits to be.
+    let early = ask(&live, Action::RemoveVolume("one".to_owned())).unwrap_err();
+    assert!(
+        early.to_string().contains("no connection to nas"),
+        "{early}"
+    );
+    eventually("the lists", || live.snapshot().volumes.len() == 4);
+
+    ask(&live, Action::RemoveVolume("one".to_owned())).unwrap();
+    eventually("the list has it", || live.snapshot().volumes.len() == 3);
+    // What is hideCore's own is not Docker's there.
+    for own in [
+        Action::StopEngine,
+        Action::DeleteMachine("dev".to_owned()),
+        Action::OpenShell(crate::shell::Place::Machine("dev".to_owned())),
+    ] {
+        let refused = ask(&live, own).unwrap_err();
+        assert!(refused.to_string().contains("only its Docker"), "{refused}");
+    }
+
+    // What is under way is done to its end, also when nobody looks at that computer any more.
+    let (tell, told) = mpsc::channel();
+    let (go, wait) = mpsc::channel::<()>();
+    live.docker(
+        move |engine| {
+            engine.delete("/volumes/two", &[])?;
+            wait.recv().unwrap();
+            engine.delete("/volumes/three", &[])
+        },
+        move |done| tell.send(done).unwrap(),
+    );
+    eventually("the first half", || docker.volumes() == ["four", "three"]);
+    drop(live);
+    std::thread::sleep(Duration::from_millis(500));
+    go.send(()).unwrap();
+    told.recv_timeout(Duration::from_secs(60)).unwrap().unwrap();
+    assert_eq!(docker.volumes(), ["four"]);
+    eventually("nothing is left", || server.left().is_empty());
+
+    // An answer that was lost is not asked for again, and nobody says that nothing was done.
+    let place = Place::by(
+        &server.folder.path().join("run"),
+        vec![server.path("ssh_config").into()],
+    );
+    let address = format!("ssh://far{}", docker.socket().display());
+    let address = Address::parse(&address).unwrap();
+    let live = Live::far_at("nas", address, place.unwrap(), || {}).unwrap();
+    eventually("it is there again", || {
+        connection(&live) == State::Connected
+    });
+    docker.image("waits", "x");
+    let (tell, told) = mpsc::channel();
+    live.docker(
+        |engine| {
+            let container = serde_json::json!({ "Image": "waits", "Cmd": ["x"] });
+            let made = engine.post("/containers/create", &[], Payload::Json(&container))?;
+            let id = made["Id"].as_str().unwrap();
+            // It never comes: the container does not run.
+            let path = format!("/containers/{id}/wait");
+            engine.post(&path, &[("condition", "next-exit")], Payload::Nothing)
+        },
+        move |done| tell.send(done).unwrap(),
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    server.fall();
+    let lost = told.recv_timeout(Duration::from_secs(60)).unwrap();
+    let lost = lost.unwrap_err().to_string();
+    assert!(lost.contains("may have done it all the same"), "{lost}");
+    eventually("it is away", || matches!(connection(&live), State::Away(_)));
+    let late = ask(&live, Action::RemoveVolume("four".to_owned())).unwrap_err();
+    assert!(late.to_string().contains("no connection to nas"), "{late}");
+    assert_eq!(docker.volumes(), ["four"]);
 }
 
 #[test]

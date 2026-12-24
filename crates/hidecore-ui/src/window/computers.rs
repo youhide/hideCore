@@ -44,9 +44,15 @@ impl Docker {
         .flatten()
         .collect();
         // The lines at the foot tell how work goes that is out of sight.
-        subscriptions.push(cx.subscribe(&store, |_, _, _: &WorkNews, cx| cx.notify()));
+        subscriptions.push(cx.subscribe(&store, |this, _, _: &WorkNews, cx| {
+            this.let_go(cx);
+            cx.notify();
+        }));
         // The foot of the sidebar tells the engine's state.
-        subscriptions.push(cx.observe(&store, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&store, |this, _, cx| {
+            this.let_go(cx);
+            cx.notify();
+        }));
         Self {
             store,
             projects,
@@ -69,6 +75,17 @@ impl Docker {
             Section::Builds => &self.builds,
             Section::Machines | Section::Activity | Section::Settings => return None,
         })
+    }
+
+    /// Whether something is being done, or could not be, and was not read yet.
+    fn has_news(&self, cx: &App) -> bool {
+        let mut pages = Section::numbered().filter_map(|(_, section)| self.page(section));
+        self.store.read(cx).has_news() || pages.any(|page| page.has_news(cx))
+    }
+
+    /// Whether something is being done.
+    fn is_busy(&self, cx: &App) -> bool {
+        self.store.read(cx).is_busy(cx)
     }
 }
 
@@ -112,8 +129,15 @@ impl MainWindow {
             let Some((name, address)) = used.into_iter().find(|(one, _)| one == name) else {
                 return;
             };
-            let there = self.elsewhere.take();
-            let there = there.filter(|one| one.name == name && one.address == address);
+            if let Some(before) = self.elsewhere.take() {
+                self.left.push(before);
+            }
+            // Its connection may be there still. One whose connection has ended is not it.
+            let is_it = |one: &mut Elsewhere| {
+                let live = one.docker.store.read(cx).live().is_some();
+                live && one.name == name && one.address == address
+            };
+            let there = self.left.extract_if(.., is_it).next();
             let mut there = there.unwrap_or_else(|| {
                 let store = cx.new(|cx| Store::far(&name, address.clone(), cx));
                 Elsewhere {
@@ -127,12 +151,46 @@ impl MainWindow {
             (there.shows, there.ending) = (true, None);
             there.docker.store.update(cx, |store, _| store.look());
             self.elsewhere = Some(there);
+            self.let_go(cx);
         }
         let section = match self.section.is_docker() {
             true => self.section,
             false => Section::Containers,
         };
         self.select(section, cx);
+    }
+
+    /// Ends the connections to computers that the user turned away from, once nothing is being
+    /// done there. What failed stays until it was read.
+    pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
+        self.left.retain(|one| one.docker.has_news(cx));
+        for one in &self.left {
+            let store = &one.docker.store;
+            if store.read(cx).live().is_some() && !one.docker.is_busy(cx) {
+                store.update(cx, |store, _| store.hang_up());
+            }
+        }
+    }
+
+    /// The Docker of each computer that there may be news of, and the other computer that it
+    /// is of.
+    pub(super) fn all_dockers(&self) -> impl Iterator<Item = (&Docker, Option<&Elsewhere>)> {
+        let others = self.elsewhere.iter().chain(&self.left);
+        std::iter::once((&self.here, None)).chain(others.map(|one| (&one.docker, Some(one))))
+    }
+
+    /// What to choose to show a computer, or `None` if it cannot be shown any more.
+    pub(super) fn way_to(&self, computer: Option<&Elsewhere>, cx: &App) -> Option<Option<String>> {
+        let Some(computer) = computer else {
+            return Some(None);
+        };
+        let is_there = computer.docker.store.read(cx).live().is_some();
+        let used = self.engines.read(cx).in_use(cx);
+        let mut used = used.into_iter();
+        let is_used = used.any(|(name, address)| {
+            (name, address) == (computer.name.clone(), computer.address.clone())
+        });
+        (is_there && is_used).then(|| Some(computer.name.clone()))
     }
 
     fn end_unseen(cx: &mut Context<Self>) -> Task<()> {
@@ -144,13 +202,15 @@ impl MainWindow {
         })
     }
 
-    /// Ends the connection. If the window shows that computer, it goes back to this one.
+    /// Ends the connection, once nothing is being done there. If the window shows that
+    /// computer, it goes back to this one.
     fn forget_elsewhere(&mut self, cx: &mut Context<Self>) {
         let was_a_list = self.shown_elsewhere().is_some() && self.section.is_docker();
         if was_a_list {
             self.leave_list(cx);
         }
-        self.elsewhere = None;
+        self.left.extend(self.elsewhere.take());
+        self.let_go(cx);
         if was_a_list {
             self.select(self.section, cx);
         }

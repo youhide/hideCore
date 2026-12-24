@@ -339,15 +339,28 @@ fn what_failed_out_of_sight_is_there_to_be_changed(cx: &mut TestAppContext) {
     };
     cx.update(|_, cx| {
         let kept = Kept::get(cx);
-        kept.put(None, asked.clone());
-        assert!(kept.take(Some("web-id")).is_none());
+        kept.put(Which::default(), asked.clone());
+        // Another one, and one that was for another computer.
+        let web = Which {
+            id: Some("web-id".into()),
+            ..Which::default()
+        };
+        let nas = Which {
+            computer: Some("nas".into()),
+            ..Which::default()
+        };
+        assert!(kept.take(&web).is_none());
+        assert!(kept.take(&nas).is_none());
     });
     let form = form(&window, cx);
     assert_eq!(
         form.read_with(cx, |form, cx| form.asked(cx)).unwrap(),
         asked
     );
-    assert!(cx.update(|_, cx| Kept::get(cx).take(None)).is_none());
+    assert!(
+        cx.update(|_, cx| Kept::get(cx).take(&Which::default()))
+            .is_none()
+    );
 }
 
 #[gpui::test]
@@ -394,4 +407,45 @@ fn making_one_again_begins_with_what_it_has_and_asks(cx: &mut TestAppContext) {
     form.update_in(cx, |form, window, cx| form.read(settings(true), window, cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("run").is_none());
+}
+
+#[gpui::test]
+fn on_another_computer_it_has_volumes_and_no_folder(cx: &mut TestAppContext) {
+    let (window, cx) = show(cx);
+    let list = window.read_with(cx, |window, _| window.list.clone());
+    let store = list.read_with(cx, |list, _| list.store.clone());
+    store.update(cx, |store, cx| {
+        let far = Some(hidecore_client::live::Far {
+            name: "nas".into(),
+            connection: hidecore_client::remote::State::Connected,
+            seen: None,
+        });
+        store.hear_for_a_test(Snapshot { far, ..snapshot() }, cx);
+    });
+    let asked = |from: &str| Asked {
+        image: "nginx:2".into(),
+        mounts: vec![Mount {
+            source: from.into(),
+            target: "/data".into(),
+            read_only: false,
+            name: None,
+        }],
+        ..Asked::default()
+    };
+    let nas = Which {
+        computer: Some("nas".into()),
+        ..Which::default()
+    };
+    cx.update(|_, cx| Kept::get(cx).put(nas, asked("/home/ana/site")));
+    let form = form(&window, cx);
+    assert!(cx.debug_bounds("add-volume").is_some());
+    assert!(cx.debug_bounds("add-folder").is_none());
+    let refused = form.read_with(cx, |form, cx| form.asked(cx)).unwrap_err();
+    assert!(refused.contains("only a volume"), "{refused}");
+    press_on("run", cx);
+    assert!(
+        problem(&form, cx).contains("on nas"),
+        "{}",
+        problem(&form, cx)
+    );
 }

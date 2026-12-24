@@ -56,15 +56,24 @@ fn pull(name: &Name, platform: Option<&'static str>) -> Job {
 }
 
 /// The question before a pull that may take a name from an image here.
-fn pull_over(name: &str, window: &mut Window, cx: &mut App) -> impl Future<Output = bool> + use<> {
-    let question = format!("Pull {name} again?");
-    let lost = "An image here has this name. If the registry has another one by now, the name \
-                goes to that, and the one here stays without it.";
+fn pull_over(
+    store: &Entity<Store>,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl Future<Output = bool> + use<> {
+    let store = store.read(cx);
+    let (question, yes) = (
+        store.on_it(&format!("Pull {name} again?")),
+        store.on_it("Pull"),
+    );
+    let lost = "An image has this name already. If the registry has another one by now, the name \
+                goes to that, and the one that has it stays without it.";
     let answer = window.prompt(
         PromptLevel::Info,
         &question,
         Some(lost),
-        &[PromptButton::ok("Pull"), PromptButton::cancel("Cancel")],
+        &[PromptButton::ok(yes), PromptButton::cancel("Cancel")],
         cx,
     );
     async move { answer.await == Ok(0) }
@@ -73,7 +82,7 @@ fn pull_over(name: &str, window: &mut Window, cx: &mut App) -> impl Future<Outpu
 fn pull_again(label: &str, id: &str, name: &str) -> Offer {
     let (id, name) = (id.to_owned(), name.to_owned());
     let call = move |store: &Entity<Store>, window: &mut Window, cx: &mut App| {
-        let yes = pull_over(&name, window, cx);
+        let yes = pull_over(store, &name, window, cx);
         let (store, id, name) = (store.clone(), id.clone(), name.clone());
         cx.spawn(async move |cx| {
             if !yes.await {
@@ -91,7 +100,7 @@ fn pull_again(label: &str, id: &str, name: &str) -> Offer {
         })
         .detach();
     };
-    Offer::new(label.to_owned(), Does::Call(Rc::new(call)))
+    Offer::new(label.to_owned(), Does::Call(Rc::new(call))).anywhere()
 }
 
 impl Kind for Images {
@@ -108,6 +117,7 @@ impl Kind for Images {
         (Column::Created, "Created", Width::Fixed(130.)),
     ];
     const MAKES: &'static str = "Pull Image";
+    const ELSEWHERE: bool = true;
     const UNUSED: Option<&'static Leftovers> = Some(&Leftovers {
         what: What::Images,
         about: "No container is made of these, running or not.",
@@ -178,6 +188,7 @@ impl Kind for Images {
             Offer::edit(label, move |store, window, cx| {
                 NameForm::new(store, &image, what, window, cx)
             })
+            .anywhere()
         };
         let of_it = show::containers_of(image, &snapshot.containers).map(|one| {
             let event = ListEvent::Container(one.id.clone());

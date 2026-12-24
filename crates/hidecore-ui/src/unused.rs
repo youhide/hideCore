@@ -127,13 +127,15 @@ impl UnusedPane {
         if precious.is_empty() {
             return self.begin(chosen, cx);
         }
+        let store = self.store.read(cx);
         let question = format!("Delete {} with their data?", count(self.name, chosen.len()));
+        let (question, yes) = (store.on_it(&question), store.on_it("Delete"));
         let lost = format!("{}. {}", names(&precious), self.lost);
         let answer = window.prompt(
             PromptLevel::Warning,
             &question,
             Some(&lost),
-            &[PromptButton::ok("Delete"), PromptButton::cancel("Cancel")],
+            &[PromptButton::ok(yes), PromptButton::cancel("Cancel")],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -304,10 +306,11 @@ impl Render for UnusedPane {
         };
         let foot = (!self.chosen.is_empty()).then(|| {
             let label = format!("Delete {}", count(self.name, self.chosen.len()));
+            let label = self.store.read(cx).on_it(&label);
             let delete = cx.listener(|this, _: &ClickEvent, window, cx| this.delete(window, cx));
             div().child(danger_button("delete-unused", label, colors).on_click(delete))
         });
-        let title = format!("Unused {}", self.name);
+        let title = self.store.read(cx).on_it(&format!("Unused {}", self.name));
         form::frame(title.into(), None, content, foot, window, cx)
     }
 }

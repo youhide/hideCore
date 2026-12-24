@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-23
-- **Amended:** 2026-12-24, with steps 1 to 3 and 6 built. [What differs](#as-built) from the text below.
+- **Amended:** 2026-12-24, with steps 1 to 4 and 6 built. [What differs](#as-built) from the text below.
 
 ## Context
 
@@ -171,7 +171,7 @@ Each is useful by itself.
 
 ## As built
 
-Steps 1 to 3 and 6 are there. Where this says something else than the text above, this holds.
+Steps 1 to 4 and 6 are there. Where this says something else than the text above, this holds.
 
 - **It is off until the user sets one up, in Settings,** under "Other computers". There every context over
   `ssh://` is listed with a switch, and Add. Only one that is switched on is in the sidebar, and without any
@@ -187,11 +187,28 @@ Steps 1 to 3 and 6 are there. Where this says something else than the text above
 - **On Linux the sockets are in `$XDG_RUNTIME_DIR/hidecore-remote`.** In the home folder they would answer in a
   container that was given it. Without such a folder, and on macOS, they are in `~/.hidecore/run/remote`. What a
   killed app left there goes with the next connection.
-- **One connection at a time.** Choosing another computer ends the first at once, and going back to this one
-  ends it after five minutes, as closing the window does.
-- **Everything is only looked at:** no verbs, no shell, no **+**, no Files, no links. The menu of an item has its logs,
-  what leads to other pages, and the copies. Volumes have no sizes. Activity, Commands and Machines are not there.
-- An action for another computer's engine is refused in `live.rs` too, not only left out of the page.
+- **One computer is shown at a time.** Choosing another one ends the first connection at once, and going back to
+  this one ends it after five minutes, as closing the window does. **What is under way there goes on first:** the
+  connection stays until it is over. The foot of the window tells of it with the server's name, and of what failed
+  until that was read. Quitting asks about it.
+- **What only Docker is asked for can be done there:** start, stop, restart, pause, rename, delete, delete what
+  nothing uses, connect networks, run, pull, tag and push images, make volumes and networks. The server's name is in every
+  question, on every button and in every menu line that loses something, and in the title of every form.
+- **What touches this computer is left out:** folders and compose files, *Files*, saving and loading, a volume's copies
+  and exports, pages in the browser, builds, making a container again, updating a project. A new container takes
+  volumes and no folder. This holds by itself for what is added later: an item of a menu that calls code of its
+  own is not there unless it says that it is of use for a server. Volumes have no sizes. Activity, Commands and
+  Machines are not there.
+- **Each computer has its own lists and its own connection,** so what was asked for one cannot reach another. The
+  socket is in a folder that no other connection gets. `live.rs` refuses what is not Docker's, also if a page asked for it.
+- **Without a connection nothing is asked, and nothing waits to be.** The verbs come back with the connection.
+- **The shell is the user's own `ssh` with a terminal,** and `docker --host unix://SOCKET exec` over there, not
+  `docker --context NAME exec` here. Docker's command starts an `ssh` for each request, which asks for a code each time;
+  this one asks once, and goes to the socket that the lists are from. The container is named by its ID, and only words
+  that no shell can split are taken: anything else is refused. The server needs the `docker` command, and the app
+  says so where there is none.
+- **Pulling and pushing give the server the login** that Docker has here for that registry, as Docker's own command
+  does. The forms say so.
 - **Not on Windows.**
 
 ## What it needs of the shared files

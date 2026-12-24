@@ -44,6 +44,7 @@ impl Kind for Volumes {
         about: "No container has these, running or not. A project that was taken down may still have its data here, so those with a name are only deleted if you choose them.",
     });
     const MAKES: &'static str = "New Volume";
+    const ELSEWHERE: bool = true;
     const VERBS: usize = 1;
     const HINT: &'static str = "What containers keep in one stays when they are deleted.";
 

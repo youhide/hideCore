@@ -9,6 +9,7 @@
 use std::io;
 use std::path::Path;
 
+use crate::docker::Engine;
 use crate::remote::Address;
 
 /// hideCore's Docker context, always named: the current one may be another
@@ -25,33 +26,62 @@ pub enum Place {
     Machine(String),
     /// Another computer, by the user's own `ssh`, which asks there what it has to ask.
     Server(Address),
+    /// A container of another computer, the same way.
+    There(There),
+}
+
+/// A container on another computer, as the `docker` there is told of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct There {
+    pub address: Address,
+    /// What the user calls that computer.
+    pub computer: String,
+    /// The engine's socket there: another one may have a container of this name too.
+    pub socket: String,
+    pub id: String,
+    pub name: String,
+    /// Its shell. There is none to ask on the way whether it has another.
+    pub shell: &'static str,
+}
+
+impl There {
+    /// Bash where the image has it, and otherwise the shell nearly all have.
+    pub(crate) fn find_shell(&mut self, engine: &Engine) {
+        const BASH: &str = "/bin/bash";
+        self.shell = match engine.has_file(&self.id, BASH) {
+            Ok(true) => BASH,
+            _ => "sh",
+        };
+    }
 }
 
 impl Place {
-    fn name(&self) -> &str {
+    /// What it is called over the terminal, and in the name of a file.
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    fn name(&self) -> String {
         match self {
-            Self::Container(name) | Self::Machine(name) => name,
-            Self::Server(address) => address.host(),
+            Self::Container(name) | Self::Machine(name) => name.clone(),
+            Self::Server(address) => address.host().to_owned(),
+            Self::There(there) => format!("{} on {}", there.name, there.computer),
         }
     }
 
     /// Whether it is a name as Docker and hideCore give them.
     fn is_plain(&self) -> bool {
-        if let Self::Server(address) = self {
-            // An address is one already, but for what a terminal may split or a shell read.
-            let is_plain = |c: char| {
-                c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '+' | '@' | ':')
-            };
-            return address
-                .arguments()
-                .iter()
-                .all(|one| one.chars().all(is_plain));
+        match self {
+            Self::Container(name) | Self::Machine(name) => is_name(name),
+            // The shell here, the terminal and the shell there read the words, and none of
+            // them has anything to split or to take for its own.
+            Self::Server(_) => self.command().iter().all(|word| is_word(word)),
+            Self::There(there) => {
+                // The two names go into that of a file.
+                is_name(&there.id)
+                    && is_name(&there.name)
+                    && is_word(&there.computer)
+                    && !there.computer.contains('/')
+                    && self.command().iter().all(|word| is_word(word))
+            }
         }
-        let name = self.name();
-        name.starts_with(|c: char| c.is_ascii_alphanumeric())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
     }
 
     /// The command, whose first word is the program.
@@ -76,8 +106,50 @@ impl Place {
                 let ssh = std::iter::once("ssh".to_owned());
                 ssh.chain(address.arguments()).collect()
             }
+            Self::There(there) => {
+                // What the user has set for a shell of their own on that server is not for this:
+                // a command of its own, or ports that another `ssh` has already.
+                let ssh = [
+                    "ssh",
+                    "-t",
+                    "-o",
+                    "RemoteCommand=none",
+                    "-o",
+                    "ClearAllForwardings=yes",
+                ];
+                let host = format!("unix://{}", there.socket);
+                let docker = [
+                    "docker",
+                    "--host",
+                    &host,
+                    "exec",
+                    "--interactive",
+                    "--tty",
+                    &there.id,
+                    there.shell,
+                ];
+                let words = ssh.map(str::to_owned).into_iter();
+                let words = words.chain(there.address.arguments());
+                words.chain(docker.map(str::to_owned)).collect()
+            }
         }
     }
+}
+
+/// A name as Docker and hideCore give them.
+fn is_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// A word that means the same to every shell, and to a terminal that splits words again.
+fn is_word(word: &str) -> bool {
+    let is_plain = |c: char| {
+        c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '+' | '@' | ':' | '/' | '=')
+    };
+    !word.is_empty() && word.chars().all(is_plain)
 }
 
 /// The `hidecore` that belongs to this program, or else the one on the user's
@@ -127,7 +199,7 @@ mod script {
         let command: Vec<_> = place.command().iter().map(|word| quoted(word)).collect();
         let command = command.join(" ");
         let bin = quoted(&data_dir.join("bin").display().to_string());
-        let title = quoted(place.name());
+        let title = quoted(&place.name());
         format!(
             "#!/bin/sh\n\
              # Made by hideCore to open a shell. It removes itself.\n\
@@ -518,6 +590,64 @@ mod tests {
         assert!(words.last().unwrap().ends_with("nas"), "{words:?}");
         assert!(place.is_plain());
         assert!(of("ssh://[fe80::1]").is_plain());
+    }
+
+    #[test]
+    fn no_shell_can_split_the_words_for_another_computer() {
+        let there = There {
+            address: Address::parse("ssh://ana@nas:2222").unwrap(),
+            computer: "nas".to_owned(),
+            socket: "/run/user/1000/docker.sock".to_owned(),
+            id: "c0ffee".to_owned(),
+            name: "shop-web-1".to_owned(),
+            shell: "/bin/bash",
+        };
+        let place = Place::There(there.clone());
+        assert!(place.is_plain());
+        let words = place.command();
+        let host = words.iter().position(|word| word == "--").unwrap() + 1;
+        assert_eq!(
+            words[host..].join(" "),
+            "nas docker --host unix:///run/user/1000/docker.sock exec --interactive --tty c0ffee \
+             /bin/bash"
+        );
+        // A shell that gets them in one string has the same words again.
+        let output = Command::new("sh")
+            .args(["-c", &format!("printf '%s\\n' {}", words.join(" "))])
+            .output()
+            .unwrap();
+        let read = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(read.lines().collect::<Vec<_>>(), words);
+
+        let others = [
+            There {
+                id: "-it".into(),
+                ..there.clone()
+            },
+            There {
+                id: "a b".into(),
+                ..there.clone()
+            },
+            There {
+                name: "a;b".into(),
+                ..there.clone()
+            },
+            There {
+                computer: "$(x)".into(),
+                ..there.clone()
+            },
+            There {
+                computer: "../x".into(),
+                ..there.clone()
+            },
+            There {
+                socket: "/run/a b".into(),
+                ..there.clone()
+            },
+        ];
+        for other in others {
+            assert!(!Place::There(other.clone()).is_plain(), "{other:?}");
+        }
     }
 
     #[test]

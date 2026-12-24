@@ -8,7 +8,7 @@ use hidecore_core::model::EngineState;
 
 use super::*;
 use crate::list::{List, Page};
-use crate::trial::{Trial, answer, choose, failed, open, press, row};
+use crate::trial::{self, Trial, answer, choose, failed, open, press, row};
 
 fn image(name: &str, tags: &[&str]) -> Image {
     Image {
@@ -90,7 +90,7 @@ fn pulling_again_asks_first(cx: &mut TestAppContext) {
     assert_eq!(failed(&trial, cx), None);
     press(row(0), MouseButton::Right, cx);
     choose("menu: Pull Again…", cx);
-    answer("the one here stays without it", "Pull", cx);
+    answer("the one that has it stays without it", "Pull", cx);
     // How it goes is beside the list.
     assert!(beside(&trial, cx));
     let line = failed(&trial, cx).unwrap();
@@ -229,4 +229,38 @@ fn one_without_a_name_is_still_saved_and_tagged(cx: &mut TestAppContext) {
     assert!(beside(&trial, cx));
     let line = failed(&trial, cx).unwrap();
     assert!(line.starts_with("Could not save sha256:bare: "), "{line}");
+}
+
+#[gpui::test]
+fn on_another_computer_no_file_of_this_one_is_offered(cx: &mut TestAppContext) {
+    let (trial, cx) = show(cx);
+    trial::go_far(&trial, cx);
+    let list = list(&trial, cx);
+    let labels = trial::menu_of(&list, "sha256:nginx", cx);
+    for there in ["Run…", "Pull Again…", "Delete on nas…"] {
+        assert!(
+            labels.iter().any(|label| label == there),
+            "{there}: {labels:?}"
+        );
+    }
+    for here in ["Files", "Save"] {
+        assert!(
+            !labels.iter().any(|label| label.contains(here)),
+            "{labels:?}"
+        );
+    }
+
+    press(row(0), MouseButton::Right, cx);
+    choose("menu: Pull Again…", cx);
+    answer("Pull nginx:latest again on nas?", "Pull on nas", cx);
+    let line = failed(&trial, cx).unwrap();
+    assert!(
+        line.starts_with("Could not pull nginx:latest on nas: "),
+        "{line}"
+    );
+
+    cx.update(|window, cx| list.update(cx, |list, cx| list.make(window, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pull").is_some());
+    assert!(cx.debug_bounds("load").is_none());
 }

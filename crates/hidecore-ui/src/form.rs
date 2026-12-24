@@ -164,7 +164,7 @@ pub fn field(
 pub fn switch(
     id: &'static str,
     title: &'static str,
-    about: &'static str,
+    about: impl Into<SharedString>,
     on: bool,
     colors: Colors,
     press: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
@@ -182,7 +182,7 @@ pub fn switch(
                 .flex_1()
                 .min_w_0()
                 .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                .child(div().text_xs().text_color(colors.muted).child(about)),
+                .child(div().text_xs().text_color(colors.muted).child(about.into())),
         )
         .child(
             div()

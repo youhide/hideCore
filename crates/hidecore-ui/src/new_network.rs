@@ -117,6 +117,13 @@ impl Render for NewNetwork {
             this.outside = !this.outside;
             cx.notify();
         });
+        let store = self.store.read(cx);
+        let title = store.on_it("New network");
+        let own = store.elsewhere().map(|far| far.name.as_str());
+        let about_outside = format!(
+            "Off, its containers reach only each other: not the internet, and not {}.",
+            own.unwrap_or("this computer")
+        );
         let groups = vec![
             form::field(
                 "Name",
@@ -133,8 +140,7 @@ impl Render for NewNetwork {
             form::switch(
                 "outside",
                 "Reaches outside",
-                "Off, its containers reach only each other: not the internet, and not this \
-                 computer.",
+                about_outside,
                 self.outside,
                 colors,
                 |toggle| toggle.on_click(outside),
@@ -149,13 +155,6 @@ impl Render for NewNetwork {
         };
         let content = Content::Groups(groups);
         let problem = self.problem.clone();
-        form::frame(
-            "New network".into(),
-            problem,
-            content,
-            Some(foot),
-            window,
-            cx,
-        )
+        form::frame(title.into(), problem, content, Some(foot), window, cx)
     }
 }
