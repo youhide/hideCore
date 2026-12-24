@@ -238,7 +238,8 @@ struct Back {
 
 /// Finishes what a crash interrupted, in the folder of all machines, and returns what is of no
 /// use any more. What goes back to a snapshot has gone back or has not; the files the machine
-/// had until then are still to become the snapshot that was asked for.
+/// had until then are still to become the snapshot that was asked for. Where they cannot, they
+/// stay where they are.
 pub fn recover(machines: &Path) -> io::Result<Vec<PathBuf>> {
     let mut left = Vec::new();
     for entry in fs::read_dir(machines)? {
@@ -263,8 +264,13 @@ pub fn recover(machines: &Path) -> io::Result<Vec<PathBuf>> {
             )?;
             Ok(true)
         });
-        if !matches!(kept, Ok(true)) {
-            left.push(path);
+        match kept {
+            Ok(true) => {}
+            Ok(false) => left.push(path),
+            // It was not to go back to anything, or its machine is gone.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => left.push(path),
+            // What the user asked to keep may be in it.
+            Err(error) => eprintln!("hidecore-guest: {} stays: {error}", path.display()),
         }
     }
     Ok(left)

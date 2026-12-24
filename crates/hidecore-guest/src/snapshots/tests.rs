@@ -224,6 +224,27 @@ fn a_snapshot_never_takes_the_place_of_another() {
 }
 
 #[test]
+fn what_was_to_be_kept_is_not_deleted_where_it_cannot_be_put() {
+    let machines = machines();
+    let machine = machines.path().join(THE_MACHINE);
+    let beside = filled(machines.path(), &folder(&machine, "then").join(ROOT)).unwrap();
+    let place = beside.path().to_owned();
+    // Something has the name meanwhile.
+    fs::create_dir(folder(&machine, "kept")).unwrap();
+    let kept = Taken::new("kept", 2, Owner::Machine);
+    assert!(beside.become_files_of(&machine, Some(&kept)).is_err());
+    assert_eq!(time_of(&machine.join(ROOT)), "then");
+    for _ in 0..2 {
+        assert!(recover(machines.path()).unwrap().is_empty());
+        assert_eq!(time_of(&place.join(ROOT)), "now");
+    }
+    // It has its place as soon as that is free.
+    fs::remove_dir(folder(&machine, "kept")).unwrap();
+    assert!(recover(machines.path()).unwrap().is_empty());
+    check("back, and keep", machines.path(), true);
+}
+
+#[test]
 fn the_oldest_is_first_and_what_is_broken_is_left_out() {
     let machines = machines();
     let machine = machines.path().join(THE_MACHINE);
