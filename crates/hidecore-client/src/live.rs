@@ -137,6 +137,8 @@ pub struct Snapshot {
     pub lost_ports: Vec<LostPort>,
     /// Why Linux programs cannot open windows here, if they cannot.
     pub no_windows: Option<NoWindows>,
+    /// This computer's disk is nearly full.
+    pub little_room: bool,
     /// The text of `config.toml` that the daemon started with.
     pub config: Option<String>,
     /// The engine is away because its disk gives space back, whoever asked for that.
@@ -746,6 +748,7 @@ impl Shared {
                             || snapshot.https != status.https
                             || snapshot.lost_ports != status.lost_ports
                             || snapshot.no_windows != status.no_windows
+                            || snapshot.little_room != status.little_room
                             || snapshot.config != status.config
                             || snapshot.compacting != status.compacting
                             || *snapshot.machines != status.machines;
@@ -754,6 +757,7 @@ impl Shared {
                         snapshot.https = status.https;
                         snapshot.lost_ports = status.lost_ports;
                         snapshot.no_windows = status.no_windows;
+                        snapshot.little_room = status.little_room;
                         snapshot.config = status.config;
                         snapshot.compacting = status.compacting;
                         changed

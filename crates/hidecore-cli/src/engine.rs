@@ -15,6 +15,7 @@ use hidecore_core::model::{EngineState, EnvironmentKind, Https};
 use hidecore_core::open_files;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
+use hidecore_core::room;
 
 use hidecore_client::activity;
 use hidecore_client::config::{self, TEMPLATE};
@@ -317,6 +318,9 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
                 "stopped"
             }
         );
+    }
+    if status.little_room {
+        println!("{}", room::TEXT);
     }
     for lost in &status.lost_ports {
         println!("{}", why_lost(lost));

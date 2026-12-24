@@ -91,6 +91,9 @@ pub struct Status {
     /// The engine does not run because its disk is giving space back ([`crate::disk`]).
     #[serde(default)]
     pub compacting: bool,
+    /// This computer's disk is nearly full ([`crate::room`]).
+    #[serde(default)]
+    pub little_room: bool,
     /// What a start that takes long waits for.
     #[serde(default)]
     pub waits: Option<String>,

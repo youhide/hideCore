@@ -223,6 +223,10 @@ The macOS backend uses Virtualization.framework directly, through
   Freeing space inside the guest shrinks the file on the Mac: the data disk is
   mounted with `discard`, and Virtualization.framework passes it through. Once
   a day the agent trims all of it, for what a power off kept ext4 from saying.
+- **A full disk:** what a container prints is kept in three files of 100 MB at most, unless it has options of its
+  own. While the engine runs, the daemon looks every ten seconds at the room on the computer's disk, and says so
+  below 3 GB, in the app and in `hidecore status`: a disk of the engine that cannot grow fails in the middle of
+  a write, and Windows takes it away from WSL.
 - **Certificates:** what was added to the computer the engine trusts too. The daemon reads it at
   each start of the engine (`trust.rs`) and tells the agent, and Docker's environment waits for
   that before `dockerd` begins

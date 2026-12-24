@@ -32,6 +32,7 @@ pub mod model;
 pub mod open_files;
 pub mod paths;
 pub mod protocol;
+pub mod room;
 #[cfg(target_os = "linux")]
 pub mod service;
 pub mod shared;

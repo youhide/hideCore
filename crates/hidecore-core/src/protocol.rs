@@ -263,6 +263,7 @@ mod tests {
                 compacting: false,
                 waits: None,
                 no_windows: None,
+                little_room: false,
                 config: None,
                 vm: None,
                 kubernetes: Default::default(),

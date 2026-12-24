@@ -16,6 +16,7 @@ use gpui::{
     SharedString, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations,
     WindowOptions, div, point, prelude::*, px, size,
 };
+use hidecore_core::room;
 
 use self::computers::{Docker, Elsewhere};
 use crate::activity::Activity;
@@ -178,6 +179,8 @@ pub struct MainWindow {
     moved: Option<Placement>,
     settling: Option<Task<()>>,
     menu_bar: Entity<MenuBar>,
+    /// The user has read that this computer's disk is nearly full.
+    knows_of_room: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -335,6 +338,11 @@ impl MainWindow {
                     this.keep_place(cx);
                     Remembered::saved(cx)
                 }),
+                cx.observe(&here.store, |this, store, cx| {
+                    // Said again when it happens again.
+                    this.knows_of_room &= store.read(cx).snapshot().little_room;
+                    cx.notify();
+                }),
                 // Its line shows how giving space back goes.
                 cx.observe(&settings, |_, _, cx| cx.notify()),
                 // Its line shows how a copy goes while it is closed.
@@ -371,6 +379,7 @@ impl MainWindow {
             moved: None,
             settling: None,
             menu_bar,
+            knows_of_room: false,
         };
         this._subscriptions.extend(of_machines);
         // Where the user was the last time.
@@ -611,6 +620,21 @@ impl MainWindow {
     fn render_away(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement + use<>> {
         let colors = Colors::get(cx);
         let mut strips = Vec::new();
+        if self.here.store.read(cx).snapshot().little_room && !self.knows_of_room {
+            let images = cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.choose_computer(None, cx);
+                this.select(Section::Images, cx);
+            });
+            let images = button("room-images", "Show Images", colors).on_click(images);
+            let dismiss = cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.knows_of_room = true;
+                cx.notify();
+            });
+            let dismiss = button("dismiss-room", "Dismiss", colors).on_click(dismiss);
+            let actions = vec![dismiss.into_any_element(), images.into_any_element()];
+            let text = room::TEXT.to_owned();
+            strips.push(strip("little-room", text, Tone::Failed, actions, colors));
+        }
         for (_, section) in Section::numbered() {
             // Nothing is made or done on another computer.
             let list = self.list_of(&self.here, section);

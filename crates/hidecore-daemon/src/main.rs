@@ -81,8 +81,9 @@ mod run {
     use std::path::{Path, PathBuf};
     use std::process::ExitCode;
     use std::sync::Arc;
+    use std::time::Duration;
 
-    use hidecore_client::{config, context, logins};
+    use hidecore_client::{config, context, logins, migrate};
     use hidecore_core::config::WRONG_EXIT;
     use hidecore_core::data;
     use hidecore_core::login;
@@ -108,6 +109,9 @@ mod run {
         Args, commands, control, docker, files, https, machines, os, ports, returns, ssh, trust,
         web,
     };
+
+    /// How often it is looked how much room this computer's disk has left.
+    const ROOM: Duration = Duration::from_secs(10);
 
     pub async fn run(args: Args) -> io::Result<ExitCode> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
@@ -242,6 +246,13 @@ mod run {
             tokio::spawn(files::forward(engine.clone()));
         }
         tokio::spawn(engine.clone().watch_idle(config.idle.clone()));
+        // Where the engine's disk is.
+        #[cfg(windows)]
+        let on = paths.wsl_dir();
+        #[cfg(not(windows))]
+        let on = paths.data_dir.clone();
+        let free = move || migrate::free_space(&on);
+        tokio::spawn(engine.clone().watch_room(ROOM, free));
         tokio::spawn(machines::watch_idle(
             engine.clone(),
             config.idle.after,

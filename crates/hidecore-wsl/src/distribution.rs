@@ -313,13 +313,29 @@ impl Distribution {
                         boxed::first_complaint(console).unwrap_or(why),
                     )),
                     Ok(other) => Err(io::Error::other(format!("unexpected {other:?}"))),
-                    Err(_) if !words.is_empty() => Err(io::Error::other(format!("WSL: {words}"))),
+                    Err(_) if !words.is_empty() => Err(io::Error::other(explained(&words))),
                     Err(error) => Err(error),
                 }
             }
         }
     }
 }
+
+/// WSL's words, and what they come from where that is known.
+fn explained(words: &str) -> String {
+    // It cannot attach the disk of a distribution that Windows took from it.
+    let lost_disk = ["Error code: 6", "failure step: 2"];
+    let help = if lost_disk.iter().all(|one| words.contains(one)) {
+        LOST_DISK
+    } else {
+        ""
+    };
+    format!("{help}WSL: {words}")
+}
+
+const LOST_DISK: &str = "WSL cannot open hideCore's disk. Windows takes it away when the drive that \
+     it is on gets full. Free some space there, then restart the computer. Or run wsl --shutdown \
+     in a terminal, which ends all that runs in WSL, other distributions too. ";
 
 /// Deleting the distribution with all that is in it. It is asked about first, which changes
 /// nothing: one that hideCore did not make is refused then.
@@ -512,6 +528,18 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+
+    #[test]
+    fn a_disk_that_windows_took_is_explained() {
+        let words = "The distribution failed to start. Error code: 6, failure step: 2\nError code: \
+                     Wsl/Service/CreateInstance/E_FAIL";
+        let told = explained(words);
+        assert!(
+            told.starts_with(LOST_DISK) && told.ends_with(words),
+            "{told}"
+        );
+        assert_eq!(explained("Something else"), "WSL: Something else");
+    }
 
     /// As a launcher without the base system, which says so and does not wait to be asked.
     #[test]

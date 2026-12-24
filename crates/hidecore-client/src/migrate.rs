@@ -135,9 +135,9 @@ pub fn free_space(path: &Path) -> Option<u64> {
     disk.f_bavail.checked_mul(disk.f_frsize)
 }
 
-#[cfg(not(unix))]
-pub fn free_space(_: &Path) -> Option<u64> {
-    None
+#[cfg(windows)]
+pub fn free_space(path: &Path) -> Option<u64> {
+    hidecore_platform::windows::free_space(path).ok()
 }
 
 /// Where the engine called `from` listens: an engine hideCore knows, or any

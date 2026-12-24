@@ -7,8 +7,9 @@ use std::path::Path;
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle,
-    GetFileInformationByHandleEx, GetVolumeInformationW, GetVolumePathNameW,
+    BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetDiskFreeSpaceExW,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, GetVolumeInformationW,
+    GetVolumePathNameW,
 };
 use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
 
@@ -39,6 +40,23 @@ pub fn keeps_rights(path: &Path) -> io::Result<bool> {
         ))?;
     }
     Ok(can & FILE_PERSISTENT_ACLS != 0)
+}
+
+/// Bytes that the user may still fill on the drive that has the folder `path`.
+pub fn free_space(path: &Path) -> io::Result<u64> {
+    let path = wide(std::path::absolute(path)?);
+    let mut free = 0;
+    // SAFETY: the name ends with a zero, the answer lives until the call is over, and what is
+    // not asked for may be left out.
+    unsafe {
+        worked(GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &raw mut free,
+            null_mut(),
+            null_mut(),
+        ))?;
+    }
+    Ok(free)
 }
 
 /// Which file it is: of which drive, and of the files there. Another one that takes its name

@@ -23,6 +23,7 @@ use hidecore_core::machine;
 use hidecore_core::model::{
     Certificates, EngineState, Environment, EnvironmentKind, Https, LostPort, Status, VmUsage,
 };
+use hidecore_core::room;
 use hidecore_platform::ipc::{self, BlockingStream, Stream};
 use tokio::sync::{Mutex, RwLock, watch};
 
@@ -141,6 +142,7 @@ pub struct Engine<B: Backend> {
     /// The containers' ports that could not be opened here.
     lost_ports: watch::Sender<Vec<LostPort>>,
     no_windows: watch::Sender<Option<NoWindows>>,
+    little_room: watch::Sender<bool>,
     /// The containers that run, for the names they have.
     sites: std::sync::Mutex<Vec<Site>>,
     /// Held to write while a machine is put to sleep, and to read while a
@@ -182,6 +184,7 @@ impl<B: Backend> Engine<B> {
             machines: watch::Sender::new(Vec::new()),
             lost_ports: watch::Sender::new(Vec::new()),
             no_windows: watch::Sender::default(),
+            little_room: watch::Sender::default(),
             sites: Default::default(),
             sleep: RwLock::default(),
             domains: OnceLock::new(),
@@ -232,6 +235,7 @@ impl<B: Backend> Engine<B> {
             compacting: self.aside.borrow().is_some(),
             waits: self.waits.borrow().clone(),
             no_windows: self.no_windows.borrow().clone(),
+            little_room: *self.little_room.borrow(),
             config: self.config.lock().expect("never poisoned").clone(),
             vm: None,
             kubernetes: self.kubernetes.borrow().clone(),
@@ -652,6 +656,30 @@ impl<B: Backend> Engine<B> {
 
     pub fn no_windows(&self) -> watch::Receiver<Option<NoWindows>> {
         self.no_windows.subscribe()
+    }
+
+    /// Follows whether this computer's disk is nearly full.
+    pub fn little_room(&self) -> watch::Receiver<bool> {
+        self.little_room.subscribe()
+    }
+
+    /// Looks at the room that is left where the engine's disk is, for as long as the daemon
+    /// runs. `free` says how much that is, where the system does.
+    pub async fn watch_room(self: Arc<Self>, every: Duration, free: impl Fn() -> Option<u64>) {
+        loop {
+            if self.state.borrow().is_up()
+                && let Some(free) = free()
+            {
+                self.little_room.send_if_modified(|little| {
+                    let before = std::mem::replace(little, room::is_little(free, *little));
+                    if *little && !before {
+                        log!("{}", room::TEXT);
+                    }
+                    *little != before
+                });
+            }
+            tokio::time::sleep(every).await;
+        }
     }
 
     /// Nothing runs in a VM that is not there. The machines still are.
@@ -1500,5 +1528,31 @@ pub(crate) mod tests {
         assert_eq!(engine.status().state, EngineState::Running);
         assert!(!machine.paused.load(Ordering::SeqCst));
         assert_eq!(backend.boots.load(Ordering::SeqCst), boots);
+    }
+
+    #[tokio::test]
+    async fn little_room_is_told_once_and_only_of_an_engine_that_runs() {
+        use std::sync::atomic::AtomicU64;
+
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        let free = Arc::new(AtomicU64::new(room::LITTLE - 1));
+        let left = free.clone();
+        let every = Duration::from_millis(5);
+        let looks = move || Some(left.load(Ordering::SeqCst));
+        tokio::spawn(engine.clone().watch_room(every, looks));
+        let mut told = engine.little_room();
+        tokio::time::sleep(every * 10).await;
+        assert!(!engine.status().little_room);
+        engine.state.send_replace(EngineState::Running);
+        told.changed().await.unwrap();
+        assert!(engine.status().little_room);
+        // Nothing new while it stays about so.
+        told.borrow_and_update();
+        free.store(room::LITTLE + 1, Ordering::SeqCst);
+        tokio::time::sleep(every * 10).await;
+        assert!(!told.has_changed().unwrap());
+        free.store(room::LITTLE * 2, Ordering::SeqCst);
+        told.changed().await.unwrap();
+        assert!(!engine.status().little_room);
     }
 }
