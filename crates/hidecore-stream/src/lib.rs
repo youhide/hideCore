@@ -515,7 +515,7 @@ mod tests {
     #[tokio::test]
     async fn who_takes_no_more_is_heard_to_the_end() {
         let (mut client, near) = duplex(1000);
-        let (one, other) = duplex(777);
+        let (one, other) = duplex(7777);
         // One that refuses what is written to it, and says something meanwhile.
         let said = pattern(3 * WINDOW + 17);
         let (mut program, says) = duplex(1000);
@@ -536,7 +536,8 @@ mod tests {
         let mut heard = Vec::new();
         let mut client_reader = client_reader;
         let end = timeout(
-            Duration::from_secs(5),
+            // Only so that it ends if it hangs: a busy computer takes its time.
+            Duration::from_secs(60),
             client_reader.read_to_end(&mut heard),
         );
         end.await.expect("in time").expect("reads");

@@ -731,6 +731,7 @@ pub(crate) mod tests {
                 mounts: Vec::new(),
                 sites: self.sites.lock().unwrap().clone(),
                 machines: self.machines.lock().unwrap().clone(),
+                kubernetes: Default::default(),
             };
             let frame = encode(&message).unwrap();
             let mut feeds = self.feeds.lock().unwrap();

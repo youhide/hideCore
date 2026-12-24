@@ -396,7 +396,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       there: snapshot, back, copy and forget, for machines, in the command line and the app. Tried
       in QEMU on Debian 13 (ext4, copies) and Fedora 45 (Btrfs, clones); not yet on a Mac. The
       Mac's disk that clones is next, then volumes.*
-- [ ] Kubernetes (k3s) as an environment, off until asked for.
+- [ ] Kubernetes (k3s) as an environment, off until asked for
+      ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)).
 - [ ] Remote engines over SSH, in the app and through a context of their own. hideOS's
       computers (M10) need them.
 - [ ] Windows of graphical Linux programs, shown on the host.

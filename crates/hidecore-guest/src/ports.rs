@@ -16,6 +16,7 @@ use bollard::query_parameters::{EventsOptions, InspectImageOptions, ListContaine
 use futures_util::StreamExt;
 use hidecore_core::domains::{PROJECT_LABEL, Site};
 use hidecore_core::guest::{Exposure, Protocol, PublishedPort};
+use hidecore_core::kubernetes::{NAMESPACE_LABEL, POD_LABEL, is_system};
 use hidecore_guest::containers;
 use tokio::sync::watch;
 
@@ -34,8 +35,10 @@ pub struct Running {
     pub mounts: Vec<String>,
     /// The same, by container.
     pub mounted: Vec<Mounted>,
-    /// The containers themselves, for their names.
+    /// The containers themselves, for their names. Not those of pods.
     pub sites: Vec<Site>,
+    /// The pods of the user's.
+    pub pods: u32,
 }
 
 /// Starts watching; the receiver always holds what runs now.
@@ -123,6 +126,7 @@ async fn refresh(
     let mut mounts = BTreeSet::new();
     let mut mounted = Vec::new();
     let mut sites = Vec::new();
+    let mut pods = BTreeSet::new();
     for summary in containers {
         let Some(id) = summary.id else { continue };
         // A container may be gone between the list and its inspection.
@@ -131,6 +135,8 @@ async fn refresh(
         };
         let labels = container.config.as_ref();
         let labels = labels.and_then(|config| config.labels.as_ref());
+        let label = |name| labels.and_then(|labels| labels.get(name)).cloned();
+        let pod = label(POD_LABEL);
         let image = match &container.image {
             Some(image) if labels.is_some_and(|labels| labels.contains_key(PROJECT_LABEL)) => {
                 labels_of(docker, image).await
@@ -138,7 +144,13 @@ async fn refresh(
             _ => HashMap::new(),
         };
         let created = summary.created.unwrap_or(0);
-        sites.push(containers::site(&container, created, &image));
+        if let Some(pod) = pod {
+            if !is_system(&label(NAMESPACE_LABEL).unwrap_or_default()) {
+                pods.insert(pod);
+            }
+        } else {
+            sites.push(containers::site(&container, created, &image));
+        }
         let pid = container.state.and_then(|state| state.pid);
         for mount in container.mounts.unwrap_or_default() {
             if mount.typ.as_deref() == Some("bind")
@@ -173,6 +185,7 @@ async fn refresh(
         mounts: mounts.into_iter().collect(),
         mounted,
         sites,
+        pods: u32::try_from(pods.len()).unwrap_or(u32::MAX),
     };
     running.send_if_modified(|current| {
         if *current == found {

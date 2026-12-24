@@ -24,6 +24,7 @@ use crate::asks::Ask;
 use crate::costs::Inside;
 use crate::domains::Site;
 use crate::files::Place;
+use crate::kubernetes::{Cluster, Credentials, Room};
 use crate::machine::{Choices, Machine, MachineJob, Measured, NewMachine, Session, Share};
 use crate::volumes::VolumeJob;
 
@@ -34,7 +35,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 20;
+pub const GUEST_PROTOCOL_VERSION: u32 = 21;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -87,6 +88,11 @@ pub enum StreamTarget {
     /// The connection of the program behind an [`AgentMessage::Asked`]. The host
     /// says first, with an [`crate::asks::Answer`], what comes of it.
     Asked { id: u64 },
+    /// Turns the cluster on, or finds that it is (ADR 0038). The agent answers as for
+    /// [`Self::NewMachine`]. `places` are folders below which everything is the host's.
+    Kubernetes { places: Vec<String> },
+    /// The cluster's API, once it answers: the agent waits for one that is starting.
+    KubernetesApi,
 }
 
 /// The largest datagram a UDP stream carries: IPv4's limit.
@@ -195,6 +201,14 @@ pub enum HostMessage {
         name: String,
         snapshot: String,
     },
+    /// Turns the cluster off, and leaves nothing of it running (ADR 0038).
+    StopKubernetes,
+    /// The same, and deletes it with its volumes.
+    DeleteKubernetes,
+    /// Asks for [`AgentMessage::Kubernetes`].
+    KubernetesCredentials,
+    /// Asks what the cluster takes on the disk.
+    KubernetesRoom,
     /// Runs a program in the guest system and returns its output: for
     /// diagnostics and tests, never for the daemon's own work.
     Run {
@@ -251,6 +265,14 @@ pub enum AgentMessage {
         folders: Vec<String>,
         /// Every machine, whether it runs or not.
         machines: Vec<Machine>,
+        #[serde(default)]
+        kubernetes: Cluster,
+    },
+    /// Answers [`HostMessage::KubernetesRoom`].
+    KubernetesRoom(Room),
+    /// Answers [`HostMessage::KubernetesCredentials`].
+    Kubernetes {
+        credentials: Credentials,
     },
     /// Those of [`HostMessage::AreThere`] that are not.
     Missing {
@@ -675,6 +697,7 @@ mod tests {
             sites: Vec::new(),
             folders: Vec::new(),
             machines: Vec::new(),
+            kubernetes: Cluster::default(),
             ports: vec![PublishedPort {
                 port: 8080,
                 protocol: Protocol::Tcp,
@@ -684,7 +707,7 @@ mod tests {
         let json = serde_json::to_string(&ports).expect("serializes");
         assert_eq!(
             json,
-            r#"{"type":"containers","docker":true,"running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"folders":[],"machines":[]}"#
+            r#"{"type":"containers","docker":true,"running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"folders":[],"machines":[],"kubernetes":{"state":{"is":"off"},"pods":0,"kept":false}}"#
         );
         assert_eq!(
             serde_json::from_str::<AgentMessage>(&json).expect("parses"),

@@ -34,6 +34,8 @@ struct Done {
     unended: bool,
     /// The folders that were made for it, the innermost first.
     folders: Vec<PathBuf>,
+    /// It was only for `kubectl`, and goes with it.
+    for_kubectl: bool,
 }
 
 fn done_file(data_dir: &Path) -> PathBuf {
@@ -95,14 +97,43 @@ fn terminals(data_dir: &Path) -> (Option<PathBuf>, std::ffi::OsString) {
     (shell, path)
 }
 
-/// Whether a new terminal finds `docker`, whoever sees to that. It asks the user's
-/// shell, if hideCore knows how.
+/// Whether a new terminal finds `docker`, whoever sees to that.
 pub fn have_docker(data_dir: &Path, home: &Path) -> bool {
+    have(data_dir, home, "docker")
+}
+
+/// Whether a new terminal finds a command. It asks the user's shell, if hideCore knows how.
+pub fn have(data_dir: &Path, home: &Path, command: &str) -> bool {
     let (shell, path) = terminals(data_dir);
     match shell.filter(|shell| Startup::of(shell, home).is_some()) {
-        Some(shell) => finds(&shell, &path, &["docker"]),
-        None => are_on(&path, &["docker"]),
+        Some(shell) => finds(&shell, &path, &[command]),
+        None => are_on(&path, &[command]),
     }
+}
+
+/// As [`offer`], for the `kubectl` that came with Kubernetes.
+pub fn offer_kubectl(data_dir: &Path, home: &Path) -> io::Result<Found> {
+    let found = offer(data_dir, home, &["kubectl"])?;
+    if let (Found::Ours { new: true }, Some(mut done)) = (found, done(data_dir)) {
+        done.for_kubectl = true;
+        note(data_dir, &done)?;
+    }
+    Ok(found)
+}
+
+/// Takes that one away, and the line if it was there for nothing else.
+pub fn withdraw_kubectl(data_dir: &Path) -> io::Result<()> {
+    // The second one is of a download that was cut short.
+    for file in ["kubectl", "kubectl.new"] {
+        match fs::remove_file(folder(data_dir).join(file)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    if done(data_dir).is_some_and(|done| done.for_kubectl) {
+        withdraw(data_dir)?;
+    }
+    Ok(())
 }
 
 /// The names of what hideCore brings, as far as they are in its folder.
@@ -147,6 +178,22 @@ fn offer_to(
     if let Some(done) = &before
         && done.file.as_deref().is_some_and(has_line)
     {
+        if done.for_kubectl && commands != ["kubectl"] {
+            // Now it is for these too, if they are not found without it.
+            let found = match shell {
+                Some(shell) => finds(shell, path, commands),
+                None => are_on(path, commands),
+            };
+            if !found {
+                note(
+                    data_dir,
+                    &Done {
+                        for_kubectl: false,
+                        ..before.unwrap_or_default()
+                    },
+                )?;
+            }
+        }
         return Ok(Found::Ours { new: false });
     }
     let startup = shell.and_then(|shell| Startup::of(shell, home));
@@ -162,9 +209,13 @@ fn offer_to(
         return Ok(Found::No);
     };
     let done = startup.add(&folder(data_dir), home)?;
-    let text = serde_json::to_string(&done).map_err(io::Error::other)?;
-    crate::config::save(&done_file(data_dir), &text)?;
+    note(data_dir, &done)?;
     Ok(Found::Ours { new: true })
+}
+
+fn note(data_dir: &Path, done: &Done) -> io::Result<()> {
+    let text = serde_json::to_string(done).map_err(io::Error::other)?;
+    crate::config::save(&done_file(data_dir), &text)
 }
 
 /// Whether the line is where hideCore put it. It reads one file.
@@ -336,6 +387,7 @@ impl Startup {
         let unended = last.is_some_and(|last| *last != b'\n');
         file.write_all(format!("{}{line}", if unended { "\n" } else { "" }).as_bytes())?;
         Ok(Done {
+            for_kubectl: false,
             file: Some(self.file.clone()),
             made: before.is_none(),
             unended,

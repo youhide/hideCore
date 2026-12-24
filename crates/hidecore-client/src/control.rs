@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use hidecore_core::machine::Progress;
 use hidecore_core::model::Status;
 use hidecore_core::protocol::{
     ClientMessage, FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode,
@@ -12,6 +13,10 @@ use hidecore_core::protocol::{
 use hidecore_platform::ipc::BlockingStream as Socket;
 
 use crate::docker::Stopper;
+
+pub(crate) fn unexpected() -> io::Error {
+    io::Error::other("the daemon answered something else")
+}
 
 pub struct Client {
     /// Something else than requests goes here once one made it so.
@@ -116,6 +121,36 @@ impl Client {
         self.next()
     }
 
+    /// Asks for something that is answered once it is done.
+    pub(crate) fn done(&mut self, message: &ClientMessage) -> io::Result<()> {
+        match self.ask(message)? {
+            ServerMessage::Done => Ok(()),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// The same, for what takes long and tells how it goes.
+    pub(crate) fn follow(
+        &mut self,
+        message: &ClientMessage,
+        mut tell: impl FnMut(Progress),
+    ) -> io::Result<()> {
+        let mut answer = self.ask(message)?;
+        loop {
+            match answer {
+                ServerMessage::Progress {
+                    progress: Progress::Done,
+                } => return Ok(()),
+                ServerMessage::Progress {
+                    progress: Progress::Failed { message },
+                } => return Err(io::Error::other(message)),
+                ServerMessage::Progress { progress } => tell(progress),
+                _ => return Err(unexpected()),
+            }
+            answer = self.next()?;
+        }
+    }
+
     /// Asks to be told the engine's state, now and whenever it changes.
     /// [`Self::next_status`] waits for each; nothing else can be asked on
     /// this connection. It does not keep the VM awake.
@@ -132,7 +167,7 @@ impl Client {
     pub fn next_status(&mut self) -> io::Result<Status> {
         match self.next()? {
             ServerMessage::Status(status) => Ok(status),
-            _ => Err(io::Error::other("the daemon answered something else")),
+            _ => Err(unexpected()),
         }
     }
 

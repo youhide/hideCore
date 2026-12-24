@@ -168,13 +168,21 @@ impl Images {
         for image in list.images {
             let updated = image.updated_at.map_or(0, |time| time.seconds);
             if u64::try_from(updated).unwrap_or(0) < oldest {
-                let name = Name { name: image.name };
-                self.containerd
-                    .ask::<Nothing>("images.v1.Images/Delete", &name)
-                    .await?;
+                self.remove(&image.name).await?;
             }
         }
         Ok(())
+    }
+
+    /// Removes an image. What is no other one's goes from the disk with it.
+    pub async fn remove(&self, reference: &str) -> io::Result<()> {
+        let name = Name {
+            name: reference.to_owned(),
+        };
+        self.containerd
+            .ask::<Nothing>("images.v1.Images/Delete", &name)
+            .await
+            .map(drop)
     }
 
     /// Reads a manifest or a configuration, by its digest.

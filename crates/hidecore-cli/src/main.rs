@@ -14,6 +14,8 @@
 //!                     Linux machines
 //! hidecore shell NAME [COMMAND…]
 //!                     a shell or a program in one
+//! hidecore kubernetes on | off | delete | status
+//!                     a cluster of one node
 //! hidecore ssh setup  ssh NAME.hidecore, and what goes over it
 //! ```
 
@@ -28,6 +30,7 @@ macro_rules! println {
 mod engine;
 #[cfg(target_os = "linux")]
 mod keyring;
+mod kubernetes;
 mod machines;
 mod migrate;
 mod service;
@@ -157,6 +160,9 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    /// A Kubernetes cluster of one node, on hideCore's Docker.
+    #[command(subcommand)]
+    Kubernetes(kubernetes::KubernetesCommand),
     /// Linux machines for `ssh`, `scp`, `git` and editors: ssh ubuntu.hidecore.
     #[command(subcommand)]
     Ssh(machines::SshCommand),
@@ -189,6 +195,7 @@ fn run(command: Command) -> std::io::Result<ExitCode> {
         .expect("the data folder is in the home folder");
     match command {
         Command::Machine(command) => machines::run(command, &paths, home)?,
+        Command::Kubernetes(command) => kubernetes::run(command, &paths)?,
         Command::Ssh(command) => machines::ssh(command, &paths, home)?,
         Command::SshProxy { machine } => machines::ssh_proxy(machine, &paths)?,
         Command::Shell {

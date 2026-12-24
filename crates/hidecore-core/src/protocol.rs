@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::costs::Costs;
 use crate::files::Place;
+use crate::kubernetes::Room;
 use crate::machine::{Choices, Machine, MachineJob, Measured, NewMachine, Progress, Session};
 use crate::model::Status;
 use crate::volumes::VolumeJob;
@@ -105,6 +106,16 @@ pub enum ClientMessage {
         name: String,
         on: bool,
     },
+    /// Turns Kubernetes on (ADR 0038), now and whenever the engine starts. Answered as for
+    /// [`Self::NewMachine`].
+    TurnOnKubernetes,
+    /// Turns it off. The cluster is kept.
+    TurnOffKubernetes,
+    /// Turns it off and deletes the cluster with its volumes.
+    DeleteKubernetes,
+    /// Asks for [`ServerMessage::KubernetesRoom`]. An engine that sleeps is not woken for it:
+    /// then it is what the cluster took when it was looked at last.
+    KubernetesRoom,
     /// Leads to an SSH server in a machine, which is started if it does not run.
     /// Answered with [`ServerMessage::Done`]; from then on the connection is
     /// that server's.
@@ -134,6 +145,10 @@ pub enum ServerMessage {
     },
     Progress {
         progress: Progress,
+    },
+    /// What the cluster takes on the disk. `None`: there is none, or nobody looked yet.
+    KubernetesRoom {
+        room: Option<Room>,
     },
     /// The request was carried out.
     Done,
@@ -232,6 +247,7 @@ mod tests {
             kvm_refuses: false,
             config: None,
             vm: None,
+            kubernetes: Default::default(),
         })
     }
 

@@ -207,7 +207,7 @@ pub async fn ask<B: Backend>(engine: &Arc<Engine<B>>, message: HostMessage) -> i
     answer(agent, message).await
 }
 
-async fn answer(agent: Agent, message: HostMessage) -> io::Result<()> {
+pub async fn answer(agent: Agent, message: HostMessage) -> io::Result<()> {
     match reply(agent, message).await? {
         AgentMessage::Done => Ok(()),
         other => Err(io::Error::other(format!("unexpected {other:?}"))),

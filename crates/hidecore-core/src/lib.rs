@@ -21,6 +21,7 @@ pub mod domains;
 pub mod drives;
 pub mod files;
 pub mod guest;
+pub mod kubernetes;
 pub mod kvm;
 pub mod licenses;
 pub mod login;
