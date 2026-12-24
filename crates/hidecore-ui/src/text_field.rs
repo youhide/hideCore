@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use crate::icons::{Icon, icon};
+use crate::scroll_bar;
 use crate::shown;
 use crate::theme::Colors;
 use crate::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -567,8 +568,7 @@ impl Render for TextField {
         let entity = cx.entity();
         let focus_handle = self.focus_handle.clone();
         let laid_out = entity.clone();
-        div()
-            .id("text-field")
+        scroll_bar::shown_with_keyboard(div().id("text-field"))
             .role(if self.is_search {
                 Role::SearchInput
             } else {

@@ -118,15 +118,7 @@ impl Form for NewMachine {
         let config = config(snapshot);
         let free = machines::free_name(distro.id, &snapshot.machines);
         let name = cx.new(|cx| TextField::new(&free, "Name of the machine", window, cx));
-        let events = cx.subscribe(&name, |this: &mut Self, _, event, cx| match event {
-            TextFieldEvent::Edited => {
-                this.named = true;
-                this.problem = None;
-                cx.notify();
-            }
-            TextFieldEvent::Confirmed => {}
-            TextFieldEvent::Cancelled => cx.emit(FormEvent::Close),
-        });
+        let events = cx.subscribe_in(&name, window, Self::on_name);
         Self {
             store,
             distro,
@@ -171,6 +163,31 @@ impl Form for NewMachine {
 }
 
 impl NewMachine {
+    fn on_name(
+        &mut self,
+        name: &Entity<TextField>,
+        event: &TextFieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TextFieldEvent::Edited => {
+                self.named = true;
+                self.problem = None;
+                cx.notify();
+            }
+            // Enter does what the button does, where there is one. Leaving the field
+            // confirms too, and does nothing.
+            TextFieldEvent::Confirmed if name.read(cx).has_keyboard(window) => {
+                if self.allowed == Allowed::Yes {
+                    self.make(cx);
+                }
+            }
+            TextFieldEvent::Confirmed => {}
+            TextFieldEvent::Cancelled => cx.emit(FormEvent::Close),
+        }
+    }
+
     fn choose_distro(&mut self, distro: &'static Distro, cx: &mut Context<Self>) {
         self.distro = distro;
         self.release = distro.releases[0];
@@ -599,5 +616,50 @@ impl Render for NewMachine {
                     .map(|problem| problem_bar(problem, colors).pr_3().py_2()),
             )
             .child(div().flex_1().min_h_0().child(content))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext, WindowAppearance};
+
+    use super::*;
+    use crate::shown;
+
+    #[gpui::test]
+    fn enter_in_the_name_does_what_the_button_does(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Colors::of(WindowAppearance::Dark));
+            crate::text_field::bind_keys(cx);
+        });
+        let store = cx.new(|cx| Store::for_a_test(Default::default(), cx));
+        let (form, cx) = cx.add_window_view(|window, cx| {
+            shown::set(window, cx);
+            let form = NewMachine::new(store, window, cx);
+            form.focus(window, cx);
+            form
+        });
+        let problem = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let problem = form.read_with(cx, |form, _| form.problem.clone());
+            problem.unwrap_or_default()
+        };
+        let allow = |allowed, cx: &mut VisualTestContext| {
+            form.update(cx, |form, _| form.allowed = allowed);
+        };
+        // There is no button yet.
+        allow(Allowed::No, cx);
+        cx.simulate_input("no name");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(problem(cx), "");
+        allow(Allowed::Yes, cx);
+        cx.simulate_input("!");
+        // The keyboard went elsewhere.
+        cx.update(|window, cx| window.blur(cx));
+        assert_eq!(problem(cx), "");
+        cx.update(|window, cx| form.update(cx, |form, cx| form.focus(window, cx)));
+        cx.simulate_keystrokes("enter");
+        assert!(problem(cx).starts_with("The name: "));
+        form.read_with(cx, |form, _| assert!(form.going.is_none()));
     }
 }

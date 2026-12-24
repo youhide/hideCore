@@ -7,9 +7,10 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, CursorStyle, DispatchPhase, Div, ElementId, Entity, FocusHandle,
-    Hitbox, HitboxBehavior, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, RenderOnce, Role, ScrollHandle, SharedString,
-    UniformListScrollHandle, Window, canvas, div, fill, point, prelude::*, px, size,
+    Global, Hitbox, HitboxBehavior, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce, Role, ScrollHandle, SharedString,
+    Stateful, UniformListScrollHandle, Window, actions, canvas, div, fill, point, prelude::*, px,
+    size,
 };
 
 use crate::theme::Colors;
@@ -25,6 +26,42 @@ const SHORTEST: f32 = 28.;
 const LINE: f32 = 40.;
 /// What two pages have in common, to find the place again.
 const OVERLAP: f32 = 40.;
+
+actions!(
+    scroll_bar,
+    [
+        /// Asks what has the keyboard where it is, for the page around it to show it. It goes
+        /// from there outwards.
+        ShowFocused
+    ]
+);
+
+/// Where that is.
+struct Place(Bounds<Pixels>);
+
+impl Global for Place {}
+
+/// Makes a page around `element` scroll to it when the keyboard comes to it by a key.
+pub fn shown_with_keyboard(element: Stateful<Div>) -> Stateful<Div> {
+    let place = Rc::new(Cell::new(None));
+    let drawn = place.clone();
+    element
+        .relative()
+        .on_action(move |_: &ShowFocused, _, cx| {
+            if let Some(bounds) = place.get() {
+                cx.set_global(Place(bounds));
+            }
+            cx.propagate();
+        })
+        .child(
+            canvas(
+                move |bounds, _, _| drawn.set(Some(bounds)),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+}
 
 /// Content that scrolls and its bars.
 #[derive(IntoElement)]
@@ -101,6 +138,8 @@ struct State {
     /// Whether there is one across, which a list ends above: its last line would be
     /// under it.
     across: bool,
+    /// Who had the keyboard in the last frame.
+    focused: Option<FocusHandle>,
 }
 
 impl RenderOnce for Scrolling {
@@ -112,8 +151,24 @@ impl RenderOnce for Scrolling {
             drag: None,
             over: None,
             across: false,
+            focused: None,
         });
         let handle = self.handle.unwrap_or_else(|| state.read(cx).handle.clone());
+        let is_page = matches!(self.content, Content::Page(_));
+        let focused = window.focused(cx);
+        if is_page && state.read(cx).focused != focused {
+            state.update(cx, |state, _| state.focused = focused);
+            // Not under a pointer that has just pressed it.
+            if window.last_input_was_keyboard() {
+                // Once this frame is drawn, by which it knows where it is.
+                window.defer(cx, |window, cx| {
+                    if cx.has_global::<Place>() {
+                        cx.remove_global::<Place>();
+                    }
+                    window.dispatch_action(Box::new(ShowFocused), cx);
+                });
+            }
+        }
         let content = match self.content {
             Content::Page(content) => div()
                 .id("page")
@@ -138,7 +193,18 @@ impl RenderOnce for Scrolling {
             .min_w_0()
             .min_h_0()
             .child(content)
-            .child(bars(state.clone(), handle.clone(), colors));
+            .child(bars(state.clone(), handle.clone(), colors))
+            .when(is_page, |area| {
+                let handle = handle.clone();
+                area.on_action(move |_: &ShowFocused, window, cx| {
+                    if cx.has_global::<Place>() {
+                        let Place(place) = cx.remove_global();
+                        if show(&handle, place) {
+                            window.refresh();
+                        }
+                    }
+                })
+            });
         if !self.keys {
             return area;
         }
@@ -167,12 +233,7 @@ pub fn in_sight(handle: &ScrollHandle, wanted: &Rc<Cell<bool>>) -> impl IntoElem
             if !wanted.take() {
                 return;
             }
-            let view = handle.bounds();
-            let ends = |area: Bounds<Pixels>| (f32::from(area.top()), f32::from(area.bottom()));
-            let by = out_of_sight(ends(view), ends(part));
-            if by != 0. {
-                let along = Along::of(&handle, Axis::Down);
-                along.scroll(&handle, along.offset + by);
+            if show(&handle, part) {
                 window.defer(cx, |window, _| window.refresh());
             }
         },
@@ -181,6 +242,17 @@ pub fn in_sight(handle: &ScrollHandle, wanted: &Rc<Cell<bool>>) -> impl IntoElem
     .absolute()
     .inset_0()
     .size_full()
+}
+
+/// Scrolls as far as it takes for all of `part` to show. Returns whether it had to.
+fn show(handle: &ScrollHandle, part: Bounds<Pixels>) -> bool {
+    let ends = |area: Bounds<Pixels>| (f32::from(area.top()), f32::from(area.bottom()));
+    let by = out_of_sight(ends(handle.bounds()), ends(part));
+    if by != 0. {
+        let along = Along::of(handle, Axis::Down);
+        along.scroll(handle, along.offset + by);
+    }
+    by != 0.
 }
 
 /// How far to scroll for the part to show, with a little of what is beside it.
@@ -812,6 +884,71 @@ mod tests {
         });
         wanted.set(true);
         assert!(shows(cx));
+    }
+
+    /// A page of twenty buttons, longer than its place.
+    struct Buttons(ScrollHandle);
+
+    impl gpui::Render for Buttons {
+        fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let colors = Colors::get(cx);
+            let buttons = (0..20).map(|at| {
+                let button = crate::widgets::button(at, format!("Button {at}"), colors);
+                button.debug_selector(move || format!("button {at}"))
+            });
+            let page = page("buttons", "Buttons", div().p_4().children(buttons)).with(&self.0);
+            div()
+                .w(px(200.))
+                .h(px(200.))
+                .on_key_down(|event, window, cx| match event.keystroke.key.as_str() {
+                    "tab" if event.keystroke.modifiers.shift => window.focus_prev(cx),
+                    "tab" => window.focus_next(cx),
+                    _ => {}
+                })
+                .child(page)
+        }
+    }
+
+    #[gpui::test]
+    fn what_a_key_gives_the_keyboard_to_comes_into_sight(cx: &mut gpui::TestAppContext) {
+        const NAMES: [&str; 3] = ["button 0", "button 10", "button 19"];
+        cx.update(|cx| cx.set_global(Colors::of(gpui::WindowAppearance::Dark)));
+        let handle = ScrollHandle::new();
+        let (_, cx) = cx.add_window_view(|_, _| Buttons(handle.clone()));
+        let shows = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|window, _| window.refresh());
+            }
+            let view = handle.bounds();
+            NAMES.map(|name| {
+                let button = cx.debug_bounds(name).unwrap();
+                button.top() >= view.top() && button.bottom() <= view.bottom()
+            })
+        };
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus_next(cx));
+        // The page has it first, and then each button.
+        cx.simulate_keystrokes("tab");
+        assert_eq!(shows(cx), [true, false, false]);
+        for _ in 0..10 {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+        }
+        assert_eq!(shows(cx), [false, true, false]);
+        // Who scrolls away is left there.
+        to_top(&handle);
+        assert_eq!(shows(cx), [true, false, false]);
+        for _ in 0..9 {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+        }
+        assert_eq!(shows(cx), [false, false, true]);
+        for _ in 0..19 {
+            cx.simulate_keystrokes("shift-tab");
+            cx.run_until_parked();
+        }
+        assert_eq!(shows(cx), [true, false, false]);
     }
 
     #[gpui::test]
