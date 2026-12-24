@@ -4,8 +4,10 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use rustix::net::sockopt::socket_peercred;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
@@ -19,11 +21,18 @@ pub const PACKAGED: &str = "/usr/lib/hidecore";
 const SERVICE: &str = "hidecore.service";
 /// Its name for oxinit.
 const UNIT: &str = "hidecore";
+/// The first oxinit that can have it.
+const OXINIT: [u32; 3] = [0, 2, 3];
+/// The cgroup below the service's that the daemon runs in.
+const DAEMON: &str = "daemon";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Manager {
     Systemd,
     Oxinit,
+    /// An oxinit that does not know our unit's `subgroup`, and refuses the unit for it. The
+    /// daemon runs beside it, by itself.
+    OlderOxinit,
     /// Another one, or the user themselves. A daemon that runs is used as it is.
     Other,
 }
@@ -31,8 +40,18 @@ pub enum Manager {
 impl Manager {
     /// The one that has this user's services.
     pub fn current() -> Self {
-        let user = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-        Self::of(Path::new("/run"), user.as_deref())
+        // The settings ask each time they are drawn. The one that runs stays while the
+        // session does.
+        static CURRENT: OnceLock<Manager> = OnceLock::new();
+        *CURRENT.get_or_init(|| {
+            let user = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+            match Self::of(Path::new("/run"), user.as_deref()) {
+                Self::Oxinit if !oxctl(&["version"]).is_ok_and(|said| has_subgroups(&said)) => {
+                    Self::OlderOxinit
+                }
+                found => found,
+            }
+        })
     }
 
     fn of(run: &Path, user: Option<&Path>) -> Self {
@@ -44,6 +63,17 @@ impl Manager {
         } else {
             Self::Other
         }
+    }
+
+    /// Why hideCore is not a service of the user's here, for one that could be.
+    pub fn problem(self) -> Option<String> {
+        let [major, minor, patch] = OXINIT;
+        (self == Self::OlderOxinit).then(|| {
+            format!(
+                "hideCore runs by itself here, and does not come back alone if it breaks: as a \
+                 service it needs oxinit {major}.{minor}.{patch} or newer"
+            )
+        })
     }
 
     /// Whether the user can say that hideCore starts at login. oxinit starts what the
@@ -62,7 +92,7 @@ impl Manager {
                 asked.is_ok_and(|status| status.success())
             }
             Self::Oxinit => oxctl(&["status", UNIT]).is_ok_and(|said| is_up(&said)),
-            Self::Other => false,
+            Self::OlderOxinit | Self::Other => false,
         }
     }
 
@@ -72,7 +102,7 @@ impl Manager {
         let in_service = cgroup
             .lines()
             .any(|line| line.split('/').any(|part| part == SERVICE));
-        self != Self::Other && in_service
+        matches!(self, Self::Systemd | Self::Oxinit) && in_service
     }
 
     /// Starts the daemon of the app at `app`, in the place of one that it runs.
@@ -91,6 +121,10 @@ impl Manager {
                 let verb = if self.is_on() { "restart" } else { "start" };
                 oxctl(&[verb, UNIT]).map(drop)
             }
+            Self::OlderOxinit => self.start_apart(&daemon).map_err(|error| {
+                let why = self.problem().unwrap_or_default();
+                io::Error::other(format!("{error}. {why}"))
+            }),
             Self::Other => Err(io::Error::other(format!(
                 "nobody here is known to start hideCore: this computer has neither systemd nor \
                  oxinit for your services. Have your session start {}, in a cgroup that is yours, \
@@ -100,10 +134,31 @@ impl Manager {
         }
     }
 
+    /// Starts the daemon by itself, in a cgroup of its own where a service would have one.
+    fn start_apart(self, daemon: &Path) -> io::Result<()> {
+        // It is there before the daemon runs, which looks for its cgroup at once.
+        const RUN: &str = r#"echo $$ > "$1" && exec "$2""#;
+        let services = self.cgroups()?;
+        let services = services.ok_or_else(|| io::Error::other("oxinit has no cgroup"))?;
+        let own = services.join(SERVICE).join(DAEMON);
+        fs::create_dir_all(&own)?;
+        Command::new("/bin/sh")
+            .args(["-c", RUN, "sh"])
+            .args([&own.join("cgroup.procs"), daemon])
+            // Not the terminal's, which would end it when it closes.
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(drop)
+    }
+
     /// Has `clear` take away what a daemon that was killed left in the service's cgroup: its
     /// box's. Nothing can start there while it hands controllers on to others. A systemd
     /// before 258 cannot remove those that a machine's system made, which belong to its
-    /// users, and neither can oxinit.
+    /// users, and neither can oxinit. Both can start another beside those, below the
+    /// service's cgroup, but not every systemd.
     pub fn free(self, clear: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         // Where that cannot be told, the manager may start it all the same.
         let services = self.cgroups().ok().flatten();
@@ -127,9 +182,8 @@ impl Manager {
                 // An error is that it does not run.
                 let _ = oxctl(&["stop", UNIT]);
                 clear(&left)?;
-                // Before 0.2.2 it leaves the service's own as it is.
-                cgroups::take_back(&service)?;
             }
+            Self::OlderOxinit => clear(&left)?,
             Self::Other => {}
         }
         Ok(())
@@ -145,7 +199,7 @@ impl Manager {
                 let said = String::from_utf8_lossy(&asked.stdout).into_owned();
                 asked.status.success().then_some(said)
             }
-            Self::Oxinit => {
+            Self::Oxinit | Self::OlderOxinit => {
                 // Who listens there is oxinit, in a cgroup beside its services'.
                 let run = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
                 let pid = listener(&Path::new(&run).join("oxinit/control.sock"))?;
@@ -168,7 +222,7 @@ impl Manager {
                 unit_file()?.exists() || packaged.exists()
             }
             Self::Oxinit => oxctl(&["status", UNIT]).is_ok(),
-            Self::Other => false,
+            Self::OlderOxinit | Self::Other => false,
         })
     }
 
@@ -195,7 +249,7 @@ impl Manager {
                 }
                 Ok(())
             }
-            Self::Other => Ok(()),
+            Self::OlderOxinit | Self::Other => Ok(()),
         }
     }
 
@@ -220,7 +274,7 @@ impl Manager {
                 "start it with `hidecore start`, or in a service: systemd-run --user -p \
                  Delegate=yes hidecored"
             }
-            Self::Oxinit => {
+            Self::Oxinit | Self::OlderOxinit => {
                 "start it with `hidecore start`. If that does not help, the cgroup of your \
                  `oxinit --user` is not yours: what starts your session has to hand it to you"
             }
@@ -248,7 +302,7 @@ fn put(file: &Path, app: &Path, unit: impl FnOnce() -> io::Result<String>) -> io
 pub fn is_of(app: &Path) -> bool {
     let daemon = app.join("bin/hidecored");
     let (file, ours) = match Manager::current() {
-        Manager::Oxinit => (oxinit_file(), oxinit_unit(&daemon)),
+        Manager::Oxinit | Manager::OlderOxinit => (oxinit_file(), oxinit_unit(&daemon)),
         Manager::Systemd | Manager::Other => (unit_file(), unit(&daemon)),
     };
     match file.and_then(fs::read_to_string) {
@@ -349,9 +403,19 @@ pub fn oxinit_unit(daemon: &Path) -> io::Result<String> {
          \n\
          [service]\n\
          exec     = '\"{daemon}\"'\n\
+         subgroup = \"{DAEMON}\"\n\
          restart  = \"on-failure\"\n\
          stop-sec = \"30s\"\n"
     ))
+}
+
+/// Whether the oxinit that says this of itself, such as `oxinit 0.2.3`, knows `subgroup`.
+fn has_subgroups(said: &str) -> bool {
+    let version = said.split_whitespace().last().unwrap_or_default();
+    // Of `0.3.0-rc.1` too.
+    let version = version.split(['-', '+']).next().unwrap_or_default();
+    let numbers: Result<Vec<u32>, _> = version.split('.').map(str::parse).collect();
+    numbers.is_ok_and(|numbers| numbers.len() == 3 && numbers[..] >= OXINIT[..])
 }
 
 /// Whether `oxctl status` says that a unit runs, or is about to.
@@ -454,6 +518,31 @@ mod tests {
         assert_eq!(around, "/user.slice/user-1000/session-1");
         assert_eq!(beside("0::/\n").as_deref(), Some(""));
         assert_eq!(beside("1:cpu:/x\n"), None);
+    }
+
+    #[test]
+    fn which_oxinit_can_have_the_unit() {
+        for new in [
+            "oxinit 0.2.3\n",
+            "oxinit 0.2.10",
+            "oxinit 0.3.0-rc.1",
+            "oxinit 1.0.0",
+        ] {
+            assert!(has_subgroups(new), "{new}");
+        }
+        for old in [
+            "oxinit 0.2.2\n",
+            "oxinit 0.1.9",
+            "oxinit",
+            "",
+            "usage: oxctl",
+        ] {
+            assert!(!has_subgroups(old), "{old}");
+        }
+        let why = Manager::OlderOxinit.problem().unwrap();
+        assert!(why.contains("oxinit 0.2.3 or newer"), "{why}");
+        assert_eq!(Manager::Oxinit.problem(), None);
+        assert!(!Manager::OlderOxinit.asks_about_login());
     }
 
     #[test]

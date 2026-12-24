@@ -6,6 +6,7 @@ use std::io;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use hidecore_client::control::Client;
 use hidecore_core::autostart::{Autostart, LEAVE};
@@ -50,7 +51,7 @@ pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
         && folder.try_lock().is_err()
     {
         folder.lock()?;
-        if manager.is_on() {
+        if manager.is_on() || Client::is_current(&paths.control_socket) {
             return Ok(());
         }
     }
@@ -75,7 +76,13 @@ pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
         let launcher = app.join("guest/hidecore-guest");
         manager.free(|left| boxed::clear(&launcher, &paths.data_dir, left))?;
     }
-    manager.start(app)
+    manager.start(app)?;
+    if let Some(problem) = manager.problem() {
+        // Nobody else knows whether it runs, for a start that waits for this one.
+        Client::wait(&paths.control_socket, Duration::from_secs(30))?;
+        println!("{problem}.");
+    }
+    Ok(())
 }
 
 /// Stops the daemon. `false` where none runs.

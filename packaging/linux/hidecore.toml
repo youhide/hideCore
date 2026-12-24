@@ -3,5 +3,6 @@ description = "hideCore, containers without root"
 
 [service]
 exec     = '"/usr/lib/hidecore/bin/hidecored"'
+subgroup = "daemon"
 restart  = "on-failure"
 stop-sec = "30s"
