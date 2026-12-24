@@ -2966,7 +2966,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hidecore-appimage"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "backhand",
  "hidecore-core",
@@ -2976,7 +2976,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-bench"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "clap",
  "hidecore-platform",
@@ -2986,7 +2986,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-cli"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "async-io",
  "clap",
@@ -3005,7 +3005,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-client"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bollard",
  "hidecore-client",
@@ -3027,7 +3027,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "rustix",
  "serde",
@@ -3040,7 +3040,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-daemon"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64",
  "clap",
@@ -3071,7 +3071,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-grpc"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "h2",
  "http",
@@ -3081,7 +3081,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-guest"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bollard",
  "flate2",
@@ -3107,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-licenses"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "clap",
  "hidecore-core",
@@ -3122,7 +3122,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-platform"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -3148,7 +3148,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-session"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hidecore-core",
  "hidecore-platform",
@@ -3160,14 +3160,14 @@ dependencies = [
 
 [[package]]
 name = "hidecore-stream"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "hidecore-ui"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "embed-resource",
  "env_logger",
@@ -3193,7 +3193,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-update"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hidecore-appimage",
  "hidecore-client",
@@ -3212,7 +3212,7 @@ dependencies = [
 
 [[package]]
 name = "hidecore-wsl"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hidecore-core",
  "serde_json",
