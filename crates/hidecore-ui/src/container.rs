@@ -208,7 +208,10 @@ impl ContainerPane {
             let lost = |port| show::lost(port, &snapshot.lost_ports);
             let ports = container.ports.iter().map(|port| {
                 let text = show::port(port);
-                match show::port_address(port, &snapshot.lost_ports) {
+                // Something else answers on this computer's.
+                let here = snapshot.far.is_none();
+                let url = show::port_address(port, &snapshot.lost_ports);
+                match url.filter(|_| here) {
                     Some(url) => pane::link(text, url, colors),
                     None => div().child(text).into_any_element(),
                 }
@@ -334,6 +337,11 @@ impl Render for ContainerPane {
             .usage
             .map(|usage| format!("{} CPU · {}", show::percent(usage.cpus), Size(usage.memory)));
         let usage = usage.unwrap_or_default();
+        // Files are read by the agent, which is only in our own engine.
+        let is_far = self.store.read(cx).elsewhere().is_some();
+        let tabs = TABS.into_iter();
+        let tabs = tabs.filter(|(tab, _)| !(is_far && *tab == Tab::Files));
+        let tabs: Vec<_> = tabs.collect();
         div()
             .size_full()
             .flex()
@@ -342,12 +350,16 @@ impl Render for ContainerPane {
                 container.name.clone(),
                 Some(show::state(&container)),
                 usage,
-                Containers::verbs(&container),
-                self.store.read(cx).doing(Containers::NAME, &container.id),
+                pane::Can::of(
+                    self.store.read(cx),
+                    Containers::NAME,
+                    &container.id,
+                    Containers::verbs(&container),
+                ),
                 window,
                 cx,
             ))
-            .child(pane::tabs(&TABS, self.tab, Self::select, cx))
+            .child(pane::tabs(&tabs, self.tab, Self::select, cx))
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()
     }

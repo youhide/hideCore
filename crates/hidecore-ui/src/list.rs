@@ -11,6 +11,7 @@ mod doing;
 #[cfg(test)]
 mod tests;
 
+use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
@@ -28,7 +29,7 @@ use self::doing::OpenMenu;
 use crate::SelectAll;
 use crate::chosen::Chosen;
 use crate::engine;
-use crate::extra::{Extra, Offer};
+use crate::extra::{self, Extra, Offer};
 use crate::form::{Form, FormEvent};
 use crate::icons::Icon;
 use crate::menu::Menu;
@@ -163,6 +164,8 @@ pub trait Kind: Sized + 'static {
     /// In lower case and plural, such as `containers`.
     const NAME: &'static str;
     const COLUMNS: &'static [(Self::Column, &'static str, Width)];
+    /// The one that is not read from another computer, where that would cost too much.
+    const ONLY_HERE: Option<Self::Column> = None;
     /// How many of the columns stay next to the open pane.
     const BESIDE: usize = 2;
     /// What its **+** says, such as `New Network`.
@@ -314,10 +317,41 @@ impl<K: Kind> List<K> {
 
     /// What shows while there is no list to show.
     fn instead(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
-        if K::is_known(self.store.read(cx).snapshot()) {
+        let snapshot = self.store.read(cx).snapshot();
+        if snapshot.far.is_none() && K::is_known(snapshot) {
             return None;
         }
         engine::instead_of_list(&self.store, cx)
+    }
+
+    /// Whether it is of another computer, where nothing is done.
+    fn only_looks(&self, cx: &App) -> bool {
+        self.store.read(cx).elsewhere().is_some()
+    }
+
+    /// What can be done to an item now.
+    fn verbs(&self, item: &K::Item, cx: &App) -> Vec<Verb> {
+        if self.only_looks(cx) {
+            return Vec::new();
+        }
+        K::verbs(item)
+    }
+
+    /// What else its menu offers.
+    fn extras(&self, item: &K::Item, cx: &App) -> Vec<Extra> {
+        let extras = K::extras(item, self.store.read(cx).snapshot());
+        if self.only_looks(cx) {
+            return extra::only_looking(extras);
+        }
+        extras
+    }
+
+    /// The width of the buttons.
+    fn actions(&self, cx: &App) -> Width {
+        if self.only_looks(cx) {
+            return Width::Fixed(8.);
+        }
+        K::actions(self.is_narrow())
     }
 
     /// Whether the list has only part of the width.
@@ -329,7 +363,10 @@ impl<K: Kind> List<K> {
     pub fn set_on_screen(&mut self, on_screen: bool, cx: &mut Context<Self>) {
         self.on_screen = on_screen;
         if on_screen {
-            K::opened(self.store.read(cx));
+            // Sizes take a server long: Docker reads every file for them.
+            if !self.only_looks(cx) {
+                K::opened(self.store.read(cx));
+            }
         } else {
             self.menu = None;
         }
@@ -576,7 +613,7 @@ impl<K: Kind> List<K> {
         let verbs = if busy.is_some() {
             Vec::new()
         } else {
-            let mut verbs = K::verbs(item);
+            let mut verbs = self.verbs(item, cx);
             verbs.retain(|verb| *verb != Verb::Shell || !self.is_narrow());
             verbs
         };
@@ -597,7 +634,7 @@ impl<K: Kind> List<K> {
         table::row(index, self.shown.len(), label.join(", "), selected, colors)
             .children(cells)
             .child(
-                table::cell(K::actions(self.is_narrow()))
+                table::cell(self.actions(cx))
                     .pr_0()
                     .flex()
                     .justify_end()
@@ -629,6 +666,9 @@ impl<K: Kind> List<K> {
     /// What an empty page says, and the button that makes the first one.
     fn render_nothing(&self, cx: &mut Context<Self>) -> gpui::Div {
         let colors = Colors::get(cx);
+        if let Some(far) = self.store.read(cx).elsewhere() {
+            return engine::message(format!("No {} on {}", K::NAME, far.name), "", colors);
+        }
         let message = engine::message(format!("No {} yet", K::NAME), K::HINT, colors);
         let make = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.make(window, cx);
@@ -664,7 +704,7 @@ impl<K: Kind> List<K> {
         table::row(count, count + 1, format!("{name}, {DOING}"), false, colors)
             .flex_none()
             .children(cells)
-            .child(table::cell(K::actions(self.is_narrow())).pr_0())
+            .child(table::cell(self.actions(cx)).pr_0())
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.make(window, cx);
             }))
@@ -673,11 +713,15 @@ impl<K: Kind> List<K> {
     fn render_table(&self, cx: &mut Context<Self>) -> impl IntoElement + use<K> {
         let colors = Colors::get(cx);
         // Next to the pane there is room for the essential.
-        let columns: &'static [_] = if self.is_narrow() {
-            &K::COLUMNS[..K::BESIDE]
+        let is_far = self.store.read(cx).elsewhere().is_some();
+        let most = if self.is_narrow() {
+            K::BESIDE
         } else {
-            K::COLUMNS
+            K::COLUMNS.len()
         };
+        let columns = K::COLUMNS.iter().copied();
+        let columns = columns.filter(|(column, ..)| !is_far || Some(*column) != K::ONLY_HERE);
+        let columns: Rc<[_]> = columns.take(most).collect();
         let headers: Vec<_> = columns
             .iter()
             .map(|&(column, title, width)| {
@@ -692,15 +736,18 @@ impl<K: Kind> List<K> {
         let rows = uniform_list(
             K::NAME,
             count,
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |now| now.as_secs() as i64);
-                range
-                    // The list may have shrunk since it was laid out.
-                    .filter(|index| *index < this.shown.len())
-                    .map(|index| this.row(index, columns, now, cx))
-                    .collect::<Vec<_>>()
+            cx.processor({
+                let columns = columns.clone();
+                move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |now| now.as_secs() as i64);
+                    range
+                        // The list may have shrunk since it was laid out.
+                        .filter(|index| *index < this.shown.len())
+                        .map(|index| this.row(index, &columns, now, cx))
+                        .collect::<Vec<_>>()
+                }
             }),
         )
         .track_scroll(&self.scroll)
@@ -722,9 +769,9 @@ impl<K: Kind> List<K> {
             .child(
                 table::header_row(colors)
                     .children(headers)
-                    .child(table::cell(K::actions(self.is_narrow())).pr_0()),
+                    .child(table::cell(self.actions(cx)).pr_0()),
             )
-            .children(new.as_ref().map(|name| self.new_row(name, columns, cx)))
+            .children(new.as_ref().map(|name| self.new_row(name, &columns, cx)))
             .child(
                 table::body("table", K::NAME, count, &self.focus, colors)
                     .key_context(KEY_CONTEXT)
@@ -782,9 +829,16 @@ impl<K: Kind> Derived for K {}
 impl<K: Kind> Render for List<K> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
+        let lost = engine::lost(&self.store, cx);
         let content = match self.instead(cx) {
             Some(instead) => instead,
-            None => self.render_table(cx).into_any_element(),
+            None => {
+                // What was seen last is no longer what is.
+                let is_old = lost.is_some();
+                let table = div().size_full().child(self.render_table(cx));
+                let table = table.when(is_old, |table| table.opacity(0.55));
+                table.into_any_element()
+            }
         };
         div()
             .size_full()
@@ -800,6 +854,7 @@ impl<K: Kind> Render for List<K> {
                     )),
                 )
             }))
+            .children(lost)
             .child(div().flex_1().min_h_0().child(content))
             .children(self.menu.as_ref().map(|menu| menu.view.clone()))
     }

@@ -93,7 +93,7 @@ impl Rgb {
 }
 
 /// What a theme gives: its two base colors, and the terminal palette's red,
-/// green, yellow and accent (colors 1 to 4).
+/// green, yellow and accent (colors 1 to 4), and cyan (6).
 struct Theme {
     background: u32,
     foreground: u32,
@@ -101,6 +101,7 @@ struct Theme {
     green: u32,
     yellow: u32,
     accent: u32,
+    cyan: u32,
 }
 
 const DRACULA: Theme = Theme {
@@ -110,6 +111,7 @@ const DRACULA: Theme = Theme {
     green: 0x50fa7b,
     yellow: 0xf1fa8c,
     accent: 0xbd93f9,
+    cyan: 0x8be9fd,
 };
 
 const ALUCARD: Theme = Theme {
@@ -119,6 +121,7 @@ const ALUCARD: Theme = Theme {
     green: 0x14710a,
     yellow: 0x846e15,
     accent: 0x644ac9,
+    cyan: 0x036a96,
 };
 
 /// The colors of the interface.
@@ -140,6 +143,8 @@ pub struct Colors {
     /// Something is on its way, or on hold.
     pub waiting: Hsla,
     pub bad: Hsla,
+    /// The name of another computer, and nothing else: what it is with is not here.
+    pub far: Hsla,
 }
 
 impl Global for Colors {}
@@ -214,6 +219,7 @@ impl Colors {
             good: state(theme.green),
             waiting: state(theme.yellow),
             bad: state(theme.red),
+            far: state(theme.cyan),
         }
     }
 }

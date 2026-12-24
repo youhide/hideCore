@@ -2,6 +2,7 @@
 //! an open item beside it. Each has its part of the row at the top, which is
 //! the window's title bar too.
 
+mod computers;
 #[cfg(feature = "pictures")]
 mod pictures;
 
@@ -16,10 +17,12 @@ use gpui::{
     WindowOptions, div, point, prelude::*, px, size,
 };
 
+use self::computers::{Docker, Elsewhere};
 use crate::activity::Activity;
 use crate::builds::Builds;
 use crate::containers::Containers;
 use crate::engine;
+use crate::engines::Engines;
 use crate::icons::{Icon, icon};
 use crate::images::Images;
 use crate::layout::{Layout, Split, Splits};
@@ -29,6 +32,7 @@ use crate::machines::Machines;
 use crate::menu_bar::Early;
 use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
+use crate::pane;
 use crate::placement::Placement;
 use crate::projects::Projects;
 use crate::quit;
@@ -97,6 +101,11 @@ impl Section {
             .enumerate()
     }
 
+    /// Whether it is about what Docker holds, and so is there for every computer's.
+    fn is_docker(self) -> bool {
+        Self::GROUPS[0].1.contains(&self)
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Projects => "Projects",
@@ -150,14 +159,11 @@ pub struct MainWindow {
     /// Has the sidebar scroll to the selected section, once.
     show_section: Rc<Cell<bool>>,
     focus_handle: FocusHandle,
-    store: Entity<Store>,
     search: Entity<TextField>,
-    projects: Entity<List<Projects>>,
-    containers: Entity<List<Containers>>,
-    images: Entity<List<Images>>,
-    volumes: Entity<List<Volumes>>,
-    networks: Entity<List<Networks>>,
-    builds: Entity<List<Builds>>,
+    /// The Docker of this computer.
+    here: Docker,
+    elsewhere: Option<Elsewhere>,
+    engines: Entity<Engines>,
     machines: Entity<List<Machines>>,
     activity: Entity<Activity>,
     settings: Entity<Settings>,
@@ -265,27 +271,16 @@ impl MainWindow {
         let menu_bar = cx.new(|cx| MenuBar::new(store.clone(), cx));
         let search =
             cx.new(|cx| TextField::new("", section.search_hint(), window, cx).into_search());
-        let projects = cx.new(|cx| List::new(store.clone(), cx));
-        let containers = cx.new(|cx| List::new(store.clone(), cx));
-        let images = cx.new(|cx| List::new(store.clone(), cx));
-        let volumes = cx.new(|cx| List::new(store.clone(), cx));
-        let networks = cx.new(|cx| List::new(store.clone(), cx));
-        let builds = cx.new(|cx| List::new(store.clone(), cx));
+        let here = Docker::new(store.clone(), cx);
+        let engines = cx.new(Engines::new);
         let machines = cx.new(|cx| List::new(store.clone(), cx));
         let activity = cx.new(|cx| Activity::new(store.clone(), window, cx));
         let updates = cx.new(|cx| Updates::new(store.clone(), cx));
         let welcome = cx.new(|cx| Welcome::new(store.clone(), cx));
-        let settings = cx.new(|cx| Settings::new(&store, updates.clone(), window, cx));
+        let settings =
+            cx.new(|cx| Settings::new(&store, engines.clone(), updates.clone(), window, cx));
         menu_bar.update(cx, |_, cx| MenuBar::follow(&settings, cx));
-        let lists = [
-            Self::follow(&projects, cx),
-            Self::follow(&containers, cx),
-            Self::follow(&images, cx),
-            Self::follow(&volumes, cx),
-            Self::follow(&networks, cx),
-            Self::follow(&builds, cx),
-            Self::follow(&machines, cx),
-        ];
+        let of_machines = Self::follow(&machines, cx);
         let mut this = Self {
             section,
             sidebar,
@@ -344,19 +339,28 @@ impl MainWindow {
                 cx.observe(&settings, |_, _, cx| cx.notify()),
                 // Its line shows how a copy goes while it is closed.
                 cx.observe(&welcome, |_, _, cx| cx.notify()),
-                // The lines at the foot tell how work goes that is out of sight.
-                cx.subscribe(&store, |_, _, _: &WorkNews, cx| cx.notify()),
-                // The foot of the sidebar tells the engine's state.
-                cx.observe(&store, |_, _, cx| cx.notify()),
+                cx.observe(&engines, |this, engines, cx| {
+                    this.engines_changed(&engines, cx);
+                }),
+                shown::each(window, cx, |window, cx| {
+                    cx.observe_window_visibility(window, |this: &mut Self, visibility, _, cx| {
+                        this.window_shows(visibility.is_visible(), cx);
+                    })
+                }),
+                // This computer may have slept, or its contexts have changed.
+                shown::each(window, cx, |window, cx| {
+                    cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+                        if window.is_window_active() {
+                            this.window_shows(true, cx);
+                            this.engines.update(cx, Engines::read_if_used);
+                        }
+                    })
+                }),
             ],
-            store,
             search,
-            projects,
-            containers,
-            images,
-            volumes,
-            networks,
-            builds,
+            here,
+            elsewhere: None,
+            engines,
             machines,
             activity,
             settings,
@@ -368,7 +372,7 @@ impl MainWindow {
             settling: None,
             menu_bar,
         };
-        this._subscriptions.extend(lists.into_iter().flatten());
+        this._subscriptions.extend(of_machines);
         // Where the user was the last time.
         let last = Remembered::get(cx).section.as_deref();
         let last = Section::numbered().find(|(_, section)| Some(section.title()) == last);
@@ -391,18 +395,24 @@ impl MainWindow {
         ]
     }
 
-    /// The list of a section that is one.
+    /// The list of a section that is one, of the computer that shows.
     fn list(&self, section: Section) -> Option<&dyn Page> {
-        Some(match section {
-            Section::Projects => &self.projects,
-            Section::Containers => &self.containers,
-            Section::Images => &self.images,
-            Section::Volumes => &self.volumes,
-            Section::Networks => &self.networks,
-            Section::Builds => &self.builds,
-            Section::Machines => &self.machines,
-            Section::Activity | Section::Settings => return None,
-        })
+        self.list_of(self.docker(), section)
+    }
+
+    fn list_of<'a>(&'a self, docker: &'a Docker, section: Section) -> Option<&'a dyn Page> {
+        match section {
+            Section::Machines => Some(&self.machines),
+            _ => docker.page(section),
+        }
+    }
+
+    /// The list that shows goes out of sight, without what was searched for in it.
+    fn leave_list(&self, cx: &mut Context<Self>) {
+        if let Some(list) = self.list(self.section) {
+            list.set_on_screen(false, cx);
+            list.set_filter("", cx);
+        }
     }
 
     /// Makes `window` its own: the first, and each that comes after it on Linux and Windows.
@@ -416,6 +426,7 @@ impl MainWindow {
         let visible = window.visibility().is_visible();
         self.activity
             .update(cx, |activity, cx| activity.set_window_shows(visible, cx));
+        self.window_shows(visible, cx);
         // On macOS it is never removed, which AppKit does not survive on a Mac
         // with a Touch Bar (hideTerm's `close_window`).
         let this = cx.weak_entity();
@@ -450,6 +461,7 @@ impl MainWindow {
     /// tray.
     fn close(&mut self, cx: &mut Context<Self>) {
         if self.menu_bar.read(cx).shows() {
+            self.window_shows(false, cx);
             #[cfg(not(target_os = "macos"))]
             self.activity
                 .update(cx, |activity, cx| activity.set_window_shows(false, cx));
@@ -517,13 +529,17 @@ impl MainWindow {
     }
 
     fn select(&mut self, section: Section, cx: &mut Context<Self>) {
-        // The search is about one section: it empties the old one's filter.
+        // The others are about this computer.
+        if !section.is_docker() && section != Section::Settings {
+            self.choose_computer(None, cx);
+        }
+        // The search is about one section.
         self.search.update(cx, |search, cx| {
             search.clear(cx);
             search.set_placeholder(section.search_hint());
         });
-        if let Some(list) = self.list(self.section).filter(|_| section != self.section) {
-            list.set_on_screen(false, cx);
+        if section != self.section {
+            self.leave_list(cx);
         }
         self.section = section;
         if let Some(list) = self.list(section) {
@@ -560,7 +576,8 @@ impl MainWindow {
         match event {
             ListEvent::Container(id) => {
                 self.select(Section::Containers, cx);
-                self.containers.update(cx, |containers, cx| {
+                let containers = self.docker().containers.clone();
+                containers.update(cx, |containers, cx| {
                     containers.select(id.clone(), window, cx)
                 });
             }
@@ -571,20 +588,21 @@ impl MainWindow {
             }
             ListEvent::Image(id) => {
                 self.select(Section::Images, cx);
-                self.images
-                    .update(cx, |images, cx| images.select(id.clone(), window, cx));
+                let images = self.docker().images.clone();
+                images.update(cx, |images, cx| images.select(id.clone(), window, cx));
             }
             ListEvent::Run(image) => {
                 self.select(Section::Containers, cx);
-                self.containers.update(cx, |containers, cx| {
+                let containers = self.docker().containers.clone();
+                containers.update(cx, |containers, cx| {
                     let form = containers.make(window, cx);
                     form.update(cx, |form, cx| form.run_image(image, cx));
                 });
             }
             ListEvent::Project(name) => {
                 self.select(Section::Projects, cx);
-                self.projects
-                    .update(cx, |projects, cx| projects.select(name.clone(), window, cx));
+                let projects = self.docker().projects.clone();
+                projects.update(cx, |projects, cx| projects.select(name.clone(), window, cx));
             }
         }
     }
@@ -594,7 +612,9 @@ impl MainWindow {
         let colors = Colors::get(cx);
         let mut strips = Vec::new();
         for (_, section) in Section::numbered() {
-            let lines = self.list(section).map(|list| list.lines(cx));
+            // Nothing is made or done on another computer.
+            let list = self.list_of(&self.here, section);
+            let lines = list.map(|list| list.lines(cx));
             for Line { text, tone, of } in lines.unwrap_or_default() {
                 let mut actions = Vec::new();
                 if let (Tone::Failed, Away::Work(work)) = (tone, &of) {
@@ -606,6 +626,7 @@ impl MainWindow {
                     actions.push(dismiss.into_any_element());
                 }
                 let show = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.choose_computer(None, cx);
                     this.select(section, cx);
                     if let Some(list) = this.list(section) {
                         list.show(of.clone(), window, cx);
@@ -634,9 +655,17 @@ impl MainWindow {
         let colors = Colors::get(cx);
         let width = window.viewport_size().width.as_f32();
         let width = self.layout.sidebar_in(width);
-        let groups = Section::GROUPS.map(|(title, sections)| {
+        let computers = self.render_computers(cx);
+        let is_far = self.shown_elsewhere().is_some();
+        let is_there = move |section: &Section| {
+            !is_far || section.is_docker() || *section == Section::Settings
+        };
+        let groups = Section::GROUPS.into_iter();
+        let groups = groups.filter(|(_, sections)| sections.iter().any(is_there));
+        let groups = groups.map(|(title, sections)| {
             let rows: Vec<_> = sections
                 .iter()
+                .filter(|section| is_there(section))
                 .map(|&section| self.sidebar_row(section, cx))
                 .collect();
             div()
@@ -652,6 +681,7 @@ impl MainWindow {
             .gap_5()
             .px_2()
             .pt_2()
+            .children(computers)
             .children(groups);
         chrome::Frame::of(window)
             .round(div(), true, false)
@@ -682,7 +712,7 @@ impl MainWindow {
                             .without_keys(),
                     ),
             )
-            .child(engine::footer(&self.store, cx))
+            .child(engine::footer(&self.docker().store, cx))
     }
 
     fn sidebar_row(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -755,7 +785,10 @@ impl MainWindow {
             0.
         };
         let makes = self.list(self.section).and_then(|list| list.makes());
-        let makes = makes.filter(|_| self.store.read(cx).live().is_some());
+        let store = self.docker().store.read(cx);
+        let makes = makes.filter(|_| store.live().is_some() && store.elsewhere().is_none());
+        let far = self.shown_elsewhere().filter(|_| self.section.is_docker());
+        let far = far.map(|name| pane::elsewhere(name, colors));
         let new = makes.map(|label| {
             let make = cx.listener(|this, _: &ClickEvent, window, cx| {
                 if let Some(list) = this.list(this.section) {
@@ -783,8 +816,9 @@ impl MainWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
+            .children(far)
             .child(
-                div().flex().flex_1().min_w_0().justify_end().child(
+                div().pl_3().flex().flex_1().min_w_0().justify_end().child(
                     div()
                         .flex_1()
                         .min_w_0()

@@ -9,6 +9,9 @@
 //!
 //! Everything arrives as whole [`Snapshot`]s. `changed` is called, on one of
 //! this module's threads, whenever there is a new one or a [`Logs`] grew.
+//!
+//! The engine may be one on another computer ([`Live::far`]). Then its connection stands for
+//! the daemon: what is known stays when that is lost, since containers go on over there.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, BufRead, BufReader};
@@ -42,6 +45,9 @@ use crate::model::{
     Condition, Container, ContainerState, Details, Image, Network, Project, Usage, Volume, array,
     leave_projects,
 };
+use crate::remote::{Address, State as Connection};
+#[cfg(unix)]
+use crate::remote::{Place as Folder, Remote};
 use crate::shell;
 use crate::time::Time;
 
@@ -58,6 +64,9 @@ const SETTLE: Duration = Duration::from_secs(1);
 
 /// The lines of a container kept, and asked for at first.
 const MOST_LINES: usize = 10_000;
+/// Those asked for at first from another computer, which may be far: ten times that is most
+/// of a second there.
+const FAR_LINES: usize = 1_000;
 
 /// Between two words about a copy.
 const TELL: Duration = Duration::from_millis(100);
@@ -82,10 +91,22 @@ impl Sockets {
     }
 }
 
+/// An engine on another computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Far {
+    /// What the user calls it: its Docker context.
+    pub name: String,
+    pub connection: Connection,
+    /// When it was last connected, in seconds since 1970, if it is not now.
+    pub seen: Option<i64>,
+}
+
 /// Everything known at one moment.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
-    /// `None` while no daemon answers.
+    /// The other computer that all of this is of. `None` for this one.
+    pub far: Option<Far>,
+    /// `None` while no daemon answers, or while the other computer does not.
     pub engine: Option<EngineState>,
     /// Why the daemon or Docker could not be followed, until they can, or what a start waits for.
     pub problem: Option<String>,
@@ -179,6 +200,8 @@ pub enum Action {
 
 pub struct Live {
     shared: Arc<Shared>,
+    #[cfg(unix)]
+    remote: Option<Remote>,
 }
 
 struct Shared {
@@ -201,21 +224,101 @@ struct State {
 
 impl Live {
     pub fn start(sockets: Sockets, changed: impl Fn() + Send + Sync + 'static) -> Self {
-        let shared = Arc::new(Shared {
-            sockets,
-            changed: Box::new(changed),
-            state: Mutex::default(),
-            news: Condvar::new(),
-        });
-        for (name, follow) in [
-            ("daemon", Shared::follow_daemon as fn(&Shared)),
-            ("docker", Shared::follow_docker),
-            ("builds", Shared::follow_builds),
-        ] {
-            let shared = shared.clone();
-            spawn(name, move || follow(&shared));
+        let shared = Shared::new(sockets, Snapshot::default(), changed);
+        shared.follow("daemon", Shared::follow_daemon);
+        shared.follow("docker", Shared::follow_docker);
+        shared.follow("builds", Shared::follow_builds);
+        Self {
+            shared,
+            #[cfg(unix)]
+            remote: None,
         }
-        Self { shared }
+    }
+
+    /// The same for the engine at `address`, which the user calls `name`. The files of the
+    /// connection are in the folder `within`. It is only looked at: nothing is done there.
+    #[cfg(unix)]
+    pub fn far(
+        name: &str,
+        address: Address,
+        within: &Path,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Self::far_at(name, address, Remote::place(within)?, changed)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn far_at(
+        name: &str,
+        address: Address,
+        place: Folder,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let sockets = Sockets {
+            // Nobody listens there.
+            control: place.docker().with_file_name("none"),
+            watch: place.docker(),
+            docker: place.docker(),
+        };
+        let snapshot = Snapshot {
+            far: Some(Far {
+                name: name.to_owned(),
+                connection: Connection::Connecting,
+                seen: None,
+            }),
+            ..Snapshot::default()
+        };
+        let shared = Shared::new(sockets, snapshot, changed);
+        let tells = Arc::downgrade(&shared);
+        let remote = Remote::at(address, place, move |connection| {
+            if let Some(shared) = tells.upgrade() {
+                shared.set_connection(connection);
+            }
+        })?;
+        shared.follow("docker", Shared::follow_docker);
+        shared.follow("builds", Shared::follow_builds);
+        Ok(Self {
+            shared,
+            remote: Some(remote),
+        })
+    }
+
+    #[cfg(windows)]
+    pub fn far(
+        _: &str,
+        _: Address,
+        _: &Path,
+        _: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Err(io::Error::other(
+            "hideCore does not reach other computers from Windows yet",
+        ))
+    }
+
+    /// Somebody looks: the connection to another computer has to be there, or is tried now.
+    pub fn look(&self) {
+        #[cfg(unix)]
+        if let Some(remote) = &self.remote {
+            remote.look();
+        }
+    }
+
+    /// The user did something about a connection that waits for them.
+    pub fn try_again(&self) {
+        #[cfg(unix)]
+        if let Some(remote) = &self.remote {
+            remote.again();
+        }
+    }
+
+    /// Whether anything may be done, and not only looked at.
+    fn is_ours(&self) -> io::Result<()> {
+        if self.shared.state().snapshot.far.is_some() {
+            return Err(io::Error::other(
+                "hideCore only looks at other computers so far",
+            ));
+        }
+        Ok(())
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -224,8 +327,13 @@ impl Live {
 
     /// Does `action` on a thread of its own, then calls `done` there.
     pub fn act(&self, action: Action, done: impl FnOnce(io::Result<()>) + Send + 'static) {
+        // What `ssh` asks in a terminal is how the user lets hideCore in.
+        let is_ssh = matches!(action, Action::OpenShell(shell::Place::Server(_)));
+        let ours = if is_ssh { Ok(()) } else { self.is_ours() };
         let sockets = self.shared.sockets.clone();
-        spawn("action", move || done(act(&sockets, &action)));
+        spawn("action", move || {
+            done(ours.and_then(|()| act(&sockets, &action)));
+        });
     }
 
     /// Asks Docker for what no [`Action`] stands for, on a thread of its own, then
@@ -235,9 +343,10 @@ impl Live {
         ask: impl FnOnce(&Engine) -> io::Result<T> + Send + 'static,
         done: impl FnOnce(io::Result<T>) + Send + 'static,
     ) {
-        let docker = self.shared.sockets.docker.clone();
+        let (docker, ours) = (self.shared.sockets.docker.clone(), self.is_ours());
         spawn("ask", move || {
-            done(Engine::connect(&docker).and_then(|engine| ask(&engine)));
+            let engine = ours.and_then(|()| Engine::connect(&docker));
+            done(engine.and_then(|engine| ask(&engine)));
         });
     }
 
@@ -258,7 +367,9 @@ impl Live {
     /// until the [`Logs`] is dropped, through their restarts and the VM's.
     pub fn logs(&self, containers: &[(String, String)]) -> Logs {
         let logs = Arc::new(LogsShared::default());
-        let tail = MOST_LINES / containers.len().max(1);
+        let is_far = self.shared.is(|snapshot| snapshot.far.is_some());
+        let most = if is_far { FAR_LINES } else { MOST_LINES };
+        let tail = most / containers.len().max(1);
         for (id, name) in containers {
             let (shared, weak) = (self.shared.clone(), Arc::downgrade(&logs));
             let source = LogSource {
@@ -540,6 +651,28 @@ fn spawn(name: &str, run: impl FnOnce() + Send + 'static) {
 }
 
 impl Shared {
+    fn new(
+        sockets: Sockets,
+        snapshot: Snapshot,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            sockets,
+            changed: Box::new(changed),
+            state: Mutex::new(State {
+                snapshot,
+                ..State::default()
+            }),
+            news: Condvar::new(),
+        })
+    }
+
+    /// Has a thread do it until this is closed.
+    fn follow(self: &Arc<Self>, name: &str, follow: fn(&Self)) {
+        let shared = self.clone();
+        spawn(name, move || follow(&shared));
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("never poisoned")
     }
@@ -631,6 +764,32 @@ impl Shared {
                 Err(error) => return Err(error),
             }
         }
+    }
+
+    /// Another computer is reached now, or no longer.
+    #[cfg(unix)]
+    fn set_connection(&self, connection: Connection) {
+        let is_there = connection == Connection::Connected;
+        if !is_there {
+            let mut state = self.state();
+            state.events = None;
+            state.builds = None;
+        }
+        self.update(|snapshot| {
+            let was_there = snapshot.engine.is_some();
+            snapshot.engine = is_there.then_some(EngineState::Running);
+            snapshot.problem = None;
+            let Some(far) = &mut snapshot.far else {
+                return false;
+            };
+            if is_there {
+                far.seen = None;
+            } else if was_there {
+                far.seen = Some(Time::now().secs);
+            }
+            far.connection = connection;
+            true
+        });
     }
 
     fn set_engine(&self, engine: Option<EngineState>, problem: Option<String>) {

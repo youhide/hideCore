@@ -393,8 +393,12 @@ impl Render for BuildPane {
                 build.name(),
                 Some(show::build_state(&build)),
                 took,
-                Builds::verbs(&build),
-                self.store.read(cx).doing(Builds::NAME, Builds::id(&build)),
+                pane::Can::of(
+                    self.store.read(cx),
+                    Builds::NAME,
+                    Builds::id(&build),
+                    Builds::verbs(&build),
+                ),
                 window,
                 cx,
             ))

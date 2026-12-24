@@ -16,6 +16,9 @@ use hidecore_platform::ipc::BlockingStream;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use crate::answer::shown;
+use crate::remote::Address;
+
 pub const NAME: &str = "hidecore";
 
 /// Where Docker's own context `default` leads: on Linux to the Docker that a
@@ -52,8 +55,13 @@ pub fn install(docker_config: &Path, socket: &Path) -> io::Result<bool> {
             }
         }
     });
-    let text = serde_json::to_string(&meta).map_err(io::Error::other)?;
-    let dir = meta_dir(docker_config, NAME);
+    write(docker_config, NAME, &meta)
+}
+
+/// Writes a context. Returns whether that changed anything.
+fn write(docker_config: &Path, name: &str, meta: &serde_json::Value) -> io::Result<bool> {
+    let text = serde_json::to_string(meta).map_err(io::Error::other)?;
+    let dir = meta_dir(docker_config, name);
     let file = dir.join("meta.json");
     if fs::read_to_string(&file).is_ok_and(|current| current == text) {
         return Ok(false);
@@ -104,6 +112,112 @@ pub fn names(docker_config: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// A context that leads to another computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Engine {
+    pub name: String,
+    /// As the context has it.
+    pub host: String,
+    /// Where that is, or why hideCore does not go there.
+    pub address: Result<Address, String>,
+    /// Whether it was made here, and so can be removed here.
+    pub added: bool,
+}
+
+/// The contexts of other computers, in order (ADR 0039).
+pub fn engines(docker_config: &Path) -> Vec<Engine> {
+    let folders = fs::read_dir(docker_config.join("contexts").join("meta"));
+    let mut all: Vec<_> = folders
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|folder| fs::read_to_string(folder.path().join("meta.json")).ok())
+        .filter_map(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .filter_map(|meta| {
+            let host = meta["Endpoints"]["docker"]["Host"].as_str()?;
+            let address = if host.starts_with("ssh://") {
+                Address::parse(host).map_err(|why| format!("hideCore cannot use it: {why}."))
+            } else if host.starts_with("tcp://") {
+                Err("hideCore goes to other computers over SSH only.".to_owned())
+            } else {
+                return None;
+            };
+            Some(Engine {
+                name: meta["Name"]
+                    .as_str()
+                    .filter(|name| is_name(name))?
+                    .to_owned(),
+                host: shown(host),
+                address,
+                added: meta["Metadata"][MARK]["added"].as_bool() == Some(true),
+            })
+        })
+        .collect();
+    all.sort_by(|one, other| one.name.cmp(&other.name));
+    all
+}
+
+/// What says that a context was made here, in its metadata. Docker keeps it.
+const MARK: &str = "hideCore";
+
+/// Whether Docker takes this as the name of a context.
+pub fn is_name(name: &str) -> bool {
+    name.len() > 1
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '+' | '-'))
+}
+
+/// Whether [`add`] could make a context of this name, or why not.
+pub fn is_free(docker_config: &Path, name: &str) -> io::Result<()> {
+    if !is_name(name) {
+        return Err(io::Error::other(
+            "A name has two letters or digits at least, and else only _ . + and -",
+        ));
+    }
+    if name == "default" || meta_dir(docker_config, name).exists() {
+        return Err(io::Error::other(format!(
+            "Docker has a context called {name} already"
+        )));
+    }
+    Ok(())
+}
+
+/// Makes a context for another computer, as `docker context create` does.
+pub fn add(docker_config: &Path, name: &str, address: &Address) -> io::Result<()> {
+    is_free(docker_config, name)?;
+    write(
+        docker_config,
+        name,
+        &json!({
+            "Name": name,
+            "Metadata": { "Description": "Added in hideCore", MARK: { "added": true } },
+            "Endpoints": {
+                "docker": { "Host": address.to_string(), "SkipTLSVerify": false }
+            }
+        }),
+    )
+    .map(drop)
+}
+
+/// Removes a context that was made here, and no other. Docker commands that went there go to
+/// hideCore. Nothing happens on the other computer.
+pub fn remove_added(docker_config: &Path, name: &str) -> io::Result<()> {
+    let all = engines(docker_config);
+    if !all.iter().any(|one| one.name == name && one.added) {
+        return Err(io::Error::other(format!(
+            "The context {name} was not made in hideCore"
+        )));
+    }
+    // First: Docker fails on a context that is gone.
+    if current(docker_config).as_deref() == Some(name) {
+        let ours = matches!(host(docker_config, NAME), Ok(Some(_)));
+        switch_to(docker_config, ours.then_some(NAME))?;
+    }
+    fs::remove_dir_all(meta_dir(docker_config, name))
 }
 
 /// Whether Docker uses the context now (`docker context use hidecore`).
@@ -343,6 +457,47 @@ mod tests {
         fs::write(&file, "{ broken").unwrap();
         assert!(switch_to(&docker, Some(NAME)).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "{ broken");
+    }
+
+    #[test]
+    fn other_computers_are_listed_added_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let docker = dir.path().join("docker");
+        assert_eq!(engines(&docker), []);
+        install(&docker, Path::new("/run/hidecore.sock")).unwrap();
+        let put = |name: &str, host: &str| {
+            let endpoints = json!({ "docker": { "Host": host } });
+            let meta = json!({ "Name": name, "Metadata": {}, "Endpoints": endpoints });
+            write(&docker, name, &meta).unwrap();
+        };
+        put("nas", "ssh://ana@nas");
+        put("old", "tcp://10.0.0.1:2375");
+        put("evil", "ssh://-oProxyCommand=x");
+        put("local", "unix:///other");
+        // Nothing that Docker would make.
+        put("a b\u{202e}", "ssh://ana@nas");
+        let server = Address::parse("ssh://ana@server:2222").unwrap();
+        add(&docker, "server", &server).unwrap();
+        assert!(add(&docker, "nas", &server).is_err());
+        for name in ["", "x", "-x", "a b", "default", "../x"] {
+            assert!(add(&docker, name, &server).is_err(), "{name}");
+        }
+
+        let all = engines(&docker);
+        let names: Vec<_> = all.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["evil", "nas", "old", "server"]);
+        let usable: Vec<_> = all.iter().map(|one| one.address.is_ok()).collect();
+        assert_eq!(usable, [false, true, false, true]);
+        assert_eq!(all[3].address.as_ref().unwrap(), &server);
+        assert!(all[3].added && !all[1].added);
+
+        // Only what was made here, and Docker is not left without an engine.
+        assert!(remove_added(&docker, "nas").is_err());
+        switch_to(&docker, Some("server")).unwrap();
+        remove_added(&docker, "server").unwrap();
+        assert_eq!(current(&docker).as_deref(), Some(NAME));
+        assert_eq!(engines(&docker).len(), 3);
+        assert!(remove_added(&docker, "server").is_err());
     }
 
     #[test]

@@ -45,6 +45,8 @@ docker run --rm --init --privileged -v hidecore-guest-build:/build -v "$PWD:/src
   # As in check-linux.sh, with which it shares the folder.
   export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
   export RUST_BACKTRACE=1
+  # For the tests of other computers. The image, which builds the guest, does not need it.
+  apt-get update -qq && apt-get install -qq -y --no-install-recommends openssh-server >/dev/null
   exec timeout 1500 cargo test --locked --no-fail-fast -p hidecore-client \
     -p hidecore-guest --lib --tests -- --ignored "$@"
 ' sh "$@"

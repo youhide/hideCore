@@ -10,7 +10,9 @@ use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task};
 use hidecore_client::docker::Engine;
-use hidecore_client::live::{Action, Live, Snapshot, Sockets};
+use hidecore_client::live::{Action, Far, Live, Snapshot, Sockets};
+use hidecore_client::remote::{self, Address, State, Stuck};
+use hidecore_client::shell::Place;
 use hidecore_core::disk::DiskUse;
 use hidecore_core::paths::Paths;
 
@@ -53,6 +55,10 @@ impl From<Action> for Deed {
 
 pub struct Store {
     live: Option<Live>,
+    /// Where it is, for one on another computer.
+    address: Option<Address>,
+    /// Whether the user was sent to a terminal for what `ssh` has to ask.
+    in_a_terminal: bool,
     snapshot: Snapshot,
     start: Start,
     /// Why terminals or Docker may be without hideCore, though it runs.
@@ -69,15 +75,71 @@ pub struct Store {
 
 impl Store {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        // Room for one: news that nobody took yet is no news again.
-        let (tell, mut told) = mpsc::channel(0);
-        let tell = Mutex::new(tell);
-        let live = Paths::current().map(|paths| {
-            Live::start(Sockets::of(&paths), move || {
-                let _ = tell.lock().expect("never poisoned").try_send(());
-            })
-        });
-        let news = cx.spawn(async move |this, cx| {
+        let (tell, told) = news();
+        let live = Paths::current().map(|paths| Live::start(Sockets::of(&paths), tell));
+        // Opening the app starts hideCore. What stops later stays stopped
+        // until it is asked for: `hidecore stop` is not undone by a window.
+        cx.spawn(async move |this, cx| {
+            let missing = cx.background_spawn(async { daemon::is_missing() }).await;
+            let begin = if missing {
+                Self::start_daemon
+            } else {
+                Self::set_up
+            };
+            let _ = this.update(cx, begin);
+        })
+        .detach();
+        quit::follow(cx.weak_entity(), cx);
+        Self {
+            live,
+            address: None,
+            in_a_terminal: false,
+            snapshot: Snapshot::default(),
+            start: Start::NotAsked,
+            unfinished: None,
+            doing: HashMap::new(),
+            works: Vec::new(),
+            gives_space_back: false,
+            _news: Self::follow_news(told, cx),
+        }
+    }
+
+    /// The Docker at `address`, which is only looked at, for as long as this is there.
+    pub fn far(name: &str, address: Address, cx: &mut Context<Self>) -> Self {
+        let (tell, told) = news();
+        let live = Paths::current()
+            .ok_or_else(|| io::Error::other("there is no home folder"))
+            .and_then(|paths| {
+                let within = remote::folder(&paths);
+                Live::far(name, address.clone(), &within, tell)
+            });
+        let snapshot = match &live {
+            Ok(live) => live.snapshot(),
+            Err(error) => Snapshot {
+                far: Some(Far {
+                    name: name.to_owned(),
+                    connection: State::Stuck(Stuck::Other(error.to_string())),
+                    seen: None,
+                }),
+                ..Snapshot::default()
+            },
+        };
+        Self {
+            live: live.ok(),
+            address: Some(address),
+            in_a_terminal: false,
+            snapshot,
+            start: Start::NotAsked,
+            unfinished: None,
+            doing: HashMap::new(),
+            works: Vec::new(),
+            gives_space_back: false,
+            _news: Self::follow_news(told, cx),
+        }
+    }
+
+    fn follow_news(mut told: mpsc::Receiver<()>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
             while told.next().await.is_some() {
                 let updated = this.update(cx, |this: &mut Self, cx| {
                     if let Some(live) = &this.live {
@@ -99,30 +161,7 @@ impl Store {
                     return;
                 }
             }
-        });
-        // Opening the app starts hideCore. What stops later stays stopped
-        // until it is asked for: `hidecore stop` is not undone by a window.
-        cx.spawn(async move |this, cx| {
-            let missing = cx.background_spawn(async { daemon::is_missing() }).await;
-            let begin = if missing {
-                Self::start_daemon
-            } else {
-                Self::set_up
-            };
-            let _ = this.update(cx, begin);
         })
-        .detach();
-        quit::follow(cx.weak_entity(), cx);
-        Self {
-            live,
-            snapshot: Snapshot::default(),
-            start: Start::NotAsked,
-            unfinished: None,
-            doing: HashMap::new(),
-            works: Vec::new(),
-            gives_space_back: false,
-            _news: news,
-        }
     }
 
     /// What `snapshot` says, with no engine to ask for anything.
@@ -130,6 +169,8 @@ impl Store {
     pub fn for_a_test(snapshot: Snapshot, _: &mut Context<Self>) -> Self {
         Self {
             live: None,
+            address: None,
+            in_a_terminal: false,
             snapshot,
             start: Start::NotAsked,
             unfinished: None,
@@ -229,6 +270,48 @@ impl Store {
                 };
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    /// The other computer that this is of. `None` for this one.
+    pub fn elsewhere(&self) -> Option<&Far> {
+        self.snapshot.far.as_ref()
+    }
+
+    /// Somebody looks at another computer again, maybe after a while.
+    pub fn look(&mut self) {
+        // The user comes back from the terminal, where they may have let `ssh` in.
+        if std::mem::take(&mut self.in_a_terminal) {
+            return self.try_again();
+        }
+        if let Some(live) = &self.live {
+            live.look();
+        }
+    }
+
+    /// Connects to another computer now, whatever was wrong.
+    pub fn try_again(&self) {
+        if let Some(live) = &self.live {
+            live.try_again();
+        }
+    }
+
+    /// Has the user's `ssh` connect in a terminal, where it can ask.
+    pub fn open_terminal(&mut self, cx: &mut Context<Self>) {
+        let Some(address) = self.address.clone() else {
+            return;
+        };
+        self.in_a_terminal = true;
+        let opened = self.act(Action::OpenShell(Place::Server(address)));
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = opened.await {
+                log::error!("could not open a terminal: {error}");
+                let _ = this.update(cx, |this, cx| {
+                    this.snapshot.problem = Some(format!("Could not open a terminal: {error}"));
+                    cx.notify();
+                });
+            }
         })
         .detach();
     }
@@ -364,6 +447,17 @@ impl Store {
         }
         done
     }
+}
+
+/// Tells of news, from any thread, and hears of it.
+fn news() -> (impl Fn() + Send + Sync + 'static, mpsc::Receiver<()>) {
+    // Room for one: news that nobody took yet is no news again.
+    let (tell, told) = mpsc::channel(0);
+    let tell = Mutex::new(tell);
+    let tell = move || {
+        let _ = tell.lock().expect("never poisoned").try_send(());
+    };
+    (tell, told)
 }
 
 /// What a thread tells, and the waiting for it.

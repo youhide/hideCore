@@ -9,6 +9,8 @@
 use std::io;
 use std::path::Path;
 
+use crate::remote::Address;
+
 /// hideCore's Docker context, always named: the current one may be another
 /// engine's.
 const CONTEXT: &str = "hidecore";
@@ -21,17 +23,30 @@ const SHELL: &str = "command -v bash >/dev/null 2>&1 && exec bash; exec sh";
 pub enum Place {
     Container(String),
     Machine(String),
+    /// Another computer, by the user's own `ssh`, which asks there what it has to ask.
+    Server(Address),
 }
 
 impl Place {
     fn name(&self) -> &str {
         match self {
             Self::Container(name) | Self::Machine(name) => name,
+            Self::Server(address) => address.host(),
         }
     }
 
     /// Whether it is a name as Docker and hideCore give them.
     fn is_plain(&self) -> bool {
+        if let Self::Server(address) = self {
+            // An address is one already, but for what a terminal may split or a shell read.
+            let is_plain = |c: char| {
+                c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '+' | '@' | ':')
+            };
+            return address
+                .arguments()
+                .iter()
+                .all(|one| one.chars().all(is_plain));
+        }
         let name = self.name();
         name.starts_with(|c: char| c.is_ascii_alphanumeric())
             && name
@@ -57,6 +72,10 @@ impl Place {
             .map(str::to_owned)
             .to_vec(),
             Self::Machine(name) => vec![hidecore(), "shell".to_owned(), name.clone()],
+            Self::Server(address) => {
+                let ssh = std::iter::once("ssh".to_owned());
+                ssh.chain(address.arguments()).collect()
+            }
         }
     }
 }
@@ -80,7 +99,7 @@ pub(crate) fn open(place: &Place, data_dir: &Path, terminal: Option<&str>) -> io
     // Docker has no other names, but who took over the VM could say so: this one goes
     // into the name of a file and to terminals that split words again.
     if !place.is_plain() {
-        return Err(io::Error::other("this name cannot be one of a container"));
+        return Err(io::Error::other("this name cannot be given to a terminal"));
     }
     system::open(place, data_dir, terminal)
 }
@@ -140,7 +159,7 @@ mod system {
         let folder = data_dir.join("shells");
         fs::create_dir_all(&folder)?;
         // The terminal may show the name.
-        let file = folder.join(format!("{}.command", place.name()));
+        let file = folder.join(format!("{}.command", place.name().replace(':', "-")));
         let _ = fs::remove_file(&file);
         fs::OpenOptions::new()
             .write(true)
@@ -484,8 +503,21 @@ mod tests {
         for name in ["", "-it", "../x", "a/b", "a b", "a&calc", "é", ".x"] {
             let place = Place::Container(name.to_owned());
             let error = open(&place, Path::new("/nowhere"), None).unwrap_err();
-            assert!(error.to_string().contains("cannot be one"), "{name}");
+            assert!(error.to_string().contains("cannot be given"), "{name}");
         }
+    }
+
+    #[test]
+    fn another_computer_is_reached_by_the_user_s_ssh() {
+        let of = |address: &str| Place::Server(Address::parse(address).unwrap());
+        let place = of("ssh://ana@nas:2222/run/user/1000/docker.sock");
+        let words = place.command();
+        assert_eq!(words[0], "ssh");
+        // The computer's name is no option, and nothing is run there.
+        assert_eq!(words[words.len() - 2], "--");
+        assert!(words.last().unwrap().ends_with("nas"), "{words:?}");
+        assert!(place.is_plain());
+        assert!(of("ssh://[fe80::1]").is_plain());
     }
 
     #[test]

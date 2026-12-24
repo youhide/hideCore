@@ -461,8 +461,12 @@ impl Render for MachinePane {
                 machine.name.clone(),
                 Some((state.to_owned(), mood)),
                 system,
-                Machines::verbs(&machine),
-                self.store.read(cx).doing(Machines::NAME, &machine.name),
+                pane::Can::of(
+                    self.store.read(cx),
+                    Machines::NAME,
+                    &machine.name,
+                    Machines::verbs(&machine),
+                ),
                 window,
                 cx,
             ))

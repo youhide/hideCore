@@ -206,6 +206,16 @@ impl Menu {
         })
     }
 
+    /// What it offers, in order.
+    #[cfg(test)]
+    pub fn labels(&self) -> Vec<String> {
+        let items = self.entries.iter().filter_map(|entry| match entry {
+            Entry::Item(item) => Some(item.label.to_string()),
+            Entry::Rule => None,
+        });
+        items.collect()
+    }
+
     fn new(entries: Rc<[Entry]>, place: Place, cx: &mut Context<Self>) -> Self {
         Self {
             entries,

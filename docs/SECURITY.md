@@ -178,6 +178,26 @@ passes it on to a Unix socket. It opens its ports only once the box runs, so tha
 - **`xdg-open` works for every machine:** `http` and `https` addresses only, five a minute, which Windows opens in the
   user's browser.
 
+## Other computers over SSH
+
+Off until the user adds a server ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)).
+
+- **Whoever has a server's Docker socket is root there.** While the app shows a server, that socket is forwarded
+  to one on this computer: 0600, in a folder of the user's alone, and gone when the connection ends. Every
+  program of the user can reach it then, as it can use the user's `ssh`.
+- The way is the user's own `ssh`, with their keys and their `known_hosts`. hideCore keeps no key and no
+  password, writes nothing in `~/.ssh`, and listens on no network.
+- **A server that `ssh` does not know is refused,** and one whose key changed, also when the user's settings would
+  accept it, and for a jump host too. Only the user's own `ssh`, in a terminal, can take a new key.
+- For this connection the agent and X11 are not forwarded, and the user's other forwards are off.
+- **What a server answers is not believed:** it has the same limits as our own engine's answers. Nothing it says is
+  run, opened or made a path here, and a context's address that `ssh` could take for an option is refused.
+- Contexts over `tcp://` are listed and never followed.
+
+Tried against a real `sshd`, on Linux: an unknown key, a changed one, a jump host with an unknown key and settings that
+accept all of them, a user who is not let in, an answer without an end, and an app that was killed. Not tried on
+a Mac.
+
 ## Files that the agent reads
 
 The app looks into volumes, images, containers and machines through the agent, which has all of the VM.

@@ -281,7 +281,12 @@ pub fn strip(
 }
 
 /// An on/off switch. `label` is what it switches.
-pub fn toggle(id: &'static str, label: &'static str, on: bool, colors: Colors) -> Stateful<Div> {
+pub fn toggle(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    colors: Colors,
+) -> Stateful<Div> {
     let toggled = if on {
         accesskit::Toggled::True
     } else {

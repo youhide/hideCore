@@ -11,6 +11,7 @@ use gpui::{
 };
 use hidecore_client::files::Place;
 use hidecore_client::live::{Logs, Snapshot};
+use hidecore_client::remote::State;
 use hidecore_client::show::{self, Mood};
 use hidecore_client::time::Time;
 
@@ -47,22 +48,58 @@ pub trait Pane: Render + EventEmitter<PaneEvent> + Sized {
     fn look(&mut self, _tab: &'static str, _: &mut Context<Self>) {}
 }
 
+/// What a [`header`] has besides the item's name.
+pub enum Can {
+    Do(Vec<Verb>),
+    /// It is being done now, and nothing else can be asked for.
+    Wait(&'static str),
+    /// It is on the computer of this name, and is only looked at. Without a connection, it
+    /// is as it was last seen.
+    Look(String, State),
+}
+
+impl Can {
+    /// For an item of a kind, to which `verbs` could be done.
+    pub fn of(store: &Store, kind: &'static str, id: &str, verbs: Vec<Verb>) -> Self {
+        match (store.elsewhere(), store.doing(kind, id)) {
+            (Some(far), _) => Self::Look(far.name.clone(), far.connection.clone()),
+            (None, Some(doing)) => Self::Wait(doing),
+            (None, None) => Self::Do(verbs),
+        }
+    }
+}
+
+/// The name of another computer, beside what is of it.
+pub fn elsewhere(name: &str, colors: Colors) -> Div {
+    div()
+        .flex_none()
+        .max_w(px(180.))
+        .truncate()
+        .px_1p5()
+        .rounded_sm()
+        .bg(colors.far.opacity(0.14))
+        .text_xs()
+        .text_color(colors.far)
+        .child(format!("on {name}"))
+}
+
 /// The item's name, a line about it, what can be done or is being done, and the way out: the
 /// window's top bar over the pane.
 pub fn header<P: Pane>(
     name: String,
     state: Option<(String, Mood)>,
     about: String,
-    verbs: Vec<Verb>,
-    doing: Option<&'static str>,
+    can: Can,
     window: &Window,
     cx: &mut Context<P>,
 ) -> impl IntoElement + use<P> {
     let colors = Colors::get(cx);
-    // What is being done stands for the state, and nothing else can be asked for.
-    let (state, verbs) = match doing {
-        Some(doing) => (Some((doing.to_owned(), Mood::Going)), Vec::new()),
-        None => (state, verbs),
+    let is_old = matches!(&can, Can::Look(_, connection) if *connection != State::Connected);
+    let (state, verbs, far) = match can {
+        Can::Do(verbs) => (state, verbs, None),
+        // It stands for the state.
+        Can::Wait(doing) => (Some((doing.to_owned(), Mood::Going)), Vec::new(), None),
+        Can::Look(name, _) => (state, Vec::new(), Some(name)),
     };
     let buttons: Vec<_> = verbs
         .into_iter()
@@ -101,10 +138,19 @@ pub fn header<P: Pane>(
                         .gap_2()
                         .text_xs()
                         .text_color(colors.muted)
-                        .children(mood.map(|mood| dot(mood, colors)))
-                        .whitespace_nowrap()
-                        .children(state.map(|state| div().flex_none().child(state)))
-                        .child(div().min_w_0().truncate().child(about)),
+                        .children(far.map(|name| elsewhere(&name, colors)))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .when(is_old, |words| words.opacity(0.5))
+                                .children(mood.map(|mood| dot(mood, colors)))
+                                .children(state.map(|state| div().flex_none().child(state)))
+                                .child(div().min_w_0().truncate().child(about)),
+                        ),
                 ),
         )
         .child(
@@ -548,7 +594,9 @@ impl<K: HasFacts> Render for FactsPane<K> {
                 group(title, colors).children(pairs)
             })
             .collect();
-        let tabs = K::place(&item).map(|_| self::tabs(&TABS, self.tab, Self::select, cx));
+        // Files are read by the agent, which is only in our own engine.
+        let place = K::place(&item).filter(|_| self.store.read(cx).elsewhere().is_none());
+        let tabs = place.map(|_| self::tabs(&TABS, self.tab, Self::select, cx));
         let content = match (self.tab, &self.files) {
             (Tab::Files, Some(files)) => files.clone().into_any_element(),
             _ => scrolling("facts", &self.id, groups).into_any_element(),
@@ -561,8 +609,7 @@ impl<K: HasFacts> Render for FactsPane<K> {
                 K::name(&item),
                 None,
                 about,
-                K::verbs(&item),
-                self.store.read(cx).doing(K::NAME, &self.id),
+                Can::of(self.store.read(cx), K::NAME, &self.id, K::verbs(&item)),
                 window,
                 cx,
             ))

@@ -26,6 +26,9 @@ pub struct Remembered {
     /// Where the window was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<Placement>,
+    /// The other computers whose Docker the sidebar offers, by the names of their contexts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub engines: Vec<String>,
 }
 
 impl Default for Remembered {
@@ -37,6 +40,7 @@ impl Default for Remembered {
             welcomed: false,
             section: None,
             window: None,
+            engines: Vec::new(),
         }
     }
 }
@@ -149,6 +153,7 @@ mod tests {
                 maximized: false,
                 display: None,
             }),
+            engines: vec!["nas".into()],
         };
         hidden.write(&file).unwrap();
         assert_eq!(Remembered::read(&file), hidden);
