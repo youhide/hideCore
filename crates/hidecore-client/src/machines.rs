@@ -196,7 +196,8 @@ pub fn not_in_it(folders: &[String]) -> Option<String> {
 }
 
 /// What a machine that is only cloned while it runs is like, once it is back.
-pub const AS_IF_THE_POWER_HAD_GONE: &str = "It stands still for a moment. In the snapshot it is \
+pub const AS_IF_THE_POWER_HAD_GONE: &str = "It stands still while its files are cloned, for some \
+                                            seconds if there are very many. In the snapshot it is \
                                             as if the power had gone just then: a machine that \
                                             is off is the surest.";
 

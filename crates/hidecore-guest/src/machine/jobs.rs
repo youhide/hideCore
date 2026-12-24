@@ -340,13 +340,13 @@ impl Machines {
         let here = snapshots::room(&folder())?;
         let room = asker.room.map_or(here, |room| room.min(here));
         if size > room {
-            let gigabytes = |bytes: u64| bytes as f64 / 1e9;
+            let megabytes = size.div_ceil(1_000_000);
             return Err(io::Error::new(
                 io::ErrorKind::StorageFull,
                 format!(
-                    "the copy takes {:.1} GB, and there are only {:.1} GB of the disk to take",
-                    gigabytes(size),
-                    gigabytes(room)
+                    "a copy of its files takes {} MB, and the disk has only {} MB for it",
+                    megabytes,
+                    room / 1_000_000
                 ),
             ));
         }

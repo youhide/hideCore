@@ -82,7 +82,14 @@ pub fn counted(
         whose,
         count,
     };
-    contents(&from, &to, &mut copying)?;
+    if let Err(error) = contents(&from, &to, &mut copying) {
+        let file = String::from_utf8_lossy(&copying.path);
+        return Err(if stop() || file.is_empty() {
+            error
+        } else {
+            io::Error::new(error.kind(), format!("copying {file}: {error}"))
+        });
+    }
     let stat = rustix::fs::fstat(&from)?;
     dress(&from, &to, &stat, whose)?;
     count(Amount::of(&stat));
@@ -166,10 +173,8 @@ fn contents(from: &OwnedFd, to: &OwnedFd, copying: &mut Copying<'_>) -> io::Resu
             if (copying.stop)() {
                 return Err(io::Error::other("stopped"));
             }
-            return Err(io::Error::new(
-                error.kind(),
-                format!("copying {}: {error}", name.to_string_lossy()),
-            ));
+            // The path stays as it is, to say which file it was.
+            return Err(error);
         }
         copying.path.truncate(above);
     }

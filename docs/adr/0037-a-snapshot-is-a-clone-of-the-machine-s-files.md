@@ -282,6 +282,10 @@ text in Settings says so.
   says what the disk takes as a whole.
 - A snapshot is on the same disk as the machine. It is no backup, and the app must not call it
   one.
-- Not tried: any of this on a Mac or on arm64, a whole machine frozen and cloned by hideCore,
-  XFS after a crash or on a full disk. The conversion in place was left out on purpose: it could
+- A whole machine was frozen and cloned by hideCore on Btrfs, in an emulated computer. The agent was
+  killed while the machine stood still, and right after a way back had exchanged the files: the
+  machine was whole and ran again each time. On a full disk (ext4) all three were refused before
+  anything stopped.
+- The agent's copy cloned 40,000 files in 0.8 to 1.0 s, on XFS and on Btrfs, on a cloud VM.
+- Not tried: any of this on a Mac or on arm64, XFS after a crash or on a full disk. The conversion in place was left out on purpose: it could
   not have changed the decision.
