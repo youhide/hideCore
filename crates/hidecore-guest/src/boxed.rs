@@ -34,12 +34,13 @@ use crate::{door, seal, sys};
 const NAMES: &str = "169.254.1.53";
 
 /// The devices the box has, of the computer's.
-const DEVICES: [&str; 8] = [
-    "null", "zero", "full", "random", "urandom", "tty", "fuse", "net/tun",
+///
+/// With `kvm` virtual machines are at full speed, and only a container that asks for it has
+/// it. Whether that may open it the kernel says each time: who logs in is given it some time
+/// after the engine started.
+const DEVICES: [&str; 9] = [
+    "null", "zero", "full", "random", "urandom", "tty", "fuse", "net/tun", "kvm",
 ];
-/// Virtual machines at full speed. The box has it only where its containers could open it, and
-/// a container only if it asks for it.
-pub const KVM: &str = "kvm";
 
 /// Runs one of the three, and says what went wrong.
 pub fn run(role: fn(&Spec) -> io::Result<ExitCode>, args: &[String]) -> ExitCode {
@@ -585,8 +586,7 @@ fn devices(dev: &Path) -> io::Result<()> {
         MountFlags::NOSUID,
         "mode=0755",
     )?;
-    let kvm = Some(KVM).filter(|kvm| containers_may_open(&Path::new("/dev").join(kvm)));
-    for device in DEVICES.into_iter().chain(kvm) {
+    for device in DEVICES {
         let (source, target) = (Path::new("/dev").join(device), dev.join(device));
         if !source.exists() {
             continue;
@@ -630,26 +630,6 @@ fn devices(dev: &Path) -> io::Result<()> {
         std::os::unix::fs::symlink(target, dev.join(name))?;
     }
     Ok(())
-}
-
-/// Whether root of a container could read and write `device`: it is the user, but without the
-/// user's groups, which a container does not get. So a device that is only open to a group,
-/// as `/dev/kvm` may be, would be there and refuse.
-///
-/// Nothing is changed about the device to make it so, and it is no error if it is not.
-fn containers_may_open(device: &Path) -> bool {
-    // Each thread has groups of its own to the kernel, and the box keeps the user's.
-    std::thread::scope(|scope| {
-        let open = scope.spawn(|| {
-            rustix::thread::set_thread_groups(&[]).is_ok()
-                && fs::File::options()
-                    .read(true)
-                    .write(true)
-                    .open(device)
-                    .is_ok()
-        });
-        open.join().unwrap_or(false)
-    })
 }
 
 /// The computer's `/etc/resolv.conf`, with [`NAMES`] for its servers.
@@ -708,17 +688,6 @@ mod tests {
             format!("nameserver {NAMES}\nsearch lan x.org\n")
         );
         assert_eq!(resolv_conf(""), format!("nameserver {NAMES}\n"));
-    }
-
-    #[test]
-    fn a_device_that_is_not_there_is_no_error() {
-        assert!(!containers_may_open(Path::new("/dev/no such device")));
-        // Only root may leave its groups, as the box's is.
-        if getuid().is_root() {
-            let groups = rustix::process::getgroups().unwrap();
-            assert!(containers_may_open(Path::new("/dev/null")));
-            assert_eq!(rustix::process::getgroups().unwrap(), groups);
-        }
     }
 
     #[test]

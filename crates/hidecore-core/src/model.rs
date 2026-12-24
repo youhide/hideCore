@@ -78,6 +78,10 @@ pub struct Status {
     /// ([`crate::open_files::too_few`]).
     #[serde(default)]
     pub most_files: Option<u64>,
+    /// This computer has a `/dev/kvm` that refuses containers, on Linux
+    /// ([`crate::kvm::REFUSED`]).
+    #[serde(default)]
+    pub kvm_refuses: bool,
     /// What the VM costs this computer. Only in the answer to `status`: it
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]

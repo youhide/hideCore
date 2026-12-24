@@ -50,6 +50,11 @@ pub trait Backend: Send + Sync + 'static {
     fn most_files(&self) -> Option<u64> {
         None
     }
+
+    /// Whether this computer has a `/dev/kvm` that refuses containers now.
+    fn kvm_refuses(&self) -> bool {
+        false
+    }
 }
 
 /// A running machine. Every call blocks.
@@ -187,6 +192,7 @@ impl<B: Backend> Engine<B> {
             certificates: None,
             lacking: self.backend.lacking(),
             most_files: self.backend.most_files(),
+            kvm_refuses: self.backend.kvm_refuses(),
             config: self.config.get().cloned(),
             vm: None,
         }

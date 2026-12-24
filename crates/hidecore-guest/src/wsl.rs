@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use hidecore_core::boxed::{self as shared_box, DOOR, Spec};
 use hidecore_core::cgroups;
 use hidecore_core::guest::{AGENT_PORT, STREAM_PORT};
+use hidecore_core::kvm;
 use hidecore_core::subids::{self, Both, Given, Range};
 use hidecore_core::wsl::{Answer, Ask, Folder, HOLD, INSTALL, LAUNCHER, OWNER, Place};
 use rustix::fs::{CWD, FileType, Mode, mknodat};
@@ -414,8 +415,8 @@ fn mount_drive(folder: &Folder, target: &Path) -> io::Result<()> {
 /// it would be another in each. So this makes a device of its own, and puts it over that one in
 /// this distribution's mounts, which are its own.
 fn own_kvm(room: &Path) -> io::Result<()> {
-    let device = Path::new("/dev").join(boxed::KVM);
-    let there = match fs::metadata(&device) {
+    let device = Path::new(kvm::DEVICE);
+    let there = match fs::metadata(device) {
         Ok(there) => there,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(failed(device.display(), error)),
@@ -426,7 +427,7 @@ fn own_kvm(room: &Path) -> io::Result<()> {
     }
     let made = (|| {
         // On the distribution's disk: WSL lets nobody open a device in `/run`.
-        let own = room.join(boxed::KVM);
+        let own = room.join("kvm");
         match fs::remove_file(&own) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
@@ -434,7 +435,7 @@ fn own_kvm(room: &Path) -> io::Result<()> {
         let mode = Mode::from_raw_mode(0o600);
         mknodat(CWD, &own, FileType::CharacterDevice, mode, there.rdev())?;
         chown(&own, Some(OWNER), Some(OWNER))?;
-        mount_bind(&own, &device)?;
+        mount_bind(&own, device)?;
         Ok(())
     })();
     made.map_err(|error: io::Error| failed(device.display(), error))

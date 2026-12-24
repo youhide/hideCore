@@ -136,14 +136,16 @@ fast. Ask for it by name:
 docker run --rm --device /dev/kvm alpine ls -l /dev/kvm
 ```
 
-If Docker says that there is no such device, your user may not open `/dev/kvm`. Being in the group `kvm` is not
-enough: containers do not get your groups. This gives it to you alone, until the computer restarts:
+If a program in the container says that it may not open `/dev/kvm`, your user may not either, and
+`hidecore status` says so. Being in the group `kvm` is not enough: containers do not get your groups. This gives
+it to you alone, until the computer restarts:
 
 ```bash
 sudo setfacl -m u:$USER:rw /dev/kvm
 ```
 
-Then run `hidecore stop` and `hidecore start`. On a Mac there is no `/dev/kvm` yet.
+Containers that run already can open it then, too. If Docker says that there is no such device, this computer has
+none, or got it after hideCore started: then `hidecore restart` helps. On a Mac there is no `/dev/kvm` yet.
 
 ## From the menu bar or the tray
 

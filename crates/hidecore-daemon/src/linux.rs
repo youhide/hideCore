@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -13,12 +13,13 @@ use hidecore_core::boxed::{self, DOOR, Spec};
 use hidecore_core::cgroups;
 use hidecore_core::config::Config;
 use hidecore_core::guest::{AGENT_PORT, BootConfig, BootShare};
+use hidecore_core::kvm;
 use hidecore_core::model::VmUsage;
 use hidecore_core::open_files;
 use hidecore_core::paths::Paths;
 use hidecore_core::service::Manager;
 use hidecore_platform::ipc::BlockingStream;
-use rustix::process::{Resource, getrlimit};
+use rustix::process::{Resource, getgid, getrlimit, getuid};
 
 use crate::engine::{Backend, Machine};
 
@@ -246,6 +247,25 @@ impl Backend for Host {
 
     fn most_files(&self) -> Option<u64> {
         self.most_files
+    }
+
+    fn kvm_refuses(&self) -> bool {
+        // A device may be there without the processor's help. This is only with it.
+        if !Path::new("/sys/class/misc/kvm").exists() {
+            return false;
+        }
+        let Ok(there) = fs::metadata(kvm::DEVICE) else {
+            return false;
+        };
+        let mut acl = [0; 4096];
+        let read = rustix::fs::getxattr(kvm::DEVICE, "system.posix_acl_access", &mut acl);
+        let device = kvm::Device {
+            owner: there.uid(),
+            group: there.gid(),
+            mode: there.mode(),
+            acl: read.ok().map(|length| &acl[..length]),
+        };
+        !device.lets(getuid().as_raw(), getgid().as_raw())
     }
 
     fn boot(&self) -> io::Result<Box> {

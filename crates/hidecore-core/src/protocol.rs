@@ -213,6 +213,7 @@ mod tests {
             certificates: None,
             lacking: Vec::new(),
             most_files: None,
+            kvm_refuses: false,
             config: None,
             vm: None,
         })

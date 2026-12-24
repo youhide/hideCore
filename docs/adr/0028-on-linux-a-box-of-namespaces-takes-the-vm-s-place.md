@@ -126,10 +126,22 @@ is split off in the agent is only how its world is made:
 | Other processors' programs | The agent's emulator | The same from Linux 6.7 on, which has `binfmt_misc` for each user namespace. Before, the computer's, if it has one |
 | End | Power off | The process ends |
 
-The box has `/dev/kvm` where the user may open it by the device's mode or an ACL, so that a
-container with `--device /dev/kvm` runs virtual machines at full speed; hideCore never changes the
-computer's device. The group `kvm` alone is not enough: a container's processes do not keep the
-user's groups, and the device would be there and refuse.
+The box has the computer's `/dev/kvm`, so that a container with `--device /dev/kvm` runs virtual
+machines at full speed; hideCore never changes the computer's device. Whether the container may
+open it is the kernel's to say, each time: it goes by the device's mode or an ACL. The group `kvm`
+alone is not enough, for a container's processes do not keep the user's groups. Then the device is
+there and refuses, and `hidecore status` says so with what changes it.
+
+*Considered:* a box that has the device only where the user may open it, as it was up to 0.6.0. That
+was decided once, when the engine starts. At a login on a desktop systemd gives the user the ACL when
+the session's screen is shown, and the user's services do not wait for that: on Fedora with KDE and
+Debian's permissions the box was there 3 to 4 seconds before the ACL, and its containers had no
+`/dev/kvm` until the engine started again **[seen]**. The price is a device that refuses where there was
+none, which misleads a program that only looks whether the file is there, as it does with Docker
+elsewhere on Linux.
+
+Debian and Fedora make the device when the kernel's module is loaded. Where there is none when the
+engine starts, a later one is only in the box from the next start on **[seen]**.
 
 *Considered:* a `dockerd` started straight on the computer by Docker's own
 rootless script. Less of ours. It uses the distribution's `iptables` and
