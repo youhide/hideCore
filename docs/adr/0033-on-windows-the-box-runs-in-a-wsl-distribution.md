@@ -129,6 +129,12 @@ registered in the box's own namespace, and the VM's list does not change.
   distribution itself only does this and hands over to the launcher in that folder, so
   that it hardly ever changes.
   The daemon compares versions at each start and refuses what a newer one wrote (ADR 0022).
+- **No display server:** WSL starts one, Weston, beside each distribution. Nothing of ours has a window, so
+  `guiApplications = false` in our `/etc/wsl.conf` leaves it out, for our distribution alone **[seen]**. On the owner's
+  computer Weston of WSL 3.0.5 ended with a segmentation fault every 102 s once the computer had slept, in Ubuntu two days
+  before hideCore was there and then in ours too, and WSL kept a dump of 100 MB each time (the last ten) **[seen]**.
+  A distribution that is there already gets the settings of its version from the launcher, and WSL reads
+  them at its next start.
 - **Name taken:** a distribution called `hidecore` that is not ours (its folder is
   another) is left alone, and hideCore says so.
 - **Removing hideCore** stops it and keeps the distribution. `hidecore delete` is what
