@@ -4,21 +4,24 @@
 use std::io;
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, SharedString,
-    Subscription, Window, div, prelude::*,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, PromptButton, PromptLevel,
+    Render, SharedString, Subscription, Window, div, prelude::*,
 };
 use hidecore_client::files::Place;
 use hidecore_client::live::{Action, Snapshot};
+use hidecore_client::show::Size;
 use hidecore_client::{machines, show, ssh};
 use hidecore_core::machine::{Choices, Machine};
 use hidecore_core::paths::Paths;
 
 use crate::choices::{Changed, ChoicesEditor};
+use crate::extra::Does;
 use crate::files::Browser;
 use crate::icons::Icon;
 use crate::list::{Kind, Verb};
-use crate::machines::{Machines, config};
+use crate::machines::{Machines, config, folders};
 use crate::pane::{self, FILES, Pane, PaneEvent, group, pair};
+use crate::snapshots::Purpose;
 use crate::store::Store;
 use crate::theme::Colors;
 use crate::widgets::{Tone, button, icon_button, problem_bar, strip, toggle};
@@ -266,6 +269,95 @@ impl MachinePane {
         cx.notify();
     }
 
+    /// The snapshots, the newest first, and the button that takes one.
+    fn render_snapshots(
+        &self,
+        machine: &Machine,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let edit = |id: SharedString, label: &'static str, purpose: Purpose| {
+            let Does::Edit(edit) = purpose.offer(label, &machine.name).does else {
+                unreachable!("it is a form");
+            };
+            let selector = id.to_string();
+            button(id, label, colors)
+                .debug_selector(move || selector)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::Edit(edit.clone()))))
+        };
+        let about = |text: String| div().text_xs().text_color(colors.muted).child(text);
+        let take = edit("take-snapshot".into(), "Take a Snapshot…", Purpose::Take);
+        let folders = folders(machine, self.store.read(cx).snapshot());
+        let rows = machine.snapshots.iter().rev().map(|one| {
+            let name = one.name.clone();
+            let id = |what: &str| SharedString::from(format!("{what}-{name}"));
+            let delete = {
+                let name = name.clone();
+                let selector = id("delete").to_string();
+                let delete = button(id("delete"), "Delete…", colors);
+                delete
+                    .debug_selector(move || selector)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_to_forget(name.clone(), window, cx)
+                    }))
+            };
+            let line = format!("{}, {}", show::moment(one.at), Size(one.size));
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .py_1p5()
+                .border_t_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .child(div().font_weight(FontWeight::MEDIUM).child(name.clone()))
+                        .child(about(line)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(edit(id("back"), "Go Back…", Purpose::Back(name.clone())))
+                        .child(edit(
+                            id("second"),
+                            "New Machine…",
+                            Purpose::Second(Some(name.clone())),
+                        ))
+                        .child(delete),
+                )
+        });
+        let sizes = (!machine.snapshots.is_empty()).then(|| about(machines::SIZES.to_owned()));
+        group("Snapshots", colors)
+            .child(about(
+                "A copy of all its files, to go back to. It is on the same disk as the machine: \
+                 it is no backup."
+                    .to_owned(),
+            ))
+            .children(machines::not_in_it(&folders).map(about))
+            .child(div().flex().child(take))
+            .children(rows)
+            .children(sizes)
+    }
+
+    fn ask_to_forget(&mut self, snapshot: String, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Delete the snapshot {snapshot} of {}?", self.name),
+            Some("The machine stays as it is, and so do its other snapshots."),
+            &[PromptButton::ok("Delete"), PromptButton::cancel("Cancel")],
+            cx,
+        );
+        let action = Action::ForgetSnapshot(self.name.clone(), snapshot);
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |this, cx| this.act(action, cx));
+            }
+        })
+        .detach();
+    }
+
     fn render_ports(machine: &Machine, snapshot: &Snapshot, colors: Colors) -> Option<gpui::Div> {
         if machine.ports.is_empty() {
             return None;
@@ -336,6 +428,7 @@ impl Render for MachinePane {
             .chain(Self::render_ports(&machine, snapshot, colors))
             .chain([
                 div().child(self.editor.clone()),
+                self.render_snapshots(&machine, colors, cx),
                 Self::render_commands(&machine, colors, cx),
                 group("Machine", colors).children(facts),
             ])

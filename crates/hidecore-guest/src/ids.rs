@@ -32,6 +32,24 @@ const IN_THE_VM: u32 = 1 << 20;
 /// The box's root, who is the user of the computer.
 const HOST_USER: u32 = 0;
 
+/// Whose the files of a machine's user are on the disk: on Linux they follow whom
+/// that user is (ADR 0031).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    #[default]
+    Machine,
+    Host,
+    /// They were being changed.
+    Either,
+}
+
+impl Owner {
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ids {
     /// Its root's, outside.
@@ -77,6 +95,24 @@ impl Ids {
             return self.on_disk(NOBODY);
         }
         self.on_disk(id)
+    }
+
+    /// Whose a file is that has this ID on the disk among the machine's files, by the ID it
+    /// has in the machine. `None`: nobody's there.
+    pub fn in_the_machine(&self, id: u32) -> Option<u32> {
+        if !self.on_disk {
+            return Some(id);
+        }
+        // Its user's, while it was given a folder.
+        if id == HOST_USER {
+            return Some(USER);
+        }
+        id.checked_sub(self.first).filter(|id| *id < self.count)
+    }
+
+    /// The ID that a file of another machine's has on the disk as one of this machine's.
+    pub fn from_another(&self, other: &Self, id: u32) -> u32 {
+        self.of_a_file(other.in_the_machine(id).unwrap_or(u32::MAX))
     }
 
     /// Whether the kernel can show its files with other IDs than they have.
@@ -187,6 +223,21 @@ mod tests {
             assert_eq!(ids.outside(USER), 3_146_728);
             assert_eq!(ids.on_disk(USER), USER);
         }
+    }
+
+    #[test]
+    fn a_second_machine_has_ids_of_its_own() {
+        let (one, two) = (Ids::of(0, true, true), Ids::of(1, false, true));
+        for id in [0, 33, USER, USER + 1, 65_535] {
+            // Whether the first has a folder or not.
+            for of in [one, Ids::of(0, false, true)] {
+                assert_eq!(two.from_another(&of, of.on_disk(id)), two.on_disk(id));
+            }
+        }
+        // Neither the second's nor the first's own.
+        assert_eq!(two.from_another(&one, 3 * 65_536), two.on_disk(65_534));
+        let (one, two) = (Ids::of(0, true, false), Ids::of(1, false, false));
+        assert_eq!(two.from_another(&one, USER), USER);
     }
 
     #[test]

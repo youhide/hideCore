@@ -42,6 +42,8 @@ http-body-util = "0.1.5"
 hyper = "1.13"
 hyper-util = { version = "0.1.22", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
+# The time here, for the names of snapshots and what is asked about them.
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 log = "0.4"
 libc = "0.2"
 mach2 = "0.8"

@@ -4,13 +4,18 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use hidecore_core::config::Config;
+use hidecore_core::machine::STARTING;
 use hidecore_core::machine::{
-    Choices, DISTROS, Machine, NewMachine, Progress, Session, Share, check_name, find,
+    Choices, DISTROS, Machine, MachineJob, Measured, NewMachine, Progress, Session, Share,
+    Snapshot, check_name, find,
 };
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_platform::ipc::BlockingStream as Socket;
+use jiff::ZonedDateTime;
 
 use crate::control::{Client, unexpected};
+use crate::work::{Part, Worker};
 
 /// The machines there are. It does not start the VM.
 pub fn list(client: &mut Client) -> io::Result<Vec<Machine>> {
@@ -103,6 +108,111 @@ pub fn create(
 ) -> io::Result<()> {
     client.follow(&ClientMessage::NewMachine { machine }, tell)
 }
+
+/// Does something that takes a while with a machine that is there, such as a snapshot. It
+/// tells how it goes, and is given up, as [`create`].
+pub fn work(client: &mut Client, job: MachineJob, tell: impl FnMut(Progress)) -> io::Result<()> {
+    is_new(client)?;
+    client.follow(&ClientMessage::MachineJob { job }, tell)
+}
+
+/// [`work`] for a [`Worker`], whose stop gives it up: the machine is then as it was.
+pub fn at_work(control: &Path, job: MachineJob, worker: &Worker) -> io::Result<()> {
+    let client = Client::connect(control)?;
+    let mut client = client.ok_or_else(|| io::Error::other("hideCore is not running"))?;
+    worker.hold(client.stopper()?)?;
+    let mut is_done = false;
+    let ended = work(&mut client, job, |progress| match progress {
+        Progress::Step { text } => {
+            is_done = text.starts_with(STARTING);
+            worker.step(text);
+        }
+        Progress::Bytes { done, total } => worker.part(Part::Bytes { done, total }),
+        Progress::Doing { text, done, total } => {
+            worker.step(text);
+            worker.part(Part::Items { done, total });
+        }
+        Progress::Done | Progress::Failed { .. } => {}
+    });
+    // A stop came too late for it: only the machine was yet to start again.
+    if is_done && worker.is_stopped() {
+        return Ok(());
+    }
+    ended
+}
+
+/// What a copy of a machine's files takes, and what there is. Starts the VM.
+pub fn measure(client: &mut Client, name: &str) -> io::Result<Measured> {
+    is_new(client)?;
+    let name = name.to_owned();
+    match client.ask(&ClientMessage::MeasureMachine { name })? {
+        ServerMessage::Measured(measured) => Ok(measured),
+        _ => Err(unexpected()),
+    }
+}
+
+/// Deletes a snapshot of a machine.
+pub fn forget(client: &mut Client, name: &str, snapshot: &str) -> io::Result<()> {
+    is_new(client)?;
+    let (name, snapshot) = (name.to_owned(), snapshot.to_owned());
+    client.done(&ClientMessage::ForgetSnapshot { name, snapshot })
+}
+
+/// Fails for a daemon from before an update, which knows nothing of snapshots.
+fn is_new(client: &Client) -> io::Result<()> {
+    Client::outdated(client.version()).map_or(Ok(()), Err)
+}
+
+/// A name for a snapshot of now that none of `snapshots` has: the date and the time here.
+pub fn snapshot_name(snapshots: &[Snapshot]) -> String {
+    let now = ZonedDateTime::now().strftime("%Y-%m-%d-%H%M").to_string();
+    let taken = |name: &str| snapshots.iter().any(|one| one.name == name);
+    std::iter::once(now.clone())
+        .chain((2..).map(|number| format!("{now}-{number}")))
+        .find(|name| !taken(name))
+        .expect("there is always one more number")
+}
+
+/// This computer's folders that a machine sees: its own list, or that of the settings.
+pub fn folders(machine: &Machine, config: &Config, home: &Path) -> Vec<String> {
+    if let Some(own) = &machine.choices.shares {
+        return own.iter().map(|share| share.path.clone()).collect();
+    }
+    let shares = config.machines.shares.iter();
+    let shares = shares.filter_map(|text| share(text, home).ok());
+    shares.map(|share| share.path).collect()
+}
+
+/// That a snapshot is without these folders, for who takes one.
+pub fn not_in_it(folders: &[String]) -> Option<String> {
+    let names = match folders {
+        [] => return None,
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    };
+    Some(format!(
+        "This computer's folders that it sees are not in a snapshot: {names}."
+    ))
+}
+
+/// What a machine that is only cloned while it runs is like, once it is back.
+pub const AS_IF_THE_POWER_HAD_GONE: &str = "It stands still for a moment. In the snapshot it is \
+                                            as if the power had gone just then: a machine that \
+                                            is off is the surest.";
+
+/// Why it has to be off where the disk cannot clone.
+pub const HAS_TO_BE_OFF: &str = "It has to be off while its files are copied. It is shut down for \
+                                 that and started again after: what runs in it now ends.";
+
+/// What two machines have in common after a copy.
+pub const THE_SAME_IN_BOTH: &str = "It has a name, an address, a machine ID and SSH host keys of \
+                                    its own. What hideCore cannot know is the same in both: your \
+                                    SSH keys and tokens, a VPN's identity, the name of a member \
+                                    of a cluster.";
+
+/// What the sizes of snapshots say.
+pub const SIZES: &str = "Each size is what its files add up to. Where the disk can share them \
+                         with the machine's, it takes less.";
 
 pub fn start(client: &mut Client, name: &str) -> io::Result<()> {
     let name = name.to_owned();
@@ -208,6 +318,45 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_is_called_after_the_time() {
+        let mut snapshots = Vec::new();
+        let mut take = |name: String| {
+            snapshots.push(Snapshot {
+                name,
+                at: 0,
+                size: 0,
+            });
+            snapshots.clone()
+        };
+        let first = snapshot_name(&[]);
+        assert_eq!(hidecore_core::machine::check_snapshot_name(&first), Ok(()));
+        let taken = take(first.clone());
+        let second = snapshot_name(&taken);
+        // The minute may have ended between the two.
+        assert!(second == format!("{first}-2") || !second.starts_with(&first));
+        assert_ne!(second, first);
+    }
+
+    #[test]
+    fn the_folders_that_are_not_in_a_snapshot() {
+        let said = |names: &[&str]| {
+            not_in_it(
+                &names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(said(&[]), None);
+        assert!(said(&["/a"]).unwrap().ends_with("snapshot: /a."));
+        assert!(
+            said(&["/a", "/b", "/c"])
+                .unwrap()
+                .ends_with(": /a, /b and /c.")
+        );
+    }
+
+    #[test]
     fn zones_of_both_systems() {
         let zone = |file: &str| zone_of(Path::new(file));
         let mac = zone("/var/db/timezone/zoneinfo/America/Sao_Paulo");
@@ -247,6 +396,8 @@ mod tests {
                 choices: Choices::default(),
                 ssh: Default::default(),
                 commands: false,
+                snapshots: Vec::new(),
+                clones: false,
             });
         }
     }

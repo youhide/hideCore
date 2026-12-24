@@ -15,7 +15,7 @@ use crate::costs::Costs;
 use crate::disk::{Compacted, DiskUse};
 use crate::files::Place;
 use crate::kubernetes::Room;
-use crate::machine::{Choices, Machine, NewMachine, Progress, Session};
+use crate::machine::{Choices, Machine, MachineJob, Measured, NewMachine, Progress, Session};
 use crate::model::Status;
 use crate::volumes::VolumeJob;
 
@@ -80,6 +80,21 @@ pub enum ClientMessage {
     DeleteMachine {
         name: String,
     },
+    /// Does something that takes a while with a machine that is there. Answered as
+    /// [`Self::NewMachine`] is.
+    MachineJob {
+        job: MachineJob,
+    },
+    /// Adds up what a machine's files take: before a copy of them. Answered with
+    /// [`ServerMessage::Measured`].
+    MeasureMachine {
+        name: String,
+    },
+    /// Deletes a snapshot of a machine.
+    ForgetSnapshot {
+        name: String,
+        snapshot: String,
+    },
     /// Changes what was chosen for a machine. Its folders change when it
     /// starts next.
     SetMachine {
@@ -135,6 +150,7 @@ pub enum ServerMessage {
     },
     Status(Box<Status>),
     Costs(Costs),
+    Measured(Measured),
     Machines {
         machines: Vec<Machine>,
     },

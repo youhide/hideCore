@@ -18,7 +18,7 @@ use hidecore_core::guest::{
     MemInfo, Protocol, STREAM_PORT, StreamTarget, datagram_header,
 };
 use hidecore_core::kubernetes::{API_PORT, Cluster, State};
-use hidecore_core::machine::{NewMachine, Progress, Session};
+use hidecore_core::machine::{Progress, Session};
 use hidecore_core::protocol::{FrameDecoder, encode};
 use hidecore_core::volumes::{VolumeJob, VolumeReply};
 use hidecore_guest::{containers, files, volumes};
@@ -30,6 +30,7 @@ use tokio::sync::watch;
 
 use crate::door::{Listener, Stream};
 use crate::kubernetes::Kubernetes;
+use crate::machine::jobs::Asker;
 use crate::machine::{self, All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
 use crate::{
@@ -338,7 +339,19 @@ async fn forward(
             hidecore_stream::relay(ours, early_first(early, stream)).await?;
             copying.await.map_err(std::io::Error::other)??;
         }
-        StreamTarget::NewMachine { machine } => make_machine(stream, machine, machines).await?,
+        StreamTarget::NewMachine { machine } => {
+            // The images are in Docker's containerd, which may be on its way.
+            let make = move |up: std::io::Result<()>, say: &mut dyn FnMut(Progress), gone: &_| {
+                up.and_then(|()| machines.make(&machine, say, gone))
+            };
+            tell_how_it_goes(stream, async { engine().await.map(drop) }, make).await?;
+        }
+        StreamTarget::MachineJob { job, room } => {
+            let work = move |_, tell: &mut dyn FnMut(Progress), gone: &_| {
+                machines.work(&job, &mut Asker { tell, gone, room })
+            };
+            tell_how_it_goes(stream, async { Ok(()) }, work).await?;
+        }
         StreamTarget::Session { session } => begin(stream, early, session, machines).await?,
         StreamTarget::Asked { id } => answer_ask(stream, early, id, machines).await?,
         StreamTarget::Ssh { machine } => begin_ssh(stream, early, machine, machines).await?,
@@ -414,11 +427,18 @@ async fn carry_progress(
     }
 }
 
-/// Makes a machine and says how it goes. Whoever asked leaves to give it up.
-async fn make_machine(
+/// Does what takes a while, once `first` is over, and says how it goes. Whoever asked leaves
+/// to give it up.
+async fn tell_how_it_goes(
     stream: Stream,
-    machine: NewMachine,
-    machines: Arc<Machines>,
+    first: impl Future<Output = std::io::Result<()>> + Send + 'static,
+    work: impl FnOnce(
+        std::io::Result<()>,
+        &mut dyn FnMut(Progress),
+        &Arc<AtomicBool>,
+    ) -> std::io::Result<()>
+    + Send
+    + 'static,
 ) -> std::io::Result<()> {
     let (mut reader, mut writer) = tokio::io::split(stream);
     let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
@@ -426,14 +446,13 @@ async fn make_machine(
     let making = tokio::spawn({
         let gone = gone.clone();
         async move {
-            // The images are in Docker's containerd, which may be on its way.
-            let up = engine().await.map(drop);
+            let ready = first.await;
             let _ = tokio::task::spawn_blocking(move || {
                 let mut say = |progress| {
                     let _ = tell.send(progress);
                 };
-                let made = up.and_then(|()| machines.make(&machine, &mut say, &gone));
-                say(match made {
+                let went = work(ready, &mut say, &gone);
+                say(match went {
                     Ok(()) => Progress::Done,
                     Err(error) => Progress::Failed {
                         message: error.to_string(),
@@ -897,6 +916,13 @@ fn handle(
         }
         HostMessage::DeleteMachine { name } => {
             agent.machines.delete(&name)?;
+            AgentMessage::Done
+        }
+        HostMessage::MeasureMachine { name } => {
+            AgentMessage::Measured(agent.machines.measure(&name)?)
+        }
+        HostMessage::ForgetSnapshot { name, snapshot } => {
+            agent.machines.forget(&name, &snapshot)?;
             AgentMessage::Done
         }
         HostMessage::Ping => AgentMessage::Pong,

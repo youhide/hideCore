@@ -11,16 +11,17 @@ use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::machine::{
     Archive, Choices, Machine, NewMachine, Progress, Rest, STEPS, Share, Ssh, check_name, find,
 };
-use hidecore_core::subids;
-use hidecore_guest::ids::{self, Ids};
+use hidecore_core::{cgroups, subids};
+use hidecore_guest::ids::{self, Ids, Owner};
 use hidecore_guest::images::Images;
 use hidecore_guest::places::{self, Opened};
+use hidecore_guest::snapshots::{self, Taken};
 use hidecore_guest::{archive, copy, owners, signed, users};
 use look::{Seen, Watched};
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,7 @@ use system::Init;
 
 pub mod asks;
 mod gifts;
+pub mod jobs;
 pub mod launch;
 pub mod look;
 mod net;
@@ -89,24 +91,6 @@ struct Later {
     owner: Owner,
 }
 
-/// Whose the files of a machine's user are on the disk: on Linux they follow whom
-/// that user is (ADR 0031).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Owner {
-    #[default]
-    Machine,
-    Host,
-    /// They were being changed.
-    Either,
-}
-
-impl Owner {
-    fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct File {
     #[serde(flatten)]
@@ -144,6 +128,9 @@ struct Kept {
     /// How many sessions are open in it.
     sessions: AtomicU32,
     ssh: Mutex<Ssh>,
+    snapshots: Mutex<Vec<Taken>>,
+    /// Held by what takes a while with its files (`jobs`). Before `run`, where both are.
+    work: Mutex<()>,
 }
 
 /// What the host gives a machine as it starts.
@@ -213,6 +200,8 @@ struct Running {
     ids: Ids,
     /// The machine's PID 1.
     init: i32,
+    /// To start it again with.
+    given: Given,
     /// Set before the agent stops it, so that its end is no surprise.
     stopping: Arc<AtomicBool>,
     ended: Arc<Ended>,
@@ -241,6 +230,10 @@ pub struct Machines {
     kept: Mutex<BTreeMap<String, Arc<Kept>>>,
     /// The names that are being made, so that two do not make the same.
     making: Mutex<Vec<(String, u32)>>,
+    /// Whether the disk they are on can have the same blocks in two files.
+    clones: OnceLock<bool>,
+    /// The agent is about to end: nothing that takes a while may hold it up.
+    closing: AtomicBool,
     pub asks: asks::Asks,
     changed: watch::Sender<All>,
 }
@@ -250,6 +243,8 @@ impl Default for Machines {
         Self {
             kept: Mutex::default(),
             making: Mutex::default(),
+            clones: OnceLock::new(),
+            closing: AtomicBool::new(false),
             asks: asks::Asks::default(),
             changed: watch::Sender::new(All::default()),
         }
@@ -278,6 +273,13 @@ impl Machines {
     pub fn load(&self) -> io::Result<()> {
         fs::create_dir_all(CGROUPS)?;
         crate::init::delegate_controllers(Path::new(CGROUPS))?;
+        // One may stand still since an agent ended in the middle of a snapshot.
+        for entry in fs::read_dir(CGROUPS)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                cgroups::freeze(&entry.path(), false)?;
+            }
+        }
         // Open to every user, as on any Linux: what they do there is their own
         // machine's. There is no udev in the VM to say so.
         for device in ["/dev/fuse", "/dev/net/tun"] {
@@ -290,13 +292,13 @@ impl Machines {
         // Nobody in the VM looks in: a machine's setuid programs are no
         // business of any other's.
         fs::set_permissions(folder(), fs::Permissions::from_mode(0o700))?;
-        let mut left = Vec::new();
+        let left = snapshots::recover(&folder())?;
+        self.clones();
         let mut kept = self.kept.lock().expect("never poisoned");
         for entry in fs::read_dir(folder())? {
             let entry = entry?;
             let path = entry.path();
             if entry.file_name().to_string_lossy().starts_with('.') {
-                left.push(path);
                 continue;
             }
             let file = fs::read(path.join("machine.json"))
@@ -311,6 +313,10 @@ impl Machines {
         std::thread::spawn(move || left.iter().for_each(|path| remove(path)));
         self.tell();
         Ok(())
+    }
+
+    fn clones(&self) -> bool {
+        *self.clones.get_or_init(|| snapshots::clones(&folder()))
     }
 
     /// Every machine, now and whenever one changes.
@@ -342,6 +348,8 @@ impl Machines {
                 choices: later.choices.clone(),
                 ssh: one.ssh.lock().expect("never poisoned").clone(),
                 commands: false,
+                snapshots: one.snapshots(),
+                clones: self.clones(),
             });
         }
         self.changed.send_if_modified(|current| {
@@ -428,7 +436,8 @@ impl Machines {
             let id = system::new_id()?;
             system::before(&root, &ids, &new.name)?;
             let script = system::script(distro.id).to_owned();
-            self.run_script(&new.name, number, &root, script, tell, gone)?;
+            self.run_script(&new.name, number, &root, script, tell, gone)
+                .map_err(doing("its packages could not be installed"))?;
             system::after(&root, &ids, new, &id)?;
             let settings = Settings {
                 name: new.name.clone(),
@@ -521,10 +530,7 @@ impl Machines {
         if exit.code == Some(0) {
             return Ok(());
         }
-        Err(io::Error::other(format!(
-            "its packages could not be installed ({exit}):\n{}",
-            last.join("\n")
-        )))
+        Err(io::Error::other(format!("{exit}:\n{}", last.join("\n"))))
     }
 
     /// Starts a machine and waits until its system is up. One that runs is
@@ -604,6 +610,7 @@ impl Machines {
         let running = Running {
             ids,
             init,
+            given: given.clone(),
             stopping: Arc::default(),
             ended: Arc::default(),
         };
@@ -735,6 +742,7 @@ impl Machines {
 
     /// Shuts all of them down at once, for a VM that powers off.
     pub fn stop_all(&self, grace: Duration) {
+        self.closing.store(true, Ordering::SeqCst);
         let all: Vec<_> = {
             let kept = self.kept.lock().expect("never poisoned");
             kept.values().cloned().collect()
@@ -755,11 +763,10 @@ impl Machines {
     /// back in the background.
     pub fn delete(&self, name: &str) -> io::Result<()> {
         let kept = self.get(name)?;
+        let _work = kept.begin()?;
         let mut run = kept.run.lock().expect("never poisoned");
         self.stop_locked(&kept, &mut run, DOWN)?;
-        let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-        let nanos = since.unwrap_or_default().as_nanos();
-        let place = folder().join(format!(".deleted-{name}-{nanos}"));
+        let place = deleted(name);
         fs::rename(folder().join(name), &place)?;
         self.kept.lock().expect("never poisoned").remove(name);
         drop(run);
@@ -787,11 +794,21 @@ fn keep(kept: &mut BTreeMap<String, Arc<Kept>>, File { settings, later }: File) 
         seen: Mutex::default(),
         sessions: AtomicU32::new(0),
         ssh: Mutex::default(),
+        snapshots: Mutex::default(),
+        work: Mutex::default(),
         later: Mutex::new(later),
         settings,
     };
     machine.look_up_ssh();
+    machine.look_up_snapshots();
     kept.insert(machine.settings.name.clone(), Arc::new(machine));
+}
+
+/// Where what is deleted waits until it is gone.
+fn deleted(name: &str) -> PathBuf {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let nanos = since.unwrap_or_default().as_nanos();
+    folder().join(format!(".deleted-{name}-{nanos}"))
 }
 
 /// The kernel's own words do not say what they are about.

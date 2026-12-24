@@ -393,7 +393,10 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       what breaks. `runc` stays, and is the only one
       ([ADR 0036](adr/0036-runc-stays-the-oci-runtime.md)).
 - [ ] Snapshots and clones, of machines first and then of volumes
-      ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)).
+      ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)). *The first step is
+      there: snapshot, back, copy and forget, for machines, in the command line and the app. Tried
+      in QEMU on Debian 13 (ext4, copies) and Fedora 45 (Btrfs, clones); not yet on a Mac. The
+      Mac's disk that clones is next, then volumes.*
 - [ ] Kubernetes (k3s) as an environment, off until asked for
       ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)).
 - [ ] Remote engines over SSH, in the app and through a context of their own. hideOS's

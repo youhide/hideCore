@@ -15,6 +15,7 @@ pub mod places;
 pub mod root;
 pub mod seal;
 pub mod signed;
+pub mod snapshots;
 pub mod sys;
 mod tape;
 pub mod users;

@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use hidecore_core::config::Config;
-use hidecore_core::machine::{Share, Terminal};
+use hidecore_core::machine::{self, Share, Terminal};
 use hidecore_core::paths::Paths;
 use hidecore_platform::ipc::BlockingStream;
 use hidecore_session::own;
@@ -28,6 +28,19 @@ pub fn begin() -> io::Result<()> {
 /// every machine's files. Under both names, where the user keeps it behind a link.
 pub fn own_folders(paths: &Paths) -> io::Result<Vec<PathBuf>> {
     Ok(vec![paths.data_dir.clone(), paths.data_dir.canonicalize()?])
+}
+
+/// What may be taken of this computer's disk, where the engine cannot see how full that is: in
+/// the VM its own is a file here, and may have room that is not there.
+pub fn room(data: &Path) -> Option<u64> {
+    if cfg!(target_os = "linux") {
+        return None;
+    }
+    let disk = rustix::fs::statvfs(data);
+    let disk = disk.inspect_err(|error| log!("{}: {error}", data.display()));
+    let disk = disk.ok()?;
+    let bytes = |blocks: u64| blocks * disk.f_frsize;
+    Some(machine::room(bytes(disk.f_bavail), bytes(disk.f_blocks)))
 }
 
 /// This computer's folders as the engine has them: at the same paths.

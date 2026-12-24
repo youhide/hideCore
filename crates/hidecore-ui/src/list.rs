@@ -472,6 +472,10 @@ impl<K: Kind> List<K> {
                 }
             }
             PaneEvent::ShowContainer(id) => cx.emit(ListEvent::Container(id.clone())),
+            PaneEvent::Edit(edit) => {
+                let form = edit(&self.store, window, cx);
+                self.show_edit(form, cx);
+            }
         }
     }
 

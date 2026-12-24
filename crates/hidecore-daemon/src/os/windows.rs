@@ -31,6 +31,12 @@ pub fn own_folders(paths: &Paths) -> io::Result<Vec<PathBuf>> {
     Ok(vec![paths.data_dir.clone(), around])
 }
 
+/// What may be taken of this computer's disk, which the engine's is a file on. Not looked at:
+/// the engine goes by its own.
+pub fn room(_: &Path) -> Option<u64> {
+    None
+}
+
 /// Nothing here is as scarce as elsewhere.
 pub fn prepare() {}
 

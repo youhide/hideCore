@@ -112,11 +112,16 @@ before they begin. The copy learns to leave holes as they are.
 
 ### 5. Going back
 
-1. The machine is shut down.
-2. The snapshot is cloned beside the machine's files. It stays, to go back to again.
-3. The two folders are exchanged in one step, and the old files are deleted in the background.
-   An interruption leaves one or the other, whole.
+1. The snapshot is cloned beside the machine's files, or copied. It stays, to go back to again.
+   The machine runs meanwhile: nothing is at work with a snapshot, and what goes wrong until here,
+   such as a full disk, never touched it.
+2. The machine is shut down.
+3. The two folders are exchanged in one step, and the old files are deleted in the background, or
+   become a snapshot if they are to be kept. An interruption leaves one or the other, whole.
 4. The machine starts again if it ran.
+
+Until the exchange it can be given up. Before it, the number of the old folder is written down: the
+next start of the agent tells from it whether the exchange came about, and finishes the keeping.
 
 **What goes back is the files.** Name, machine ID, host key, address and the user's choices
 stay as they are now. On Linux the snapshot has to say whose the files of the machine's user
@@ -200,15 +205,19 @@ second disk adds to the start.
   a default. `clones` is `false` for one that has yet to move.
 - `check_snapshot_name`, the rule of `check_name` without the word `docker`.
 
-**`hidecore-core/src/guest.rs`**, from the host, and the same in **`protocol.rs`** from clients,
-all answered with `Progress` until `Done` or `Failed`, as `NewMachine` is:
+**`hidecore-core/src/guest.rs`**, from the host, and the same in **`protocol.rs`** from clients.
+The first is answered with `Progress` until `Done` or `Failed`, as `NewMachine` is:
 
 | Message | Fields |
 |---|---|
-| `SnapshotMachine` | `name`, `snapshot`, `stop` (may shut it down for a copy in full) |
-| `RestoreMachine` | `name`, `snapshot`, `keep: Option<String>` (a snapshot to take first) |
-| `CopyMachine` | `name`, `from: Option<String>`, `to` |
+| `MachineJob::Snapshot` | `name`, `snapshot`, `stop` (may shut it down for a copy in full) |
+| `MachineJob::Back` | `name`, `snapshot`, `keep: Option<String>` (what it is now becomes this snapshot) |
+| `MachineJob::Copy` | `name`, `from: Option<String>`, `to`, `stop` |
+| `MeasureMachine` | `name`: what a copy of it takes, and what there is |
 | `ForgetSnapshot` | `name`, `snapshot` |
+
+In a VM the agent sees how much its own disk may still take, and not how much the host's has: the
+daemon says that with each job.
 
 - The guest's protocol version goes up by one with step 1.
 - With step 2, in the boot configuration: `machines_disk: Option<String>`, a device as
@@ -220,8 +229,8 @@ the new disk. A Mac goes from 1 to 3.
 **`hidecore-core/src/config.rs`:** nothing. `vm.disk` holds for each of the two disks, and its
 text in Settings says so.
 
-**The app:** a section in the machine's pane, one entry in its menu, and the dialogs for going
-back and for a second machine. No page of its own.
+**The app:** a section in the machine's pane, two entries in its menu (**Take a Snapshot** and
+**Duplicate**), and a form beside the list for each. No page of its own.
 
 **`docs/ARCHITECTURE.md`:** the second disk under "The VM" and "Environments", with step 2.
 
