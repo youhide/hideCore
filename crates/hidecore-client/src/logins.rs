@@ -10,19 +10,20 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hidecore_client::context;
 use serde_json::{Map, Value};
+
+use crate::{context, terminal};
 
 /// What comes before the name in Docker's configuration.
 pub const KEEPER: &str = "docker-credential-";
 
-/// Where such a program may be besides the `PATH`, which an app opened from the desktop
-/// does not know.
-const PROGRAMS: &[&str] = if cfg!(any(test, windows)) {
-    &[]
-} else {
-    &["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"]
-};
+/// The one that Docker finds by itself, without a name in its configuration.
+#[cfg(target_os = "macos")]
+pub const DETECTED: &str = "docker-credential-osxkeychain";
+#[cfg(target_os = "linux")]
+pub const DETECTED: &str = "docker-credential-secretservice";
+#[cfg(windows)]
+pub const DETECTED: &str = "docker-credential-wincred";
 
 /// The program that Docker has the passwords kept by.
 pub fn keeper_in_use(docker_config: &Path) -> Option<String> {
@@ -33,18 +34,9 @@ pub fn keeper_in_use(docker_config: &Path) -> Option<String> {
     (!store.is_empty()).then(|| format!("{KEEPER}{store}"))
 }
 
-/// Has Docker ask no more for a program that goes with hideCore, whose folder is not looked
-/// at: every `docker pull` would fail.
-pub fn leave_no_keeper(docker_config: &Path, ours: &Path) -> io::Result<()> {
-    // What the computer has is not the tests'.
-    let path = std::env::var_os("PATH").filter(|_| !cfg!(test));
-    let path = path.unwrap_or_default();
-    let folders = std::env::split_paths(&path).chain(PROGRAMS.iter().map(PathBuf::from));
-    let folders = folders.filter(|folder| folder != ours).collect::<Vec<_>>();
-    leave_none_but_in(docker_config, &folders)
-}
-
-fn leave_none_but_in(docker_config: &Path, folders: &[PathBuf]) -> io::Result<()> {
+/// Has Docker ask no more for a program that is in none of `folders`: every `docker pull`
+/// would fail.
+pub fn leave_none_but_in(docker_config: &Path, folders: &[PathBuf]) -> io::Result<()> {
     let Some(name) = keeper_in_use(docker_config) else {
         return Ok(());
     };
@@ -80,6 +72,27 @@ pub fn have_docker_look(docker_config: &Path) -> io::Result<()> {
             context::change(docker_config, forget_empty)
         }
         _ => Ok(()),
+    }
+}
+
+/// hideCore's own such program, where Docker looks for it.
+fn own_keeper(data_dir: &Path) -> Option<PathBuf> {
+    if cfg!(windows) {
+        let exe = std::env::current_exe().ok()?;
+        let app = exe.ancestors().nth(2)?;
+        let bin = app.join("docker").join("bin");
+        return Some(bin.join(format!("{DETECTED}.exe"))).filter(|keeper| keeper.exists());
+    }
+    let link = terminal::folder(data_dir).join(DETECTED);
+    Some(link).filter(|link| terminal::is_ours(link) && link.exists())
+}
+
+/// For the daemon, which the system starts at a login without `hidecore start`, also after
+/// a package was upgraded: [`have_docker_look`], if hideCore's program is what Docker finds.
+pub fn after_login(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
+    match own_keeper(data_dir) {
+        Some(_) => have_docker_look(docker_config),
+        None => Ok(()),
     }
 }
 
@@ -199,6 +212,38 @@ mod tests {
         fs::write(folder.path().join(program), "").unwrap();
         leave_none_but_in(docker.0.path(), &[folder.path().to_owned()]).unwrap();
         assert_eq!(docker.text(), text);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_daemon_sees_to_it_only_with_a_keeper_of_ours() {
+        use std::os::unix::fs::symlink;
+
+        let text = r#"{"auths":{"ghcr.io":{}}}"#;
+        let docker = Docker::with(text);
+        let data = tempfile::tempdir().unwrap();
+        let after_login = || after_login(docker.0.path(), data.path()).unwrap();
+        after_login();
+        assert_eq!(docker.text(), text);
+
+        let link = terminal::folder(data.path()).join(DETECTED);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        // Somebody else's, and ours with the app gone.
+        let theirs = data.path().join("theirs");
+        fs::write(&theirs, "").unwrap();
+        let ours = data.path().join("hideCore.app").join("hidecore");
+        for target in [&theirs, &ours] {
+            symlink(target, &link).unwrap();
+            after_login();
+            assert_eq!(docker.text(), text);
+            fs::remove_file(&link).unwrap();
+        }
+
+        fs::create_dir_all(ours.parent().unwrap()).unwrap();
+        fs::write(&ours, "").unwrap();
+        symlink(&ours, &link).unwrap();
+        after_login();
+        assert_eq!(docker.text().trim(), "{}");
     }
 
     #[cfg(unix)]

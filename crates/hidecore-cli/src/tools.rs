@@ -20,18 +20,25 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hidecore_client::terminal::{self, Found};
-
-use crate::logins;
+use hidecore_client::logins;
+use hidecore_client::terminal::{self, Found, is_ours};
 
 const PLUGINS: [&str; 2] = ["docker-compose", "docker-buildx"];
 
 /// The names that Docker's configuration may ask by for what keeps the passwords. Docker
 /// Desktop's own program keeps them in the same place on a Mac.
 #[cfg(not(target_os = "linux"))]
-const KEEPER_NAMES: [&str; 2] = ["docker-credential-osxkeychain", "docker-credential-desktop"];
+const KEEPER_NAMES: [&str; 2] = [logins::DETECTED, "docker-credential-desktop"];
 #[cfg(target_os = "linux")]
 const KEEPER_NAMES: [&str; 2] = crate::keyring::NAMES;
+
+/// Where such a program may be besides the `PATH`, which an app opened from the desktop
+/// does not know.
+const PROGRAMS: &[&str] = if cfg!(test) {
+    &[]
+} else {
+    &["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"]
+};
 
 /// Where the systems have the disks that come and go.
 const DISKS: [&str; 4] = ["/Volumes", "/media", "/run/media", "/mnt"];
@@ -129,7 +136,7 @@ fn keeper(bundled: &Path) -> PathBuf {
 /// keyring has to be there: without one no password could be kept.
 #[cfg(target_os = "linux")]
 fn is_wanted(name: &str, docker_config: &Path) -> bool {
-    name != crate::keyring::DETECTED
+    name != logins::DETECTED
         || logins::keeper_in_use(docker_config).as_deref() == Some(name)
         || !cfg!(test) && crate::keyring::is_open()
 }
@@ -137,6 +144,17 @@ fn is_wanted(name: &str, docker_config: &Path) -> bool {
 #[cfg(not(target_os = "linux"))]
 fn is_wanted(_: &str, _: &Path) -> bool {
     true
+}
+
+/// Has Docker ask no more for hideCore's program, in `ours`, unless the computer has another
+/// of that name.
+fn leave_no_keeper(docker_config: &Path, ours: &Path) -> io::Result<()> {
+    // What the computer has is not the tests'.
+    let path = std::env::var_os("PATH").filter(|_| !cfg!(test));
+    let path = path.unwrap_or_default();
+    let folders = std::env::split_paths(&path).chain(PROGRAMS.iter().map(PathBuf::from));
+    let folders = folders.filter(|folder| folder != ours).collect::<Vec<_>>();
+    logins::leave_none_but_in(docker_config, &folders)
 }
 
 /// Removes hideCore's links, leaving everything else alone.
@@ -161,7 +179,7 @@ pub fn withdraw(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
         }
     }
     if kept_passwords {
-        logins::leave_no_keeper(docker_config, &bin)?;
+        leave_no_keeper(docker_config, &bin)?;
     }
     Ok(())
 }
@@ -186,23 +204,6 @@ fn plugin_dirs(docker_config: &Path) -> Vec<PathBuf> {
     }
     dirs.extend(SYSTEM_PLUGIN_DIRS.iter().map(PathBuf::from));
     dirs
-}
-
-/// A link into a hideCore.app or, on Linux, a folder of hideCore's, even one
-/// that moved away.
-fn is_ours(link: &Path) -> bool {
-    fs::read_link(link).is_ok_and(|target| {
-        target.components().any(|part| {
-            let part = part.as_os_str();
-            // Elsewhere such a folder may be anybody's, like a clone of the sources.
-            part == "hideCore.app"
-                // An AppImage's is in the data folder, `.hidecore`.
-                || cfg!(target_os = "linux")
-                    && part.to_str().is_some_and(|part| {
-                        part.trim_start_matches('.').eq_ignore_ascii_case("hidecore")
-                    })
-        })
-    })
 }
 
 /// Whether this is a link and what it leads to is gone, and not only out of sight: in a

@@ -27,7 +27,6 @@ macro_rules! println {
 mod engine;
 #[cfg(target_os = "linux")]
 mod keyring;
-mod logins;
 mod machines;
 mod migrate;
 mod service;
