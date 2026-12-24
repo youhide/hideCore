@@ -1,4 +1,4 @@
-//! A program in a machine, as its user (ADR 0023, 6). The machine's systemd
+//! A program in a machine, as its user or its root (ADR 0023, 6). The machine's systemd
 //! starts it, with PAM, so that it has all a login has: a user manager, a
 //! runtime folder, a place among the sessions.
 
@@ -80,8 +80,9 @@ impl Machines {
         let (pid, ids, init) = self.running(&session.machine)?;
         let root = Root::at(&PathBuf::from(format!("/proc/{pid}/root")))?;
         let passwd = root.read("/etc/passwd")?;
-        let user = user_in(&passwd)
-            .ok_or_else(|| io::Error::other(format!("{} has no user {USER}", session.machine)))?;
+        let id = if session.root { 0 } else { USER };
+        let user = user_in(&passwd, id)
+            .ok_or_else(|| io::Error::other(format!("{} has no user {id}", session.machine)))?;
         let folder = session
             .folder
             .as_deref()
@@ -90,7 +91,7 @@ impl Machines {
         let id = format!("session-{}", NEXT.fetch_add(1, Ordering::Relaxed));
 
         let give = |file: &OwnedFd, group: u32| {
-            let (user, group) = (ids.outside(USER), ids.outside(group));
+            let (user, group) = (ids.outside(user.id), ids.outside(group));
             fchown(file, Some(Uid::from_raw(user)), Some(Gid::from_raw(group)))
         };
         let mut streams = None;
@@ -108,8 +109,8 @@ impl Machines {
                 .map(|(reader, writer)| (OwnedFd::from(reader), OwnedFd::from(writer)));
             // A program may open its `/dev/stdin` again.
             for (reader, writer) in &pipes {
-                give(reader, USER)?;
-                give(writer, USER)?;
+                give(reader, user.group)?;
+                give(writer, user.group)?;
             }
             streams = Some(pipes);
         }
@@ -224,7 +225,7 @@ fn by_systemd(
     .map(str::to_owned)
     .to_vec();
     run.push(format!("--unit={unit}"));
-    run.push(format!("--uid={USER}"));
+    run.push(format!("--uid={}", user.id));
     run.push(format!("--working-directory={folder}"));
     run.push(format!("--setenv={BROWSER}"));
     match terminal {

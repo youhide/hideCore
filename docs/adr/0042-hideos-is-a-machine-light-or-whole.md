@@ -151,7 +151,7 @@ kernel's owner, hideCore, could lift anyway.
 | Sleep | unchanged: the machine's cgroup |
 | A session | hideCore enters the machine as now, and becomes the user by itself: groups, home, shell and `PATH` from the machine's own files, in a cgroup of ours. Minimal has nothing that could do it (`su`, `sudo`) |
 | The user | written to `/etc/passwd` and `/etc/group` as in the others, with zsh as the shell and no failure where `/etc/shadow` is missing |
-| Root | as long as there is no `sudo`: `hidecore shell` gets a way to be root in a machine, which every system can use |
+| Root | as long as there is no `sudo`: `hidecore shell --root NAME`, which every system can use |
 | Commands of ours | the image has no `/usr/local`, where `xdg-open` and the others are put in other machines: they go to a folder in `/run`, which the session puts at the end of the `PATH` |
 | IDs for containers | `hide setup` gives the user those from 100000 on. On Linux a machine has 65,536 in all, so `own/etc/subuid` and `subgid` are written with a range that is there, which `setup` leaves alone |
 | `hidecore ssh` | not offered until hideOS has a server. It needs one that takes a connection as its input and output, and no port |

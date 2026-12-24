@@ -163,14 +163,10 @@ impl Write for Input<'_> {
 
 /// A daemon from before an update does not know these jobs, and hangs up.
 fn older(version: &str, error: io::Error) -> io::Error {
-    let ours = env!("CARGO_PKG_VERSION");
-    if error.kind() != io::ErrorKind::UnexpectedEof || version == ours {
-        return error;
+    match error.kind() {
+        io::ErrorKind::UnexpectedEof => Client::outdated(version).unwrap_or(error),
+        _ => error,
     }
-    io::Error::other(format!(
-        "hideCore {version} is still running, and this is {ours}. Quit hideCore and open it \
-         again: then the new one runs, and can do this"
-    ))
 }
 
 fn unexpected() -> io::Error {

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use hidecore_core::machine::Ssh;
 use hidecore_guest::root::Root;
-use hidecore_guest::users::user_in;
+use hidecore_guest::users::{USER, user_in};
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 use rustix::net::RecvFlags;
@@ -50,7 +50,7 @@ pub fn of(place: &Path) -> io::Result<Ssh> {
     let passwd = Root::at(&place.join("root"))?.read("/etc/passwd")?;
     let host_key = host_key(place)?.public_key().to_openssh();
     Ok(Ssh {
-        user: user_in(&passwd).map_or_else(String::new, |user| user.name.to_owned()),
+        user: user_in(&passwd, USER).map_or_else(String::new, |user| user.name.to_owned()),
         host_key: host_key.map_err(io::Error::other)?,
     })
 }

@@ -70,7 +70,7 @@ impl Files {
     }
 }
 
-/// The machine's user, as its `passwd` has it now.
+/// The machine's user, or its root, as its `passwd` has it now.
 #[derive(Debug, PartialEq, Eq)]
 pub struct User<'a> {
     pub id: u32,
@@ -80,14 +80,14 @@ pub struct User<'a> {
     pub shell: &'a str,
 }
 
-pub fn user_in(passwd: &str) -> Option<User<'_>> {
-    let number = USER.to_string();
+pub fn user_in(passwd: &str, id: u32) -> Option<User<'_>> {
+    let number = id.to_string();
     let line = passwd
         .lines()
         .find(|line| field(line, 2) == Some(&number))?;
     let shell = field(line, 6).filter(|shell| !shell.is_empty());
     Some(User {
-        id: USER,
+        id,
         group: field(line, 3)?.parse().ok()?,
         name: field(line, 0)?,
         home: field(line, 5)?,
@@ -147,14 +147,15 @@ mod tests {
             home: "/home/ana",
             shell: "/bin/bash",
         };
-        assert_eq!(user_in(&after.passwd), Some(user));
-        assert_eq!(user_in("root:x:0:0::/root:/bin/sh"), None);
+        assert_eq!(user_in(&after.passwd, USER), Some(user));
+        assert_eq!(user_in("root:x:0:0::/root:/bin/sh", USER), None);
+        assert_eq!(user_in(&after.passwd, 0).unwrap().home, "/root");
     }
 
     #[test]
     fn the_groups_of_a_user() {
         let passwd = "ana:x:1000:100::/home/ana:\n";
-        let user = user_in(passwd).unwrap();
+        let user = user_in(passwd, USER).unwrap();
         assert_eq!((user.group, user.shell), (100, "/bin/sh"));
         let group = "root:x:0:\nusers:x:100:ana\nwheel:x:10:root,ana\naudio:x:63:anabel\n\
                      video:x:39:ana\nfar:x:70000:ana\nbroken\nempty:x:7:\n";
