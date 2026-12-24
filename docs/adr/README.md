@@ -47,6 +47,9 @@ moving the boundary between crates, or defining a protocol.
 | [0033](0033-on-windows-the-box-runs-in-a-wsl-distribution.md) | On Windows the box runs in a WSL distribution of our own | Accepted |
 | [0034](0034-docker-s-usual-socket-leads-to-hidecore-when-asked.md) | Docker's usual socket leads to hideCore when the user asks | Withdrawn |
 | [0035](0035-hidecore-starts-at-login-unless-told-not-to.md) | hideCore starts at login, unless told not to | Accepted |
+| [0036](0036-runc-stays-the-oci-runtime.md) | runc stays the OCI runtime | Accepted |
+| [0037](0037-a-snapshot-is-a-clone-of-the-machine-s-files.md) | A snapshot is a clone of the machine's files, on a disk that can clone | Accepted |
+| [0040](0040-linux-programs-have-windows-of-the-computer-s.md) | Linux programs have windows of the computer's | Proposed |
 | [0042](0042-hideos-is-a-machine-light-or-whole.md) | hideOS is one more system for a machine, light or whole | Proposed |
 | [0043](0043-who-starts-hidecored-on-linux.md) | Who starts hidecored on Linux: systemd, oxinit, or another | Accepted |
 | [0044](0044-a-volume-is-copied-by-the-guest-s-own-tar.md) | A volume is copied by the guest's own tar, without an image | Accepted |

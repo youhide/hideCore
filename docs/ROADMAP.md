@@ -395,7 +395,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] Kubernetes (k3s) as an environment, off until asked for.
 - [ ] Remote engines over SSH, in the app and through a context of their own. hideOS's
       computers (M10) need them.
-- [ ] Windows of graphical Linux programs, shown on the host.
+- [ ] Windows of graphical Linux programs, shown on the host
+      ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)).
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full
       speed. Containers have it on Windows and Linux. Missing: machines there, and Macs with an M3
       or newer. *Tried on Fedora 45: a container with `--device /dev/kvm` ran a small VM, one
