@@ -3,10 +3,10 @@
 hideCore asks GitHub every hour whether there is a new version, and tells you in its window. Nothing is
 downloaded or changed until you say so. Docker, Linux and the tools in hideCore are updated with it.
 
-## On a Mac, and with an AppImage
+## On a Mac, on Windows, and with an AppImage
 
-1. Press **Download**. Containers go on.
-2. Press **Update and Reopen**. It says which containers stop, and asks.
+1. Press **Install**. Containers go on.
+2. Press **Restart Now**. It says which containers stop, and asks.
 3. hideCore closes, takes the new version and opens again.
 
 Docker then starts the containers that have a restart policy, such as `restart: unless-stopped`. The others
@@ -17,18 +17,12 @@ cannot replace itself, it says why and opens the page of the release.
 
 This is the same if you installed it with Homebrew.
 
-## On Windows
-
-hideCore for Windows does not look for new versions yet. See the
-[releases](https://github.com/youhide/hideCore/releases) now and then, and open the new installer as you did
-[the first](install.md#on-windows). It takes the place of the old version.
-
-It stops hideCore and everything in it for that time, which is some seconds, and starts it again if it ran. Docker
-then starts the containers that have a restart policy. Images, volumes and settings stay as they are.
+On Windows you can also open the installer of a newer version yourself, as you did [the first](install.md#on-windows).
+It takes the place of the old version, and says before it begins what stops meanwhile.
 
 ## With a .deb or an .rpm
 
-The app tells you, and **Get It** opens the page of the release. [Download the package](install.md) and
+The app tells you, and **Download** opens the page of the release. [Download the package](install.md) and
 install it as you did the first. Containers go on meanwhile. To change to the new version:
 
 ```bash
