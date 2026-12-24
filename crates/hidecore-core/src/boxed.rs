@@ -24,6 +24,10 @@ pub struct Spec {
     pub cgroup: PathBuf,
     /// The program that carries its network.
     pub pasta: PathBuf,
+    /// The folder with the sockets for windows ([`crate::desktop`]), of the computer's
+    /// desktop. `None`: there are none.
+    #[serde(default)]
+    pub windows: Option<PathBuf>,
     /// The most memory it may hold, in bytes. `None`: what the computer has.
     pub memory: Option<u64>,
     /// How many processors' time it may take. `None`: all of them.

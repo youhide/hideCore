@@ -29,7 +29,7 @@ use rustix::process::{
 };
 use rustix::thread::UnshareFlags;
 
-use crate::init::{self, AGENT, BASE, DATA, NETWORK, mount_fs, shared};
+use crate::init::{self, AGENT, BASE, DATA, NETWORK, WINDOWS, mount_fs, shared};
 use crate::{door, seal, sys};
 
 /// Where the box asks for names: `pasta` passes what comes here on to the
@@ -557,6 +557,12 @@ pub fn init(spec: &Spec) -> io::Result<ExitCode> {
         ) {
             log!("share {error}");
         }
+    }
+
+    if let Some(windows) = &spec.windows
+        && let Err(error) = bind(windows, at(WINDOWS))
+    {
+        log!("windows of Linux programs: {error}");
     }
 
     rustix::system::sethostname(b"hidecore")?;

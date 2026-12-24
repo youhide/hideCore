@@ -31,6 +31,8 @@ pub enum Change {
     Domains(Option<bool>),
     /// Whether the engine trusts the certificates that were added to this computer.
     Certificates(Option<bool>),
+    Windows(Option<bool>),
+    WindowsWithoutLimits(Option<bool>),
     Updates(Option<bool>),
     Freeze(Option<FreezePolicy>),
     After(Option<Duration>),
@@ -78,6 +80,11 @@ impl Change {
             Self::Domains(on) => (vec!["domains", "enabled"], value(on.map(Value::from))),
             Self::Certificates(on) => (
                 vec!["certificates", "from_computer"],
+                value(on.map(Value::from)),
+            ),
+            Self::Windows(on) => (vec!["windows", "enabled"], value(on.map(Value::from))),
+            Self::WindowsWithoutLimits(on) => (
+                vec!["windows", "without_limits"],
                 value(on.map(Value::from)),
             ),
             Self::Updates(on) => (vec!["updates", "check"], value(on.map(Value::from))),

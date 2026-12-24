@@ -1,0 +1,78 @@
+//! Windows of Linux programs on this computer's desktop (ADR 0040): where the box has the
+//! sockets that open them, and why there may be none.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Where programs find the folder with the socket, in a machine and in the engine, from
+/// where a container is given it.
+pub const PLACE: &str = "/run/hidecore/windows";
+
+/// What the socket is called in there.
+pub const SOCKET: &str = "wayland-0";
+
+/// Whom a socket is for. Each has one of its own, by which the desktop knows them.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum For {
+    /// The containers that are given the folder.
+    Containers,
+    Machine(String),
+}
+
+impl For {
+    /// Its folder, below the one with all of them.
+    pub fn folder(&self, all: &Path) -> PathBuf {
+        match self {
+            Self::Containers => all.join("containers"),
+            Self::Machine(name) => all.join("machines").join(name),
+        }
+    }
+}
+
+/// Why programs cannot open windows here, though the user would have them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum NoWindows {
+    /// Nobody is at a desktop, or it has only X11.
+    NoDesktop,
+    /// It gives a program more than windows, and has no way to give less.
+    NoLimits,
+    /// The engine has no place for the sockets.
+    NoPlace,
+    Failed {
+        error: String,
+    },
+}
+
+impl fmt::Display for NoWindows {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoDesktop => f.write_str(
+                "Linux programs cannot open windows: no desktop with Wayland is running here.",
+            ),
+            Self::NoLimits => f.write_str(
+                "Linux programs cannot open windows: this desktop has no way to keep a program \
+                 from the screen and the keyboard. Settings can allow it all the same.",
+            ),
+            Self::NoPlace => f.write_str(
+                "Linux programs cannot open windows: XDG_RUNTIME_DIR, the folder of a login, is \
+                 not known here.",
+            ),
+            Self::Failed { error } => write!(f, "Linux programs cannot open windows: {error}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_machine_cannot_have_the_folder_of_the_containers() {
+        let all = Path::new("/all");
+        let machine = For::Machine("containers".into());
+        assert_ne!(machine.folder(all), For::Containers.folder(all));
+    }
+}

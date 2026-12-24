@@ -64,10 +64,14 @@ Linux desktop to look into, and none is planned: `ssh` and a remote desktop prog
 
 - The daemon asks the compositor for a listener with `wp_security_context_v1`, names itself as the sandbox and the
   machine as the program, and gives the listener's socket to the box. It never listens itself: the desktop does,
-  and knows whose window it is.
-- Where the compositor does not offer that and is GNOME's, the box gets the user's socket.
+  and knows whose window it is. There is one socket for each machine, and one for the containers.
+- Where the compositor does not offer that and is GNOME's, the box gets the user's socket: a second name for it
+  (a hard link), so that the programs reach the desktop and not something of ours. A machine's users are others
+  than the desktop's, so the socket is opened to all. Its folder, that of the login, stays closed to them.
+- The sockets are below `$XDG_RUNTIME_DIR/hidecore/windows`, in the folder of the login, for a second name can only
+  be beside the first.
 - Where it is neither, there are no windows, and Settings says why. The user can allow it with a sentence that says
-  what it gives away.
+  what it gives away (`[windows] without_limits`).
 - A session with X11 has none: its socket lets every program read every key. The user can still pass it on by
   hand, as with any Docker.
 - When the desktop ends its session, the listener goes. The daemon asks again at the next one.

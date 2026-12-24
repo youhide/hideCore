@@ -21,6 +21,7 @@ use hidecore_core::service::Manager;
 use hidecore_platform::ipc::BlockingStream;
 use rustix::process::{Resource, getgid, getrlimit, getuid};
 
+use crate::desktop;
 use crate::engine::{Backend, Machine};
 
 /// What a machine is called in the log.
@@ -107,6 +108,7 @@ impl Host {
                 } else {
                     "pasta".into()
                 },
+                windows: config.windows.enabled.then(desktop::folder).flatten(),
                 memory: memory.map(|size| size.0),
                 cpus,
                 ports: fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
@@ -284,6 +286,9 @@ impl Backend for Host {
                 .recursive(true)
                 .mode(0o700)
                 .create(folder)?;
+        }
+        if let Some(windows) = &self.spec.windows {
+            fs::create_dir_all(windows)?;
         }
         let spec = serde_json::to_string(&self.spec).map_err(io::Error::other)?;
         let launcher = Command::new(&self.launcher)

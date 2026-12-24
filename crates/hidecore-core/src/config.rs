@@ -23,7 +23,7 @@ use toml::de::{DeTable, DeValue};
 pub const WRONG_EXIT: u8 = 78;
 
 /// Every setting, by its place in the file. What is below one belongs to it.
-pub const SETTINGS: [&str; 21] = [
+pub const SETTINGS: [&str; 23] = [
     "vm.cpus",
     "vm.memory",
     "vm.disk",
@@ -40,6 +40,8 @@ pub const SETTINGS: [&str; 21] = [
     "certificates.from_computer",
     "machines.shares",
     "machines.sleep",
+    "windows.enabled",
+    "windows.without_limits",
     "updates.check",
     "app.terminal",
     "app.theme",
@@ -58,6 +60,7 @@ pub struct Config {
     pub domains: DomainsConfig,
     pub certificates: CertificatesConfig,
     pub machines: MachinesConfig,
+    pub windows: WindowsConfig,
     pub updates: UpdatesConfig,
     pub app: AppConfig,
     /// Settings in the file that do nothing here, which is no mistake.
@@ -164,6 +167,26 @@ impl Default for CertificatesConfig {
     fn default() -> Self {
         Self {
             from_computer: true,
+        }
+    }
+}
+
+/// Windows of Linux programs on this computer's desktop (ADR 0040).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WindowsConfig {
+    /// Whether machines and containers can open any. Which of them do is chosen for each.
+    /// On Windows it starts a display server of WSL's, which takes memory by itself.
+    pub enabled: bool,
+    /// Also on a desktop that then gives them the screen and the keyboard.
+    pub without_limits: bool,
+}
+
+impl Default for WindowsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: cfg!(not(windows)),
+            without_limits: false,
         }
     }
 }
@@ -916,6 +939,8 @@ mod tests {
         "[app]\ntheme = \"light\"\n",
         // 0.5.0
         "[certificates]\nfrom_computer = false\n",
+        // After 0.6.0
+        "[windows]\nenabled = false\nwithout_limits = true\n",
     ];
 
     #[test]
@@ -960,7 +985,7 @@ mod tests {
             }
         }
         assert_eq!(
-            found, 31,
+            found, 34,
             "how many there are, or the errors list them no more"
         );
     }

@@ -18,6 +18,9 @@ use crate::widgets::{button, icon_button, segmented, toggle};
 /// The user changed something.
 pub struct Changed;
 
+/// Whether this system has them already (ADR 0040).
+const WINDOWS: bool = cfg!(target_os = "linux");
+
 pub struct ChoicesEditor {
     choices: Choices,
     config: Config,
@@ -245,6 +248,42 @@ impl ChoicesEditor {
         )
     }
 
+    fn render_windows(&self, cx: &mut Context<Self>) -> Div {
+        const TITLE: &str = "Windows on this desktop";
+        let colors = Colors::get(cx);
+        let on = self.choices.windows;
+        let text = if !self.config.windows.enabled {
+            "Settings has windows of Linux programs turned off for all machines."
+        } else if on {
+            "Its programs open windows here, and read the clipboard while they have the focus. \
+             A shell that is open since before does not know the way."
+        } else {
+            "Its programs open no windows here. One that is open stays until its program ends."
+        };
+        group("Windows", colors).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::MEDIUM).child(TITLE))
+                        .child(about(text, colors)),
+                )
+                .child(
+                    toggle("machine-windows", TITLE, on, colors)
+                        .flex_none()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.change(|choices| choices.windows = !on, cx);
+                        })),
+                ),
+        )
+    }
+
     fn render_sleep(&self, cx: &mut Context<Self>) -> Div {
         const TITLE: &str = "When nobody uses it";
         let colors = Colors::get(cx);
@@ -294,6 +333,7 @@ impl Render for ChoicesEditor {
             )
             .child(self.render_folders(cx))
             .child(self.render_ports(cx))
+            .children(WINDOWS.then(|| self.render_windows(cx)))
             .child(self.render_sleep(cx))
     }
 }

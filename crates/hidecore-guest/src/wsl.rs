@@ -241,6 +241,7 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
         run,
         cgroup: cgroup.clone(),
         pasta: guest.join("pasta"),
+        windows: None,
         memory,
         cpus,
         ports: None,

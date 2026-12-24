@@ -34,6 +34,11 @@ pub enum MachineCommand {
         /// The ports it listens on are not on this computer's localhost.
         #[arg(long)]
         no_ports: bool,
+        /// Its programs cannot open windows on this computer's desktop. The same with
+        /// --no-share.
+        #[cfg(target_os = "linux")]
+        #[arg(long)]
+        no_windows: bool,
         /// It starts with hideCore, and does not go to sleep when nobody uses it:
         /// for what works without a port, as cron does.
         #[arg(long)]
@@ -45,8 +50,9 @@ pub enum MachineCommand {
         what: What,
         /// keep-running: on, off (it sleeps when nobody uses it) or default (as
         /// config.toml says). commands: on or off, whether its programs may
-        /// run commands on this computer, as you. ports: on or off. shares: default, none, or its
-        /// own folders, each PATH or PATH:ro; for when it starts next.
+        /// run commands on this computer, as you. ports: on or off. windows: on or off, whether
+        /// its programs can open windows on this computer's desktop, on Linux. shares: default,
+        /// none, or its own folders, each PATH or PATH:ro; for when it starts next.
         #[arg(required = true)]
         value: Vec<String>,
     },
@@ -82,6 +88,8 @@ pub enum MachineCommand {
 pub enum What {
     KeepRunning,
     Ports,
+    #[cfg(target_os = "linux")]
+    Windows,
     Shares,
     #[value(alias = "mac-commands")]
     Commands,
@@ -101,6 +109,10 @@ fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> i
         (What::KeepRunning, _) => return Err(io::Error::other("on, off or default?")),
         (What::Ports, _) => {
             choices.ports = on.ok_or_else(|| io::Error::other("on or off?"))?;
+        }
+        #[cfg(target_os = "linux")]
+        (What::Windows, _) => {
+            choices.windows = on.ok_or_else(|| io::Error::other("on or off?"))?;
         }
         (What::Shares, ["default"]) => choices.shares = None,
         (What::Commands, _) => return Err(io::Error::other("commands: on or off")),
@@ -133,8 +145,12 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             share,
             no_share,
             no_ports,
+            #[cfg(target_os = "linux")]
+            no_windows,
             keep_running,
         } => {
+            #[cfg(not(target_os = "linux"))]
+            let no_windows = false;
             let shares = share
                 .iter()
                 .map(|share| machines::share(share, home))
@@ -144,6 +160,8 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 shares: own.then_some(shares),
                 ports: !no_ports,
                 keep_running: keep_running.then_some(true),
+                // One without folders is to be apart from this computer.
+                windows: !no_windows && !no_share,
             };
             let new = machines::new(&name, distro.as_deref(), choices, home)?;
             #[cfg(target_os = "linux")]
@@ -414,6 +432,8 @@ mod tests {
         assert!(set(What::KeepRunning, &["maybe"]).is_err());
         assert!(!set(What::Ports, &["off"]).unwrap().ports);
         assert!(set(What::Ports, &["on", "off"]).is_err());
+        #[cfg(target_os = "linux")]
+        assert!(set(What::Windows, &["on"]).unwrap().windows);
         let shares = set(What::Shares, &["~:ro"]).unwrap().shares.unwrap();
         assert!(shares.len() == 1 && shares[0].read_only);
         assert_eq!(set(What::Shares, &["none"]).unwrap().shares, Some(vec![]));

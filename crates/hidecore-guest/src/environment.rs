@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
+use hidecore_core::desktop::{For, PLACE};
 use hidecore_guest::places::Engine;
 use hidecore_guest::volumes;
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -29,7 +30,7 @@ use rustix::process::{chroot, getpid, pivot_root};
 use rustix::thread::UnshareFlags;
 
 use crate::init::{
-    self, AGENT, BASE, DATA, HOLD, NETWORK, TRUST, delegate_controllers, mount_fs, shared,
+    self, AGENT, BASE, DATA, HOLD, NETWORK, TRUST, WINDOWS, delegate_controllers, mount_fs, shared,
 };
 use crate::reaper::{reaper, supervise};
 use crate::trust;
@@ -266,6 +267,14 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
         fs::create_dir_all(inside(folder))?;
         mount_bind(folder, inside(folder))?;
         mount_remount_readonly(&inside(folder))?;
+    }
+    if Path::new(WINDOWS).is_dir() {
+        // For containers, which are given it only when the user says so.
+        let windows = For::Containers.folder(Path::new(WINDOWS));
+        fs::create_dir_all(&windows)?;
+        fs::create_dir_all(inside(PLACE))?;
+        mount_bind(&windows, inside(PLACE))?;
+        mount_remount_readonly(&inside(PLACE))?;
     }
     fs::write(inside("/etc/hostname"), format!("{name}\n"))?;
     fs::write(

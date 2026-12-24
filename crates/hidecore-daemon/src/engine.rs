@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::config::{FreezePolicy, IdleConfig};
 use hidecore_core::costs::Costs;
+use hidecore_core::desktop::NoWindows;
 use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::machine;
@@ -114,6 +115,7 @@ pub struct Engine<B: Backend> {
     machines: watch::Sender<Vec<machine::Machine>>,
     /// The containers' ports that could not be opened here.
     lost_ports: watch::Sender<Vec<LostPort>>,
+    no_windows: watch::Sender<Option<NoWindows>>,
     /// The containers that run, for the names they have.
     sites: std::sync::Mutex<Vec<Site>>,
     /// Held to write while a machine is put to sleep, and to read while a
@@ -148,6 +150,7 @@ impl<B: Backend> Engine<B> {
             mounts: watch::Sender::new(Mounts::default()),
             machines: watch::Sender::new(Vec::new()),
             lost_ports: watch::Sender::new(Vec::new()),
+            no_windows: watch::Sender::default(),
             sites: Default::default(),
             sleep: RwLock::default(),
             domains: OnceLock::new(),
@@ -193,6 +196,7 @@ impl<B: Backend> Engine<B> {
             lacking: self.backend.lacking(),
             most_files: self.backend.most_files(),
             kvm_refuses: self.backend.kvm_refuses(),
+            no_windows: self.no_windows.borrow().clone(),
             config: self.config.get().cloned(),
             vm: None,
         }
@@ -553,6 +557,20 @@ impl<B: Backend> Engine<B> {
     /// Follows them.
     pub fn lost_ports(&self) -> watch::Receiver<Vec<LostPort>> {
         self.lost_ports.subscribe()
+    }
+
+    /// Notes why Linux programs cannot open windows here, if they cannot.
+    #[cfg(target_os = "linux")]
+    pub fn note_no_windows(&self, why: Option<NoWindows>) {
+        self.no_windows.send_if_modified(|current| {
+            let new = *current != why;
+            *current = why;
+            new
+        });
+    }
+
+    pub fn no_windows(&self) -> watch::Receiver<Option<NoWindows>> {
+        self.no_windows.subscribe()
     }
 
     /// Nothing runs in a VM that is not there. The machines still are.

@@ -18,6 +18,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
+use hidecore_core::desktop::{For, PLACE};
 use hidecore_core::machine::Share;
 use hidecore_guest::root::Root;
 use rustix::fs::{CWD, Mode, OFlags, open};
@@ -37,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use super::gifts::{Gift, Table};
 use super::net::{Address, allow_ping, interface};
 use super::{CGROUPS, HELPERS, PATH, STATE, asks, ssh};
-use crate::init::{AGENT, HOST, NETWORK, boxed, mount_fs};
+use crate::init::{AGENT, HOST, NETWORK, WINDOWS, boxed, mount_fs};
 use crate::{seal, sys};
 use hidecore_guest::ids::{self, Ids};
 
@@ -193,6 +194,12 @@ fn give(launch: &Launch) -> io::Result<()> {
     if asks.is_dir() {
         table.add(&asks, asks::FOLDER, true)?;
         table.add(Path::new(AGENT), asks::TOOL, true)?;
+    }
+    if Path::new(WINDOWS).is_dir() {
+        // Whether the socket is in there is the user's choice, at any time.
+        let windows = For::Machine(launch.name.clone()).folder(Path::new(WINDOWS));
+        fs::create_dir_all(&windows)?;
+        table.add(&windows, PLACE, true)?;
     }
     let gifts = serde_json::to_vec(&table.gifts).map_err(io::Error::other)?;
     fs::write(launch.gifts(), gifts)

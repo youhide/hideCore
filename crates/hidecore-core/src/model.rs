@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::desktop::NoWindows;
 use crate::guest::Protocol;
 use crate::machine::Machine;
 
@@ -82,6 +83,9 @@ pub struct Status {
     /// ([`crate::kvm::REFUSED`]).
     #[serde(default)]
     pub kvm_refuses: bool,
+    /// Why Linux programs cannot open windows here, on Linux (ADR 0040).
+    #[serde(default)]
+    pub no_windows: Option<NoWindows>,
     /// What the VM costs this computer. Only in the answer to `status`: it
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]

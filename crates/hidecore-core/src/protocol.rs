@@ -214,6 +214,7 @@ mod tests {
             lacking: Vec::new(),
             most_files: None,
             kvm_refuses: false,
+            no_windows: None,
             config: None,
             vm: None,
         })

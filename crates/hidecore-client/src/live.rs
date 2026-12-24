@@ -19,6 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hidecore_core::config::Config;
+use hidecore_core::desktop::NoWindows;
 use hidecore_core::machine::{Choices, Machine, NewMachine, Progress as MachineProgress};
 use hidecore_core::model::{EngineState, Https, LostPort};
 use hidecore_core::paths::Paths;
@@ -111,6 +112,8 @@ pub struct Snapshot {
     pub https: Option<Https>,
     /// The ports of containers that nothing answers on here.
     pub lost_ports: Vec<LostPort>,
+    /// Why Linux programs cannot open windows here, if they cannot.
+    pub no_windows: Option<NoWindows>,
     /// The text of `config.toml` that the daemon started with.
     pub config: Option<String>,
 }
@@ -579,12 +582,14 @@ impl Shared {
                         let changed = snapshot.domains != status.domains
                             || snapshot.https != status.https
                             || snapshot.lost_ports != status.lost_ports
+                            || snapshot.no_windows != status.no_windows
                             || snapshot.config != status.config
                             || *snapshot.machines != status.machines;
                         snapshot.machines = Arc::new(status.machines);
                         snapshot.domains = status.domains;
                         snapshot.https = status.https;
                         snapshot.lost_ports = status.lost_ports;
+                        snapshot.no_windows = status.no_windows;
                         snapshot.config = status.config;
                         changed
                     });
