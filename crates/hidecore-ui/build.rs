@@ -9,7 +9,10 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/hidecore.ico");
+    // Asked for when this runs: checkouts that share a build folder share this program too, and
+    // the one it was compiled in may be gone.
+    let here = env::var("CARGO_MANIFEST_DIR").expect("Cargo names it");
+    let icon = Path::new(&here).join("../../assets/icons/hidecore.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     let out = env::var("OUT_DIR").expect("Cargo names it");
     let out = Path::new(&out);
