@@ -7,7 +7,7 @@
 //! platform.
 
 use std::io;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -87,6 +87,8 @@ pub struct Engine<B: Backend> {
     backend: B,
     machine: Mutex<Option<Arc<B::Machine>>>,
     state: watch::Sender<EngineState>,
+    /// The daemon ends: what comes now starts nothing any more.
+    ends: AtomicBool,
     /// Connections in flight, for idle detection.
     pub(crate) active: AtomicUsize,
     /// When something last used the engine: a connection opened or closed,
@@ -128,6 +130,7 @@ impl<B: Backend> Engine<B> {
             backend,
             machine: Mutex::new(None),
             state: watch::Sender::new(EngineState::Stopped),
+            ends: AtomicBool::new(false),
             active: AtomicUsize::new(0),
             used: std::sync::Mutex::new(Instant::now()),
             containers: AtomicU32::new(0),
@@ -292,6 +295,9 @@ impl<B: Backend> Engine<B> {
                 self.resume(&machine).await?;
             }
             return Ok(machine);
+        }
+        if self.ends.load(Ordering::SeqCst) {
+            return Err(io::Error::other("hideCore is stopping"));
         }
         self.state.send_replace(EngineState::Starting);
         let begin = Instant::now();
@@ -692,6 +698,14 @@ impl<B: Backend> Engine<B> {
         self.stop_locked(&mut slot).await
     }
 
+    /// [`Self::stop`], for good, at the end of the daemon. Clients still come until the
+    /// process is gone, and the next one would start the engine again behind its back.
+    pub async fn end(&self) -> io::Result<()> {
+        // Before the lock: who waits for it finds this too.
+        self.ends.store(true, Ordering::SeqCst);
+        self.stop().await
+    }
+
     /// [`Self::stop`], because the user wants nothing to run: it does not come back at
     /// the next login by itself.
     pub async fn put_to_sleep(&self) -> io::Result<()> {
@@ -958,6 +972,20 @@ pub(crate) mod tests {
         // The next use boots it again.
         engine.machine().await.expect("boots again");
         assert_eq!(backend.boots.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nothing_starts_it_once_the_daemon_ends() {
+        let backend = Arc::new(FakeBackend::default());
+        let engine = Engine::new(backend.clone());
+        engine.machine().await.expect("boots");
+        // One comes while it stops, and one after.
+        let (ended, waited) = tokio::join!(biased; engine.end(), engine.machine());
+        ended.expect("stops");
+        assert!(waited.is_err());
+        assert!(engine.connect(STREAM_PORT).await.is_err());
+        assert_eq!(engine.status().state, EngineState::Stopped);
+        assert_eq!(backend.boots.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]
