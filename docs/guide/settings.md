@@ -165,4 +165,6 @@ hidecore config
 opens it in your editor, and checks it when you close it. A setting that is not in the file has its default,
 so the file has only what you changed.
 
-A mistake in it keeps hideCore from starting, and the app and `hidecore config` say on which line it is.
+A mistake in it keeps hideCore from starting, and the app and `hidecore config` say on which line it is. So
+does the menu in the menu bar or the tray, in short: a click there opens the window with all of it. The file
+has to be UTF-8, as most editors save it.

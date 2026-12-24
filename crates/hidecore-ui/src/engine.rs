@@ -124,7 +124,7 @@ fn not_running(store: &Entity<Store>, cx: &App) -> AnyElement {
                 colors,
             );
         }
-        Start::Failed(problem) => ("hideCore could not start", problem.clone()),
+        Start::Failed(problem) => ("hideCore could not start", problem.text.clone()),
         Start::NotAsked => {
             let problem = store.read(cx).snapshot().problem.clone();
             ("hideCore is not running", problem.unwrap_or_default())

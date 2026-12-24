@@ -31,7 +31,7 @@ use hidecore_core::model::EngineState;
 use crate::daemon::{self, Start};
 use crate::settings::Settings;
 use crate::store::{Store, WorkNews};
-use crate::{OpenSettings, engine, motion, quit, shown};
+use crate::{OpenSettings, ShowSection, engine, motion, quit, shown};
 
 #[cfg(windows)]
 pub use away::wake;
@@ -55,6 +55,8 @@ enum Told {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Command {
     Open,
+    /// Opens the window where it says why the engine could not start.
+    Why,
     Settings,
     Browse(String),
     /// In a container.
@@ -105,13 +107,16 @@ fn entries(snapshot: &Snapshot, start: &Start, can_start: bool) -> Vec<Entry> {
         .chain(runs.iter().map(|runs| runs.to_lowercase()))
         .collect::<Vec<_>>()
         .join(", ");
-    let mut entries = vec![
-        Entry::Text(state),
+    let mut entries = vec![Entry::Text(state)];
+    if let (None, Start::Failed(problem)) = (snapshot.engine, start) {
+        entries.push(item(&problem.in_short(), Command::Why));
+    }
+    entries.extend([
         Entry::Separator,
         item("Open hideCore", Command::Open),
         item("Settings…", Command::Settings),
         Entry::Separator,
-    ];
+    ]);
 
     let pages: Vec<_> = up
         .iter()
@@ -361,6 +366,13 @@ impl MenuBar {
     fn clicked(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
             Command::Open => show_window(cx),
+            Command::Why => {
+                show_window(cx);
+                // The first of them, as any with a list, has it in the list's place.
+                shown::in_window(cx, |window, cx| {
+                    window.dispatch_action(Box::new(ShowSection(0)), cx);
+                });
+            }
             Command::Settings => {
                 show_window(cx);
                 shown::in_window(cx, |window, cx| {
@@ -409,10 +421,12 @@ fn tell_of(error: &str, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use hidecore_client::model::{Container, ContainerState, Labels};
+    use hidecore_core::config::Wrong;
 
     use std::sync::Arc;
 
     use super::*;
+    use crate::daemon::Problem;
 
     fn snapshot(engine: Option<EngineState>, up: &[&str]) -> Snapshot {
         let container = |name: &str, state| Container {
@@ -495,6 +509,34 @@ mod tests {
             !shown
                 .iter()
                 .any(|entry| matches!(entry, Entry::Submenu(..)))
+        );
+    }
+
+    #[test]
+    fn it_says_in_short_why_it_could_not_start() {
+        let failed = Start::Failed(Problem {
+            text: "/home/me/config.toml, line 5 (`fast = true`): unknown field".into(),
+            settings: Some(Wrong {
+                path: "/home/me/config.toml".into(),
+                line: Some((5, "fast = true".into())),
+                problem: "unknown field".into(),
+            }),
+        });
+        let shown = entries(&snapshot(None, &[]), &failed, true);
+        assert_eq!(
+            shown[..3],
+            [
+                Entry::Text("Could not start".into()),
+                Entry::Item("config.toml, line 5".into(), Command::Why),
+                Entry::Separator,
+            ]
+        );
+        // One that did not restart goes on as it was.
+        let runs = snapshot(Some(EngineState::Running), &[]);
+        let shown = entries(&runs, &failed, true);
+        assert_eq!(
+            shown[..2],
+            [Entry::Text("Running".into()), Entry::Separator]
         );
     }
 

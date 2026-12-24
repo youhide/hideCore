@@ -8,7 +8,9 @@ use std::ops::{Range, RangeInclusive};
 use std::path::Path;
 use std::time::Duration;
 
-use hidecore_core::config::{Appearance, ByteSize, Config, FreezePolicy, VmConfig, Wrong};
+use hidecore_core::config::{
+    Appearance, ByteSize, Config, ConfigError, FreezePolicy, VmConfig, Wrong,
+};
 use hidecore_core::paths::Paths;
 use hidecore_platform::files::new_private_file;
 use toml_edit::{Array, Document, DocumentMut, Item, Table, TableLike, Value};
@@ -158,8 +160,16 @@ pub fn check(paths: &Paths) -> io::Result<(Config, String)> {
         &config.vm,
         &hidecore_platform::macos::limits(),
     )
-    .map_err(io::Error::other)?;
+    .map_err(|wrong| io::Error::other(ConfigError::Wrong(wrong)))?;
     Ok((config, text))
+}
+
+/// What is wrong in the file, if that is what [`check`] says.
+pub fn wrong(error: &io::Error) -> Option<&Wrong> {
+    match error.get_ref()?.downcast_ref()? {
+        ConfigError::Wrong(wrong) => Some(wrong),
+        ConfigError::Read { .. } => None,
+    }
 }
 
 /// Whether this Mac lets a VM have what the file asks for. Says it in the user's words,
@@ -173,7 +183,7 @@ fn fits(
     text: &str,
     vm: &VmConfig,
     (some_cpus, some_memory): &(RangeInclusive<usize>, RangeInclusive<u64>),
-) -> Result<(), String> {
+) -> Result<(), Wrong> {
     // The key's name is in no other group, and a line is all that is said.
     let wrong = |key: &str, problem: &str| {
         let mut at = 0;
@@ -182,7 +192,7 @@ fn fits(
             at += line.len();
             line.trim_start().starts_with(key).then_some(begin)
         });
-        Wrong::new(file, text, line, problem).to_string()
+        Wrong::new(file, text, line, problem)
     };
     if let Some(cpus) = vm.cpus
         && !some_cpus.contains(&(cpus as usize))
@@ -212,11 +222,8 @@ pub fn whole_mib(bytes: u64) -> u64 {
 pub fn change(paths: &Paths, change: &Change) -> Result<Config, String> {
     let file = &paths.config_file;
     let problem = |what: &str, error: io::Error| format!("{what} {}: {error}", file.display());
-    let text = match std::fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => TEMPLATE.to_owned(),
-        Err(error) => return Err(problem("reading", error)),
-    };
+    let text = Config::text(file).map_err(|error| error.to_string())?;
+    let text = text.unwrap_or_else(|| TEMPLATE.to_owned());
     let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
     let before = Config::parse_file(paths, &text).map_err(|error| error.to_string())?;
     let text = edit(&text, change, &before).map_err(|error| wrong(&error))?;
@@ -411,7 +418,7 @@ mod tests {
         let limits = (1..=12, 128 << 20..=16 * GIB);
         let look = |text: &str| {
             let config = Config::parse(text).unwrap();
-            fits(Path::new("/a.toml"), text, &config.vm, &limits)
+            fits(Path::new("/a.toml"), text, &config.vm, &limits).map_err(|wrong| wrong.to_string())
         };
         look("").unwrap();
         look("[vm]\ncpus = 12\nmemory = \"16 GiB\"\n").unwrap();
