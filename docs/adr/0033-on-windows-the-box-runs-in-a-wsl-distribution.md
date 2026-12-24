@@ -86,6 +86,10 @@ before the agent starts, a seccomp filter refuses it and all that it starts ever
 | the numbers of x32 | refused |
 | a socket that was open before | there is none: the box gets a pipe for its errors and nothing else of the launcher's |
 
+The launcher also gives the box a `/dev/kvm`, if the VM has one: a device that it makes on the distribution's
+disk, for the box's owner, and puts over the one in `/dev` in its own mounts. Changing the owner of that one would
+change it in all of the user's distributions, which have one `/dev` between them **[seen]**.
+
 The launcher, outside, carries the agent's traffic. `hidecore-guest vsock-ways` tries each way: all are refused
 **[seen]**, and so are the settings, a disk's mount, and Ubuntu's processes, mounts and sockets. `binfmt_misc` is
 registered in the box's own namespace, and the VM's list does not change.

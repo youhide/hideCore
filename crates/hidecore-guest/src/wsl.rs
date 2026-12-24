@@ -14,7 +14,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
-use std::os::unix::fs::{PermissionsExt, chown};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -25,7 +25,8 @@ use hidecore_core::cgroups;
 use hidecore_core::guest::{AGENT_PORT, STREAM_PORT};
 use hidecore_core::subids::{self, Both, Given, Range};
 use hidecore_core::wsl::{Answer, Ask, Folder, HOLD, INSTALL, LAUNCHER, OWNER, Place};
-use rustix::mount::{UnmountFlags, unmount};
+use rustix::fs::{CWD, FileType, Mode, mknodat};
+use rustix::mount::{UnmountFlags, mount_bind, unmount};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixStream;
 use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener};
@@ -225,6 +226,10 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
     let (data, run) = (room.join("data"), room.join("run"));
     remove(&run)?;
     folder(room, 0, 0o755)?;
+    if let Err(error) = own_kvm(room) {
+        // Everything else works without it.
+        log!("box: {error}");
+    }
     let door = run.join(DOOR);
     for path in [&data, &run, &door] {
         folder(path, OWNER, 0o700)?;
@@ -401,6 +406,38 @@ fn mount_drive(folder: &Folder, target: &Path) -> io::Result<()> {
         format_args!("the folder {}", folder.here),
         said.trim(),
     ))
+}
+
+/// Gives the box's owner a `/dev/kvm`, if the VM's kernel has one.
+///
+/// All of the user's distributions have one `/dev` between them: another owner of the device in
+/// it would be another in each. So this makes a device of its own, and puts it over that one in
+/// this distribution's mounts, which are its own.
+fn own_kvm(room: &Path) -> io::Result<()> {
+    let device = Path::new("/dev").join(boxed::KVM);
+    let there = match fs::metadata(&device) {
+        Ok(there) => there,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(failed(device.display(), error)),
+    };
+    if there.uid() == OWNER {
+        // From a launcher before this one.
+        return Ok(());
+    }
+    let made = (|| {
+        // On the distribution's disk: WSL lets nobody open a device in `/run`.
+        let own = room.join(boxed::KVM);
+        match fs::remove_file(&own) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let mode = Mode::from_raw_mode(0o600);
+        mknodat(CWD, &own, FileType::CharacterDevice, mode, there.rdev())?;
+        chown(&own, Some(OWNER), Some(OWNER))?;
+        mount_bind(&own, &device)?;
+        Ok(())
+    })();
+    made.map_err(|error: io::Error| failed(device.display(), error))
 }
 
 /// What Windows calls the VM.
