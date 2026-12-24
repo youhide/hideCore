@@ -65,8 +65,13 @@ On a Mac hideCore's disk is full. Delete [what nothing uses](images-volumes.md#d
 ## On Linux hideCore does not start again after a crash
 
 `hidecore start` says "Job for hidecore.service failed", and `systemctl --user status hidecore` says "Device or
-resource busy". This happens in versions up to 0.4.0 if a Linux machine ran at the time of the crash and
-your systemd is older than 258 (`systemctl --version`). Your containers, volumes and machines are still there. This frees it:
+resource busy". This happened up to version 0.4.0, if a Linux machine ran at the time of the crash and your
+systemd is older than 258 (`systemctl --version`). Your containers, volumes and machines are still there.
+
+[Update hideCore](updates.md) and start it again: since 0.4.1 `hidecore start` frees itself, and the next crash
+does not hold it.
+
+If you cannot update now, this frees it too:
 
 ```bash
 systemctl --user stop hidecore
