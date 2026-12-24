@@ -2988,12 +2988,15 @@ dependencies = [
 name = "hidecore-cli"
 version = "0.4.1"
 dependencies = [
+ "async-io",
  "clap",
+ "futures-lite",
  "hidecore-client",
  "hidecore-core",
  "hidecore-platform",
  "hidecore-session",
  "hidecore-wsl",
+ "oo7",
  "rustix",
  "serde_json",
  "tempfile",

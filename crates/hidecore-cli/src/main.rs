@@ -25,6 +25,8 @@ macro_rules! println {
 }
 
 mod engine;
+#[cfg(target_os = "linux")]
+mod keyring;
 mod machines;
 mod migrate;
 mod service;
@@ -157,6 +159,10 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if let Some(code) = keyring::answer() {
+        return code;
+    }
     let args = Args::parse();
     match run(args.command) {
         Ok(code) => code,

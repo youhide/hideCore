@@ -62,6 +62,10 @@ rustix = "1"
 ksni = { version = "0.3.9", default-features = false, features = ["async-io"] }
 # ksni's.
 zbus = "5"
+# The keyring, as GPUI has it, without Tokio.
+oo7 = { version = "0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
+async-io = "2.7"
+futures-lite = "2.7"
 tray-icon = { version = "0.28", default-features = false }
 # Plain rustls with ring: no C toolchain beyond the one Rust needs.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

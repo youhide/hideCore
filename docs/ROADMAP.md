@@ -262,12 +262,14 @@ How they work is decided in
 - [x] Updates: an AppImage replaces itself, and a package tells of a new
       version (ADR 0022). *Tried from one version to the next on Ubuntu 26.04 in
       QEMU, with containers running and a stand-in for GitHub.*
-- [ ] Docker keeps registry passwords in the desktop's keyring: hideCore brings
-      `docker-credential-secretservice`, and offers it only where a Secret Service has its
-      default collection, unlocked. Docker uses a program of that name as soon as it finds
-      one: without a keyring every pull would fail, and with a locked one no password is
-      kept. What another engine left as `credsStore` in Docker's settings must not fail
-      either.
+- [x] Docker keeps registry passwords in the desktop's keyring. hideCore is the program
+      that Docker asks (`docker-credential-secretservice`), and offers itself only where the
+      keyring is there and unlocked, as Docker uses such a program as soon as it finds one.
+      What another engine left as `credsStore` in Docker's settings fails no pull. *Tried
+      with Ubuntu 26.04's GNOME keyring in a container: login, push and logout, passwords
+      exchanged with Docker's own program, and pulls without a keyring, with a locked one
+      and with a broken one. KDE's and hideOS's, and unlocking on the screen, have not been
+      tried.*
 
 ## M8: Windows host
 

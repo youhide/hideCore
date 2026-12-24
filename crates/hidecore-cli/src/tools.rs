@@ -9,9 +9,9 @@
 //!   Terminals that find none have that folder at the end of their `PATH`
 //!   ([`hidecore_client::terminal`]).
 //!
-//! - On a Mac so is what keeps registry passwords in the keychain. An engine that was
-//!   removed leaves its name in Docker's configuration, and without a program of that
-//!   name `docker pull` fails, for public images too.
+//! - So is what keeps registry passwords in the keychain or the desktop's keyring. An
+//!   engine that was removed leaves its name in Docker's configuration, and without a
+//!   program of that name `docker pull` fails, for public images too.
 //!
 //! Links that point into a hideCore.app are hideCore's own: they follow the
 //! app when it moves, and go when hideCore's data is deleted.
@@ -20,15 +20,28 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use hidecore_client::context;
 use hidecore_client::terminal::{self, Found};
 
 const PLUGINS: [&str; 2] = ["docker-compose", "docker-buildx"];
 
-const KEYCHAIN: &str = "docker-credential-osxkeychain";
+/// What comes before the name in Docker's configuration.
+const KEEPER: &str = "docker-credential-";
 
-/// The names that Docker's configuration may ask for it by. Docker Desktop's own program
-/// keeps the passwords in the same place.
-const KEYCHAIN_NAMES: [&str; 2] = [KEYCHAIN, "docker-credential-desktop"];
+/// The names that Docker's configuration may ask by for what keeps the passwords. Docker
+/// Desktop's own program keeps them in the same place on a Mac.
+#[cfg(not(target_os = "linux"))]
+const KEEPER_NAMES: [&str; 2] = ["docker-credential-osxkeychain", "docker-credential-desktop"];
+#[cfg(target_os = "linux")]
+const KEEPER_NAMES: [&str; 2] = crate::keyring::NAMES;
+
+/// Where such a program may be besides the `PATH`, which an app opened from the desktop
+/// does not know.
+const PROGRAMS: &[&str] = if cfg!(test) {
+    &[]
+} else {
+    &["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"]
+};
 
 /// Where the systems have the disks that come and go.
 const DISKS: [&str; 4] = ["/Volumes", "/media", "/run/media", "/mnt"];
@@ -55,7 +68,7 @@ pub fn offer(
     data_dir: &Path,
 ) -> io::Result<Vec<&'static str>> {
     // First, and whatever becomes of the plugins: without it there is no `docker`.
-    offer_commands(bundled, data_dir)?;
+    offer_commands(bundled, docker_config, data_dir)?;
     let mut offered = Vec::new();
     let user_plugins = docker_config.join("cli-plugins");
     for plugin in PLUGINS {
@@ -86,7 +99,7 @@ pub fn offer_to_terminals(_: &Path, data_dir: &Path, home: &Path) -> io::Result<
     terminal::offer(data_dir, home, &terminal::commands(data_dir))
 }
 
-fn offer_commands(bundled: &Path, data_dir: &Path) -> io::Result<()> {
+fn offer_commands(bundled: &Path, docker_config: &Path, data_dir: &Path) -> io::Result<()> {
     let bin = terminal::folder(data_dir);
     fs::create_dir_all(&bin)?;
     relink(&bundled.join("bin").join("docker"), &bin.join("docker"))?;
@@ -96,43 +109,106 @@ fn offer_commands(bundled: &Path, data_dir: &Path) -> io::Result<()> {
     {
         relink(&contents.join("MacOS/hidecore"), &bin.join("hidecore"))?;
     }
-    let keychain = bundled.join("bin").join(KEYCHAIN);
-    if keychain.exists() {
-        for name in KEYCHAIN_NAMES {
+    let keeper = keeper(bundled);
+    if keeper.exists() {
+        for name in KEEPER_NAMES {
             let link = bin.join(name);
             // One that somebody put there does the same.
-            if is_ours(&link) || !link.exists() {
-                relink(&keychain, &link)?;
+            if is_ours(&link) || !link.exists() && is_wanted(name, docker_config) {
+                relink(&keeper, &link)?;
             }
         }
     }
     Ok(())
 }
 
+/// The program that keeps the passwords. On Linux it is `hidecore` itself.
+fn keeper(bundled: &Path) -> PathBuf {
+    if cfg!(target_os = "linux") {
+        bundled.with_file_name("bin").join("hidecore")
+    } else {
+        bundled.join("bin").join(KEEPER_NAMES[0])
+    }
+}
+
+/// Docker takes to one of the names as soon as it finds it. So where it has not yet, the
+/// keyring has to be there: without one no password could be kept.
+#[cfg(target_os = "linux")]
+fn is_wanted(name: &str, docker_config: &Path) -> bool {
+    name != crate::keyring::DETECTED
+        || keeper_in_use(docker_config).as_deref() == Some(name)
+        || !cfg!(test) && crate::keyring::is_open()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_wanted(_: &str, _: &Path) -> bool {
+    true
+}
+
+/// The program that Docker's configuration has the passwords kept by.
+fn keeper_in_use(docker_config: &Path) -> Option<String> {
+    let store = config(docker_config)?
+        .get("credsStore")?
+        .as_str()?
+        .to_owned();
+    (!store.is_empty()).then(|| format!("{KEEPER}{store}"))
+}
+
+/// Has Docker's configuration ask no more for a program that goes with hideCore: every
+/// `docker pull` would fail.
+fn leave_no_keeper(docker_config: &Path) -> io::Result<()> {
+    let Some(name) = keeper_in_use(docker_config) else {
+        return Ok(());
+    };
+    // What the computer has is not the tests'.
+    let path = std::env::var_os("PATH").filter(|_| !cfg!(test));
+    let path = path.unwrap_or_default();
+    let mut folders = std::env::split_paths(&path).chain(PROGRAMS.iter().map(PathBuf::from));
+    if folders.any(|folder| folder.join(&name).exists()) {
+        return Ok(());
+    }
+    context::change(docker_config, |config| {
+        config.remove("credsStore");
+    })
+}
+
 /// Removes hideCore's links, leaving everything else alone.
 pub fn withdraw(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
     let bin = terminal::folder(data_dir);
+    let mut kept_passwords = false;
+    for name in KEEPER_NAMES {
+        let link = bin.join(name);
+        if is_ours(&link) {
+            kept_passwords |= keeper_in_use(docker_config).as_deref() == Some(name);
+            fs::remove_file(link)?;
+        }
+    }
     for link in PLUGINS
         .iter()
         .map(|plugin| docker_config.join("cli-plugins").join(plugin))
         .chain([bin.join("docker")])
-        .chain(KEYCHAIN_NAMES.map(|name| bin.join(name)))
         .chain(cfg!(target_os = "macos").then(|| bin.join("hidecore")))
     {
         if is_ours(&link) {
             fs::remove_file(link)?;
         }
     }
+    if kept_passwords {
+        leave_no_keeper(docker_config)?;
+    }
     Ok(())
+}
+
+fn config(docker_config: &Path) -> Option<serde_json::Value> {
+    let text = fs::read_to_string(docker_config.join("config.json")).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// The folders Docker reads plugins from, the user's first.
 fn plugin_dirs(docker_config: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![docker_config.join("cli-plugins")];
-    let extra = fs::read_to_string(docker_config.join("config.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|config| config.get("cliPluginsExtraDirs").cloned());
+    let extra = config(docker_config);
+    let extra = extra.and_then(|config| config.get("cliPluginsExtraDirs").cloned());
     if let Some(serde_json::Value::Array(extra)) = extra {
         dirs.extend(
             extra
@@ -261,18 +337,24 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let bundled = bundle(root.path());
         let (docker_config, data) = (root.path().join(".docker"), root.path().join("data"));
-        // A bundle for Linux has none.
+        // One for development may have none.
         offer(&bundled, &docker_config, &data).unwrap();
-        for name in KEYCHAIN_NAMES {
+        for name in KEEPER_NAMES {
             assert!(!data.join("bin").join(name).is_symlink());
         }
 
-        let program = bundled.join("bin").join(KEYCHAIN);
+        let program = keeper(&bundled);
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
         fs::write(&program, "").unwrap();
+        // On Linux Docker finds this one by itself: it is there for who has it already.
+        fs::create_dir_all(&docker_config).unwrap();
+        let store = KEEPER_NAMES[0].strip_prefix(KEEPER).unwrap();
+        let config = docker_config.join("config.json");
+        fs::write(&config, format!(r#"{{"credsStore":"{store}"}}"#)).unwrap();
         let own = data.join("bin/docker-credential-desktop");
         fs::write(&own, "the user's").unwrap();
         offer(&bundled, &docker_config, &data).unwrap();
-        let link = data.join("bin").join(KEYCHAIN);
+        let link = data.join("bin").join(KEEPER_NAMES[0]);
         assert_eq!(fs::read_link(&link).unwrap(), program);
         assert_eq!(fs::read_to_string(&own).unwrap(), "the user's");
         fs::remove_file(&own).unwrap();
@@ -281,6 +363,27 @@ mod tests {
 
         withdraw(&docker_config, &data).unwrap();
         assert_eq!(fs::read_dir(data.join("bin")).unwrap().count(), 0);
+        // What hideCore leaves behind asks for no program that is gone.
+        assert_eq!(fs::read_to_string(&config).unwrap().trim(), "{}");
+    }
+
+    #[test]
+    fn a_keeper_of_somebody_else_s_stays_in_use() {
+        let root = tempfile::tempdir().unwrap();
+        let bundled = bundle(root.path());
+        let (docker_config, data) = (root.path().join(".docker"), root.path().join("data"));
+        fs::create_dir_all(&docker_config).unwrap();
+        let text = r#"{"credsStore":"pass"}"#;
+        fs::write(docker_config.join("config.json"), text).unwrap();
+        let program = keeper(&bundled);
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(&program, "").unwrap();
+        offer(&bundled, &docker_config, &data).unwrap();
+        let detected = data.join("bin").join(KEEPER_NAMES[0]);
+        assert_eq!(detected.is_symlink(), !cfg!(target_os = "linux"));
+        withdraw(&docker_config, &data).unwrap();
+        let left = fs::read_to_string(docker_config.join("config.json")).unwrap();
+        assert_eq!(left, text);
     }
 
     #[test]
