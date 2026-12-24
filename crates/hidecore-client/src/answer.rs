@@ -65,7 +65,12 @@ impl Timed {
         if left.is_zero() {
             return Err(late());
         }
-        allow(&self.socket, Some(left))?;
+        match allow(&self.socket, Some(left)) {
+            // macOS answers so once the engine has closed the connection. What it said before
+            // is still to be read, and nothing waits any more.
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {}
+            allowed => allowed?,
+        }
         act(&mut self.socket).map_err(|error| match error.kind() {
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => late(),
             _ => error,
@@ -233,6 +238,15 @@ mod tests {
         assert_eq!(shown("a\u{1b}[2J\u{7}"), "a<U+001B>[2J<U+0007>");
         let long = shown(&"é".repeat(LONGEST_TEXT));
         assert!(long.len() <= LONGEST_TEXT + 4 && long.ends_with('…'));
+    }
+
+    #[test]
+    fn what_was_said_before_the_end_is_read() {
+        let (ours, mut theirs) = Socket::pair().unwrap();
+        theirs.write_all(b"[1]").unwrap();
+        drop(theirs);
+        let answer = json(Timed::new(ours, Some(TELL))).unwrap();
+        assert_eq!(answer[0], 1);
     }
 
     #[cfg(unix)]
