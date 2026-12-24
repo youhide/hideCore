@@ -78,7 +78,11 @@ try {
     # Cargo's settings may have it elsewhere.
     $metadata = cargo metadata --locked --no-deps --format-version 1
     Assert-Success 'cargo metadata'
-    $Programs = Join-Path ($metadata | ConvertFrom-Json).target_directory "$Triple\release"
+    $metadata = $metadata | ConvertFrom-Json
+    # The programs say this one, and the updater goes by what they say.
+    $is = ($metadata.packages | Where-Object name -eq 'hidecore-ui').version
+    if ($is -ne $Version) { throw "Cargo.toml is at $is, not at $Version" }
+    $Programs = Join-Path $metadata.target_directory "$Triple\release"
     $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
     cargo build --release --locked --target $Triple -p hidecore-cli -p hidecore-daemon -p hidecore-ui
     Assert-Success 'cargo build'
