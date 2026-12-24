@@ -15,6 +15,10 @@ stay stopped. Images, volumes and settings stay as they are.
 hideCore has to be in a folder that you can write to: Applications on a Mac, not the downloaded image. If it
 cannot replace itself, it says why and opens the page of the release.
 
+If an update fails, the version that you had opens again and says why. **Try Again** gets the new one once
+more, **Show Log** shows where to read what happened, and **Releases** is where to get it by hand. Your data is not
+touched by it.
+
 This is the same if you installed it with Homebrew.
 
 On Windows you can also open the installer of a newer version yourself, as you did [the first](install.md#on-windows).
