@@ -301,9 +301,10 @@ items here.*
       says so where WSL2 is missing: turning that on does need an administrator.
       Removing it stops hideCore and keeps its data, as on macOS.
 - [ ] The app updates itself in place, with the installer, which the Release workflow builds. It
-      needs a signature, or SmartScreen warns. *Tried on a
-      Windows computer with the workflow's own scripts: the installer is made. Not tried: the
-      workflow itself, and an update.*
+      needs a signature, or SmartScreen warns. *Tried from 0.5.0 to 0.5.1 on a Windows computer,
+      with installers that the workflow's own scripts made: containers, volumes, machines and
+      settings came through, and a changed or cut download was refused. Not tried: the workflow
+      itself.*
 
 ## M9: The app does, and not only shows
 
