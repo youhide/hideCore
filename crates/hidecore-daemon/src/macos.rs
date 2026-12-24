@@ -178,7 +178,7 @@ fn default_memory(host: u64) -> u64 {
 impl Backend for Host {
     type Machine = VzMachine;
 
-    fn boot(&self) -> io::Result<VzMachine> {
+    fn boot(&self, _: &crate::engine::Waits) -> io::Result<VzMachine> {
         let begin = std::time::Instant::now();
         let vm = Vm::new(&self.spec).map_err(io::Error::other)?;
         let configured = begin.elapsed();

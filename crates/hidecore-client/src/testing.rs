@@ -403,38 +403,48 @@ impl Fake {
                             }
                             last = Some(*state);
                             drop(state);
-                            send(&ServerMessage::Status(Status {
-                                machines: self.machines(),
-                                state: last.expect("just set"),
-                                environments: Vec::new(),
-                                domains: Some(80),
-                                https: None,
-                                lost_ports: Vec::new(),
-                                certificates: None,
-                                lacking: Vec::new(),
-                                most_files: None,
-                                kvm_refuses: false,
-                                config: Some(String::new()),
-                                vm: None,
-                                kubernetes: Default::default(),
-                            }))?;
+                            send(&ServerMessage::Status(
+                                Status {
+                                    machines: self.machines(),
+                                    state: last.expect("just set"),
+                                    environments: Vec::new(),
+                                    domains: Some(80),
+                                    https: None,
+                                    lost_ports: Vec::new(),
+                                    certificates: None,
+                                    lacking: Vec::new(),
+                                    most_files: None,
+                                    kvm_refuses: false,
+                                    compacting: false,
+                                    waits: None,
+                                    config: Some(String::new()),
+                                    vm: None,
+                                    kubernetes: Default::default(),
+                                }
+                                .into(),
+                            ))?;
                         }
                     }
-                    "status" => send(&ServerMessage::Status(Status {
-                        machines: self.machines(),
-                        state: self.state(),
-                        environments: Vec::new(),
-                        domains: Some(80),
-                        https: None,
-                        lost_ports: Vec::new(),
-                        certificates: None,
-                        lacking: Vec::new(),
-                        most_files: None,
-                        kvm_refuses: false,
-                        config: Some(String::new()),
-                        vm: None,
-                        kubernetes: Default::default(),
-                    }))?,
+                    "status" => send(&ServerMessage::Status(
+                        Status {
+                            machines: self.machines(),
+                            state: self.state(),
+                            environments: Vec::new(),
+                            domains: Some(80),
+                            https: None,
+                            lost_ports: Vec::new(),
+                            certificates: None,
+                            lacking: Vec::new(),
+                            most_files: None,
+                            kvm_refuses: false,
+                            compacting: false,
+                            waits: None,
+                            config: Some(String::new()),
+                            vm: None,
+                            kubernetes: Default::default(),
+                        }
+                        .into(),
+                    ))?,
                     // A VM that uses half a processor, with a machine that uses a quarter.
                     "costs" => {
                         let nanos = u64::try_from(self.begun.elapsed().as_nanos()).expect("small");

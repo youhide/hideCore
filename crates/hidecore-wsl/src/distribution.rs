@@ -7,12 +7,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use hidecore_core::boxed;
 use hidecore_core::model::VmUsage;
 use hidecore_core::wsl::{Answer, Ask, DISTRIBUTION, HOLD, INSTALL, LAUNCHER, Place};
+use serde::de::IgnoredAny;
 
+use crate::compact;
 use crate::program::{self, Wsl};
 
 /// Importing and unpacking write some hundred megabytes, on a disk that may be slow.
@@ -23,9 +25,19 @@ const START: Duration = Duration::from_secs(120);
 const ANSWER: Duration = Duration::from_secs(10);
 /// How long the launcher may take to end the box once its input ended.
 const END: Duration = Duration::from_secs(10);
+/// How often a distribution that WSL is at work on is asked for again.
+const LOOK: Duration = Duration::from_millis(500);
 
 /// The disk that importing makes in the folder it is given.
-const DISK: &str = "ext4.vhdx";
+pub(crate) const DISK: &str = "ext4.vhdx";
+/// What WSL says of a distribution that it is compacting, in every language. It goes on with
+/// that also where who asked for it has ended.
+const COMPACTING: &str = "E_ILLEGAL_STATE_CHANGE";
+/// How long a start waits for the end of that: a disk of 70 GB took a minute.
+const COMPACTED: Duration = Duration::from_secs(10 * 60);
+/// After how long who waits for the start is told.
+const TELLS: Duration = Duration::from_secs(3);
+
 /// Beside it while that lasts: a disk that it left halfway has nothing of the user's.
 const IMPORTING: &str = "importing";
 
@@ -60,7 +72,7 @@ impl Package {
     }
 
     /// What the unpacked base system is called: another file is another name.
-    fn name(&self) -> io::Result<String> {
+    pub(crate) fn name(&self) -> io::Result<String> {
         let file = self.base.metadata()?;
         let changed = file.modified()?.duration_since(UNIX_EPOCH);
         let changed = changed.map_or(0, |since| since.as_nanos());
@@ -69,10 +81,10 @@ impl Package {
 }
 
 pub struct Distribution {
-    wsl: Wsl,
+    pub(crate) wsl: Wsl,
     /// Where its disk is.
-    folder: PathBuf,
-    package: Package,
+    pub(crate) folder: PathBuf,
+    pub(crate) package: Package,
 }
 
 impl Distribution {
@@ -86,7 +98,13 @@ impl Distribution {
 
     /// Runs the box, which `start` describes. What Linux says goes to `console`. The first
     /// time it imports the distribution, and after an update it unpacks the new base system.
-    pub fn start(&self, start: &Ask, console: &Path) -> io::Result<Held> {
+    /// `waits` hears what it waits for, if that takes long.
+    pub fn start(
+        &self,
+        start: &Ask,
+        console: &Path,
+        waits: &mut dyn FnMut(String),
+    ) -> io::Result<Held> {
         // What is asked of WSL beforehand takes a good part of a second, so it is asked
         // only the first time and when something went wrong.
         let is_new = !self.folder.join(DISK).exists() || self.folder.join(IMPORTING).exists();
@@ -94,13 +112,15 @@ impl Distribution {
             self.import()?;
         }
         let name = self.package.name()?;
-        let held = self.hold(&name, start, console).and_then(|held| {
-            let Some(held) = held else {
-                self.install(&name)?;
-                return self.hold(&name, start, console);
-            };
-            Ok(Some(held))
-        });
+        let held = self
+            .hold_in_time(&name, start, console, waits)
+            .and_then(|held| {
+                let Some(held) = held else {
+                    self.install(&name)?;
+                    return self.hold(&name, start, console);
+                };
+                Ok(Some(held))
+            });
         match held {
             Ok(Some(held)) => Ok(held),
             Ok(None) => Err(io::Error::other(
@@ -186,6 +206,49 @@ impl Distribution {
             "unpacking hideCore's system in WSL: {}",
             ended.said
         )))
+    }
+
+    /// [`Self::hold`], once WSL is done with compacting the disk, if it is at it.
+    fn hold_in_time(
+        &self,
+        name: &str,
+        start: &Ask,
+        console: &Path,
+        waits: &mut dyn FnMut(String),
+    ) -> io::Result<Option<Held>> {
+        let begun = Instant::now();
+        let mut told = false;
+        loop {
+            match self.hold(name, start, console) {
+                Err(error) if error.to_string().contains(COMPACTING) => {
+                    // Without where to look for an answer, which WSL adds to all it says.
+                    let error = error.to_string();
+                    let error: Vec<_> = error
+                        .lines()
+                        .filter(|line| !line.contains("http"))
+                        .collect();
+                    let error = error.join(" ");
+                    if begun.elapsed() >= COMPACTED {
+                        return Err(io::Error::other(format!(
+                            "WSL is still at work on hideCore's disk: start hideCore again later. \
+                             It says: {error}"
+                        )));
+                    }
+                    if !told && begun.elapsed() >= TELLS {
+                        told = true;
+                        // Its code may have other reasons, which only its own words tell.
+                        waits(format!(
+                            "WSL is at work on hideCore's disk, as when space goes back to Windows. \
+                             hideCore waits for the end of that, for {} minutes at most. WSL says: \
+                             {error}",
+                            COMPACTED.as_secs() / 60
+                        ));
+                    }
+                    std::thread::sleep(LOOK);
+                }
+                held => return held,
+            }
+        }
     }
 
     /// `None` if there is no base system of that name yet.
@@ -288,6 +351,11 @@ impl Deletion {
         )))
     }
 
+    /// What may stay of the user's data after it, and where: to be said before the note goes.
+    pub fn may_stay(&self) -> Option<String> {
+        compact::may_stay(&self.folder)
+    }
+
     pub fn run(&self) -> io::Result<()> {
         if self.is_registered()? {
             let args = ["--unregister", DISTRIBUTION];
@@ -298,6 +366,10 @@ impl Deletion {
                     ended.said
                 )));
             }
+        }
+        // One that was made before its space was given back may be on another drive.
+        if let Ok(Some(copied)) = compact::noted::<IgnoredAny>(&self.folder) {
+            compact::forget(&self.folder, &copied)?;
         }
         // Also a disk that WSL had forgotten.
         match fs::remove_dir_all(&self.folder) {
@@ -326,9 +398,14 @@ fn is_same(one: &Path, other: &Path) -> bool {
 /// The launcher in the distribution, as root there. Without a shell in between, which would
 /// make something of what is in the arguments.
 fn inside<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    as_root(LAUNCHER, args)
+}
+
+/// The same for the launcher at a path in there.
+pub(crate) fn as_root<'a>(launcher: &'a str, args: &[&'a str]) -> Vec<&'a str> {
     let mut all = vec!["--distribution", DISTRIBUTION, "--user", "root"];
     // Its own folder, for it sees none of the computer's.
-    all.extend(["--cd", "/", "--exec", LAUNCHER]);
+    all.extend(["--cd", "/", "--exec", launcher]);
     all.extend(args);
     all
 }

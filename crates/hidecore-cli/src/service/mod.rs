@@ -21,7 +21,7 @@ mod system;
 pub use system::close_app;
 pub use system::{COMPUTER, Data, HOST, TOOLS, app, editor, is_due, is_ours, stop, tidy};
 #[cfg(windows)]
-pub use system::{NOTHING_RAN, stop_for_update};
+pub use system::{NOTHING_RAN, copy_of_the_disk, stop_for_update, wait_for_the_disk};
 #[cfg(target_os = "linux")]
 pub use system::{allow_kubernetes, left, set_ids_aside, take_back_kubernetes};
 

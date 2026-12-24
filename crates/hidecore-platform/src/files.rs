@@ -64,6 +64,29 @@ pub fn only_users(path: &Path) -> io::Result<bool> {
     crate::windows::only_users(path)
 }
 
+/// Whether the drive that `path` is on keeps who may open a file.
+pub fn keeps_rights(path: &Path) -> io::Result<bool> {
+    #[cfg(windows)]
+    return crate::windows::keeps_rights(path);
+    #[cfg(not(windows))]
+    fs::metadata(path).map(|_| true)
+}
+
+/// The drive that a file is on, and its number there, which has 128 bits on ReFS.
+pub type Identity = (u64, [u64; 2]);
+
+/// Which file an open one is, whatever its name. Two that are there at one time never have
+/// the same.
+pub fn identity(file: &File) -> io::Result<Identity> {
+    #[cfg(windows)]
+    return crate::windows::identity(file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        file.metadata().map(|file| (file.dev(), [0, file.ino()]))
+    }
+}
+
 /// Whether a file can take the place of what is at `path`, for before the work of making
 /// it. On Windows it cannot while another program has that one open, nor if it is
 /// read-only.
@@ -230,6 +253,21 @@ mod tests {
         read_only.set_readonly(true);
         fs::set_permissions(&path, read_only).unwrap();
         assert_ne!(Stamp::of(&path).unwrap().kind, written.kind);
+    }
+
+    #[test]
+    fn a_file_is_itself_under_every_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let [one, two] = ["one", "two"].map(|name| folder.path().join(name));
+        let of = |path: &Path| identity(&File::open(path).unwrap()).unwrap();
+        fs::write(&one, "").unwrap();
+        let first = of(&one);
+        fs::rename(&one, &two).unwrap();
+        assert_eq!(of(&two), first);
+        // Windows gives this one the time that the first was made.
+        fs::write(&one, "").unwrap();
+        assert_ne!(of(&one), first);
+        assert!(keeps_rights(folder.path()).unwrap());
     }
 
     #[cfg(unix)]

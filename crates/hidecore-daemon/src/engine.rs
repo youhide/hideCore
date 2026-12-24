@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::config::{FreezePolicy, IdleConfig};
 use hidecore_core::costs::Costs;
+use hidecore_core::disk::STAYS;
 use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::kubernetes::Kubernetes;
@@ -25,21 +26,31 @@ use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::agent::Agent;
 use crate::commands::Commands;
+use crate::compact;
 use crate::files::Mounts;
 use crate::host::HOST;
 use crate::os::path_here;
 use crate::trust::{self, Added, Found};
 
+/// What a start waits for, in words for the user.
+pub type Waits = watch::Sender<Option<String>>;
+
 /// Makes machines. Each boot gets a new one.
 pub trait Backend: Send + Sync + 'static {
     type Machine: Machine;
 
-    /// Creates and starts a machine; returns once it runs. Blocking.
-    fn boot(&self) -> io::Result<Self::Machine>;
+    /// Creates and starts a machine; returns once it runs. Blocking. Whoever waits for it finds
+    /// in `waits` what that takes long for.
+    fn boot(&self, waits: &Waits) -> io::Result<Self::Machine>;
 
     /// Leaves its place as it was. Nothing runs in it any more, nor will.
     fn leave(&self) -> io::Result<()> {
         Ok(())
+    }
+
+    /// The disk that gives space back only when it is asked to. `None` where there is none.
+    fn disk(&self) -> Option<&dyn compact::Disk> {
+        None
     }
 
     /// The controllers of cgroups that it has to do without.
@@ -100,6 +111,13 @@ pub struct Engine<B: Backend> {
     state: watch::Sender<EngineState>,
     /// The daemon ends: what comes now starts nothing any more.
     ends: AtomicBool,
+    /// Why nothing starts it now, for whoever wants it.
+    aside: watch::Sender<Option<&'static str>>,
+    waits: Waits,
+    /// Held while its disk gives space back.
+    pub(crate) compacting: Mutex<()>,
+    /// Says what Docker has. Without it, the disk gives nothing back.
+    pub kept: OnceLock<compact::Look>,
     /// Connections in flight, for idle detection.
     pub(crate) active: AtomicUsize,
     /// When something last used the engine: a connection opened or closed,
@@ -144,6 +162,10 @@ impl<B: Backend> Engine<B> {
             machine: Mutex::new(None),
             state: watch::Sender::new(EngineState::Stopped),
             ends: AtomicBool::new(false),
+            aside: watch::Sender::new(None),
+            waits: watch::Sender::new(None),
+            compacting: Mutex::default(),
+            kept: OnceLock::new(),
             active: AtomicUsize::new(0),
             used: std::sync::Mutex::new(Instant::now()),
             containers: AtomicU32::new(0),
@@ -197,6 +219,8 @@ impl<B: Backend> Engine<B> {
             lacking: self.backend.lacking(),
             most_files: self.backend.most_files(),
             kvm_refuses: self.backend.kvm_refuses(),
+            compacting: self.aside.borrow().is_some(),
+            waits: self.waits.borrow().clone(),
             config: self.config.lock().expect("never poisoned").clone(),
             vm: None,
             kubernetes: self.kubernetes.borrow().clone(),
@@ -316,6 +340,9 @@ impl<B: Backend> Engine<B> {
         if self.ends.load(Ordering::SeqCst) {
             return Err(io::Error::other("hideCore is stopping"));
         }
+        if let Some(why) = *self.aside.borrow() {
+            return Err(io::Error::other(why));
+        }
         self.state.send_replace(EngineState::Starting);
         let begin = Instant::now();
         let booted = self.boot().await;
@@ -378,7 +405,9 @@ impl<B: Backend> Engine<B> {
     async fn boot_machine(&self) -> io::Result<(Arc<B::Machine>, Agent)> {
         // The backend is borrowed, not moved: boot it on this task's thread
         // through block_in_place, which the multi-threaded runtime allows.
-        let machine = Arc::new(tokio::task::block_in_place(|| self.backend.boot())?);
+        let booted = tokio::task::block_in_place(|| self.backend.boot(&self.waits));
+        self.waits.send_replace(None);
+        let machine = Arc::new(booted?);
         let deadline = Instant::now() + AGENT_TIMEOUT;
         loop {
             match connect(&machine, AGENT_PORT).await {
@@ -738,18 +767,93 @@ impl<B: Backend> Engine<B> {
         self.stop_locked(&mut slot).await
     }
 
+    /// Before the daemon ends by a client's wish: fails while its disk gives space back, and
+    /// otherwise nothing begins that any more.
+    pub fn may_end(&self) -> io::Result<()> {
+        // Held until it is written down: `stand_aside` changes it only before or after.
+        let aside = self.aside.borrow();
+        if aside.is_some() {
+            return Err(io::Error::other(STAYS));
+        }
+        self.ends.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Whether it does not start any more.
+    pub fn is_ending(&self) -> bool {
+        self.ends.load(Ordering::SeqCst)
+    }
+
     /// [`Self::stop`], for good, at the end of the daemon. Clients still come until the
     /// process is gone, and the next one would start the engine again behind its back.
     pub async fn end(&self) -> io::Result<()> {
         // Before the lock: who waits for it finds this too.
         self.ends.store(true, Ordering::SeqCst);
+        // Where the system says so, it is not asked whether it may.
+        let mut aside = self.aside.subscribe();
+        if aside.borrow_and_update().is_some() {
+            log!("the disk gives space back: stopping once that is done");
+            let _ = aside.wait_for(Option::is_none).await;
+        }
         self.stop().await
+    }
+
+    /// Stops for as long as `work` takes, which gets what the engine is made with. Who wants
+    /// the engine meanwhile hears `why` at once. What ran returns with the next start.
+    pub async fn stand_aside<R>(
+        &self,
+        why: &'static str,
+        work: impl FnOnce(&B) -> R,
+    ) -> io::Result<R> {
+        /// Also when the work fails badly.
+        struct Back<'a>(&'a watch::Sender<Option<&'static str>>);
+        impl Drop for Back<'_> {
+            fn drop(&mut self) {
+                self.0.send_replace(None);
+            }
+        }
+        let _back = {
+            let mut slot = self.machine.lock().await;
+            self.stop_locked(&mut slot).await?;
+            // Still under the lock: who waits for it finds this.
+            let goes = self.aside.send_if_modified(|aside| {
+                let goes = !self.ends.load(Ordering::SeqCst);
+                if goes {
+                    *aside = Some(why);
+                }
+                goes
+            });
+            if !goes {
+                return Err(io::Error::other("hideCore is stopping"));
+            }
+            Back(&self.aside)
+        };
+        Ok(tokio::task::block_in_place(|| work(&self.backend)))
+    }
+
+    /// Follows whether, and why, nothing starts it.
+    pub fn aside(&self) -> watch::Receiver<Option<&'static str>> {
+        self.aside.subscribe()
+    }
+
+    /// Follows what a start waits for.
+    pub fn waits(&self) -> watch::Receiver<Option<String>> {
+        self.waits.subscribe()
+    }
+
+    /// See [`Backend::disk`].
+    pub fn disk(&self) -> Option<&dyn compact::Disk> {
+        self.backend.disk()
     }
 
     /// [`Self::stop`], because the user wants nothing to run: it does not come back at
     /// the next login by itself.
     pub async fn put_to_sleep(&self) -> io::Result<()> {
         let mut slot = self.machine.lock().await;
+        // It comes back by itself after that.
+        if self.aside.borrow().is_some() {
+            return Err(io::Error::other(STAYS));
+        }
         self.stop_locked(&mut slot).await?;
         // Still under the lock: who wakes it up has the last word.
         self.busy.send_replace(false);
@@ -865,19 +969,23 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub struct FakeBackend {
         pub boots: AtomicUsize,
+        /// The Linux machines that its agent has.
+        pub machines: Arc<std::sync::Mutex<Vec<machine::Machine>>>,
     }
 
     pub struct FakeMachine {
         running: Arc<AtomicBool>,
+        machines: Arc<std::sync::Mutex<Vec<machine::Machine>>>,
         pub paused: AtomicBool,
     }
 
     impl Backend for Arc<FakeBackend> {
         type Machine = FakeMachine;
 
-        fn boot(&self) -> io::Result<FakeMachine> {
+        fn boot(&self, _: &Waits) -> io::Result<FakeMachine> {
             self.boots.fetch_add(1, Ordering::SeqCst);
             Ok(FakeMachine {
+                machines: self.machines.clone(),
                 running: Arc::new(AtomicBool::new(true)),
                 paused: AtomicBool::new(false),
             })
@@ -887,9 +995,9 @@ pub(crate) mod tests {
     impl Machine for FakeMachine {
         fn connect(&self, port: u32) -> io::Result<BlockingStream> {
             let (ours, theirs) = BlockingStream::pair()?;
-            let running = self.running.clone();
+            let (running, machines) = (self.running.clone(), self.machines.clone());
             std::thread::spawn(move || match port {
-                AGENT_PORT => agent(theirs, &running),
+                AGENT_PORT => agent(theirs, &running, &machines),
                 STREAM_PORT => echo(theirs),
                 _ => {}
             });
@@ -923,7 +1031,11 @@ pub(crate) mod tests {
         }
     }
 
-    fn agent(mut stream: BlockingStream, running: &AtomicBool) {
+    fn agent(
+        mut stream: BlockingStream,
+        running: &AtomicBool,
+        machines: &std::sync::Mutex<Vec<machine::Machine>>,
+    ) {
         let mut decoder = FrameDecoder::new();
         let mut buffer = [0; 4096];
         while let Ok(read) = stream.read(&mut buffer) {
@@ -962,6 +1074,16 @@ pub(crate) mod tests {
                             certificate: "Qg==".into(),
                             key: "Qw==".into(),
                         },
+                    },
+                    HostMessage::Subscribe => AgentMessage::Containers {
+                        docker: false,
+                        running: 0,
+                        ports: Vec::new(),
+                        mounts: Vec::new(),
+                        sites: Vec::new(),
+                        folders: Vec::new(),
+                        machines: machines.lock().unwrap().clone(),
+                        kubernetes: Default::default(),
                     },
                     HostMessage::Costs => AgentMessage::Costs(Inside {
                         total: 4 << 30,
@@ -1238,7 +1360,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn a_machine(running: bool) -> machine::Machine {
+    pub fn a_machine(running: bool) -> machine::Machine {
         machine::Machine {
             name: "ubuntu".into(),
             distro: "ubuntu".into(),

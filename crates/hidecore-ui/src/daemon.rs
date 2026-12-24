@@ -113,7 +113,7 @@ pub fn is_missing() -> bool {
 pub fn status() -> Option<Status> {
     let mut client = Client::connect(&Paths::current()?.control_socket).ok()??;
     match client.ask(&ClientMessage::Status).ok()? {
-        ServerMessage::Status(status) => Some(status),
+        ServerMessage::Status(status) => Some(*status),
         _ => None,
     }
 }

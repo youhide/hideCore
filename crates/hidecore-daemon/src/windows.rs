@@ -13,14 +13,15 @@ use hidecore_core::drives;
 use hidecore_core::guest::{BootConfig, BootShare};
 use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
-use hidecore_core::wsl::{Ask, Folder, Place};
+use hidecore_core::wsl::{Ask, Folder, Place, Room};
 use hidecore_platform::ipc::{self, BlockingStream};
 use hidecore_platform::windows::vsock;
 use hidecore_wsl::{Distribution, Held, Package, Wsl};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
 
-use crate::engine::{Backend, Machine};
+use crate::compact::{Copied, Disk, Kept};
+use crate::engine::{Backend, Machine, Waits};
 
 /// What a machine is called in the log.
 pub const HOST: &str = "engine";
@@ -31,6 +32,8 @@ const CONNECTS: Duration = Duration::from_secs(5);
 
 pub struct Host {
     distribution: Distribution,
+    /// Where its disk is.
+    folder: PathBuf,
     start: Ask,
     console: PathBuf,
 }
@@ -44,6 +47,7 @@ impl Host {
         Ok(Self {
             distribution: Distribution::new(Wsl::of_this_computer(), paths.wsl_dir(), package),
             start: start(config, paths),
+            folder: paths.wsl_dir(),
             console: logs.join("console.log"),
         })
     }
@@ -90,8 +94,82 @@ fn start(config: &Config, paths: &Paths) -> Ask {
 impl Backend for Host {
     type Machine = Held;
 
-    fn boot(&self) -> io::Result<Held> {
-        self.distribution.start(&self.start, &self.console)
+    fn disk(&self) -> Option<&dyn Disk> {
+        Some(self)
+    }
+
+    fn boot(&self, waits: &Waits) -> io::Result<Held> {
+        let mut tell = |why: String| {
+            log!("{why}");
+            waits.send_replace(Some(why));
+        };
+        self.distribution
+            .start(&self.start, &self.console, &mut tell)
+    }
+}
+
+impl Disk for Host {
+    fn file(&self) -> PathBuf {
+        self.distribution.disk()
+    }
+
+    fn can_compact(&self) -> io::Result<()> {
+        self.distribution.can_compact()
+    }
+
+    fn room(&self) -> io::Result<Room> {
+        self.distribution.room()
+    }
+
+    fn trim(&self, tell: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Option<Room>> {
+        self.distribution.trim(tell)
+    }
+
+    fn look(&self) -> io::Result<Room> {
+        self.distribution.look()
+    }
+
+    fn others(&self) -> io::Result<Vec<String>> {
+        self.distribution.others()
+    }
+
+    fn new_copy(&self, folder: &Path, before: &Kept) -> io::Result<Copied> {
+        self.distribution.new_copy(folder, before.clone())
+    }
+
+    fn copy(&self, to: &mut Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+        self.distribution.end()?;
+        self.distribution.copy(to, tell)
+    }
+
+    fn compare(&self, copy: &Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<usize> {
+        self.distribution.compare(copy, tell)
+    }
+
+    fn compact(&self) -> io::Result<()> {
+        self.distribution.compact()
+    }
+
+    fn copied(&self) -> io::Result<Option<Copied>> {
+        hidecore_wsl::noted(&self.folder)
+    }
+
+    fn put_note_aside(&self) -> io::Result<PathBuf> {
+        hidecore_wsl::put_note_aside(&self.folder)
+    }
+
+    fn note(&self, copied: &Copied) -> io::Result<()> {
+        hidecore_wsl::note(&self.folder, copied)
+    }
+
+    fn forget(&self, copied: &Copied) -> io::Result<()> {
+        if !hidecore_wsl::forget(&self.folder, copied)? {
+            log!(
+                "{} is not the copy that hideCore made, and stays",
+                copied.file.display()
+            );
+        }
+        Ok(())
     }
 }
 

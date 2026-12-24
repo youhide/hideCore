@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::costs::Costs;
+use crate::disk::{Compacted, DiskUse};
 use crate::files::Place;
 use crate::kubernetes::Room;
 use crate::machine::{Choices, Machine, NewMachine, Progress, Session};
@@ -101,6 +102,16 @@ pub enum ClientMessage {
     /// Asks for [`ServerMessage::KubernetesRoom`]. An engine that sleeps is not woken for it:
     /// then it is what the cluster took when it was looked at last.
     KubernetesRoom,
+    /// What the engine's disk takes of this computer, and what is in it. It wakes the engine.
+    /// Answered with [`ServerMessage::Disk`].
+    Disk,
+    /// Gives back what the disk no longer needs. The engine stops for it, and starts again.
+    /// Answered with [`ServerMessage::Progress`], and at the end with
+    /// [`ServerMessage::Compacted`]. It goes on also if the client leaves.
+    Compact {
+        /// The folder for a copy of the disk's file, which goes once all is well.
+        copy: Option<String>,
+    },
     /// Leads to an SSH server in a machine, which is started if it does not run.
     /// Answered with [`ServerMessage::Done`]; from then on the connection is
     /// that server's.
@@ -122,7 +133,7 @@ pub enum ServerMessage {
         version: u32,
         server: String,
     },
-    Status(Status),
+    Status(Box<Status>),
     Costs(Costs),
     Machines {
         machines: Vec<Machine>,
@@ -134,6 +145,8 @@ pub enum ServerMessage {
     KubernetesRoom {
         room: Option<Room>,
     },
+    Disk(DiskUse),
+    Compacted(Compacted),
     /// The request was carried out.
     Done,
     Error {
@@ -214,25 +227,30 @@ mod tests {
     use crate::model::{EngineState, Environment, EnvironmentKind};
 
     fn status() -> ServerMessage {
-        ServerMessage::Status(Status {
-            state: EngineState::Frozen,
-            environments: vec![Environment {
-                name: "docker".into(),
-                kind: EnvironmentKind::Docker,
-                running: true,
-            }],
-            machines: Vec::new(),
-            domains: None,
-            https: None,
-            lost_ports: Vec::new(),
-            certificates: None,
-            lacking: Vec::new(),
-            most_files: None,
-            kvm_refuses: false,
-            config: None,
-            vm: None,
-            kubernetes: Default::default(),
-        })
+        ServerMessage::Status(
+            Status {
+                state: EngineState::Frozen,
+                environments: vec![Environment {
+                    name: "docker".into(),
+                    kind: EnvironmentKind::Docker,
+                    running: true,
+                }],
+                machines: Vec::new(),
+                domains: None,
+                https: None,
+                lost_ports: Vec::new(),
+                certificates: None,
+                lacking: Vec::new(),
+                most_files: None,
+                kvm_refuses: false,
+                compacting: false,
+                waits: None,
+                config: None,
+                vm: None,
+                kubernetes: Default::default(),
+            }
+            .into(),
+        )
     }
 
     #[test]

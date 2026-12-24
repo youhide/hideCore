@@ -10,11 +10,14 @@ use std::time::{Duration, Instant};
 
 use hidecore_client::control::Client;
 use hidecore_core::autostart::Autostart;
+use hidecore_core::disk::STAYS;
 use hidecore_core::paths::{Paths, app_pipe};
+use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_core::wsl::DISTRIBUTION;
 use hidecore_platform::ipc::BlockingStream;
 use hidecore_platform::windows::start_apart;
 use hidecore_wsl::{Deletion, Wsl};
+use serde::de::IgnoredAny;
 
 use super::quit_daemon;
 
@@ -103,9 +106,10 @@ fn last_line(log: &Path, begin: u64) -> Option<String> {
 
 /// Stops the daemon. `false` where none runs.
 pub fn stop(paths: &Paths) -> io::Result<bool> {
+    // First, for it may refuse.
+    let stopped = quit_daemon(paths)?;
     // The app would come at login, and start what was stopped.
     Autostart::current(paths).take()?;
-    let stopped = quit_daemon(paths)?;
     wait_until_free("hidecored.exe")?;
     Ok(stopped)
 }
@@ -116,13 +120,36 @@ pub const NOTHING_RAN: i32 = 3;
 /// Stops the daemon and the app, whose programs are about to be replaced. They still come
 /// at the next login. `false` where neither ran.
 pub fn stop_for_update(paths: &Paths) -> io::Result<bool> {
-    // First: it would show an engine that failed.
+    if is_giving_back(paths) {
+        // Before the app is gone.
+        return Err(io::Error::other(STAYS));
+    }
+    // Before the engine: it would show one that failed.
     let app = close_app(paths);
     let daemon = quit_daemon(paths)?;
     for program in ["hidecore-ui.exe", "hidecored.exe"] {
         wait_until_free(program)?;
     }
     Ok(app || daemon)
+}
+
+/// Whether the disk gives space back, so that the daemon does not end.
+fn is_giving_back(paths: &Paths) -> bool {
+    let ask = || {
+        Client::connect(&paths.control_socket)
+            .ok()??
+            .ask(&ClientMessage::Status)
+            .ok()
+    };
+    matches!(ask(), Some(ServerMessage::Status(status)) if status.compacting)
+}
+
+/// For who removes hideCore: its programs are in use until the disk is done, and the daemon does
+/// not end before.
+pub fn wait_for_the_disk(paths: &Paths) {
+    while is_giving_back(paths) {
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }
 
 /// Has the app quit, which may be in the tray, with its program about to go. It does so for
@@ -199,6 +226,11 @@ impl Data {
         )
     }
 
+    /// What may stay after it, and where to look for that.
+    pub fn may_stay(&self) -> Option<String> {
+        self.distribution.may_stay()
+    }
+
     pub fn remove(&self) -> io::Result<()> {
         self.distribution.run()?;
         // hideCore's folder around the disk, which nothing else is in.
@@ -225,6 +257,16 @@ pub fn is_ours(_: &Path) -> bool {
 /// Whether a daemon that does not answer is to run: nobody starts it but who asks.
 pub fn is_due(_: &Paths) -> bool {
     false
+}
+
+/// The copy of the disk that hideCore did not delete by itself, for the user to know of.
+pub fn copy_of_the_disk(paths: &Paths) -> Option<String> {
+    match hidecore_wsl::noted::<IgnoredAny>(&paths.wsl_dir()) {
+        Ok(copied) => copied
+            .filter(|copied| copied.file.exists())
+            .map(|copied| copied.stays()),
+        Err(error) => Some(error.to_string()),
+    }
 }
 
 /// Opens a file in the user's editor and waits.

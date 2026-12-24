@@ -12,6 +12,7 @@ use hidecore_platform::ipc::{Listener, Stream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
+use crate::compact;
 use crate::engine::{Backend, Engine};
 use crate::kubernetes::{self, Here};
 use crate::machines::{self, ForMachines};
@@ -80,11 +81,15 @@ async fn session<B: Backend>(
                 _ if !greeted => ServerMessage::Error {
                     message: "say hello first".into(),
                 },
-                ClientMessage::Status => ServerMessage::Status(engine.full_status().await),
+                ClientMessage::Status => ServerMessage::Status(engine.full_status().await.into()),
                 ClientMessage::Costs => ServerMessage::Costs(engine.costs().await),
                 ClientMessage::Start => result(engine.machine().await.map(drop)),
                 ClientMessage::Stop => result(engine.put_to_sleep().await),
                 ClientMessage::Quit => {
+                    if let Err(error) = engine.may_end() {
+                        send(&mut client, &result(Err(error))).await?;
+                        continue;
+                    }
                     let sent = send(&mut client, &ServerMessage::Done).await;
                     quit.notify_one();
                     return sent;
@@ -140,6 +145,13 @@ async fn session<B: Backend>(
                     },
                 },
                 ClientMessage::DeleteKubernetes => result(kubernetes::delete(engine, here).await),
+                ClientMessage::Disk => match compact::disk_use(engine).await {
+                    Ok(disk) => ServerMessage::Disk(disk),
+                    Err(error) => result(Err(error)),
+                },
+                ClientMessage::Compact { copy } => {
+                    return compact::serve(client, engine, copy).await;
+                }
                 ClientMessage::Ssh { machine } => {
                     return machines::ssh(client, engine, machine, host).await;
                 }
@@ -159,13 +171,17 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
     let mut machines = engine.machines();
     let mut lost_ports = engine.lost_ports();
     let mut kubernetes = engine.kubernetes();
+    let mut aside = engine.aside();
+    let mut waits = engine.waits();
     let mut more = [0];
     loop {
         state.borrow_and_update();
         machines.borrow_and_update();
         lost_ports.borrow_and_update();
         kubernetes.borrow_and_update();
-        send(&mut client, &ServerMessage::Status(engine.status())).await?;
+        aside.borrow_and_update();
+        waits.borrow_and_update();
+        send(&mut client, &ServerMessage::Status(engine.status().into())).await?;
         tokio::select! {
             changed = state.changed() => {
                 if changed.is_err() {
@@ -183,6 +199,16 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
                 }
             }
             changed = kubernetes.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            changed = aside.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            changed = waits.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }
@@ -488,7 +514,9 @@ mod tests {
                 None => {}
             }
             // States on the way may or may not be seen.
-            while next(&mut client, &mut decoder).await != ServerMessage::Status(engine.status()) {}
+            while next(&mut client, &mut decoder).await
+                != ServerMessage::Status(engine.status().into())
+            {}
             assert_eq!(engine.status().state, expected);
         }
         assert!(engine.quiet_for().is_some(), "watching is not use");

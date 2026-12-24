@@ -102,6 +102,10 @@ fn start_system(agent: &Agent) {
             log!("holding folders: {error}");
         }
         environment::recover_volumes();
+        // Before Docker: once that answers, the machines are known too.
+        if let Err(error) = agent.machines.load() {
+            log!("machines: {error}");
+        }
         services.push(supervise("docker environment", || {
             let mut command = Command::new(init::AGENT);
             command.args(["environment", "docker"]);
@@ -113,9 +117,6 @@ fn start_system(agent: &Agent) {
             std::thread::sleep(Duration::from_secs(60));
             init::trim_data();
         });
-        if let Err(error) = agent.machines.load() {
-            log!("machines: {error}");
-        }
         agent.kubernetes.look();
     }
 }

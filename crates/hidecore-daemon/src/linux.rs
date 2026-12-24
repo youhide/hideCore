@@ -268,7 +268,7 @@ impl Backend for Host {
         !device.lets(getuid().as_raw(), getgid().as_raw())
     }
 
-    fn boot(&self) -> io::Result<Box> {
+    fn boot(&self, _: &crate::engine::Waits) -> io::Result<Box> {
         self.unpack()?;
         let place = self.place();
         place.clear()?;

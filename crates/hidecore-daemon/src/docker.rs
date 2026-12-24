@@ -243,7 +243,7 @@ mod tests {
     impl Backend for Broken {
         type Machine = FakeMachine;
 
-        fn boot(&self) -> io::Result<FakeMachine> {
+        fn boot(&self, _: &crate::engine::Waits) -> io::Result<FakeMachine> {
             Err(io::Error::other("no \"mount\" here"))
         }
     }

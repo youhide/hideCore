@@ -13,7 +13,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -25,8 +25,13 @@ use hidecore_core::cgroups;
 use hidecore_core::guest::{AGENT_PORT, STREAM_PORT};
 use hidecore_core::kvm;
 use hidecore_core::subids::{self, Both, Given, Range};
-use hidecore_core::wsl::{Answer, Ask, Folder, HOLD, INSTALL, LAUNCHER, OWNER, Place};
-use rustix::fs::{CWD, FileType, Mode, mknodat};
+use hidecore_core::wsl::{
+    self as shared, Answer, Ask, Folder, HOLD, INSTALL, LAUNCHER, LOOK, OWNER, Place, TRIM,
+};
+use rustix::fs::{
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, major, minor, mknodat, openat, statat,
+};
+use rustix::io::Errno;
 use rustix::mount::{UnmountFlags, mount_bind, unmount};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixStream;
@@ -67,7 +72,12 @@ pub fn run(args: &[String]) -> ExitCode {
         [INSTALL, name] => install(name),
         [UNPACK, folder] => unpack(Path::new(folder)),
         [HOLD, name] => hand_over(name).and_then(|()| hold(name)),
-        _ => Err(io::Error::other("install NAME, or hold NAME")),
+        [shared::ROOM] => room(None),
+        [TRIM] => told(),
+        [LOOK] => look(),
+        _ => Err(io::Error::other(
+            "install NAME, hold NAME, room, trim, or look",
+        )),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -166,7 +176,123 @@ fn hand_over(name: &str) -> io::Result<()> {
     Err(Command::new(launcher).args([HOLD, name]).exec())
 }
 
+/// Says what is in the disk, and what else is known of it.
+fn room(more: Option<shared::Room>) -> io::Result<()> {
+    let disk = File::open(ROOM)?;
+    let now = rustix::fs::fstatfs(&disk)?;
+    say(&shared::Room {
+        used: (now.f_blocks - now.f_bfree) * now.f_bsize as u64,
+        errors: errors(&disk),
+        ..more.unwrap_or_default()
+    })
+}
+
+/// Tells Windows what is free. It takes the root of all distributions, so the box and its agent
+/// cannot.
+fn told() -> io::Result<()> {
+    let disk = File::open(ROOM)?;
+    // What was deleted a moment ago is free once it is written down.
+    rustix::fs::syncfs(&disk)?;
+    let trimmed = trim(&disk).map_err(|error| failed("telling Windows what is free", error))?;
+    room(Some(shared::Room {
+        trimmed: Some(trimmed),
+        ..shared::Room::default()
+    }))
+}
+
+/// How many errors ext4 has written down in the disk since it was made. It counts one when it
+/// comes upon it, and not before.
+fn errors(disk: &File) -> Option<u64> {
+    let device = fstat(disk).ok()?.st_dev;
+    let link = format!("/sys/dev/block/{}:{}", major(device), minor(device));
+    let name = fs::read_link(link).ok()?;
+    let count = Path::new("/sys/fs/ext4").join(name.file_name()?);
+    let count = fs::read_to_string(count.join("errors_count")).ok()?;
+    count.trim().parse().ok()
+}
+
+/// Has ext4 read what it knows of every file, which it checks by its sums as it does.
+fn look() -> io::Result<()> {
+    let disk = OwnedFd::from(File::open(ROOM)?);
+    let mut damaged = 0;
+    walk(&disk, fstat(&disk)?.st_dev, &mut damaged);
+    room(Some(shared::Room {
+        damaged: Some(damaged),
+        ..shared::Room::default()
+    }))
+}
+
+/// Everything in `folder` that is on the same disk. The engine may run, so that something is gone
+/// or refused says nothing.
+fn walk(folder: &OwnedFd, device: u64, damaged: &mut u64) {
+    let mut note = |error: Errno| {
+        // As ext4 says that a structure, a sum, or a block is wrong.
+        if matches!(error, Errno::UCLEAN | Errno::BADMSG | Errno::IO) {
+            *damaged += 1;
+        }
+    };
+    let entries = match Dir::read_from(folder) {
+        Ok(entries) => entries,
+        Err(error) => return note(error),
+    };
+    let mut folders = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                note(error);
+                break;
+            }
+        };
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        match statat(folder, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat)
+                if FileType::from_raw_mode(stat.st_mode) == FileType::Directory
+                    && stat.st_dev == device =>
+            {
+                folders.push(name.to_owned());
+            }
+            Ok(_) => {}
+            Err(error) => note(error),
+        }
+    }
+    let how = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    for name in folders {
+        match openat(folder, &name, how, Mode::empty()) {
+            Ok(inner) => walk(&inner, device, damaged),
+            Err(Errno::UCLEAN | Errno::BADMSG | Errno::IO) => *damaged += 1,
+            Err(_) => {}
+        }
+    }
+}
+
+/// Tells what is free, piece by piece: on a large disk that is slow it takes minutes, and who
+/// waits may want to know how far it is, or to leave it.
+fn trim(disk: &File) -> io::Result<u64> {
+    /// Eight of the groups that ext4 keeps its maps of free blocks for.
+    const PIECE: u64 = 1 << 30;
+    let size = rustix::fs::fstatfs(disk)?;
+    let total = size.f_blocks * size.f_bsize as u64;
+    let (mut done, mut trimmed) = (0, 0);
+    while let Some(free) = sys::trim(disk.as_fd(), done, PIECE)? {
+        trimmed += free;
+        done += PIECE;
+        say(&shared::Trimming {
+            done: done.min(total),
+            total,
+        })?;
+    }
+    Ok(trimmed)
+}
+
 fn answer(answer: &Answer) -> io::Result<()> {
+    say(answer)
+}
+
+fn say(answer: &impl serde::Serialize) -> io::Result<()> {
     let mut line = serde_json::to_vec(answer).map_err(io::Error::other)?;
     line.push(b'\n');
     let mut out = io::stdout().lock();
