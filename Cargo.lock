@@ -2998,6 +2998,7 @@ dependencies = [
  "hidecore-wsl",
  "oo7",
  "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "windows-registry 0.101.0",

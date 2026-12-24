@@ -33,6 +33,10 @@ pub const ROOM: &str = "room";
 /// lines of [`Trimming`]. It ends when nobody reads them any more.
 pub const TRIM: &str = "trim";
 
+/// The same as [`ROOM`], once it has read what ext4 knows of every file and folder: their names,
+/// owners and sizes, but not what is in them.
+pub const LOOK: &str = "look";
+
 /// The launcher that came with the base system `name`, for what the one that was imported
 /// may be too old to know. Nobody but root can write it.
 pub fn launcher_of(name: &str) -> String {
@@ -40,11 +44,17 @@ pub fn launcher_of(name: &str) -> String {
 }
 
 /// What is in the distribution's disk, in bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Room {
     pub used: u64,
     /// How much was told to be free, by [`TRIM`].
     pub trimmed: Option<u64>,
+    /// How many errors ext4 has ever found in it. `None` where that is not to be known.
+    #[serde(default)]
+    pub errors: Option<u64>,
+    /// How many files and folders could not be read, by [`LOOK`], for a damage to the disk.
+    #[serde(default)]
+    pub damaged: Option<u64>,
 }
 
 /// How much of the disk was gone through, in bytes.

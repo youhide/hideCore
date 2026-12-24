@@ -13,7 +13,9 @@ use hidecore_platform::files;
 use crate::machines::Line;
 
 /// Less than this is not worth stopping anything for.
-const LITTLE: u64 = 100_000_000;
+const LITTLE: u64 = 1_000_000_000;
+/// Less than this is the same size to who reads it.
+const SEEN: u64 = 10_000_000;
 /// What the user types to go on, and to go on without a copy.
 const YES: &str = "compact";
 const WITHOUT: &str = "without a copy";
@@ -34,7 +36,10 @@ pub fn run(client: &mut Client, wishes: &Wishes) -> io::Result<()> {
         Size(disk.holds)
     );
     if disk.spare() < LITTLE {
-        println!("There is nothing to give back.");
+        println!(
+            "About {} could go back, which is not worth stopping hideCore for.",
+            Size(disk.spare())
+        );
         return Ok(());
     }
     let copy = place(wishes, &disk)?;
@@ -65,7 +70,7 @@ pub fn run(client: &mut Client, wishes: &Wishes) -> io::Result<()> {
     line.end();
     let done = done?;
     match done.before.checked_sub(done.after) {
-        Some(back) if back >= LITTLE => println!(
+        Some(back) if back >= SEEN => println!(
             "Windows has {} back: the disk takes {} now.",
             Size(back),
             Size(done.after)
@@ -133,7 +138,8 @@ fn says(disk: &DiskUse, copy: Option<&Place>) -> String {
          running, and Ctrl+C leaves everything as it is.\n\
          Then hideCore and all that runs in it stop until it is done, also if this window is \
          closed. Afterwards what comes back after a restart does so: containers with a restart \
-         policy, and machines that are kept running.\n",
+         policy, and machines that are kept running.\n\
+         Do not shut Windows down until it is done.\n",
         Size(disk.spare())
     );
     match &disk.others[..] {
@@ -148,7 +154,8 @@ fn says(disk: &DiskUse, copy: Option<&Place>) -> String {
     text += &match copy {
         Some(copy) => format!(
             "Before it is touched, the disk is copied to {}, {}, which takes most of the time. \
-             The copy is deleted once hideCore runs again and has all that it had.{}",
+             The copy is deleted if all went well, once hideCore runs again and has the names of all \
+             that it had.{}",
             copy.folder.display(),
             Size(disk.takes),
             copy.risk()

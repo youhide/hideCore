@@ -228,6 +228,7 @@ mod tests {
             most_files: None,
             kvm_refuses: false,
             compacting: false,
+            waits: None,
             config: None,
             vm: None,
         })

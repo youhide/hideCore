@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 pub const COMPACTING: &str =
     "hideCore is giving space back to Windows, and Docker answers again when that is done";
 
+/// What is said to whoever wants hideCore itself to end meanwhile.
+pub const STAYS: &str = "hideCore is giving space back to Windows, and nothing may touch its disk \
+                         meanwhile: it stops only once that is done. Try again in some minutes";
+
 /// The disk as it is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskUse {
@@ -38,14 +42,37 @@ pub const COPY_FOLDER: &str = "hideCore copy";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Copied<T> {
     pub file: PathBuf,
-    /// Which file it is. One that took its name since is not hideCore's to delete.
-    pub identity: (u64, u64),
+    /// Which file it is: the drive's number, and the file's there. One that took its name since is
+    /// not hideCore's to delete.
+    pub identity: (u64, [u64; 2]),
     /// Whether its folder was made for it.
     pub made_folder: bool,
-    /// Without this the disk was not touched yet.
-    pub whole: bool,
+    pub stage: Stage,
     /// What there was then.
     pub before: T,
+}
+
+/// How far it came with the disk that a copy is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    /// The copy is not whole yet, and the disk as it was.
+    Copying,
+    /// The copy is whole. Nobody knows how the disk is, until WSL says that it worked.
+    Whole,
+    /// It worked. What is left is to look whether all is there.
+    Compacted,
+}
+
+impl<T> Copied<T> {
+    /// For the user, where hideCore does not know enough to delete it.
+    pub fn stays(&self) -> String {
+        format!(
+            "The disk as it was before is {}. Once you have seen that nothing is missing in \
+             hideCore, delete that file",
+            self.file.display()
+        )
+    }
 }
 
 /// A folder for a copy of the disk's file.

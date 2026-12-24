@@ -297,7 +297,8 @@ Not tried: Windows 10, a computer that slept, and Windows on ARM.*
 - [ ] Space goes back to Windows when the user asks for it: the file of hideCore's disk grows and
       does not shrink. `hidecore compact` does it, with a copy first where a drive has the room. It needs
       WSL 3.0.1, which can compact one distribution alone, and holds up new terminals of the others
-      meanwhile. *Tried on a disk of 64 GB, with and without a copy. The app does not offer it yet.*
+      meanwhile. *Tried on a disk of 64 GB, with and without a copy, before it kept the copy after a
+      failure. The app does not offer it yet.*
 - [x] An installer, `hideCore-<version>-windows-x86_64-setup.exe`, as
       hideTerm's: Inno Setup, for the current user, with no administrator
       prompt of its own, in the Start menu, with a stable download name. A newer

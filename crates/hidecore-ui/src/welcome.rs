@@ -328,7 +328,9 @@ impl Welcome {
             ),
             (Some(EngineState::Starting), _) => (
                 "Starting Linux",
-                if cfg!(not(target_os = "macos")) {
+                if let Some(waits) = &snapshot.problem {
+                    waits
+                } else if cfg!(not(target_os = "macos")) {
                     "The first start also unpacks the system that Docker runs in."
                 } else {
                     "The first start also makes the disk that images and volumes are kept in."

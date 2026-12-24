@@ -89,7 +89,10 @@ pub fn instead_of_list(store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
             snapshot.engine == Some(EngineState::Stopped),
         ),
         Some(EngineState::Starting) => {
-            let text = format!("The {HOST} is starting.");
+            let text = match &snapshot.problem {
+                Some(waits) => waits.clone(),
+                None => format!("The {HOST} is starting."),
+            };
             return Some(waiting("Waking up", text, colors));
         }
         Some(EngineState::Running | EngineState::Frozen) => match &snapshot.problem {

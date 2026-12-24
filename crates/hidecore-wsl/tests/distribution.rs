@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hidecore_core::disk::Copied;
+use hidecore_core::disk::{Copied, Stage};
 use hidecore_core::model::VmUsage;
 use hidecore_core::wsl::{Answer, Ask, Folder, Place, Room, Trimming};
 use hidecore_platform::files;
@@ -115,7 +115,7 @@ fn pretend(state: &Path, args: &[String]) -> ExitCode {
             "/",
             "--exec",
             own,
-            what @ ("room" | "trim"),
+            what @ ("room" | "trim" | "look"),
         ] => {
             // The one that was imported may not know these.
             assert!(own.starts_with("/hidecore/guest/base-"), "{own}");
@@ -130,7 +130,12 @@ fn pretend(state: &Path, args: &[String]) -> ExitCode {
             if state.join("hangs").exists() {
                 std::thread::sleep(Duration::from_secs(60));
             }
-            let room = Room { used: 7, trimmed };
+            let room = Room {
+                used: 7,
+                trimmed,
+                errors: Some(0),
+                damaged: (what == "look").then_some(1),
+            };
             println!("{}", serde_json::to_string(&room).unwrap());
         }
         [
@@ -145,9 +150,11 @@ fn pretend(state: &Path, args: &[String]) -> ExitCode {
             ref rest @ ..,
         ] => {
             let busy = state.join("compacting");
-            if busy.exists() {
-                // This is the last time that it says so.
-                fs::remove_file(busy).unwrap();
+            if let Ok(times) = fs::read_to_string(&busy) {
+                match times.parse::<u32>().unwrap() - 1 {
+                    0 => fs::remove_file(busy).unwrap(),
+                    more => fs::write(busy, more.to_string()).unwrap(),
+                }
                 println!("In progress.\r\nError code: Wsl/Service/E_ILLEGAL_STATE_CHANGE");
                 return ExitCode::FAILURE;
             }
@@ -274,8 +281,12 @@ impl Computer {
         Wsl::new(program, before.into(), Arc::new(folder))
     }
 
+    fn deletion(&self) -> io::Result<Deletion> {
+        Deletion::of(self.wsl(), self.folder())
+    }
+
     fn delete(&self) -> io::Result<()> {
-        Deletion::of(self.wsl(), self.folder())?.run()
+        self.deletion()?.run()
     }
 
     fn distribution(&self) -> Distribution {
@@ -285,7 +296,8 @@ impl Computer {
 
     fn start(&self) -> io::Result<Held> {
         let console = self.room.path().join("console.log");
-        self.distribution().start(&start(), &console)
+        self.distribution()
+            .start(&start(), &console, &mut |why| self.knows("waited", &why))
     }
 
     fn why_not(&self) -> String {
@@ -460,7 +472,14 @@ fn room(computer: &Computer) {
     drop(computer.start().unwrap());
     let distribution = computer.distribution();
     let (used, trimmed) = (7, None);
-    assert_eq!(distribution.room().unwrap(), Room { used, trimmed });
+    let holds = |trimmed| Room {
+        used,
+        trimmed,
+        errors: Some(0),
+        damaged: None,
+    };
+    assert_eq!(distribution.room().unwrap(), holds(trimmed));
+    assert_eq!(distribution.look().unwrap().damaged, Some(1));
     let trimmed = Some(3);
     let mut told = Vec::new();
     let mut tell = |done, total| {
@@ -468,7 +487,7 @@ fn room(computer: &Computer) {
         true
     };
     let room = distribution.trim(&mut tell).unwrap();
-    assert_eq!(room, Some(Room { used, trimmed }));
+    assert_eq!(room, Some(holds(trimmed)));
     assert_eq!(told, [(1, 2), (2, 2)]);
     // Who does not want more need not wait for the end.
     fs::write(computer.state("hangs"), "").unwrap();
@@ -492,22 +511,22 @@ fn compacting(computer: &Computer) {
     let distribution = computer.distribution();
     fs::write(distribution.disk(), vec![7; 5 << 20]).unwrap();
     let folder = computer.room.path().join("some where");
-    let copied = distribution.new_copy(&folder, "all of it").unwrap();
+    let mut copied = distribution.new_copy(&folder, "all of it").unwrap();
     let copy = copied.file.clone();
     distribution.end().unwrap();
     let mut told = Vec::new();
     let mut tell = |done, total| told.push((done, total));
-    distribution.copy(&copied, &mut tell).unwrap();
+    distribution.copy(&mut copied, &mut tell).unwrap();
     assert_eq!(told, [(4 << 20, 5 << 20), (5 << 20, 5 << 20)]);
     assert!(fs::read(&copy).unwrap() == fs::read(distribution.disk()).unwrap());
     // What was written late, and more of it.
-    assert_eq!(distribution.compare(&copy, &mut |_, _| {}).unwrap(), 0);
+    assert_eq!(distribution.compare(&copied, &mut |_, _| {}).unwrap(), 0);
     let mut late = vec![7; 9 << 20];
     late[5] = 8;
     fs::write(distribution.disk(), &late).unwrap();
-    assert_eq!(distribution.compare(&copy, &mut |_, _| {}).unwrap(), 3);
+    assert_eq!(distribution.compare(&copied, &mut |_, _| {}).unwrap(), 3);
     assert!(fs::read(&copy).unwrap() == late);
-    assert_eq!(distribution.compare(&copy, &mut |_, _| {}).unwrap(), 0);
+    assert_eq!(distribution.compare(&copied, &mut |_, _| {}).unwrap(), 0);
     distribution.compact().unwrap();
     assert_eq!(computer.done(), ["terminate", "compact"]);
     computer.knows("cannot-compact", "Not today.");
@@ -524,13 +543,13 @@ fn copies_are_private(computer: &Computer) {
     fs::create_dir_all(&own).unwrap();
     let is_private = |path: &Path| !files::only_users(path).unwrap();
     for made_folder in [false, true] {
-        let copied = distribution.new_copy(&own, ()).unwrap();
+        let mut copied = distribution.new_copy(&own, ()).unwrap();
         assert_eq!(copied.made_folder, made_folder);
         assert!(is_private(&copied.file) && is_private(&own));
         // Who may open it stays when it is written.
-        distribution.copy(&copied, &mut |_, _| {}).unwrap();
+        distribution.copy(&mut copied, &mut |_, _| {}).unwrap();
         assert!(is_private(&copied.file));
-        forget(&computer.folder(), &copied).unwrap();
+        assert!(forget(&computer.folder(), &copied).unwrap());
         assert!(!copied.file.exists() && own.exists() != made_folder);
         let _ = fs::remove_dir(&own);
     }
@@ -548,14 +567,19 @@ fn a_stranger_s_file_stays(computer: &Computer) {
     fs::create_dir(&folder).unwrap();
     let stranger = folder.join("ext4.vhdx");
     fs::write(&stranger, "theirs").unwrap();
-    let copied = distribution.new_copy(&folder, ()).unwrap();
+    let mut copied = distribution.new_copy(&folder, ()).unwrap();
     assert_ne!(copied.file, stranger);
     // One that took the name since. The first one stays, so that Windows gives no number twice.
     fs::rename(&copied.file, folder.join("moved")).unwrap();
     fs::write(&copied.file, "theirs too").unwrap();
-    let why = distribution.copy(&copied, &mut |_, _| {}).unwrap_err();
-    assert!(why.to_string().contains("another file"), "{why}");
-    forget(&computer.folder(), &copied).unwrap();
+    for refused in [
+        distribution.copy(&mut copied, &mut |_, _| {}),
+        distribution.compare(&copied, &mut |_, _| {}).map(drop),
+    ] {
+        let why = refused.unwrap_err().to_string();
+        assert!(why.contains("another file"), "{why}");
+    }
+    assert!(!forget(&computer.folder(), &copied).unwrap());
     assert_eq!(fs::read(&stranger).unwrap(), b"theirs");
     assert_eq!(fs::read(&copied.file).unwrap(), b"theirs too");
     assert_eq!(noted::<()>(&computer.folder()).unwrap(), None);
@@ -570,7 +594,7 @@ fn a_broken_note(computer: &Computer) {
     fs::write(folder.join("copy.json.new"), "{\"fi").unwrap();
     assert_eq!(noted(&folder).unwrap(), Some(copied.clone()));
     let whole = Copied {
-        whole: true,
+        stage: Stage::Whole,
         ..copied
     };
     note(&folder, &whole).unwrap();
@@ -583,11 +607,17 @@ fn a_broken_note(computer: &Computer) {
             why.contains("hideCore-disk-*.vhdx") && why.contains("copy.json"),
             "{why}"
         );
+        // Who deletes everything hears of it too, also once it was put aside.
+        let may_stay = || computer.deletion().unwrap().may_stay();
+        assert!(may_stay().unwrap().contains("hideCore-disk-*.vhdx"));
         // Until it is put aside, and the copy is there after it.
         assert!(noted::<i32>(&folder).is_err());
         let aside = put_note_aside(&folder).unwrap();
         assert_eq!(fs::read_to_string(aside).unwrap(), broken);
         assert_eq!(noted::<i32>(&folder).unwrap(), None);
+        assert!(may_stay().is_some());
+        fs::remove_file(folder.join("copy.json.unreadable")).unwrap();
+        assert_eq!(may_stay(), None);
         assert!(whole.file.exists());
     }
 }
@@ -595,9 +625,19 @@ fn a_broken_note(computer: &Computer) {
 fn waits(computer: &Computer) {
     drop(computer.start().unwrap());
     computer.done();
-    computer.knows("compacting", "");
+    computer.knows("compacting", "1");
     assert!(computer.start().unwrap().running());
     assert_eq!(computer.done(), ["hold", "the input ended"]);
+    // Who waits longer hears why, in WSL's words too.
+    let waited = computer.state("waited");
+    assert!(!waited.exists());
+    computer.knows("compacting", "9");
+    assert!(computer.start().unwrap().running());
+    let why = fs::read_to_string(waited).unwrap();
+    assert!(
+        why.contains("10 minutes at most") && why.contains("E_ILLEGAL_STATE_CHANGE"),
+        "{why}"
+    );
 }
 
 fn deleting_a_copy(computer: &Computer) {

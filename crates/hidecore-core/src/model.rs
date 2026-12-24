@@ -85,6 +85,9 @@ pub struct Status {
     /// The engine does not run because its disk is giving space back ([`crate::disk`]).
     #[serde(default)]
     pub compacting: bool,
+    /// What a start that takes long waits for.
+    #[serde(default)]
+    pub waits: Option<String>,
     /// What the VM costs this computer. Only in the answer to `status`: it
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]

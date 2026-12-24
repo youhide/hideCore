@@ -83,6 +83,10 @@ async fn session<B: Backend>(
                 ClientMessage::Start => result(engine.machine().await.map(drop)),
                 ClientMessage::Stop => result(engine.put_to_sleep().await),
                 ClientMessage::Quit => {
+                    if let Err(error) = engine.may_end() {
+                        send(&mut client, &result(Err(error))).await?;
+                        continue;
+                    }
                     let sent = send(&mut client, &ServerMessage::Done).await;
                     quit.notify_one();
                     return sent;
@@ -151,12 +155,14 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
     let mut machines = engine.machines();
     let mut lost_ports = engine.lost_ports();
     let mut aside = engine.aside();
+    let mut waits = engine.waits();
     let mut more = [0];
     loop {
         state.borrow_and_update();
         machines.borrow_and_update();
         lost_ports.borrow_and_update();
         aside.borrow_and_update();
+        waits.borrow_and_update();
         send(&mut client, &ServerMessage::Status(engine.status())).await?;
         tokio::select! {
             changed = state.changed() => {
@@ -175,6 +181,11 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
                 }
             }
             changed = aside.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            changed = waits.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }

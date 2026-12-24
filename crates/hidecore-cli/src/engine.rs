@@ -235,6 +235,15 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     } else {
         println!("hideCore is running; the {} {state}.", service::HOST);
     }
+    if let Some(waits) = &status.waits {
+        println!("{waits}");
+    }
+    #[cfg(windows)]
+    if !status.compacting
+        && let Some(copy) = service::copy_of_the_disk(paths)
+    {
+        println!("{copy}.");
+    }
     // As after a package was installed over another: what runs goes on until then.
     let (theirs, ours) = (client.version(), env!("CARGO_PKG_VERSION"));
     if theirs != ours {
@@ -383,6 +392,8 @@ fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
     if !service::is_ours(&service::app()?) {
         return Ok(());
     }
+    #[cfg(windows)]
+    service::wait_for_the_disk(paths);
     // Each also where another fails: the program goes in any case.
     let stopped = service::stop(paths);
     #[cfg(not(target_os = "macos"))]
@@ -403,6 +414,12 @@ fn withdraw(paths: &Paths, docker_config: &Path) -> io::Result<()> {
 
 fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
     let data = service::Data::of(paths)?;
+    #[cfg(windows)]
+    let may_stay = data.may_stay();
+    #[cfg(windows)]
+    if let Some(copy) = &may_stay {
+        println!("{copy}.\nThat is not deleted here.\n");
+    }
     if !yes {
         print!(
             "This deletes every container, image, volume and machine in hideCore, in {}.\n\
@@ -420,6 +437,11 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
     service::stop(paths)?;
     withdraw(paths, &context::docker_config(home))?;
     data.remove()?;
+    #[cfg(windows)]
+    if may_stay.is_some() {
+        println!("hideCore's data is gone, but for that copy of its disk, if it is there.");
+        return Ok(());
+    }
     println!("hideCore's data is gone. `hidecore start` begins anew.");
     Ok(())
 }

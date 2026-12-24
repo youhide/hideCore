@@ -84,7 +84,7 @@ impl Sockets {
 pub struct Snapshot {
     /// `None` while no daemon answers.
     pub engine: Option<EngineState>,
-    /// Why the daemon or Docker could not be followed, until they can.
+    /// Why the daemon or Docker could not be followed, until they can, or what a start waits for.
     pub problem: Option<String>,
     /// Whether the lists were ever read: before that they are empty because
     /// nobody looked.
@@ -588,7 +588,7 @@ impl Shared {
                         snapshot.config = status.config;
                         changed
                     });
-                    self.set_engine(Some(status.state), None);
+                    self.set_engine(Some(status.state), status.waits);
                 }
                 Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
                 Err(error) => return Err(error),

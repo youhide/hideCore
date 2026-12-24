@@ -328,9 +328,15 @@ They are those of Linux ([ADR 0023](0023-linux-machines.md)), in the same box. W
     done **[seen]**. A power cut in the middle is not tried.
   - There is a report, open and without a known cause, of a disk that no longer attached after
     DiskPart had compacted it [R28]. It was another tool and an older WSL, but it is all of a user's data:
-    where a drive has the room, the disk's file is copied before and the copy deleted only once Docker
-    has answered with as much as before. Without the room, the user decides, and the default is not
-    to go on.
+    where a drive has the room, the disk's file is copied before. Without the room, the user decides, and
+    the default is not to go on.
+  - The copy is deleted only if WSL said that it worked, and once three things are so: Docker and the agent
+    name all that they named before, ext4 could read what it knows of every file and folder, and it has
+    counted no error more than before (`errors_count`). ext4 checks its sums of those as it reads them. It has
+    none of what is in the files, so that is not compared: it would take as long as the copy, and what runs
+    has already changed some of it. After a failure the copy stays, also if all of that is so. **[seen]** on a
+    small disk that was damaged on purpose: a broken folder was found, a broken file was not. To look through
+    406,000 files on a disk of 107 GB took 10 s the first time.
   - It is `hidecore compact`. It trims inside first, and says so if that fails, where WSL would not. The engine
     runs meanwhile, and it goes 1 GB at a time, so that the user sees how far it is and can leave it there
     with nothing changed. The distribution is mounted with `discard`, so most was told when it was deleted:
@@ -343,11 +349,21 @@ They are those of Linux ([ADR 0023](0023-linux-machines.md)), in the same box. W
     there is nothing to wait for. The copy is compared with the disk, and what differs copied again, until
     nothing does.
   - What was there before is written down beside the disk with the place of the copy. If the daemon ends in
-    the middle, the next one waits for WSL to finish, compares, and only then deletes the copy. A copy that
-    was not whole is deleted at once. One that something is missing against stays, and hideCore says where.
+    the middle, the next one waits for WSL to finish. A copy that was not whole is deleted at once: the disk
+    was not touched yet. If WSL had said that it worked, the next daemon looks as this one would have. If
+    not, nobody knows how it ended, and the copy stays. `hidecore status` then says where it is.
+  - What stops hideCore does not stop it there. `hidecore stop` and an update are refused with the reason
+    before anything is closed, a signal waits for the end, and removing hideCore waits too. Quitting the app
+    leaves the daemon as it is. A shutdown of Windows cannot be held up by a program without a window that is
+    seen: the question says not to do it, and the copy is what is left then.
+  - WSL answers `E_ILLEGAL_STATE_CHANGE` to a start while it compacts. It may mean something else by it, so
+    after 3 s the log, `hidecore status` and the app say what hideCore waits for, in WSL's own words too. After
+    ten minutes it gives up.
+  - Less than 1 GB is not worth stopping everything for: then nothing is done.
   - The note is written to a new file that then takes the old one's place, so that a power cut leaves one of
     the two whole. One that cannot be read is said once, with where to look for the copy, and put aside.
-  - The copy has a name of its own, and the note says which file it is by the drive's own number for it.
+  - The copy has a name of its own, and the note says which file it is by the drive's own number for it, of 128
+    bits: on ReFS, as a Dev Drive has it, the older one of 64 is not unique.
     Only that file is ever deleted: one that has taken its name stays.
   - All volumes are in the copy. What is made in the root of another drive can be read by every account of the
     computer, so hideCore's folder there and the file are the user's alone from the start. A drive that keeps

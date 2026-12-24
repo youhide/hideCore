@@ -35,6 +35,8 @@ pub(crate) const DISK: &str = "ext4.vhdx";
 const COMPACTING: &str = "E_ILLEGAL_STATE_CHANGE";
 /// How long a start waits for the end of that: a disk of 70 GB took a minute.
 const COMPACTED: Duration = Duration::from_secs(10 * 60);
+/// After how long who waits for the start is told.
+const TELLS: Duration = Duration::from_secs(3);
 
 /// Beside it while that lasts: a disk that it left halfway has nothing of the user's.
 const IMPORTING: &str = "importing";
@@ -96,7 +98,13 @@ impl Distribution {
 
     /// Runs the box, which `start` describes. What Linux says goes to `console`. The first
     /// time it imports the distribution, and after an update it unpacks the new base system.
-    pub fn start(&self, start: &Ask, console: &Path) -> io::Result<Held> {
+    /// `waits` hears what it waits for, if that takes long.
+    pub fn start(
+        &self,
+        start: &Ask,
+        console: &Path,
+        waits: &mut dyn FnMut(String),
+    ) -> io::Result<Held> {
         // What is asked of WSL beforehand takes a good part of a second, so it is asked
         // only the first time and when something went wrong.
         let is_new = !self.folder.join(DISK).exists() || self.folder.join(IMPORTING).exists();
@@ -104,13 +112,15 @@ impl Distribution {
             self.import()?;
         }
         let name = self.package.name()?;
-        let held = self.hold_in_time(&name, start, console).and_then(|held| {
-            let Some(held) = held else {
-                self.install(&name)?;
-                return self.hold(&name, start, console);
-            };
-            Ok(Some(held))
-        });
+        let held = self
+            .hold_in_time(&name, start, console, waits)
+            .and_then(|held| {
+                let Some(held) = held else {
+                    self.install(&name)?;
+                    return self.hold(&name, start, console);
+                };
+                Ok(Some(held))
+            });
         match held {
             Ok(Some(held)) => Ok(held),
             Ok(None) => Err(io::Error::other(
@@ -199,14 +209,32 @@ impl Distribution {
     }
 
     /// [`Self::hold`], once WSL is done with compacting the disk, if it is at it.
-    fn hold_in_time(&self, name: &str, start: &Ask, console: &Path) -> io::Result<Option<Held>> {
-        let deadline = Instant::now() + COMPACTED;
+    fn hold_in_time(
+        &self,
+        name: &str,
+        start: &Ask,
+        console: &Path,
+        waits: &mut dyn FnMut(String),
+    ) -> io::Result<Option<Held>> {
+        let begun = Instant::now();
+        let mut told = false;
         loop {
             match self.hold(name, start, console) {
                 Err(error) if error.to_string().contains(COMPACTING) => {
-                    if Instant::now() >= deadline {
-                        return Err(io::Error::other(
-                            "WSL is still giving space back to Windows: start hideCore again later",
+                    if begun.elapsed() >= COMPACTED {
+                        return Err(io::Error::other(format!(
+                            "WSL is still at work on hideCore's disk: start hideCore again later. \
+                             It says: {error}"
+                        )));
+                    }
+                    if !told && begun.elapsed() >= TELLS {
+                        told = true;
+                        // Its code may have other reasons, which only its own words tell.
+                        waits(format!(
+                            "WSL is at work on hideCore's disk, as when space goes back to Windows. \
+                             hideCore waits for the end of that, for {} minutes at most. WSL says: \
+                             {error}",
+                            COMPACTED.as_secs() / 60
                         ));
                     }
                     std::thread::sleep(LOOK);
@@ -314,6 +342,11 @@ impl Deletion {
              was deleted",
             its.display()
         )))
+    }
+
+    /// What may stay of the user's data after it, and where: to be said before the note goes.
+    pub fn may_stay(&self) -> Option<String> {
+        compact::may_stay(&self.folder)
     }
 
     pub fn run(&self) -> io::Result<()> {

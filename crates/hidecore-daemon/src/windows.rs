@@ -21,7 +21,7 @@ use tokio::net::TcpStream;
 use tokio::runtime::Handle;
 
 use crate::compact::{Copied, Disk, Kept};
-use crate::engine::{Backend, Machine};
+use crate::engine::{Backend, Machine, Waits};
 
 /// What a machine is called in the log.
 pub const HOST: &str = "engine";
@@ -98,8 +98,13 @@ impl Backend for Host {
         Some(self)
     }
 
-    fn boot(&self) -> io::Result<Held> {
-        self.distribution.start(&self.start, &self.console)
+    fn boot(&self, waits: &Waits) -> io::Result<Held> {
+        let mut tell = |why: String| {
+            log!("{why}");
+            waits.send_replace(Some(why));
+        };
+        self.distribution
+            .start(&self.start, &self.console, &mut tell)
     }
 }
 
@@ -120,6 +125,10 @@ impl Disk for Host {
         self.distribution.trim(tell)
     }
 
+    fn look(&self) -> io::Result<Room> {
+        self.distribution.look()
+    }
+
     fn others(&self) -> io::Result<Vec<String>> {
         self.distribution.others()
     }
@@ -128,12 +137,12 @@ impl Disk for Host {
         self.distribution.new_copy(folder, before.clone())
     }
 
-    fn copy(&self, to: &Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+    fn copy(&self, to: &mut Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
         self.distribution.end()?;
         self.distribution.copy(to, tell)
     }
 
-    fn compare(&self, copy: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<usize> {
+    fn compare(&self, copy: &Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<usize> {
         self.distribution.compare(copy, tell)
     }
 
@@ -154,7 +163,13 @@ impl Disk for Host {
     }
 
     fn forget(&self, copied: &Copied) -> io::Result<()> {
-        hidecore_wsl::forget(&self.folder, copied)
+        if !hidecore_wsl::forget(&self.folder, copied)? {
+            log!(
+                "{} is not the copy that hideCore made, and stays",
+                copied.file.display()
+            );
+        }
+        Ok(())
     }
 }
 

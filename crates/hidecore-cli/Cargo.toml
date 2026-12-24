@@ -31,6 +31,7 @@ hidecore-platform.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 hidecore-wsl.workspace = true
+serde.workspace = true
 windows-registry.workspace = true
 
 [dev-dependencies]

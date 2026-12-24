@@ -7,12 +7,13 @@ use std::path::Path;
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle, GetVolumeInformationW,
-    GetVolumePathNameW,
+    BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, GetVolumeInformationW, GetVolumePathNameW,
 };
 use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
 
 use super::handle::{wide, worked};
+use crate::files::Identity;
 
 /// Whether the drive that a path is on keeps who may open a file. exFAT does not: there
 /// everybody may.
@@ -42,7 +43,26 @@ pub fn keeps_rights(path: &Path) -> io::Result<bool> {
 
 /// Which file it is: of which drive, and of the files there. Another one that takes its name
 /// is another, though Windows may give that one its time.
-pub fn identity(file: &File) -> io::Result<(u64, u64)> {
+pub fn identity(file: &File) -> io::Result<Identity> {
+    let mut whole = FILE_ID_INFO::default();
+    // SAFETY: the file is open, and the answer, of this size, lives until the call is over.
+    let result = unsafe {
+        worked(GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut whole).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        ))
+    };
+    if result.is_ok() {
+        let number = u128::from_le_bytes(whole.FileId.Identifier);
+        return Ok((
+            whole.VolumeSerialNumber,
+            [(number >> 64) as u64, number as u64],
+        ));
+    }
+    // FAT and exFAT have no such answer, and numbers that are short enough for the older one.
+    // On ReFS that one would not be the only file with its number.
     let mut found = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the file is open, and the answer lives until the call is over.
     unsafe {
@@ -52,5 +72,5 @@ pub fn identity(file: &File) -> io::Result<(u64, u64)> {
         ))?;
     }
     let index = u64::from(found.nFileIndexHigh) << 32 | u64::from(found.nFileIndexLow);
-    Ok((found.dwVolumeSerialNumber.into(), index))
+    Ok((found.dwVolumeSerialNumber.into(), [0, index]))
 }

@@ -836,7 +836,7 @@ pub(crate) mod tests {
     impl Backend for FakeBackend {
         type Machine = FakeMachine;
 
-        fn boot(&self) -> io::Result<FakeMachine> {
+        fn boot(&self, _: &crate::engine::Waits) -> io::Result<FakeMachine> {
             self.guest.boots.fetch_add(1, Ordering::SeqCst);
             Ok(FakeMachine {
                 guest: self.guest.clone(),

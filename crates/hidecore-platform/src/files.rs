@@ -72,15 +72,18 @@ pub fn keeps_rights(path: &Path) -> io::Result<bool> {
     fs::metadata(path).map(|_| true)
 }
 
+/// The drive that a file is on, and its number there, which has 128 bits on ReFS.
+pub type Identity = (u64, [u64; 2]);
+
 /// Which file an open one is, whatever its name. Two that are there at one time never have
 /// the same.
-pub fn identity(file: &File) -> io::Result<(u64, u64)> {
+pub fn identity(file: &File) -> io::Result<Identity> {
     #[cfg(windows)]
     return crate::windows::identity(file);
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        file.metadata().map(|file| (file.dev(), file.ino()))
+        file.metadata().map(|file| (file.dev(), [0, file.ino()]))
     }
 }
 

@@ -415,6 +415,7 @@ impl Fake {
                                 most_files: None,
                                 kvm_refuses: false,
                                 compacting: false,
+                                waits: None,
                                 config: Some(String::new()),
                                 vm: None,
                             }))?;
@@ -432,6 +433,7 @@ impl Fake {
                         most_files: None,
                         kvm_refuses: false,
                         compacting: false,
+                        waits: None,
                         config: Some(String::new()),
                         vm: None,
                     }))?,

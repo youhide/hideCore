@@ -6,11 +6,11 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use hidecore_core::disk::{COPY_FOLDER, Copied};
-use hidecore_core::wsl::{DISTRIBUTION, ROOM, Room, TRIM, Trimming, launcher_of};
+use hidecore_core::disk::{COPY_FOLDER, Copied, Stage};
+use hidecore_core::wsl::{DISTRIBUTION, LOOK, ROOM, Room, TRIM, Trimming, launcher_of};
 use hidecore_platform::files;
 use serde::Serialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::distribution::{DISK, Distribution, as_root};
 use crate::program::{Ended, SOON};
@@ -22,6 +22,8 @@ const COMPACTS: Duration = Duration::from_secs(60 * 60);
 /// How long nothing may be heard while Windows is told what is free. What was written just before
 /// has to reach the disk first.
 const TRIMS: Duration = Duration::from_secs(5 * 60);
+/// How long it may take to go through all names: 400,000 of them took 10 s on an SSD.
+const WALKS: Duration = Duration::from_secs(30 * 60);
 /// What the name of a copy begins with.
 const COPY: &str = "hideCore-disk-";
 /// How much of the disk is copied at once.
@@ -46,12 +48,32 @@ pub fn noted<T: DeserializeOwned>(folder: &Path) -> io::Result<Option<Copied<T>>
     serde_json::from_slice(&note).map(Some).map_err(|error| {
         io::Error::other(format!(
             "hideCore's disk was copied at an earlier time, and the note of where to, {}, cannot be \
-             read ({error}). Look for a file {COPY}*.vhdx in {}, in a folder \"{COPY_FOLDER}\" on \
-             your other drives, or where you had it copied to. If nothing is missing in hideCore, \
-             delete it",
+             read ({error}). {}. If nothing is missing in hideCore, delete it",
             file.display(),
-            folder.join("copy").display(),
+            look_for(folder),
         ))
+    })
+}
+
+/// Where a copy may be that nobody knows the place of.
+fn look_for(folder: &Path) -> String {
+    format!(
+        "Look for a file {COPY}*.vhdx in {}, in a folder \"{COPY_FOLDER}\" on your other drives, or \
+         where you had it copied to",
+        folder.join("copy").display()
+    )
+}
+
+/// What to tell somebody who deletes everything, where a copy may stay whose note cannot be read,
+/// or could not when it was put aside.
+pub(crate) fn may_stay(folder: &Path) -> Option<String> {
+    let is_lost = folder.join(BAD_NOTE).exists() || noted::<IgnoredAny>(folder).is_err();
+    is_lost.then(|| {
+        format!(
+            "There may still be a copy of hideCore's disk, with all that was in your volumes, and \
+             hideCore cannot tell where. {}",
+            look_for(folder)
+        )
     })
 }
 
@@ -71,11 +93,12 @@ pub fn note<T: Serialize>(folder: &Path, copied: &Copied<T>) -> io::Result<()> {
     files::replace(&new, &folder.join(NOTE))
 }
 
-/// Deletes the copy, and then what was written down of it. What took its name since stays.
-pub fn forget<T>(folder: &Path, copied: &Copied<T>) -> io::Result<()> {
+/// Deletes the copy, and then what was written down of it. What took its name since stays: then
+/// this is `false`.
+pub fn forget<T>(folder: &Path, copied: &Copied<T>) -> io::Result<bool> {
     let is_it = match File::open(&copied.file) {
         Ok(file) => files::identity(&file)? == copied.identity,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
         Err(error) => return Err(error),
     };
     if is_it {
@@ -85,7 +108,20 @@ pub fn forget<T>(folder: &Path, copied: &Copied<T>) -> io::Result<()> {
         // Not with something in it that is not hideCore's.
         let _ = fs::remove_dir(own);
     }
-    gone(fs::remove_file(folder.join(NOTE)))
+    gone(fs::remove_file(folder.join(NOTE)))?;
+    Ok(is_it)
+}
+
+/// Opens the copy to write to it, and nothing else that has its name.
+fn open<T>(copied: &Copied<T>) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&copied.file)?;
+    if files::identity(&file)? != copied.identity {
+        return Err(io::Error::other("another file has taken the copy's place"));
+    }
+    Ok(file)
 }
 
 fn gone(removed: io::Result<()>) -> io::Result<()> {
@@ -118,7 +154,17 @@ impl Distribution {
 
     /// What is in the disk. It starts the distribution, though not the box.
     pub fn room(&self) -> io::Result<Room> {
-        let ended = self.wsl.run(self.looks(ROOM)?, SOON, |_| Ok(()))?;
+        self.says(ROOM, SOON)
+    }
+
+    /// The same, once ext4 has gone through every file and folder, though not through what is in
+    /// the files.
+    pub fn look(&self) -> io::Result<Room> {
+        self.says(LOOK, WALKS)
+    }
+
+    fn says(&self, what: &str, within: Duration) -> io::Result<Room> {
+        let ended = self.wsl.run(self.looks(what)?, within, |_| Ok(()))?;
         if !ended.worked() {
             return Err(failed(LOOKS, &ended));
         }
@@ -211,7 +257,7 @@ impl Distribution {
                 file: path.clone(),
                 identity,
                 made_folder,
-                whole: false,
+                stage: Stage::Copying,
                 before,
             };
             note(&self.folder, &copied)?;
@@ -226,14 +272,15 @@ impl Distribution {
 
     /// Copies the disk of a distribution that has ended to the file that was made for it.
     /// `tell` hears how many bytes are done, and of how many.
-    pub fn copy<T>(&self, copied: &Copied<T>, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+    pub fn copy<T>(
+        &self,
+        copied: &mut Copied<T>,
+        tell: &mut dyn FnMut(u64, u64),
+    ) -> io::Result<()> {
         // WSL holds it open for minutes more, and lets others read.
         let mut from = File::open(self.disk())?;
         let total = from.metadata()?.len();
-        let mut to = OpenOptions::new().write(true).open(&copied.file)?;
-        if files::identity(&to)? != copied.identity {
-            return Err(io::Error::other("another file has taken the copy's place"));
-        }
+        let mut to = open(copied)?;
         // What has no room is to fail now.
         to.set_len(total)?;
         let mut piece = vec![0; PIECE];
@@ -252,21 +299,28 @@ impl Distribution {
                 "hideCore's disk changed while it was copied",
             ));
         }
-        to.sync_all()
+        to.sync_all()?;
+        // Windows does not promise for FAT that a file keeps its number.
+        copied.identity = files::identity(&to)?;
+        Ok(())
     }
 
     /// Compares a copy with the disk, and puts right what differs. How many pieces did: only
     /// once that is none is it a copy. The distribution ends some seconds after WSL has said
     /// that it did, and writes until then.
-    pub fn compare(&self, file: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<usize> {
+    pub fn compare<T>(
+        &self,
+        copied: &Copied<T>,
+        tell: &mut dyn FnMut(u64, u64),
+    ) -> io::Result<usize> {
         let mut from = File::open(self.disk())?;
-        let mut copy = OpenOptions::new().read(true).write(true).open(file)?;
+        let mut copy = open(copied)?;
         let total = from.metadata()?.len();
         copy.set_len(total)?;
-        let (mut piece, mut copied) = (Vec::new(), Vec::new());
+        let (mut piece, mut same) = (Vec::new(), Vec::new());
         let (mut done, mut differ) = (0, 0);
         while done < total {
-            for (file, piece) in [(&mut from, &mut piece), (&mut copy, &mut copied)] {
+            for (file, piece) in [(&mut from, &mut piece), (&mut copy, &mut same)] {
                 piece.clear();
                 file.take(PIECE as u64).read_to_end(piece)?;
             }
@@ -275,7 +329,7 @@ impl Distribution {
                     "hideCore's disk changed while it was compared",
                 ));
             }
-            if piece != copied {
+            if piece != same {
                 differ += 1;
                 copy.seek(SeekFrom::Start(done))?;
                 copy.write_all(&piece)?;

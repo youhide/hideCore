@@ -155,9 +155,13 @@ It says how much can go back, and what happens, before it asks you to go on:
 - Then hideCore stops, with all that runs in it. Afterwards the containers with a restart policy and the
   machines that are kept running come back.
 - Before the disk is touched, it copies the disk's file to a drive with room for it, beside it if there is
-  room. If Windows damaged the disk on the way, the copy would still be there. It is deleted once hideCore
-  runs again and has every container, image, volume and machine that it had before. The copy takes most of
-  the time.
+  room. If Windows damaged the disk on the way, the copy would still be there. The copy takes most of the
+  time.
+- If all went well, it deletes the copy once hideCore runs again. Before that it looks whether every
+  container, image, volume and machine is there by its name, whether Linux can read the name, owner and size of
+  every file, and whether it found no new errors in the disk. It does not compare what is in the files.
+- Do not shut Windows down until it is done. hideCore cannot hold that up. `hidecore stop`, an update and
+  Ctrl+C in the terminal do not stop it halfway.
 - The copy has all that is in your volumes. On another drive only you can open it on this computer, but that
   drive may not be encrypted as `C:` is. A drive that does not keep who may open a file, such as one with
   exFAT, is only taken if you name it.
@@ -169,8 +173,11 @@ It says how much can go back, and what happens, before it asks you to go on:
 It needs WSL 3.0.1 or newer, and says so if yours is older. If you close the terminal once hideCore has
 stopped, it goes on.
 
-If something is wrong afterwards, hideCore says where the copy is and leaves it there. Its name is
-`hideCore-disk-`, a number and `.vhdx`. To go back to it, stop hideCore, and put the copy in the place of
+If less than 1 GB would go back, it says so and does nothing.
+
+If something is wrong afterwards, or Windows did not say that it worked, hideCore says where the copy is and
+leaves it there. `hidecore status` says it too. Once you have seen that nothing is missing, delete that file.
+Until then hideCore does not compact the disk again. Its name is `hideCore-disk-`, a number and `.vhdx`. To go back to it, stop hideCore, and put the copy in the place of
 `ext4.vhdx` in `%LOCALAPPDATA%\hideCore\wsl`, under that name.
 
 Everything is in `~/.hidecore`. On a Mac its disk takes only what it uses, and may grow to 64 GiB:

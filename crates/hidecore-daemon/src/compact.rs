@@ -1,7 +1,7 @@
 //! Giving the space back that the engine's disk no longer needs, when the user asks for it
 //! (ADR 0033, 8): the engine stops, a copy of the disk's file is made where there is room, the
-//! disk is compacted, and the engine comes back. The copy goes only once Docker has all that
-//! it had before.
+//! disk is compacted, and the engine comes back. The copy goes only if that worked, and once all
+//! that was there before is, by its names, and ext4 finds nothing wrong with any file or folder.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hidecore_client::docker::{self, text};
-use hidecore_core::disk::{self, COMPACTING, COPY_FOLDER, Compacted, CopyPlace, DiskUse};
+use hidecore_core::disk::{self, COMPACTING, COPY_FOLDER, Compacted, CopyPlace, DiskUse, Stage};
+use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::machine::Progress;
 use hidecore_core::protocol::ServerMessage;
 use hidecore_core::wsl::Room;
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+use crate::agent::Agent;
 use crate::control::send;
 use crate::engine::{Backend, Engine};
 
@@ -30,6 +32,8 @@ const LEFT: u64 = 5_000_000_000;
 
 /// How long the disk is written to at most once its system was ended: it took 1.5 s.
 const SETTLES: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 10 });
+/// How long the agent may take to say which machines there are.
+const ANSWER: Duration = Duration::from_secs(10);
 /// How often a copy is compared before it is given up.
 const COMPARES: usize = 5;
 
@@ -44,14 +48,17 @@ pub trait Disk: Send + Sync {
     /// The same, once it was told what is free. The engine may run. `tell` hears how much is done,
     /// and says whether to go on: if not, this is `None`.
     fn trim(&self, tell: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Option<Room>>;
+    /// The same as [`Self::room`], once the file system has read what it knows of every file. The
+    /// engine may run.
+    fn look(&self) -> io::Result<Room>;
     /// Who else has to wait meanwhile.
     fn others(&self) -> io::Result<Vec<String>>;
     /// Makes a file for a copy in `folder`, with a name that nothing has there, and writes it down.
     fn new_copy(&self, folder: &Path, before: &Kept) -> io::Result<Copied>;
     /// Ends what writes the file, and copies it. `tell` hears how much is done.
-    fn copy(&self, to: &Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()>;
+    fn copy(&self, to: &mut Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()>;
     /// Compares a copy with the file, and puts right what differs. How many places did.
-    fn compare(&self, copy: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<usize>;
+    fn compare(&self, copy: &Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<usize>;
     fn compact(&self) -> io::Result<()>;
     /// The copy that is written down as being there. Fails where that cannot be read, and says
     /// where to look.
@@ -59,7 +66,8 @@ pub trait Disk: Send + Sync {
     /// Takes what cannot be read out of the way. Where it is now.
     fn put_note_aside(&self) -> io::Result<PathBuf>;
     fn note(&self, copied: &Copied) -> io::Result<()>;
-    /// Deletes a copy, and what was written down of it. Another file that has its name stays.
+    /// Deletes a copy, and what was written down of it. Another file that has its name stays,
+    /// and this logs so.
     fn forget(&self, copied: &Copied) -> io::Result<()>;
 }
 
@@ -73,6 +81,8 @@ pub struct Kept {
     images: BTreeSet<String>,
     volumes: BTreeSet<String>,
     machines: BTreeSet<String>,
+    /// How many errors the file system had found by then.
+    errors: u64,
 }
 
 /// Says what Docker has. It starts the engine.
@@ -294,12 +304,13 @@ async fn run<B: Backend>(
     })
     .await?;
     step(tell, "Telling Windows what is free");
-    blocking({
+    let room = blocking({
         let (engine, tell, left) = (engine.clone(), tell.clone(), left.clone());
         move || trim(engine.disk().ok_or_else(by_itself)?, &tell, &left)
     })
     .await?;
-    let before = look(engine).await?;
+    let mut before = look(engine).await?;
+    before.errors = room.errors.unwrap_or(0);
     if left.load(Ordering::Relaxed) {
         return Err(nobody());
     }
@@ -313,23 +324,24 @@ async fn run<B: Backend>(
     // Also after a failure: the disk is as it was, or WSL's to answer for.
     step(tell, "Starting hideCore again");
     let safe = |error: io::Error| match engine.disk().map(Disk::copied) {
-        Some(Ok(Some(copied))) if copied.whole && copied.file.exists() => {
-            io::Error::other(format!(
-                "{error}. Nothing else was touched: the disk as it was before is {}",
-                copied.file.display()
-            ))
+        Some(Ok(Some(copied))) if copied.stage != Stage::Copying => {
+            io::Error::other(format!("{error}. {}", copied.stays()))
         }
         _ => error,
     };
     let started = engine.machine().await.map(drop);
-    started.map_err(|error| {
-        safe(io::Error::other(format!(
-            "hideCore does not start: {error}"
-        )))
-    })?;
+    let started =
+        started.map_err(|error| io::Error::other(format!("hideCore does not start: {error}")));
+    let done = match (worked, started) {
+        (Ok(done), Ok(())) => done,
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => return Err(safe(error)),
+        (Err(first), Err(then)) => {
+            return Err(safe(io::Error::other(format!("{first}. And {then}"))));
+        }
+    };
     step(tell, "Looking whether all of it is there");
     settle(engine, &before).await.map_err(safe)?;
-    worked
+    Ok(done)
 }
 
 /// Fails if a copy is written down that is still there: it may be the only good one.
@@ -347,9 +359,9 @@ fn no_copy_is_there(disk: &dyn Disk) -> io::Result<()> {
     let Some(copied) = copied else { return Ok(()) };
     if copied.file.exists() {
         return Err(io::Error::other(format!(
-            "there is a copy of hideCore's disk from an earlier time, {}. If nothing is missing in \
-             hideCore, delete it, and try again",
-            copied.file.display()
+            "space was given back at an earlier time, and it is not sure that all went well. {}, \
+             and try again",
+            copied.stays()
         )));
     }
     // The user deleted it.
@@ -389,7 +401,7 @@ fn nobody() -> io::Error {
 
 /// Has the disk told what is free. WSL does that too before it compacts, but other distributions
 /// wait meanwhile, and on a large disk it can take minutes: what was told already is quick.
-fn trim(disk: &dyn Disk, tell: &Tell, left: &AtomicBool) -> io::Result<()> {
+fn trim(disk: &dyn Disk, tell: &Tell, left: &AtomicBool) -> io::Result<Room> {
     let began = Instant::now();
     let room = disk.trim(&mut |done, total| {
         let text = String::new();
@@ -403,12 +415,13 @@ fn trim(disk: &dyn Disk, tell: &Tell, left: &AtomicBool) -> io::Result<()> {
         room.trimmed.unwrap_or(0),
         began.elapsed().as_millis()
     );
-    Ok(())
+    Ok(room)
 }
 
 /// All that is done while the engine is not there.
 fn work(disk: &dyn Disk, copy: Option<&Path>, kept: &Kept, tell: &Tell) -> io::Result<Compacted> {
     let before = disk.file().metadata()?.len();
+    let mut copy_of = None;
     if let Some(folder) = copy {
         step(tell, format!("Copying the disk to {}", folder.display()));
         let failed = |error: io::Error| {
@@ -418,8 +431,8 @@ fn work(disk: &dyn Disk, copy: Option<&Path>, kept: &Kept, tell: &Tell) -> io::R
             ))
         };
         let mut copied = disk.new_copy(folder, kept).map_err(failed)?;
-        let done = same_copy(disk, &copied, tell).and_then(|()| {
-            copied.whole = true;
+        let done = same_copy(disk, &mut copied, tell).and_then(|()| {
+            copied.stage = Stage::Whole;
             disk.note(&copied)
         });
         if let Err(error) = done {
@@ -428,9 +441,17 @@ fn work(disk: &dyn Disk, copy: Option<&Path>, kept: &Kept, tell: &Tell) -> io::R
             }
             return Err(failed(error));
         }
+        copy_of = Some(copied);
     }
     step(tell, "Giving the space back to Windows");
     disk.compact()?;
+    if let Some(copied) = &mut copy_of {
+        copied.stage = Stage::Compacted;
+        // Without this a daemon that ends now leaves a copy that the user is to delete.
+        if let Err(error) = disk.note(copied) {
+            log!("the note of the copy: {error}");
+        }
+    }
     Ok(Compacted {
         before,
         after: disk.file().metadata()?.len(),
@@ -439,7 +460,7 @@ fn work(disk: &dyn Disk, copy: Option<&Path>, kept: &Kept, tell: &Tell) -> io::R
 
 /// Copies the disk's file, and compares until nothing differs any more: what the engine ran in
 /// may write for some seconds after it was ended.
-fn same_copy(disk: &dyn Disk, copied: &Copied, tell: &Tell) -> io::Result<()> {
+fn same_copy(disk: &dyn Disk, copied: &mut Copied, tell: &Tell) -> io::Result<()> {
     let bytes = &mut |done, total| {
         let _ = tell.send(Progress::Bytes { done, total });
     };
@@ -448,7 +469,7 @@ fn same_copy(disk: &dyn Disk, copied: &Copied, tell: &Tell) -> io::Result<()> {
     for _ in 0..COMPARES {
         std::thread::sleep(SETTLES.saturating_sub(ended.elapsed()));
         step(tell, "Comparing the copy with the disk");
-        match disk.compare(&copied.file, bytes)? {
+        match disk.compare(copied, bytes)? {
             0 => return Ok(()),
             differ => log!("{differ} pieces of the copy differed, and were copied again"),
         }
@@ -458,7 +479,8 @@ fn same_copy(disk: &dyn Disk, copied: &Copied, tell: &Tell) -> io::Result<()> {
     ))
 }
 
-/// Deletes the copy if everything of `before` is there.
+/// Deletes the copy if everything of `before` is there, and whole as far as the file system knows
+/// without reading what is in the files.
 async fn settle<B: Backend>(engine: &Arc<Engine<B>>, before: &Kept) -> io::Result<()> {
     let now = look(engine).await?;
     if let Some(missing) = before.missing(&now) {
@@ -466,9 +488,25 @@ async fn settle<B: Backend>(engine: &Arc<Engine<B>>, before: &Kept) -> io::Resul
             "hideCore runs, but not all that was there before still is: {missing} missing"
         )));
     }
-    let engine = engine.clone();
+    let (engine, errors) = (engine.clone(), before.errors);
     blocking(move || {
         let disk = engine.disk().ok_or_else(by_itself)?;
+        let began = Instant::now();
+        let room = disk.look()?;
+        log!(
+            "looked at every file in {} ms: {:?} damaged, {:?} errors, {errors} before",
+            began.elapsed().as_millis(),
+            room.damaged,
+            room.errors
+        );
+        if room.damaged.is_some_and(|damaged| damaged > 0)
+            || room.errors.is_some_and(|now| now > errors)
+        {
+            return Err(io::Error::other(
+                "hideCore runs, and has the names of all that was there before, but there are \
+                 errors in its disk",
+            ));
+        }
         match disk.copied()? {
             Some(copied) => disk.forget(&copied),
             None => Ok(()),
@@ -478,7 +516,7 @@ async fn settle<B: Backend>(engine: &Arc<Engine<B>>, before: &Kept) -> io::Resul
 }
 
 /// What a daemon that ended in the middle of it left: half a copy goes, and a whole one once
-/// everything is there.
+/// everything is there, if WSL had said that it worked. If not, only the user can tell.
 pub async fn resume<B: Backend>(engine: Arc<Engine<B>>) {
     let copied = blocking({
         let engine = engine.clone();
@@ -487,7 +525,7 @@ pub async fn resume<B: Backend>(engine: Arc<Engine<B>>) {
                 return Ok(None);
             };
             match disk.copied()? {
-                Some(copied) if !copied.whole || !copied.file.exists() => {
+                Some(copied) if copied.stage == Stage::Copying || !copied.file.exists() => {
                     disk.forget(&copied).map(|()| None)
                 }
                 copied => Ok(copied),
@@ -495,9 +533,13 @@ pub async fn resume<B: Backend>(engine: Arc<Engine<B>>) {
         }
     });
     let settled = match copied.await {
+        Ok(Some(copied)) if copied.stage == Stage::Whole => Err(io::Error::other(format!(
+            "hideCore ended before it knew whether all went well. {}",
+            copied.stays()
+        ))),
         Ok(Some(copied)) => settle(&engine, &copied.before)
             .await
-            .map_err(|error| io::Error::other(format!("{error}: {}", copied.file.display()))),
+            .map_err(|error| io::Error::other(format!("{error}. {}", copied.stays()))),
         Ok(None) => return,
         Err(error) => Err(error),
     };
@@ -510,13 +552,23 @@ async fn look<B: Backend>(engine: &Arc<Engine<B>>) -> io::Result<Kept> {
     let look = engine.kept.get().cloned();
     let look = look.ok_or_else(|| io::Error::other("nobody can tell what Docker has"))?;
     let mut kept = blocking(move || look()).await?;
-    let machines = engine.machines();
-    let machines = machines.borrow();
-    kept.machines = machines
-        .iter()
-        .map(|machine| machine.name.clone())
-        .collect();
+    kept.machines = tokio::time::timeout(ANSWER, machines(engine))
+        .await
+        .map_err(|_| io::Error::other("the engine does not say which machines there are"))??;
     Ok(kept)
+}
+
+/// By the agent's own word: what the daemon has written down may be from before the engine started,
+/// or nothing yet.
+async fn machines<B: Backend>(engine: &Arc<Engine<B>>) -> io::Result<BTreeSet<String>> {
+    let mut agent = Agent::greet(engine.connect(AGENT_PORT).await?).await?;
+    agent.send(&HostMessage::Subscribe).await?;
+    match agent.next().await? {
+        AgentMessage::Containers { machines, .. } => {
+            Ok(machines.into_iter().map(|machine| machine.name).collect())
+        }
+        other => Err(io::Error::other(format!("unexpected {other:?}"))),
+    }
 }
 
 async fn blocking<R: Send + 'static>(
@@ -538,7 +590,8 @@ mod tests {
     const FILE: &str = "disk";
 
     use super::*;
-    use crate::engine::tests::{FakeBackend, FakeMachine};
+    use crate::engine::Waits;
+    use crate::engine::tests::{FakeBackend, FakeMachine, a_machine};
 
     /// An engine with a disk in a folder of its own.
     struct WithDisk {
@@ -549,6 +602,8 @@ mod tests {
         unreadable: Mutex<bool>,
         /// What was done, in order.
         done: Mutex<Vec<&'static str>>,
+        /// How much is damaged at the end, and how many errors more there are.
+        wrong: Mutex<(u64, u64)>,
         /// The step that fails.
         fails: &'static str,
         /// How often something was still written after the copy.
@@ -568,9 +623,9 @@ mod tests {
     impl Backend for Arc<WithDisk> {
         type Machine = FakeMachine;
 
-        fn boot(&self) -> io::Result<FakeMachine> {
+        fn boot(&self, waits: &Waits) -> io::Result<FakeMachine> {
             self.does("boot")?;
-            self.engine.boot()
+            self.engine.boot(waits)
         }
 
         fn disk(&self) -> Option<&dyn Disk> {
@@ -590,7 +645,18 @@ mod tests {
         fn room(&self) -> io::Result<Room> {
             Ok(Room {
                 used: 4,
-                trimmed: None,
+                errors: Some(2),
+                ..Room::default()
+            })
+        }
+
+        fn look(&self) -> io::Result<Room> {
+            self.does("look")?;
+            let (damaged, more) = *self.wrong.lock().unwrap();
+            Ok(Room {
+                damaged: Some(damaged),
+                errors: Some(2 + more),
+                ..self.room()?
             })
         }
 
@@ -605,26 +671,26 @@ mod tests {
 
         fn new_copy(&self, folder: &Path, before: &Kept) -> io::Result<Copied> {
             fs::create_dir_all(folder)?;
-            let copied = noted(folder.join(FILE), false, before.clone());
+            let copied = noted(folder.join(FILE), Stage::Copying, before.clone());
             self.note(&copied)?;
             Ok(copied)
         }
 
-        fn copy(&self, to: &Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+        fn copy(&self, to: &mut Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
             // As far as it came.
             fs::copy(self.file(), &to.file)?;
             tell(5, 10);
             self.does("copy")
         }
 
-        fn compare(&self, copy: &Path, _: &mut dyn FnMut(u64, u64)) -> io::Result<usize> {
+        fn compare(&self, copy: &Copied, _: &mut dyn FnMut(u64, u64)) -> io::Result<usize> {
             self.does("compare")?;
             let mut late = self.late.lock().unwrap();
             if *late == 0 {
                 return Ok(0);
             }
             *late -= 1;
-            fs::copy(self.file(), copy)?;
+            fs::copy(self.file(), &copy.file)?;
             Ok(1)
         }
 
@@ -659,12 +725,12 @@ mod tests {
         }
     }
 
-    fn noted(file: PathBuf, whole: bool, before: Kept) -> Copied {
+    fn noted(file: PathBuf, stage: Stage, before: Kept) -> Copied {
         Copied {
             file,
-            identity: (0, 0),
+            identity: (0, [0, 0]),
             made_folder: false,
-            whole,
+            stage,
             before,
         }
     }
@@ -672,6 +738,7 @@ mod tests {
     fn kept(images: &[&str]) -> Kept {
         Kept {
             images: images.iter().map(|&image| image.into()).collect(),
+            errors: 2,
             ..Kept::default()
         }
     }
@@ -687,6 +754,7 @@ mod tests {
             copied: Mutex::default(),
             unreadable: Mutex::default(),
             done: Mutex::default(),
+            wrong: Mutex::default(),
             fails,
             late: Mutex::new(1),
         });
@@ -728,7 +796,7 @@ mod tests {
         let compares = ["compare", "compare"];
         assert_eq!(did[..3], ["boot", "trim", "copy"]);
         assert_eq!(did[3..5], compares);
-        assert_eq!(did[5..], ["compact", "boot"]);
+        assert_eq!(did[5..], ["compact", "boot", "look"]);
         assert_eq!(engine.status().state, EngineState::Running);
         assert!(!engine.status().compacting);
         assert!(!copy_of(&backend));
@@ -782,12 +850,44 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_failed_compaction_is_said_and_the_copy_goes_if_all_is_there() {
+    async fn a_failed_compaction_is_said_and_the_copy_stays_though_all_is_there() {
         let (backend, engine) = engine("compact", vec![kept(&["one"])]);
         let why = compact(&backend, &engine, true).await.unwrap_err();
-        assert_eq!(why, "no compact today");
-        assert!(!copy_of(&backend));
+        assert!(why.starts_with("no compact today. The disk as"), "{why}");
+        assert!(why.ends_with("delete that file"), "{why}");
+        assert!(copy_of(&backend));
         assert_eq!(engine.status().state, EngineState::Running);
+        // Nor at the next start.
+        resume(engine.clone()).await;
+        assert!(copy_of(&backend));
+        // Without a copy there is nothing to say of one.
+        let (backend, engine) = super::tests::engine("compact", vec![kept(&["one"])]);
+        let why = compact(&backend, &engine, false).await.unwrap_err();
+        assert_eq!(why, "no compact today");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_copy_stays_when_the_file_system_finds_errors() {
+        for wrong in [(1, 0), (0, 1)] {
+            let (backend, engine) = engine("", vec![kept(&["one"])]);
+            *backend.wrong.lock().unwrap() = wrong;
+            let why = compact(&backend, &engine, true).await.unwrap_err();
+            assert!(why.contains("errors in its disk. The disk as"), "{why}");
+            assert!(copy_of(&backend));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn machines_are_known_as_soon_as_the_engine_has_started() {
+        let (backend, engine) = engine("", vec![kept(&["one"])]);
+        *backend.engine.machines.lock().unwrap() = vec![a_machine(false)];
+        // As in a daemon that has just begun: nothing was written down yet.
+        assert!(engine.machines().borrow().is_empty());
+        let before = look(&engine).await.unwrap();
+        assert_eq!(before.machines, ["ubuntu".to_owned()].into());
+        backend.engine.machines.lock().unwrap().clear();
+        let why = settle(&engine, &before).await.unwrap_err().to_string();
+        assert!(why.contains("1 machine missing"), "{why}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -796,11 +896,11 @@ mod tests {
         let (backend, engine) = engine("", answers);
         let why = compact(&backend, &engine, true).await.unwrap_err();
         assert!(why.contains("2 images missing"), "{why}");
-        assert!(why.contains("as it was before is "), "{why}");
+        assert!(why.contains("as it was before is"), "{why}");
         assert!(copy_of(&backend));
         // Not a second time over the only good one.
         let why = compact(&backend, &engine, true).await.unwrap_err();
-        assert!(why.contains("from an earlier time"), "{why}");
+        assert!(why.contains("at an earlier time"), "{why}");
         assert!(copy_of(&backend));
     }
 
@@ -837,26 +937,65 @@ mod tests {
         assert_eq!(why.to_string(), COMPACTING);
         let status = engine.status();
         assert!(status.compacting && status.state == EngineState::Stopped);
+        // Nor does anybody end it, or have it stay away.
+        for refused in [engine.may_end(), engine.put_to_sleep().await] {
+            assert_eq!(refused.unwrap_err().to_string(), disk::STAYS);
+        }
         go_on.send(()).unwrap();
         work.await.unwrap().unwrap();
         engine.machine().await.unwrap();
+        engine.may_end().unwrap();
+        // From then on it does not begin.
+        let begun = engine.stand_aside(COMPACTING, |_| ()).await;
+        assert_eq!(begun.unwrap_err().to_string(), "hideCore is stopping");
+        assert!(!engine.status().compacting);
+    }
+
+    /// As when the system tells it to, which asks nobody.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_daemon_that_has_to_end_waits_for_the_disk() {
+        let (_, engine) = engine("", vec![kept(&[])]);
+        let (begun, begins) = std::sync::mpsc::channel();
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        let work = tokio::spawn({
+            let engine = engine.clone();
+            async move {
+                let work = move |_: &_| {
+                    begun.send(()).unwrap();
+                    waits.recv().unwrap();
+                };
+                engine.stand_aside(COMPACTING, work).await
+            }
+        });
+        tokio::task::block_in_place(|| begins.recv()).unwrap();
+        let mut end = tokio::spawn({
+            let engine = engine.clone();
+            async move { engine.end().await }
+        });
+        let early = tokio::time::timeout(Duration::from_millis(100), &mut end).await;
+        assert!(early.is_err(), "it did not wait");
+        go_on.send(()).unwrap();
+        work.await.unwrap().unwrap();
+        end.await.unwrap().unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn what_a_daemon_that_ended_left() {
-        for (whole, has, stays) in [
-            (false, kept(&[]), false),
-            (true, kept(&["one"]), false),
-            (true, kept(&[]), true),
+        for (stage, has, stays) in [
+            (Stage::Copying, kept(&[]), false),
+            (Stage::Compacted, kept(&["one"]), false),
+            (Stage::Compacted, kept(&[]), true),
+            // Names say nothing of a disk that nobody knows how it was left.
+            (Stage::Whole, kept(&["one"]), true),
         ] {
             let (backend, engine) = engine("", vec![has]);
             let file = backend.room.path().join("copy");
             fs::write(&file, "").unwrap();
             backend
-                .note(&noted(file.clone(), whole, kept(&["one"])))
+                .note(&noted(file.clone(), stage, kept(&["one"])))
                 .unwrap();
             resume(engine).await;
-            assert_eq!((file.exists(), whole), (stays, whole));
+            assert_eq!((file.exists(), stage), (stays, stage));
         }
     }
 
