@@ -45,6 +45,17 @@ Docker's settings ask for the desktop's keyring, and this session has none, as o
 desktop, or take the line with `"credsStore"` out of `~/.docker/config.json`: Docker then keeps the password in
 that file.
 
+## A registry's password is in config.json
+
+Look for a line with `"auth"` in `~/.docker/config.json`. Up to 0.5.0, `docker login` could write the password there
+after hideCore was turned off with `hidecore leave`, or removed, and turned on again. From 0.5.1 on it goes to the
+keychain or the keyring. One that is in the file stays there until you log out and in again:
+
+```bash
+docker logout REGISTRY
+docker login REGISTRY
+```
+
 ## My containers or images are gone
 
 You are probably looking at another engine. Each has its own. See `docker context ls`, and
