@@ -33,6 +33,7 @@ done
 mkdir -m 1777 "$root/tmp"
 install -m 755 "$work/base/sbin/hidecore-guest" "$root/hidecore-launch"
 install -m 644 "$here/wsl/wsl.conf" "$root/etc/wsl.conf"
+install -m 644 "$here/wsl/wsl-distribution.conf" "$root/etc/wsl-distribution.conf"
 # The box's owner has a name for `pasta`, which asks for it.
 cat > "$root/etc/passwd" <<EOF
 root:x:0:0:root:/root:/hidecore-launch

@@ -32,7 +32,7 @@ const IMPORTING: &str = "importing";
 /// What hideCore ships for it.
 #[derive(Clone, Debug)]
 pub struct Package {
-    /// The distribution as it is imported: the launcher and `/etc/wsl.conf`.
+    /// The distribution as it is imported: the launcher and the settings that WSL reads.
     pub system: PathBuf,
     /// The guest's base system, packed.
     pub base: PathBuf,
