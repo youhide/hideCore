@@ -19,6 +19,7 @@ required-features = ["testing"]
 hidecore-core.workspace = true
 hidecore-grpc.workspace = true
 hidecore-platform.workspace = true
+jiff.workspace = true
 prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true

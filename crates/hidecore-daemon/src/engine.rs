@@ -1202,6 +1202,8 @@ pub(crate) mod tests {
             choices: machine::Choices::default(),
             ssh: Default::default(),
             commands: false,
+            snapshots: Vec::new(),
+            clones: false,
         }
     }
 

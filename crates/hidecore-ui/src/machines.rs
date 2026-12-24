@@ -17,6 +17,7 @@ use crate::list::{Cell, Kind, Verb};
 use crate::machine::MachinePane;
 use crate::new_machine::NewMachine;
 use crate::pane::FILES;
+use crate::snapshots::Purpose;
 use crate::store::{Deed, Store};
 use crate::table::Width;
 
@@ -29,17 +30,9 @@ pub fn config(snapshot: &Snapshot) -> Config {
 }
 
 /// This computer's folders that a machine sees: its own list, or that of the settings.
-fn folders(machine: &Machine, snapshot: &Snapshot) -> Vec<String> {
-    let own = machine.choices.shares.as_ref();
-    if let Some(own) = own {
-        return own.iter().map(|share| share.path.clone()).collect();
-    }
+pub fn folders(machine: &Machine, snapshot: &Snapshot) -> Vec<String> {
     let home = std::env::home_dir().unwrap_or_default();
-    let shares = config(snapshot).machines.shares;
-    let shares = shares
-        .iter()
-        .filter_map(|text| machines::share(text, &home).ok());
-    shares.map(|share| share.path).collect()
+    machines::folders(machine, &config(snapshot), &home)
 }
 
 /// The user's configuration of `ssh`, for who has a home folder.
@@ -93,6 +86,15 @@ fn ssh_offer(machine: &Machine, missing: Option<ssh::Config>) -> Offer {
             .detach();
     };
     Offer::new("Copy ssh Command…", Does::Call(Rc::new(ask))).icon(Icon::Link)
+}
+
+/// That the snapshots go with their machines, for a question.
+fn with_snapshots(items: &[Machine]) -> String {
+    match items.iter().map(|item| item.snapshots.len()).sum() {
+        0 => String::new(),
+        1 => " So is the snapshot.".to_owned(),
+        count => format!(" So are the {count} snapshots."),
+    }
 }
 
 impl Kind for Machines {
@@ -168,6 +170,12 @@ impl Kind for Machines {
                 .icon(Icon::Folder)
                 .into(),
             ssh_offer(item, missing).into(),
+            Extra::Rule,
+            Purpose::Take.offer("Take a Snapshot…", &item.name).into(),
+            Purpose::Second(None)
+                .offer("Duplicate…", &item.name)
+                .icon(Icon::Copy)
+                .into(),
         ]
     }
 
@@ -193,7 +201,8 @@ impl Kind for Machines {
             format!("Delete the machine {}?", item.name),
             format!(
                 "{running}Everything in it is lost: its programs, its settings and the files in \
-                 its own home. This computer's folders that it sees stay as they are."
+                 its own home.{} This computer's folders that it sees stay as they are.",
+                with_snapshots(std::slice::from_ref(item))
             ),
         )
     }
@@ -207,7 +216,8 @@ impl Kind for Machines {
         };
         format!(
             "{stopped}Everything in them is lost: their programs, their settings and the files in \
-             their own homes. This computer's folders that they see stay as they are."
+             their own homes.{} This computer's folders that they see stay as they are.",
+            with_snapshots(items)
         )
     }
 

@@ -8,7 +8,8 @@ use hidecore_core::machine::Share;
 mod system;
 
 pub use system::{
-    Folders, begin, browser, claim, log_to_file, own_folders, path_here, prepare, run, told_to_end,
+    Folders, begin, browser, claim, log_to_file, own_folders, path_here, prepare, room, run,
+    told_to_end,
 };
 
 /// Where a machine's command is to run.

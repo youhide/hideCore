@@ -166,6 +166,8 @@ pub enum Action {
     SetMachine(String, Choices),
     /// Whether its programs may run commands here.
     AllowCommands(String, bool),
+    /// Deletes a snapshot of a machine.
+    ForgetSnapshot(String, String),
 }
 
 pub struct Live {
@@ -1067,6 +1069,9 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
         Action::AllowCommands(name, on) => {
             return machine(&|client| machines::allow_commands(client, name, *on));
         }
+        Action::ForgetSnapshot(name, snapshot) => {
+            return machine(&|client| machines::forget(client, name, snapshot));
+        }
         _ => {}
     }
     if let Action::OpenShell(place) = action {
@@ -1091,7 +1096,8 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
         | Action::RestartMachine(_)
         | Action::DeleteMachine(_)
         | Action::SetMachine(..)
-        | Action::AllowCommands(..) => {
+        | Action::AllowCommands(..)
+        | Action::ForgetSnapshot(..) => {
             unreachable!("done above")
         }
         Action::StartContainer(id) => container(id, "start"),

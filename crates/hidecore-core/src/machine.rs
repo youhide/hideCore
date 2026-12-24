@@ -144,11 +144,20 @@ pub fn find(asked: &str) -> Result<(&'static Distro, &'static str), String> {
 /// Whether a machine can be called `name`: it is its host name, and a part of
 /// `<name>.hidecore.localhost`.
 pub fn check_name(name: &str) -> Result<(), String> {
-    const LONGEST: usize = 40;
-    let allowed = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
     if name == "docker" {
         return Err("docker is the environment of hideCore's own Docker".to_owned());
     }
+    check(name, "a machine")
+}
+
+/// Whether a snapshot of a machine can be called `name`: it is the name of a folder.
+pub fn check_snapshot_name(name: &str) -> Result<(), String> {
+    check(name, "a snapshot")
+}
+
+fn check(name: &str, what: &str) -> Result<(), String> {
+    const LONGEST: usize = 40;
+    let allowed = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
     if name.is_empty()
         || name.len() > LONGEST
         || !name.bytes().all(allowed)
@@ -156,7 +165,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
         || name.ends_with('-')
     {
         return Err(format!(
-            "a machine cannot be called {name:?}: use up to {LONGEST} lower-case letters, digits \
+            "{what} cannot be called {name:?}: use up to {LONGEST} lower-case letters, digits \
              and dashes"
         ));
     }
@@ -272,6 +281,73 @@ pub struct Machine {
     /// what the guest says here counts for nothing.
     #[serde(default)]
     pub commands: bool,
+    /// What it was, at some time before, the oldest first.
+    #[serde(default)]
+    pub snapshots: Vec<Snapshot>,
+    /// Whether the disk it is on can have the same blocks in two files: a snapshot then
+    /// takes no room at first, and the machine does not have to stop for it.
+    #[serde(default)]
+    pub clones: bool,
+}
+
+/// A machine's files as they were (ADR 0037).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub name: String,
+    /// When, in seconds since the Unix epoch.
+    pub at: u64,
+    /// What its files add up to. Much of that may be shared with the machine's.
+    pub size: u64,
+}
+
+/// How the step begins in which a machine that was shut down for a [`MachineJob`] starts again.
+/// What was asked for is done by then, or was given up.
+pub const STARTING: &str = "Starting ";
+
+/// What takes a while with a machine that is there (ADR 0037). Answered with
+/// [`Progress`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MachineJob {
+    /// Keeps the machine's files as they are, as `snapshot`.
+    Snapshot {
+        name: String,
+        snapshot: String,
+        /// It may be shut down meanwhile, where the disk cannot clone.
+        stop: bool,
+    },
+    /// Puts the files of `snapshot` in the place of the machine's, which is shut down for
+    /// that.
+    Back {
+        name: String,
+        snapshot: String,
+        /// The files that go away become a snapshot of this name.
+        keep: Option<String>,
+    },
+    /// Makes a second machine.
+    Copy {
+        name: String,
+        /// Of this snapshot, or of the machine as it is.
+        from: Option<String>,
+        to: String,
+        stop: bool,
+    },
+}
+
+/// What a copy of a machine's files needs, and what there is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Measured {
+    /// What its files take, in bytes.
+    pub size: u64,
+    /// What may be taken of the disk, so that some of it stays free.
+    pub room: u64,
+}
+
+/// How much of a disk may be taken, of `free` bytes, by a copy: 2 GB of it stay free, or a
+/// tenth of a disk that has less than twenty.
+pub fn room(free: u64, whole: u64) -> u64 {
+    const STAYS: u64 = 2_000_000_000;
+    free.saturating_sub(STAYS.min(whole / 10))
 }
 
 /// What `ssh` on the host has to know of a machine. It comes from inside it:
@@ -545,6 +621,24 @@ mod tests {
         ] {
             assert!(check_name(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_snapshot_is_the_name_of_a_folder() {
+        for good in ["before-upgrade", "2026-12-24-1905", "docker"] {
+            assert_eq!(check_snapshot_name(good), Ok(()));
+        }
+        for bad in ["", ".new", "..", "a/b", "Before", "-a"] {
+            assert!(check_snapshot_name(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn some_of_a_disk_stays_free() {
+        const GB: u64 = 1_000_000_000;
+        assert_eq!(room(50 * GB, 100 * GB), 48 * GB);
+        assert_eq!(room(5 * GB, 10 * GB), 4 * GB);
+        assert_eq!(room(GB, 100 * GB), 0);
     }
 
     #[test]

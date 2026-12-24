@@ -178,6 +178,7 @@ mod run {
             hidden: folders.every(&os::own_folders(&paths)?),
             ssh: Some(Ssh::beside_this_program(paths.data_dir.join("ssh"))?),
             folders: Some(folders),
+            data: paths.data_dir.clone(),
         });
         tokio::spawn(control::serve(
             control_socket,

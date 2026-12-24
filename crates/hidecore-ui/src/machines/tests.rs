@@ -37,6 +37,8 @@ fn machine(name: &str, shares: Option<&[&str]>) -> Machine {
         },
         ssh: Default::default(),
         commands: false,
+        snapshots: Vec::new(),
+        clones: false,
     }
 }
 

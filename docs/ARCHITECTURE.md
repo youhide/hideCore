@@ -15,7 +15,7 @@ commit. Major decisions, and the reasons for them, live in the
 | The daemon: the Docker socket, published ports, idle stop and freeze, file events | |
 | The control API, the CLI, and the desktop app with its item in the menu bar or the tray | The rest of the machines' page (M9) |
 | Shares at the same paths, and hybrid folders | Copying hybrid folders back to the Mac |
-| Linux machines, `ssh` into them, and their commands on the host | Snapshots and clones of them ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)) |
+| Linux machines, `ssh` into them, their commands on the host, and snapshots and copies of them | Snapshots in a moment on a Mac, and of volumes ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)) |
 | Names under `localhost`, and HTTPS with a certificate of the user's | HTTPS with a CA of hideCore's own; container IPs, and the privileged helper they need |
 | What each container and machine costs | |
 | Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | |
@@ -292,6 +292,9 @@ namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
   What a container image lacks to be a system is installed by the scripts in
   `machine/setup/`. `machine/look.rs` finds out what the Mac has to know: the
   ports a machine listens on, and which of the Mac's folders it watches.
+  A snapshot is a folder in `NAME/snapshots` with the machine's files again, cloned where the disk
+  can (`machine/jobs.rs`, ADR 0037). Every copy is made in a folder with a dot before its name and
+  takes its place in one step (`snapshots.rs`), so that an agent that ends half way leaves all of it whole.
 
 Environments share the kernel, the memory and the data disk, so a new one costs
 seconds and megabytes, not a new VM.

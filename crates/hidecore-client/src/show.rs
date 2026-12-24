@@ -9,6 +9,7 @@ use hidecore_core::domains::{self, Place, Route, Site};
 use hidecore_core::guest::Protocol;
 use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
 use hidecore_core::model::{Certificates, Https, Lost, LostPort};
+use jiff::{Timestamp, ZonedDateTime};
 
 pub use crate::answer::marked;
 use crate::builds::{Build, BuildState};
@@ -95,6 +96,32 @@ pub fn ago(then: i64, now: i64) -> String {
         }
         None => "just now".to_owned(),
     }
+}
+
+/// When something was, on this computer's clock: `14:05 on 23 December`, with the year if it
+/// is not this one's.
+pub fn moment(then: u64) -> String {
+    moment_at(then, &ZonedDateTime::now())
+}
+
+/// What going back to a snapshot of a machine loses.
+pub fn lost_since(machine: &str, then: u64) -> String {
+    format!(
+        "Everything that changed in {machine} since {} is gone: files, packages, databases. Your \
+         folders on this computer stay as they are.",
+        moment(then)
+    )
+}
+
+fn moment_at(then: u64, now: &ZonedDateTime) -> String {
+    let then = i64::try_from(then)
+        .ok()
+        .and_then(|then| Timestamp::from_second(then).ok());
+    let then = then
+        .unwrap_or_default()
+        .to_zoned_datetime(now.time_zone().clone());
+    let year = if then.year() == now.year() { "" } else { " %Y" };
+    then.strftime(&format!("%H:%M on %-d %B{year}")).to_string()
 }
 
 /// How good a state is, for its color.
@@ -1017,6 +1044,17 @@ mod tests {
     }
 
     #[test]
+    fn moments_by_the_clock_here() {
+        let now: ZonedDateTime = "2026-12-24T19:00[America/Sao_Paulo]".parse().unwrap();
+        let then = |text: &str| {
+            let then: Timestamp = text.parse().unwrap();
+            moment_at(then.as_second().try_into().unwrap(), &now)
+        };
+        assert_eq!(then("2026-12-23T17:05:09Z"), "14:05 on 23 December");
+        assert_eq!(then("2026-01-01T02:00:00Z"), "23:00 on 31 December 2025");
+    }
+
+    #[test]
     fn times_it_took() {
         assert_eq!(took(0.161), "0.2 s");
         assert_eq!(took(9.96), "10 s");
@@ -1223,6 +1261,8 @@ mod tests {
             choices: Default::default(),
             ssh: Default::default(),
             commands: false,
+            snapshots: Vec::new(),
+            clones: false,
         };
         let port = |port, protocol, taken| MachinePort {
             port,

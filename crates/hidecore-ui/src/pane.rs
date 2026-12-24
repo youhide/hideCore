@@ -16,6 +16,7 @@ use hidecore_client::time::Time;
 
 use crate::chrome;
 use crate::engine;
+use crate::extra::Edit;
 use crate::files::Browser;
 use crate::icons::Icon;
 use crate::list::{Kind, Verb};
@@ -33,6 +34,8 @@ pub enum PaneEvent {
     Do(Verb),
     /// A container to show in its own section.
     ShowContainer(String),
+    /// A form about the item, to show in the pane's place.
+    Edit(Edit),
 }
 
 /// One item up close.

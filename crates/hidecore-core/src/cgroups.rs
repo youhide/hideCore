@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::costs::held;
@@ -102,6 +102,33 @@ pub fn freeze(dir: &Path, frozen: bool) -> io::Result<()> {
     fs::write(dir.join("cgroup.freeze"), if frozen { "1" } else { "0" })
 }
 
+/// All that is in the cgroup at a folder stands still for as long as this is there.
+pub struct Frozen(PathBuf);
+
+impl Frozen {
+    pub fn new(dir: &Path) -> io::Result<Self> {
+        const TIMEOUT: Duration = Duration::from_secs(5);
+        let frozen = Self(dir.to_owned());
+        freeze(dir, true)?;
+        let deadline = Instant::now() + TIMEOUT;
+        // A program may be in the middle of something in the kernel.
+        while !says(dir, "frozen 1")? {
+            if Instant::now() >= deadline {
+                return Err(io::Error::other("something in it does not stand still"));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(frozen)
+    }
+}
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        // Gone, or it can be written.
+        let _ = freeze(&self.0, false);
+    }
+}
+
 /// Ends all that is in it at once.
 pub fn kill(dir: &Path) -> io::Result<()> {
     fs::write(dir.join("cgroup.kill"), "1")
@@ -109,8 +136,12 @@ pub fn kill(dir: &Path) -> io::Result<()> {
 
 /// Whether no process is left in the cgroup at `dir` and those below it.
 pub fn is_empty(dir: &Path) -> io::Result<bool> {
+    says(dir, "populated 0")
+}
+
+fn says(dir: &Path, wanted: &str) -> io::Result<bool> {
     let events = fs::read_to_string(dir.join("cgroup.events"))?;
-    Ok(events.lines().any(|line| line == "populated 0"))
+    Ok(events.lines().any(|line| line == wanted))
 }
 
 /// Ends what is in the cgroup at `dir`, if there is one, and waits until it has ended.

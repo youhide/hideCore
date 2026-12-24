@@ -1,18 +1,24 @@
 //! Copies a folder with all that a system's files are: owners, modes, times,
-//! links, attributes and capabilities (ADR 0023).
+//! links, attributes and capabilities (ADR 0023). Where the disk can have the same blocks in
+//! two files it does (ADR 0037), and holes stay holes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString};
 use std::fs::File;
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 
 use rustix::fs::{
-    AtFlags, CWD, Dir, FileType, Gid, Mode, OFlags, Stat, Timespec, Timestamps, Uid, XattrFlags,
-    chownat, fchmod, fchown, fgetxattr, flistxattr, fsetxattr, futimens, linkat, mkdirat, mknodat,
-    open, openat, readlinkat, statat, symlinkat, utimensat,
+    AtFlags, CWD, Dir, FileType, Gid, Mode, OFlags, SeekFrom as To, Stat, Timespec, Timestamps,
+    Uid, XattrFlags, chownat, fchmod, fchown, fgetxattr, flistxattr, fsetxattr, futimens,
+    ioctl_ficlone, linkat, mkdirat, mknodat, open, openat, readlinkat, seek, statat, symlinkat,
+    utimensat,
 };
+use rustix::io::Errno;
+
+/// Between two looks whether to stop, in a large file.
+const PIECE: u64 = 16 << 20;
 
 /// What the whole of a copy needs.
 struct Copying<'a> {
@@ -26,6 +32,22 @@ struct Copying<'a> {
     links: HashMap<(u64, u64), CString>,
     stop: &'a dyn Fn() -> bool,
     whose: &'a dyn Fn(u32) -> u32,
+    count: &'a dyn Fn(Amount),
+}
+
+/// How much was copied, or is to be.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Amount {
+    pub files: u64,
+    /// What they take on the disk, which is less than their length if they have holes.
+    pub bytes: u64,
+}
+
+impl std::ops::AddAssign for Amount {
+    fn add_assign(&mut self, more: Self) {
+        self.files += more.files;
+        self.bytes += more.bytes;
+    }
 }
 
 /// Copies what is in `from` into the new folder `to`. Each file belongs there to
@@ -35,6 +57,17 @@ pub fn tree(
     to: &Path,
     whose: &dyn Fn(u32) -> u32,
     stop: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    counted(from, to, whose, stop, &|_| ())
+}
+
+/// [`tree`], which tells `count` what more was copied, as it goes.
+pub fn counted(
+    from: BorrowedFd,
+    to: &Path,
+    whose: &dyn Fn(u32) -> u32,
+    stop: &dyn Fn() -> bool,
+    count: &dyn Fn(Amount),
 ) -> io::Result<()> {
     std::fs::create_dir(to)?;
     let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -47,9 +80,70 @@ pub fn tree(
         links: HashMap::new(),
         stop,
         whose,
+        count,
     };
     contents(&from, &to, &mut copying)?;
-    dress(&from, &to, &rustix::fs::fstat(&from)?, whose)
+    let stat = rustix::fs::fstat(&from)?;
+    dress(&from, &to, &stat, whose)?;
+    count(Amount::of(&stat));
+    Ok(())
+}
+
+impl Amount {
+    fn of(stat: &Stat) -> Self {
+        /// What the kernel counts in, whatever the disk's own blocks are.
+        const BLOCK: u64 = 512;
+        Self {
+            files: 1,
+            bytes: stat.st_blocks as u64 * BLOCK,
+        }
+    }
+}
+
+/// What [`counted`] will tell of a folder, all in all. Files that go away meanwhile are not
+/// missed: something may be at work there.
+pub fn measure(folder: &Path, stop: &dyn Fn() -> bool) -> io::Result<Amount> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut all = Amount::default();
+    let folder = open(folder, flags, Mode::empty())?;
+    measure_in(&folder, &mut HashSet::new(), &mut all, stop)?;
+    all += Amount::of(&rustix::fs::fstat(&folder)?);
+    Ok(all)
+}
+
+fn measure_in(
+    folder: &OwnedFd,
+    links: &mut HashSet<(u64, u64)>,
+    all: &mut Amount,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    for entry in Dir::read_from(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        if stop() {
+            return Err(io::Error::other("stopped"));
+        }
+        let stat = match statat(folder, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) => continue,
+            stat => stat?,
+        };
+        let kind = FileType::from_raw_mode(stat.st_mode);
+        if kind == FileType::Directory {
+            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            match openat(folder, name, flags, Mode::empty()) {
+                Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => continue,
+                inner => measure_in(&inner?, links, all, stop)?,
+            }
+        } else if stat.st_nlink > 1 && !links.insert((stat.st_dev, stat.st_ino)) {
+            // Another name of what was counted.
+            continue;
+        }
+        *all += Amount::of(&stat);
+    }
+    Ok(())
 }
 
 fn contents(from: &OwnedFd, to: &OwnedFd, copying: &mut Copying<'_>) -> io::Result<()> {
@@ -67,12 +161,16 @@ fn contents(from: &OwnedFd, to: &OwnedFd, copying: &mut Copying<'_>) -> io::Resu
             copying.path.push(b'/');
         }
         copying.path.extend(name.to_bytes());
-        one(from, to, name, copying).map_err(|error| {
-            io::Error::new(
+        if let Err(error) = one(from, to, name, copying) {
+            // Not in the words of the file it was at.
+            if (copying.stop)() {
+                return Err(io::Error::other("stopped"));
+            }
+            return Err(io::Error::new(
                 error.kind(),
                 format!("copying {}: {error}", name.to_string_lossy()),
-            )
-        })?;
+            ));
+        }
         copying.path.truncate(above);
     }
     Ok(())
@@ -97,10 +195,8 @@ fn one(from: &OwnedFd, to: &OwnedFd, name: &CStr, copying: &mut Copying<'_>) -> 
         FileType::RegularFile => {
             let source = openat(from, name, old, Mode::empty())?;
             let copy = openat(to, name, new, hidden)?;
-            let mut reader = File::from(source);
-            let mut writer = File::from(copy);
-            io::copy(&mut reader, &mut writer)?;
-            dress(&reader.into(), &writer.into(), &stat, copying.whose)
+            let (source, copy) = content(source, copy, &stat, copying)?;
+            dress(&source, &copy, &stat, copying.whose)
         }
         FileType::Directory => {
             let folder = old | OFlags::DIRECTORY;
@@ -109,20 +205,78 @@ fn one(from: &OwnedFd, to: &OwnedFd, name: &CStr, copying: &mut Copying<'_>) -> 
             let copy = openat(to, name, folder, Mode::empty())?;
             contents(&source, &copy, copying)?;
             // Last, since what goes into it changes its time.
-            dress(&source, &copy, &stat, copying.whose)
+            dress(&source, &copy, &stat, copying.whose)?;
+            (copying.count)(Amount::of(&stat));
+            Ok(())
         }
         FileType::Symlink => {
             let target = readlinkat(from, name, Vec::new())?;
             symlinkat(&target, to, name)?;
+            (copying.count)(Amount::of(&stat));
             own(to, name, &stat, copying.whose)
         }
-        FileType::Fifo | FileType::Socket => {
+        // A character device without a number is none: with it overlayfs, so also the Docker in a
+        // machine, says that a file below is gone.
+        FileType::Fifo | FileType::Socket | FileType::CharacterDevice if stat.st_rdev == 0 => {
             mknodat(to, name, kind, Mode::from_raw_mode(stat.st_mode), 0)?;
+            (copying.count)(Amount::of(&stat));
             own(to, name, &stat, copying.whose)
         }
         // A machine has no right to devices, and gets its few from outside.
         _ => Ok(()),
     }
+}
+
+/// Has the new file `to` have the content of `from`, and returns both.
+fn content(
+    from: OwnedFd,
+    to: OwnedFd,
+    stat: &Stat,
+    copying: &Copying<'_>,
+) -> io::Result<(OwnedFd, OwnedFd)> {
+    let all = Amount::of(stat);
+    if stat.st_size == 0 || ioctl_ficlone(&to, &from).is_ok() {
+        (copying.count)(all);
+        return Ok((from, to));
+    }
+    let (mut reader, mut writer) = (File::from(from), File::from(to));
+    let length = stat.st_size as u64;
+    let (mut at, mut told) = (0, 0);
+    while at < length {
+        let data = match seek(&reader, To::Data(at)) {
+            Ok(data) => data,
+            // Only a hole from here on.
+            Err(Errno::NXIO) => break,
+            // One that knows of no holes.
+            Err(_) => at,
+        };
+        let hole = seek(&reader, To::Hole(data)).unwrap_or(length);
+        let end = hole.min(data + PIECE);
+        reader.seek(SeekFrom::Start(data))?;
+        writer.seek(SeekFrom::Start(data))?;
+        let copied = io::copy(&mut (&mut reader).take(end - data), &mut writer)?;
+        if copied == 0 {
+            break;
+        }
+        at = data + copied;
+        // What it takes may be more than it has, or less.
+        let now = copied.min(all.bytes - told);
+        told += now;
+        (copying.count)(Amount {
+            files: 0,
+            bytes: now,
+        });
+        if (copying.stop)() {
+            return Err(io::Error::other("stopped"));
+        }
+    }
+    // It may end in a hole.
+    writer.set_len(length)?;
+    (copying.count)(Amount {
+        files: 1,
+        bytes: all.bytes - told,
+    });
+    Ok((reader.into(), writer.into()))
 }
 
 /// Gives a copy that is open what the original has besides its content.
@@ -131,7 +285,7 @@ fn dress(from: &OwnedFd, to: &OwnedFd, stat: &Stat, whose: &dyn Fn(u32) -> u32) 
     fchown(to, user, group)?;
     // A change of owner takes these away: they come after it.
     fchmod(to, Mode::from_raw_mode(stat.st_mode))?;
-    attributes(from.as_fd(), to.as_fd())?;
+    attributes(from.as_fd(), to.as_fd(), whose)?;
     futimens(to, &times(stat))?;
     Ok(())
 }
@@ -161,7 +315,7 @@ fn times(stat: &Stat) -> Timestamps {
     }
 }
 
-fn attributes(from: BorrowedFd, to: BorrowedFd) -> io::Result<()> {
+fn attributes(from: BorrowedFd, to: BorrowedFd, whose: &dyn Fn(u32) -> u32) -> io::Result<()> {
     // The kernel's limits for the names together, and for one value.
     const MOST: usize = 64 << 10;
     let mut names = vec![0; MOST];
@@ -173,9 +327,43 @@ fn attributes(from: BorrowedFd, to: BorrowedFd) -> io::Result<()> {
         }
         value.resize(MOST, 0);
         let len = fgetxattr(from, name, &mut value[..])?;
+        if name.starts_with(b"system.posix_acl_") {
+            change_users(&mut value[..len], whose);
+        } else if name == b"security.capability" {
+            change_root(&mut value[..len], whose);
+        }
         fsetxattr(to, name, &value[..len], XattrFlags::empty())?;
     }
     Ok(())
+}
+
+/// Has an access list, as the kernel gives it out, name others in the place of its users and
+/// groups.
+fn change_users(list: &mut [u8], whose: &dyn Fn(u32) -> u32) {
+    // A version, and then for each a tag, what it may, and who it is, if it is for one.
+    const VERSION: usize = 4;
+    const USER: u16 = 0x02;
+    const GROUP: u16 = 0x08;
+    let Some(entries) = list.get_mut(VERSION..) else {
+        return;
+    };
+    for entry in entries.as_chunks_mut::<8>().0 {
+        let tag = u16::from_le_bytes([entry[0], entry[1]]);
+        if tag == USER || tag == GROUP {
+            let id = u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
+            entry[4..].copy_from_slice(&whose(id).to_le_bytes());
+        }
+    }
+}
+
+/// The same for a program's capabilities, which one kind of them has for the machines of one
+/// root only.
+fn change_root(capability: &mut [u8], whose: &dyn Fn(u32) -> u32) {
+    const REVISION: u8 = 3;
+    if let [_, _, _, REVISION, .., a, b, c, d] = capability {
+        let root = whose(u32::from_le_bytes([*a, *b, *c, *d]));
+        [*a, *b, *c, *d] = root.to_le_bytes();
+    }
 }
 
 /// Opens a folder by its path, for [`tree`].
@@ -236,6 +424,83 @@ mod tests {
 
         let given_up = place.path().join("no");
         assert!(tree(source.as_fd(), &given_up, &|id| id, &|| true).is_err());
+    }
+
+    #[test]
+    fn holes_stay_holes_and_all_is_counted() {
+        use std::os::unix::fs::FileExt;
+
+        let place = tempfile::tempdir().unwrap();
+        let from = place.path().join("from");
+        fs::create_dir(&from).unwrap();
+        let sparse = File::create(from.join("sparse")).unwrap();
+        // Data in the middle, and a hole at both ends.
+        sparse.write_all_at(&[7; 5000], 40 << 20).unwrap();
+        sparse.set_len(100 << 20).unwrap();
+        fs::write(from.join("large"), vec![1; 20 << 20]).unwrap();
+        fs::hard_link(from.join("large"), from.join("same")).unwrap();
+        fs::write(from.join("empty"), "").unwrap();
+        // Nobody needs a right to make one of these.
+        let whiteout = from.join("gone");
+        mknodat(CWD, &whiteout, FileType::CharacterDevice, Mode::empty(), 0).unwrap();
+        rustix::fs::sync();
+
+        let to = place.path().join("to");
+        let copied = std::cell::Cell::new(Amount::default());
+        let count = |more| {
+            let mut all = copied.get();
+            all += more;
+            copied.set(all);
+        };
+        let source = folder(&from).unwrap();
+        counted(source.as_fd(), &to, &|id| id, &|| false, &count).unwrap();
+        // The folder itself, and one of the two names.
+        assert_eq!(copied.get().files, 5);
+        assert_eq!(copied.get(), measure(&from, &|| false).unwrap());
+
+        let copy = fs::metadata(to.join("sparse")).unwrap();
+        assert_eq!(copy.len(), 100 << 20);
+        assert!(copy.blocks() * 512 < 1 << 20, "{} blocks", copy.blocks());
+        let same =
+            |name: &str| fs::read(from.join(name)).unwrap() == fs::read(to.join(name)).unwrap();
+        assert!(same("sparse") && same("large") && same("empty"));
+        let gone = fs::symlink_metadata(to.join("gone")).unwrap();
+        assert_eq!((gone.mode() & 0o170_000, gone.rdev()), (0o020_000, 0));
+    }
+
+    #[test]
+    fn access_lists_name_the_new_users() {
+        let entry = |tag: u16, id: u32| {
+            let mut entry = tag.to_le_bytes().to_vec();
+            entry.extend([7, 0]);
+            entry.extend(id.to_le_bytes());
+            entry
+        };
+        // The owner, a user, a group and the rest.
+        let list = |user, group| {
+            let none = u32::MAX;
+            let entries = [(1, none), (2, user), (8, group), (0x20, none)];
+            let entries = entries.into_iter().flat_map(|(tag, id)| entry(tag, id));
+            [2, 0, 0, 0].into_iter().chain(entries).collect::<Vec<_>>()
+        };
+        let mut changed = list(1000, 4);
+        change_users(&mut changed, &|id| id + 65_536);
+        assert_eq!(changed, list(66_536, 65_540));
+
+        // As `setcap` in a machine writes it, and as it is for every root.
+        let mut own = [
+            vec![1, 0, 0, 3],
+            vec![9; 16],
+            65_536_u32.to_le_bytes().into(),
+        ]
+        .concat();
+        change_root(&mut own, &|id| id * 2);
+        assert_eq!(own[..20], [vec![1, 0, 0, 3], vec![9; 16]].concat());
+        assert_eq!(own[20..], 131_072_u32.to_le_bytes());
+        let mut every = [vec![1, 0, 0, 2], vec![9; 16]].concat();
+        let as_before = every.clone();
+        change_root(&mut every, &|id| id * 2);
+        assert_eq!(every, as_before);
     }
 
     #[test]

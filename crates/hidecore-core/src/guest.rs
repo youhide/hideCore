@@ -24,7 +24,7 @@ use crate::asks::Ask;
 use crate::costs::Inside;
 use crate::domains::Site;
 use crate::files::Place;
-use crate::machine::{Choices, Machine, NewMachine, Session, Share};
+use crate::machine::{Choices, Machine, MachineJob, Measured, NewMachine, Session, Share};
 use crate::volumes::VolumeJob;
 
 /// The vsock port the agent listens on.
@@ -34,7 +34,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 19;
+pub const GUEST_PROTOCOL_VERSION: u32 = 20;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -72,6 +72,10 @@ pub enum StreamTarget {
     /// Makes a machine. The agent answers with [`crate::machine::Progress`]
     /// frames until it is there or failed. If the host leaves, it is given up.
     NewMachine { machine: NewMachine },
+    /// Does something that takes a while with a machine that is there. The agent answers as
+    /// for a new one, and the stream closed before that gives it up. `room` is what may be
+    /// taken of the host's disk, where the guest cannot see how full that is.
+    MachineJob { job: MachineJob, room: Option<u64> },
     /// A program in a machine that runs. The agent says first, with
     /// [`AgentMessage::Done`] or an error, whether it could start it; then the
     /// stream carries [`crate::machine::Piece`]s.
@@ -182,6 +186,15 @@ pub enum HostMessage {
     DeleteMachine {
         name: String,
     },
+    /// Adds up what a machine's files take, for [`AgentMessage::Measured`].
+    MeasureMachine {
+        name: String,
+    },
+    /// Deletes a snapshot of a machine.
+    ForgetSnapshot {
+        name: String,
+        snapshot: String,
+    },
     /// Runs a program in the guest system and returns its output: for
     /// diagnostics and tests, never for the daemon's own work.
     Run {
@@ -203,6 +216,7 @@ pub enum AgentMessage {
     Pong,
     MemInfo(MemInfo),
     Costs(Inside),
+    Measured(Measured),
     KernelLog {
         records: Vec<KernelRecord>,
     },

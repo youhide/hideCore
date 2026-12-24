@@ -8,7 +8,10 @@ use clap::{Subcommand, ValueEnum};
 use hidecore_client::control::Client;
 use hidecore_client::machines;
 use hidecore_client::{show, ssh};
-use hidecore_core::machine::{Choices, InUse, Progress, Session};
+use hidecore_core::config::Config;
+use hidecore_core::machine::{
+    Choices, InUse, Machine, MachineJob, Progress, Session, check_name, check_snapshot_name,
+};
 use hidecore_core::paths::Paths;
 #[cfg(target_os = "linux")]
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
@@ -67,6 +70,51 @@ pub enum MachineCommand {
     /// Shuts a machine down.
     Stop {
         name: String,
+    },
+    /// Keeps a machine's files as they are, to go back to later. Before an upgrade, for
+    /// example. It is no backup: it is on the same disk, and goes with the machine.
+    Snapshot {
+        name: String,
+        /// What to call it. Without it, the date and the time.
+        snapshot: Option<String>,
+        /// Shut the machine down and start it again without asking, where that is needed.
+        #[arg(long)]
+        stop: bool,
+    },
+    /// The snapshots of a machine.
+    Snapshots {
+        name: String,
+    },
+    /// Has a machine's files be as they were in a snapshot. What changed since is lost.
+    Back {
+        name: String,
+        snapshot: String,
+        /// Keep it as it is now, too, as one more snapshot.
+        #[arg(long)]
+        keep: bool,
+        /// Do not ask first.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Makes a second machine with the files of one.
+    Copy {
+        name: String,
+        /// The name of the second one.
+        second: String,
+        /// Of this snapshot, and not of the machine as it is.
+        #[arg(long, value_name = "SNAPSHOT")]
+        from: Option<String>,
+        /// Shut the first one down and start it again without asking, where that is needed.
+        #[arg(long)]
+        stop: bool,
+    },
+    /// Deletes a snapshot of a machine.
+    Forget {
+        name: String,
+        snapshot: String,
+        /// Do not ask first.
+        #[arg(long)]
+        yes: bool,
     },
     /// Deletes a machine and everything in it.
     #[command(visible_alias = "rm")]
@@ -201,10 +249,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             }
         }
         MachineCommand::Set { name, what, value } => {
-            let machines = machines::list(&mut client)?;
-            let machine = machines.into_iter().find(|machine| machine.name == name);
-            let machine =
-                machine.ok_or_else(|| io::Error::other(format!("no machine called {name}")))?;
+            let machine = find(&mut client, &name)?;
             if what == What::Commands {
                 let on = match value.iter().map(String::as_str).collect::<Vec<_>>()[..] {
                     ["on"] => true,
@@ -230,8 +275,126 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
         }
         MachineCommand::Start { name } => machines::start(&mut client, &name)?,
         MachineCommand::Stop { name } => machines::stop(&mut client, &name)?,
+        MachineCommand::Snapshot {
+            name,
+            snapshot,
+            stop,
+        } => {
+            let machine = find(&mut client, &name)?;
+            let snapshot = snapshot.unwrap_or_else(|| machines::snapshot_name(&machine.snapshots));
+            check_snapshot_name(&snapshot).map_err(io::Error::other)?;
+            let Some(stop) = may_stop(&mut client, &machine, stop)? else {
+                println!("No snapshot was taken.");
+                return Ok(());
+            };
+            if machine.running && machine.clones {
+                println!("{}", machines::AS_IF_THE_POWER_HAD_GONE);
+            }
+            let job = MachineJob::Snapshot {
+                name: name.clone(),
+                snapshot: snapshot.clone(),
+                stop,
+            };
+            work(&mut client, job)?;
+            println!("{name} has the snapshot {snapshot}.");
+            let config = Config::load(paths).unwrap_or_default();
+            if let Some(folders) = machines::not_in_it(&machines::folders(&machine, &config, home))
+            {
+                println!("{folders}");
+            }
+        }
+        MachineCommand::Snapshots { name } => {
+            let machine = find(&mut client, &name)?;
+            if machine.snapshots.is_empty() {
+                println!("{name} has none: hidecore machine snapshot {name} takes one.");
+                return Ok(());
+            }
+            let lengths = machine.snapshots.iter().map(|one| one.name.len());
+            let widest = lengths.max().unwrap_or(0).max("NAME".len());
+            println!("{:widest$}  {:24}  SIZE", "NAME", "TAKEN");
+            for one in &machine.snapshots {
+                let (taken, size) = (show::moment(one.at), show::Size(one.size));
+                println!("{:widest$}  {taken:24}  {size}", one.name);
+            }
+            println!("{}", machines::SIZES);
+        }
+        MachineCommand::Back {
+            name,
+            snapshot,
+            keep,
+            yes,
+        } => {
+            let machine = find(&mut client, &name)?;
+            let found = machine.snapshots.iter().find(|one| one.name == snapshot);
+            let found = found.ok_or_else(|| {
+                io::Error::other(format!("{name} has no snapshot called {snapshot}"))
+            })?;
+            let keep = keep.then(|| machines::snapshot_name(&machine.snapshots));
+            if keep.is_none() && !yes {
+                println!("{}", show::lost_since(&name, found.at));
+                if !agrees("Go back?")? {
+                    println!("Nothing changed. With --keep it is kept as it is now, too.");
+                    return Ok(());
+                }
+            }
+            let job = MachineJob::Back {
+                name: name.clone(),
+                snapshot: snapshot.clone(),
+                keep: keep.clone(),
+            };
+            work(&mut client, job)?;
+            println!("{name} is as it was at {}.", show::moment(found.at));
+            if let Some(keep) = keep {
+                println!("As it was until now, it is in the snapshot {keep}.");
+            }
+        }
+        MachineCommand::Copy {
+            name,
+            second,
+            from,
+            stop,
+        } => {
+            let machine = find(&mut client, &name)?;
+            check_name(&second).map_err(io::Error::other)?;
+            let stop = match &from {
+                // Nothing is at work with a snapshot.
+                Some(_) => false,
+                None => match may_stop(&mut client, &machine, stop)? {
+                    Some(stop) => stop,
+                    None => {
+                        println!("No machine was made.");
+                        return Ok(());
+                    }
+                },
+            };
+            let job = MachineJob::Copy {
+                name,
+                from,
+                to: second.clone(),
+                stop,
+            };
+            work(&mut client, job)?;
+            println!(
+                "{second} is there. {}\nA shell in it, which starts it: hidecore shell {second}",
+                machines::THE_SAME_IN_BOTH
+            );
+        }
+        MachineCommand::Forget {
+            name,
+            snapshot,
+            yes,
+        } => {
+            find(&mut client, &name)?;
+            if !yes && !agrees(&format!("Delete the snapshot {snapshot} of {name}?"))? {
+                println!("Nothing deleted.");
+                return Ok(());
+            }
+            machines::forget(&mut client, &name, &snapshot)?;
+            println!("{snapshot} is gone.");
+        }
         MachineCommand::Delete { name, yes } => {
-            if !yes && !sure(&name)? {
+            let snapshots = find(&mut client, &name)?.snapshots.len();
+            if !yes && !sure(&name, snapshots)? {
                 println!("Nothing deleted.");
                 return Ok(());
             }
@@ -240,6 +403,48 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
         }
     }
     Ok(())
+}
+
+fn find(client: &mut Client, name: &str) -> io::Result<Machine> {
+    let machines = machines::list(client)?;
+    let machine = machines.into_iter().find(|machine| machine.name == name);
+    machine.ok_or_else(|| io::Error::other(format!("no machine called {name}")))
+}
+
+fn agrees(question: &str) -> io::Result<bool> {
+    print!("{question} [y/N] ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
+}
+
+/// Whether a machine may be shut down while its files are copied, asked where it has to be.
+/// `None`: the user would rather not.
+fn may_stop(client: &mut Client, machine: &Machine, stop: bool) -> io::Result<Option<bool>> {
+    if machine.clones {
+        return Ok(Some(false));
+    }
+    let measured = machines::measure(client, &machine.name)?;
+    let (size, room) = (show::Size(measured.size), show::Size(measured.room));
+    println!("A copy of its files takes {size}. There are {room} to take.");
+    if stop || !machine.running || measured.size > measured.room {
+        // Without the room the engine says so before it stops anything.
+        return Ok(Some(stop || machine.running));
+    }
+    println!("{}", machines::HAS_TO_BE_OFF);
+    if !io::stdin().is_terminal() {
+        return Err(io::Error::other("nobody to ask: with --stop it does so"));
+    }
+    Ok(agrees("Go on?")?.then_some(true))
+}
+
+/// Does it and shows how it goes.
+fn work(client: &mut Client, job: MachineJob) -> io::Result<()> {
+    let mut line = Line::default();
+    let done = machines::work(client, job, |progress| line.show(&progress));
+    line.end();
+    done
 }
 
 /// Sees to user IDs for machines, and has the engine start again with them. `false`
@@ -256,14 +461,8 @@ fn allow(client: &mut Client, paths: &Paths, yes: bool) -> io::Result<bool> {
             machines::ALLOW
         }
     );
-    if !yes {
-        print!("Go on? [y/N] ");
-        io::stdout().flush()?;
-        let mut answer = String::new();
-        io::stdin().read_line(&mut answer)?;
-        if !matches!(answer.trim(), "y" | "Y" | "yes") {
-            return Ok(false);
-        }
+    if !yes && !agrees("Go on?")? {
+        return Ok(false);
     }
     if !set_aside {
         crate::service::set_ids_aside(paths)?;
@@ -279,8 +478,13 @@ fn allow(client: &mut Client, paths: &Paths, yes: bool) -> io::Result<bool> {
     Ok(true)
 }
 
-fn sure(name: &str) -> io::Result<bool> {
-    print!("This deletes {name} and every file in it.\nType its name to go on: ");
+fn sure(name: &str, snapshots: usize) -> io::Result<bool> {
+    let snapshots = match snapshots {
+        0 => String::new(),
+        1 => ", its snapshot".to_owned(),
+        count => format!(", its {count} snapshots"),
+    };
+    print!("This deletes {name}{snapshots} and every file in it.\nType its name to go on: ");
     io::stdout().flush()?;
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;
@@ -343,14 +547,11 @@ pub fn ssh(command: SshCommand, paths: &Paths, home: &Path) -> io::Result<()> {
         return Ok(());
     }
     if !yes {
-        print!(
-            "This puts a line at the top of {file}:\n\n    {}\n\nAdd it? [y/N] ",
+        println!(
+            "This puts a line at the top of {file}:\n\n    {}\n",
             config.line()
         );
-        io::stdout().flush()?;
-        let mut answer = String::new();
-        io::stdin().read_line(&mut answer)?;
-        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+        if !agrees("Add it?")? {
             println!("Nothing changed.");
             return Ok(());
         }

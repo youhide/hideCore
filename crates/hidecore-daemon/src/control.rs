@@ -101,6 +101,21 @@ async fn session<B: Backend>(
                 ClientMessage::NewMachine { machine } => {
                     return machines::make(client, engine, machine, host).await;
                 }
+                ClientMessage::MachineJob { job } => {
+                    return machines::work(client, engine, job, host).await;
+                }
+                ClientMessage::MeasureMachine { name } => {
+                    match machines::measure(engine, name, host).await {
+                        Ok(measured) => ServerMessage::Measured(measured),
+                        Err(error) => ServerMessage::Error {
+                            message: error.to_string(),
+                        },
+                    }
+                }
+                ClientMessage::ForgetSnapshot { name, snapshot } => {
+                    let forget = HostMessage::ForgetSnapshot { name, snapshot };
+                    result(machines::ask(engine, forget).await)
+                }
                 ClientMessage::StartMachine { name } => {
                     result(machines::ask(engine, host.start(&name)).await)
                 }

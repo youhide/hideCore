@@ -95,6 +95,66 @@ pub fn before(root: &Path, ids: &Ids, name: &str) -> io::Result<()> {
     root.write("/etc/hosts", &hosts, 0o644)
 }
 
+/// Has a copy of the machine `first` be one of its own, called `name` and with the machine ID
+/// `id`. Returns whether it had keys for `ssh`, which it needs anew.
+pub fn another(root: &Path, ids: &Ids, first: &str, name: &str, id: &str) -> io::Result<bool> {
+    let files = ids.files(root)?;
+    files.write("/etc/hostname", &format!("{name}\n"), 0o644)?;
+    if let Ok(hosts) = files.read("/etc/hosts") {
+        files.write("/etc/hosts", &hosts_of(&hosts, first, name), 0o644)?;
+    }
+    files.write("/etc/machine-id", &format!("{id}\n"), 0o444)?;
+    // Mostly a link to that one.
+    if files.has("/var/lib/dbus/machine-id") {
+        files.write("/var/lib/dbus/machine-id", &format!("{id}\n"), 0o444)?;
+    }
+    // Two that begin with the same would draw the same numbers and keep the same secrets.
+    for file in [
+        "/var/lib/systemd/random-seed",
+        "/var/lib/systemd/credential.secret",
+        "/var/lib/seedrng/seed.credit",
+        "/var/lib/seedrng/seed.no-credit",
+    ] {
+        files.remove(file)?;
+    }
+    let mut had_keys = false;
+    for kind in ["rsa", "ecdsa", "ed25519", "dsa"] {
+        let key = format!("/etc/ssh/ssh_host_{kind}_key");
+        had_keys |= files.has(&key);
+        files.remove(&key)?;
+        files.remove(&format!("{key}.pub"))?;
+    }
+    Ok(had_keys)
+}
+
+/// The names in `/etc/hosts` with another one for the machine itself. The rest is the user's.
+fn hosts_of(hosts: &str, first: &str, name: &str) -> String {
+    let own = |line: &str| {
+        let address = line.split_whitespace().next().unwrap_or_default();
+        let address = address.parse::<std::net::IpAddr>();
+        address.is_ok_and(|address| address.is_loopback())
+    };
+    hosts
+        .split_inclusive('\n')
+        .map(|line| {
+            if !own(line) {
+                return line.to_owned();
+            }
+            // With the blanks between them as they are.
+            let words = line.split_inclusive(char::is_whitespace);
+            let words = words.map(|word| {
+                let blank = &word[word.trim_end().len()..];
+                if word.trim_end() == first {
+                    format!("{name}{blank}")
+                } else {
+                    word.to_owned()
+                }
+            });
+            words.collect()
+        })
+        .collect()
+}
+
 /// Where the machine's user has its home. A Linux computer's user has theirs at
 /// `/home/NAME`, too, and a machine that is given that folder has it there: one
 /// home for two systems would have both write the same settings and caches.
@@ -164,6 +224,51 @@ mod tests {
     use hidecore_core::machine::DISTROS;
 
     use super::*;
+
+    #[test]
+    fn only_the_machine_itself_has_another_name() {
+        let hosts = "127.0.0.1\tlocalhost\n127.0.1.1  dev dev.local\n# dev\n10.0.0.5 dev\n::1 dev";
+        let wanted = "127.0.0.1\tlocalhost\n127.0.1.1  two dev.local\n# dev\n10.0.0.5 dev\n::1 two";
+        assert_eq!(hosts_of(hosts, "dev", "two"), wanted);
+    }
+
+    #[test]
+    fn a_second_machine_is_another_one() {
+        let place = tempfile::tempdir().unwrap();
+        let root = place.path();
+        let ids = Ids::of(1, false, false);
+        for folder in ["etc/ssh", "var/lib/systemd", "var/lib/dbus"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        before(root, &ids, "dev").unwrap();
+        for file in [
+            "etc/ssh/ssh_host_rsa_key",
+            "etc/ssh/ssh_host_rsa_key.pub",
+            "etc/ssh/sshd_config",
+            "var/lib/systemd/random-seed",
+        ] {
+            fs::write(root.join(file), "the first's").unwrap();
+        }
+        fs::write(root.join("etc/machine-id"), "1\n").unwrap();
+        std::os::unix::fs::symlink("/etc/machine-id", root.join("var/lib/dbus/machine-id"))
+            .unwrap();
+
+        assert!(another(root, &ids, "dev", "two", "2").unwrap());
+        let read = |file| fs::read_to_string(root.join(file)).unwrap();
+        assert_eq!(read("etc/hostname"), "two\n");
+        assert_eq!(read("etc/machine-id"), "2\n");
+        assert!(read("etc/hosts").contains("127.0.1.1\ttwo\n"));
+        assert!(
+            fs::symlink_metadata(root.join("var/lib/dbus/machine-id"))
+                .unwrap()
+                .is_symlink()
+        );
+        assert_eq!(read("etc/ssh/sshd_config"), "the first's");
+        assert_eq!(fs::read_dir(root.join("etc/ssh")).unwrap().count(), 1);
+        assert!(!root.join("var/lib/systemd/random-seed").exists());
+        // Without a server there is nothing to make anew.
+        assert!(!another(root, &ids, "two", "three", "3").unwrap());
+    }
 
     #[test]
     fn who_starts_again_by_its_exit_code() {

@@ -64,7 +64,7 @@ pub enum Does {
 }
 
 type Call = Rc<dyn Fn(&Entity<Store>, &mut Window, &mut App)>;
-type Edit = Rc<dyn Fn(&Entity<Store>, &mut Window, &mut App) -> Entity<AnyForm>>;
+pub type Edit = Rc<dyn Fn(&Entity<Store>, &mut Window, &mut App) -> Entity<AnyForm>>;
 
 /// Something to ask the engine for that no verb stands for.
 #[derive(Clone)]

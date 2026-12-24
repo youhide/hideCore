@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, StreamTarget};
-use hidecore_core::machine::{Choices, Machine, NewMachine, Progress, Session, Share};
+use hidecore_core::machine::{
+    Choices, Machine, MachineJob, Measured, NewMachine, Progress, Session, Share,
+};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{FrameDecoder, ServerMessage, encode};
 use hidecore_platform::ipc::Stream;
@@ -19,7 +21,7 @@ use crate::agent::Agent;
 use crate::control::send;
 use crate::engine::{Backend, Engine};
 use crate::host::HOST;
-use crate::os::Folders;
+use crate::os::{self, Folders};
 use crate::ssh::Ssh;
 
 /// What the host gives machines as they start.
@@ -33,6 +35,8 @@ pub struct ForMachines {
     pub ssh: Option<Ssh>,
     /// Where the engine has this computer's folders.
     pub folders: Option<Folders>,
+    /// hideCore's own folder, with what the engine keeps.
+    pub data: PathBuf,
 }
 
 impl ForMachines {
@@ -203,12 +207,35 @@ pub async fn ask<B: Backend>(engine: &Arc<Engine<B>>, message: HostMessage) -> i
     answer(agent, message).await
 }
 
-async fn answer(mut agent: Agent, message: HostMessage) -> io::Result<()> {
+async fn answer(agent: Agent, message: HostMessage) -> io::Result<()> {
+    match reply(agent, message).await? {
+        AgentMessage::Done => Ok(()),
+        other => Err(io::Error::other(format!("unexpected {other:?}"))),
+    }
+}
+
+async fn reply(mut agent: Agent, message: HostMessage) -> io::Result<AgentMessage> {
     agent.send(&message).await?;
     match agent.next().await? {
-        AgentMessage::Done => Ok(()),
         // In the agent's words, which are for the user.
         AgentMessage::Error { message } => Err(io::Error::other(message)),
+        other => Ok(other),
+    }
+}
+
+/// Adds up what a machine's files take, and what there is. Starts the VM.
+pub async fn measure<B: Backend>(
+    engine: &Arc<Engine<B>>,
+    name: String,
+    host: &ForMachines,
+) -> io::Result<Measured> {
+    let _activity = engine.activity();
+    let agent = Agent::greet(engine.connect(AGENT_PORT).await?).await?;
+    match reply(agent, HostMessage::MeasureMachine { name }).await? {
+        AgentMessage::Measured(Measured { size, room }) => Ok(Measured {
+            size,
+            room: os::room(&host.data).map_or(room, |here| here.min(room)),
+        }),
         other => Err(io::Error::other(format!("unexpected {other:?}"))),
     }
 }
@@ -216,14 +243,40 @@ async fn answer(mut agent: Agent, message: HostMessage) -> io::Result<()> {
 /// Makes a machine and tells the client how it goes. A client that leaves
 /// gives it up.
 pub async fn make<B: Backend>(
-    mut client: Stream,
+    client: Stream,
     engine: &Arc<Engine<B>>,
     mut machine: NewMachine,
     host: &ForMachines,
 ) -> io::Result<()> {
     machine.choices = host.choices(machine.choices);
-    if engine.has_name(&machine.name) {
-        let name = &machine.name;
+    let new = Some(machine.name.clone());
+    follow(client, engine, StreamTarget::NewMachine { machine }, new).await
+}
+
+/// Does something that takes a while with a machine that is there, as [`make`] does.
+pub async fn work<B: Backend>(
+    client: Stream,
+    engine: &Arc<Engine<B>>,
+    job: MachineJob,
+    host: &ForMachines,
+) -> io::Result<()> {
+    let new = match &job {
+        MachineJob::Copy { to, .. } => Some(to.clone()),
+        _ => None,
+    };
+    let room = os::room(&host.data);
+    follow(client, engine, StreamTarget::MachineJob { job, room }, new).await
+}
+
+/// Has the agent do something and tells the client how it goes. `new` is the machine that
+/// it makes, if it makes one.
+async fn follow<B: Backend>(
+    mut client: Stream,
+    engine: &Arc<Engine<B>>,
+    target: StreamTarget,
+    new: Option<String>,
+) -> io::Result<()> {
+    if let Some(name) = new.as_ref().filter(|name| engine.has_name(name)) {
         let message = format!(
             "{name}.{} leads to something in Docker already: give the machine another name",
             hidecore_core::domains::SUFFIX
@@ -231,8 +284,7 @@ pub async fn make<B: Backend>(
         return send(&mut client, &ServerMessage::Error { message }).await;
     }
     let _activity = engine.activity();
-    let name = machine.name.clone();
-    let mut guest = match open(engine, StreamTarget::NewMachine { machine }).await {
+    let mut guest = match open(engine, target).await {
         Ok(guest) => guest,
         Err(error) => {
             let message = error.to_string();
@@ -245,9 +297,11 @@ pub async fn make<B: Backend>(
     loop {
         while let Some(progress) = decoder.next_message().map_err(io::Error::other)? {
             let last = matches!(progress, Progress::Done | Progress::Failed { .. });
-            if progress == Progress::Done {
+            if progress == Progress::Done
+                && let Some(name) = &new
+            {
                 // Each begins without, whatever one of its name had.
-                engine.allow_commands(&name, false)?;
+                engine.allow_commands(name, false)?;
             }
             send(&mut client, &ServerMessage::Progress { progress }).await?;
             if last {
@@ -385,6 +439,8 @@ mod tests {
             choices: Choices::default(),
             ssh: Default::default(),
             commands: false,
+            snapshots: Vec::new(),
+            clones: false,
         }
     }
 
