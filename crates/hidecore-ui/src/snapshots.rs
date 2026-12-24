@@ -295,13 +295,13 @@ impl SnapshotForm {
             (Room::Looking, _) => Some("Looking at how much there is to copy.".to_owned()),
             (_, Some((size, room))) => Some(if size > room {
                 format!(
-                    "A copy of its files takes {}, and there are only {} of the disk to take.",
+                    "A copy of its files takes {}, and the disk has only {} for it.",
                     Size(size),
                     Size(room)
                 )
             } else {
                 format!(
-                    "A copy of its files takes {}. There are {} to take.",
+                    "A copy of its files takes {}. The disk has {} for it.",
                     Size(size),
                     Size(room)
                 )

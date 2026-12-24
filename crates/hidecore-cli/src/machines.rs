@@ -445,7 +445,7 @@ fn may_stop(client: &mut Client, machine: &Machine, stop: bool) -> io::Result<Op
     }
     let measured = machines::measure(client, &machine.name)?;
     let (size, room) = (show::Size(measured.size), show::Size(measured.room));
-    println!("A copy of its files takes {size}. There are {room} to take.");
+    println!("A copy of its files takes {size}. The disk has {room} for it.");
     if stop || !machine.running || measured.size > measured.room {
         // Without the room the engine says so before it stops anything.
         return Ok(Some(stop || machine.running));
