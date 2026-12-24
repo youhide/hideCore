@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = UnixListener::bind(&place)?;
     let (theirs, _ours) = rustix::pipe::pipe()?;
     let context = manager.create_listener(listener.as_fd(), theirs.as_fd(), &queue.handle(), ());
-    context.set_sandbox_engine("br.com.youhide.hidecore".into());
+    context.set_sandbox_engine("io.github.youhide.hidecore".into());
     context.set_app_id("machine".into());
     context.set_instance_id("1".into());
     context.commit();

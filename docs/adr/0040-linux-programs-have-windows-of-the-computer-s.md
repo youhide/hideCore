@@ -41,8 +41,14 @@ Linux desktop to look into, and none is planned: `ssh` and a remote desktop prog
 
 ### 2. Who may open windows
 
-- **A machine may, unless told not to,** by a switch beside its shared folders (`windows`, on). It gives less away
-  than the folders do: a program can open windows, and read the clipboard while one of them has the focus.
+- **A new machine may, unless told not to,** by a switch beside its shared folders (`windows`). It gives less away
+  than the folders do: a program can open windows, and read the clipboard while one of them has the focus. A
+  machine that is made with `--no-share` is to be apart from the computer, and starts with the switch off.
+- **A machine that was there before this came may not,** until the user turns the switch on. Whoever made it did
+  not choose this, and it may run what the user does not trust.
+- **The switch works at once,** with no new start of the machine. Every machine has the folder for the socket, and
+  the socket is in it or is not. Turned off, it takes no window away that is open: it says so, and that a
+  new start does. A shell that is open since before does not know the way: a new one does.
 - **A container only when it is asked for,** like all that a container gets from the computer. The place is in the
   engine, at the same path everywhere:
 
@@ -51,6 +57,7 @@ Linux desktop to look into, and none is planned: `ssh` and a remote desktop prog
   ```
 
 - **Never a pod,** and never a machine that was made light for running something else.
+- **On Windows nobody, until the user says so once** (4).
 - In a machine, `WAYLAND_DISPLAY` is set in every session, and `DISPLAY` once X11 programs work.
 
 ### 3. On Linux: the desktop's own, by the second socket
@@ -67,8 +74,20 @@ Linux desktop to look into, and none is planned: `ssh` and a remote desktop prog
 
 ### 4. On Windows: WSL's own
 
-The box is given the sockets that WSL puts into our distribution. Nothing of ours draws there. What the user turned
-off in `.wslconfig` stays off, and `hidecore status` says so.
+The box is given the sockets that WSL puts into our distribution. Nothing of ours draws there. But WSL then runs a
+display server beside our distribution, which takes memory also while nobody has a window. So from 0.6.1 on
+`/etc/wsl.conf` in our distribution has `guiApplications = false`, and that stays as it is by default:
+
+- **One setting for the computer turns it on,** "Windows of Linux programs" in Settings and `[windows] enabled` in
+  `config.toml`. Until then the switches of the machines are there and say what is missing.
+- **It asks first,** because our distribution has to start again for it: containers and machines stop, and those
+  with a restart policy come back. The daemon writes the line in the distribution, ends that distribution and no
+  other one, and starts it.
+- Turned off, it goes the same way back, and the display server is gone.
+- What the user turned off for all of WSL in `.wslconfig` stays off. We never write that file, and `hidecore status`
+  says that this is why.
+
+On Linux and macOS the setting is there too, and on: nothing runs for it until a program opens a window.
 
 ### 5. On macOS: a compositor in the VM, and a small program that shows its windows
 
@@ -132,8 +151,9 @@ program as more than a window. Second, after Wayland works.
 
 1. **vsock with this load,** and the time from a key to the letter, on both Macs. If a window that scrolls stays
    below 30 pictures a second on the Intel one, tiles have to get smaller before anything else is made.
-2. **Whether WSL's sockets work from inside of our box,** whose mounts and user IDs are its own. For the
-   Windows PC.
+2. **Whether WSL's sockets work from inside of our box,** whose mounts and user IDs are its own, and what WSL's
+   display server takes while no window is open. For the Windows PC. On that one, WSL's compositor crashed again
+   every 102 seconds, with hideCore and without: if that is common, Windows waits.
 3. **User IDs on Linux:** the desktop sees the box's processes with IDs of the user's range. No compositor was
    seen to look at them, and it was not tried with a machine.
 4. **Icons in the Dock.** At first all windows are one program's, hideCore's. One icon for each Linux program needs
