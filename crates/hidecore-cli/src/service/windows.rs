@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::Shutdown;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use hidecore_client::control::Client;
@@ -61,22 +61,22 @@ pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
         .append(true)
         .open(&log)?;
     let begin = said.metadata()?.len();
-    let mut daemon = start_apart(
-        Command::new(app.join("bin").join("hidecored.exe"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(said)
-            // The app's own folder could not be removed while somebody is in it.
-            .current_dir(paths.data_dir.parent().expect("the home folder")),
+    let daemon = start_apart(
+        &app.join("bin").join("hidecored.exe"),
+        &[],
+        // The app's own folder could not be removed while somebody is in it.
+        paths.data_dir.parent().expect("the home folder"),
+        Some(said),
     )?;
     let deadline = Instant::now() + PATIENCE;
     while Client::connect(&paths.control_socket)?.is_none() {
-        if let Some(status) = daemon.try_wait()? {
+        if let Some(code) = daemon.try_wait()? {
             // Another may have been faster, and this one left the pipe to it.
             if Client::is_current(&paths.control_socket) {
                 return Ok(());
             }
-            let why = last_line(&log, begin).unwrap_or_else(|| format!("it ended with {status}"));
+            let why =
+                last_line(&log, begin).unwrap_or_else(|| format!("it ended with exit code {code}"));
             return Err(io::Error::other(why));
         }
         if Instant::now() >= deadline {

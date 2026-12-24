@@ -6,14 +6,11 @@ use std::os::windows::io::{
     AsRawHandle, AsRawSocket, AsSocket, FromRawHandle, IntoRawHandle, OwnedHandle,
 };
 use std::os::windows::process::CommandExt;
-use std::process::{Child, Command};
+use std::process::Command;
 use std::ptr::null_mut;
 
-use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows_sys::Win32::Networking::WinSock::{SO_EXCLUSIVEADDRUSE, SOL_SOCKET, setsockopt};
-use windows_sys::Win32::System::Console::{
-    GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
-};
+use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::IO::CancelSynchronousIo;
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, GetCurrentThreadId, OpenThread, THREAD_TERMINATE,
@@ -33,19 +30,6 @@ pub fn write_errors_to(file: File) -> io::Result<()> {
 /// Has a program of the console open no window for itself, whoever starts it.
 pub fn without_window(command: &mut Command) -> &mut Command {
     command.creation_flags(CREATE_NO_WINDOW)
-}
-
-/// Starts a program that outlives this one and its terminal, without a window.
-///
-/// Whoever reads what this process says waits for the end of everybody who could still
-/// say something there, so the new one does not get to know of it.
-pub fn start_apart(command: &mut Command) -> io::Result<Child> {
-    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-        // SAFETY: the handle is this process's own, or none, which the call refuses.
-        // Programs that are started later still get a copy of it as theirs.
-        unsafe { SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0) };
-    }
-    command.creation_flags(CREATE_NO_WINDOW).spawn()
 }
 
 /// A thread, which may be waiting for what a file or a pipe has to say.

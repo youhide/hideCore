@@ -2,10 +2,10 @@
 //! the engine and this app, puts the new files in the place of the old ones, and opens the
 //! new app. Here it is downloaded, checked and started.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -103,22 +103,23 @@ impl Platform for Installer {
             let mut log = std::ffi::OsString::from("/LOG=");
             log.push(&self.log);
             start_apart(
-                Command::new(new)
-                    .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
-                    .arg(log)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    // Nobody can replace a folder that somebody is in.
-                    .current_dir(app.parent().unwrap_or(app)),
+                new,
+                &[
+                    OsStr::new("/VERYSILENT"),
+                    OsStr::new("/SUPPRESSMSGBOXES"),
+                    OsStr::new("/NORESTART"),
+                    &log,
+                ],
+                // Nobody can replace a folder that somebody is in.
+                app.parent().unwrap_or(app),
+                None,
             )?
             .wait()
         };
         match run() {
-            Ok(status) if status.success() => Ok(()),
-            Ok(status) => Err(Failure::Kept(io::Error::other(format!(
-                "the installer ended with {}: see {}",
-                status.code().unwrap_or(-1),
+            Ok(0) => Ok(()),
+            Ok(code) => Err(Failure::Kept(io::Error::other(format!(
+                "the installer ended with {code}: see {}",
                 self.log.display()
             )))),
             Err(error) => Err(Failure::Kept(error)),

@@ -6,6 +6,7 @@
 
 #![allow(unsafe_code)]
 
+mod apart;
 pub mod console;
 mod desktop;
 mod handle;
@@ -21,11 +22,10 @@ pub mod vsock;
 pub mod window;
 mod zone;
 
+pub use apart::{Child, start_apart};
 pub use desktop::{Changes, Taskbar, reduces_motion};
 pub use job::Job;
-pub use process::{
-    Waiting, hold_alone, start_apart, tell_of_environment, without_window, write_errors_to,
-};
+pub use process::{Waiting, hold_alone, tell_of_environment, without_window, write_errors_to};
 pub use rights::{new_file, only_users};
 pub use trust::trusted;
 pub use user::{environment, is_raised};
