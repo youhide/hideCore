@@ -137,7 +137,7 @@ where
                 Some(Arrived::Cut(error)) => return Err(error),
             };
             if !refused {
-                refused = plain_writer.write_all(&bytes).await.is_err();
+                refused = pass(&mut plain_writer, &bytes).await.is_err();
             }
             waiting.fetch_sub(bytes.len(), Ordering::Relaxed);
             owed += bytes.len();
@@ -213,6 +213,12 @@ where
     );
 }
 
+/// Writes it all, and leaves none of it with a writer that keeps some to itself, as TLS does.
+async fn pass<W: AsyncWrite + Unpin>(writer: &mut W, bytes: &[u8]) -> io::Result<()> {
+    writer.write_all(bytes).await?;
+    writer.flush().await
+}
+
 /// One way, whose end `mine` tells.
 async fn way<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     mut reader: R,
@@ -228,7 +234,7 @@ async fn way<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 let _ = writer.shutdown().await;
                 break true;
             }
-            Ok(read) if writer.write_all(&buffer[..read]).await.is_err() => break false,
+            Ok(read) if pass(&mut writer, &buffer[..read]).await.is_err() => break false,
             Ok(_) => {}
         }
     };
@@ -354,7 +360,7 @@ async fn read_frame<T: AsyncRead + Unpin>(
 #[cfg(test)]
 mod tests {
     use std::pin::Pin;
-    use std::task::{Context, Poll};
+    use std::task::{Context, Poll, ready};
     use std::time::Duration;
 
     use tokio::io::{DuplexStream, duplex};
@@ -602,6 +608,71 @@ mod tests {
         assert_eq!(end.expect("at once").expect("an end"), 0);
         let error = nearer.await.expect("no panic").expect_err("cut short");
         assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+    }
+
+    /// A writer that keeps what it was given until it is told to send it, as TLS may.
+    struct Keeps {
+        kept: Vec<u8>,
+        to: DuplexStream,
+    }
+
+    impl AsyncWrite for Keeps {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.kept.extend_from_slice(bytes);
+            Poll::Ready(Ok(bytes.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            let Self { kept, to } = self.get_mut();
+            while !kept.is_empty() {
+                let sent = ready!(Pin::new(&mut *to).poll_write(cx, kept))?;
+                kept.drain(..sent);
+            }
+            Pin::new(to).poll_flush(cx)
+        }
+
+        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            ready!(self.as_mut().poll_flush(cx))?;
+            Pin::new(&mut self.to).poll_shutdown(cx)
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_is_kept_back_while_it_waits_for_more() {
+        let sent = pattern(50_000);
+        // With `join`, and with the plain side of a relay.
+        for relays in [false, true] {
+            let (to, mut client) = duplex(1000);
+            let (_open, says) = duplex(10);
+            let keeps = tokio::io::join(
+                says,
+                Keeps {
+                    kept: Vec::new(),
+                    to,
+                },
+            );
+            let (mut server, one) = duplex(100_000);
+            if relays {
+                tokio::spawn(relay(keeps, one));
+                for bytes in sent.chunks(CHUNK) {
+                    let header = header(DATA, bytes.len() as u32);
+                    server.write_all(&header).await.expect("writes");
+                    server.write_all(bytes).await.expect("writes");
+                }
+            } else {
+                tokio::spawn(join(one, keeps));
+                server.write_all(&sent).await.expect("writes");
+            }
+            let mut came = vec![0; sent.len()];
+            let all = timeout(Duration::from_secs(5), client.read_exact(&mut came)).await;
+            all.expect("all of it, with the connection still open")
+                .expect("reads");
+            assert!(came == sent);
+        }
     }
 
     /// As on Windows, where the launcher carries the tunnel between two kinds of sockets.
