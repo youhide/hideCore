@@ -229,7 +229,7 @@ mod run {
             () = quit.notified() => {}
         }
         log!("stopping");
-        let stopped = engine.stop().await;
+        let stopped = engine.end().await;
         engine.leave();
         for socket in [
             &paths.docker_socket,
