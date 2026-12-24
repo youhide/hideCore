@@ -326,10 +326,13 @@ async fn run<B: Backend>(
         .await?;
     if worked.is_ok() && engine.is_ending() {
         // The next daemon does the rest: see `resume`.
-        return Err(io::Error::other(
-            "the space is given back, and hideCore stops now, as it was told to. When it starts \
-             again, it looks whether all is there, and only then deletes the copy",
-        ));
+        let mut ends =
+            "the space is given back, and hideCore stops now, as it was told to".to_owned();
+        if copy.is_some() {
+            ends += ". When it starts again, it looks whether all is there, and only then deletes \
+                     the copy";
+        }
+        return Err(io::Error::other(ends));
     }
     // Also after a failure: the disk is as it was, or WSL's to answer for.
     step(tell, STARTING);
@@ -969,6 +972,12 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_daemon_that_ends_leaves_the_rest_to_the_next() {
+        for copies in [true, false] {
+            ends_in_the_middle(copies).await;
+        }
+    }
+
+    async fn ends_in_the_middle(copies: bool) {
         let (backend, engine) = engine("", vec![kept(&["one"])]);
         let ends = engine.clone();
         let runtime = tokio::runtime::Handle::current();
@@ -979,11 +988,12 @@ mod tests {
                 std::thread::yield_now();
             }
         }));
-        let why = compact(&backend, &engine, true).await.unwrap_err();
+        let why = compact(&backend, &engine, copies).await.unwrap_err();
         assert!(why.contains("hideCore stops now"), "{why}");
-        assert!(copy_of(&backend));
-        let noted = backend.copied().unwrap().unwrap();
-        assert_eq!(noted.stage, Stage::Compacted);
+        assert_eq!(why.contains("the copy"), copies, "{why}");
+        assert_eq!(copy_of(&backend), copies);
+        let noted = backend.copied().unwrap().map(|noted| noted.stage);
+        assert_eq!(noted, copies.then_some(Stage::Compacted));
     }
 
     /// As when the system tells it to, which asks nobody.
