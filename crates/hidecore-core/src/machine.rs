@@ -223,6 +223,9 @@ pub struct Choices {
     /// Whether its programs can open windows on this computer's desktop (ADR 0040). Not
     /// for a machine that was made before there was the choice.
     pub windows: bool,
+    /// Whether it gets `/dev/kvm`, to run virtual machines of its own (ADR 0041). It counts
+    /// from its next start.
+    pub virtual_machines: bool,
 }
 
 impl Choices {
@@ -242,6 +245,7 @@ impl Default for Choices {
             ports: true,
             keep_running: None,
             windows: false,
+            virtual_machines: false,
         }
     }
 }

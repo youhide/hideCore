@@ -1,6 +1,11 @@
 //! Whether containers may open the computer's `/dev/kvm`, which those that ask for it get as
 //! it is (ADR 0028). Root of a container is the user, but without the user's groups: a device
 //! that is only open to the group `kvm` refuses it, although it lets the user in.
+//!
+//! And whether Linux machines may, which get it by a switch (ADR 0041). On Linux their users
+//! are others to the computer, so it lets them in only if it lets everybody in.
+
+use serde::{Deserialize, Serialize};
 
 pub const DEVICE: &str = "/dev/kvm";
 
@@ -25,6 +30,11 @@ pub struct Device<'a> {
 }
 
 impl Device<'_> {
+    /// Whether every user may read and write it.
+    pub fn lets_everybody(&self) -> bool {
+        self.mode & BOTH == BOTH
+    }
+
     /// Whether a process of `user` that is in no group but `group` may read and write it.
     pub fn lets(&self, user: u32, group: u32) -> bool {
         let may = |bits: u32| bits & BOTH == BOTH;
@@ -76,6 +86,62 @@ pub const REFUSED: &str = "A container that asks for /dev/kvm cannot open it: co
     get your groups, and it is not open to you yourself. `sudo setfacl -m u:$USER:rw /dev/kvm` \
     changes that at once, until this computer restarts.";
 
+/// Why a Linux machine cannot run virtual machines on this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lacks {
+    /// There is no device that works, on Linux.
+    Device,
+    /// The device is there, but not for every user.
+    Permission,
+    /// The VM of WSL has none.
+    Wsl,
+    /// macOS offers it to nobody on this processor.
+    Intel,
+    /// It could be, and hideCore does not do it yet.
+    Mac,
+}
+
+/// What an administrator would do about [`Lacks::Permission`].
+pub const OPEN_TO_ALL: [&str; 3] = [
+    "echo 'KERNEL==\"kvm\", MODE=\"0666\"' | sudo tee /etc/udev/rules.d/99-kvm.rules",
+    "sudo udevadm control --reload",
+    "sudo udevadm trigger --name-match=kvm",
+];
+
+impl Lacks {
+    pub fn why(self) -> &'static str {
+        match self {
+            Self::Device => {
+                "This computer has no /dev/kvm that works. Its processor lacks what virtual \
+                 machines need, or it is turned off in the firmware (BIOS)."
+            }
+            Self::Permission => {
+                "On this computer /dev/kvm is for a group only, and the users of a Linux machine \
+                 are not in it. An administrator can open it with the commands below: to every \
+                 user of the computer, not only to you."
+            }
+            Self::Wsl => {
+                "The VM of WSL has no /dev/kvm. That takes Windows 11, a processor that can, and \
+                 no `nestedVirtualization=false` in .wslconfig."
+            }
+            Self::Intel => {
+                "macOS does not let virtual machines run in another on a Mac with an Intel \
+                 processor."
+            }
+            Self::Mac => "hideCore cannot do this on a Mac yet.",
+        }
+    }
+
+    /// The commands that [`Self::why`] speaks of.
+    pub fn commands(self) -> &'static [&'static str] {
+        match self {
+            Self::Permission => &OPEN_TO_ALL,
+            _ => &[],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +171,26 @@ mod tests {
             ..device(0o600, None)
         };
         assert!(own.lets(USER, USER) && !own.lets(1001, 1001));
+    }
+
+    #[test]
+    fn a_machine_gets_in_only_with_everybody() {
+        assert!(device(0o666, None).lets_everybody());
+        for mode in [0o660, 0o664, 0o600] {
+            assert!(!device(mode, None).lets_everybody());
+        }
+        // Only where there is something to do are there commands.
+        let all = [
+            Lacks::Device,
+            Lacks::Permission,
+            Lacks::Wsl,
+            Lacks::Intel,
+            Lacks::Mac,
+        ];
+        for lacks in all {
+            let speaks_of_them = lacks.why().contains("commands below");
+            assert_eq!(speaks_of_them, !lacks.commands().is_empty(), "{lacks:?}");
+        }
     }
 
     #[test]

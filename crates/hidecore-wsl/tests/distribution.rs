@@ -201,7 +201,10 @@ fn launcher(state: &Path, args: &[&str], note: impl Fn(&str)) -> ExitCode {
             Ask::Start { .. } if state.join("no-box").exists() => Answer::Failed {
                 why: "no box today".into(),
             },
-            Ask::Start { .. } => Answer::Ready { place: place() },
+            Ask::Start { .. } => Answer::Ready {
+                place: place(),
+                kvm: true,
+            },
             Ask::Pause | Ask::Resume => Answer::Done,
             Ask::Usage => Answer::Usage {
                 usage: Some(VmUsage { memory: 7, cpu: 9 }),

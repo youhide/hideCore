@@ -296,10 +296,11 @@ impl Distribution {
                 vm: String::new(),
                 ports: Vec::new(),
             },
+            kvm: false,
         };
         match answer {
-            Ok(Answer::Ready { place }) => {
-                held.place = place;
+            Ok(Answer::Ready { place, kvm }) => {
+                (held.place, held.kvm) = (place, kvm);
                 Ok(Some(held))
             }
             other => {
@@ -447,9 +448,15 @@ pub struct Held {
     child: Mutex<Child>,
     line: Mutex<Line>,
     place: Place,
+    kvm: bool,
 }
 
 impl Held {
+    /// Whether it has a `/dev/kvm`.
+    pub fn kvm(&self) -> bool {
+        self.kvm
+    }
+
     /// Where its agent answers.
     pub fn place(&self) -> &Place {
         &self.place

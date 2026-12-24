@@ -40,3 +40,12 @@ root is nobody there.
 
 A whole Linux in QEMU with KVM, within a machine within an emulated computer, did not get to the end of its start in
 100 s, with KVM or without. That is the emulation twice over, and says nothing.
+
+Once hideCore had the switch, the same again on emulated computers:
+
+- **Fedora 45:** no device before, and none in a machine that ran when it was turned on. After its next start a program that
+  asks KVM for a VM ran one, as the machine's user and as root. With nested pages, which QEMU does not emulate to the
+  end, the computer's kernel panicked a while after a VM had run there. Without them (`npt=0`) it went on.
+- **Debian 13,** where the device is for its group: refused, with the commands. After these commands it could be turned on at
+  once, without a new start of hideCore.
+- **Not on Windows:** there the way to the device was only compiled.

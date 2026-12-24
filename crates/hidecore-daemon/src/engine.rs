@@ -18,6 +18,7 @@ use hidecore_core::disk::STAYS;
 use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::kubernetes::Kubernetes;
+use hidecore_core::kvm::Lacks;
 use hidecore_core::machine;
 use hidecore_core::model::{
     Certificates, EngineState, Environment, EnvironmentKind, Https, LostPort, Status, VmUsage,
@@ -67,6 +68,11 @@ pub trait Backend: Send + Sync + 'static {
     /// Whether this computer has a `/dev/kvm` that refuses containers now.
     fn kvm_refuses(&self) -> bool {
         false
+    }
+
+    /// Why Linux machines cannot run virtual machines here now, if that is known.
+    fn lacks_kvm(&self) -> Option<Lacks> {
+        None
     }
 }
 
@@ -222,6 +228,7 @@ impl<B: Backend> Engine<B> {
             lacking: self.backend.lacking(),
             most_files: self.backend.most_files(),
             kvm_refuses: self.backend.kvm_refuses(),
+            lacks_kvm: self.backend.lacks_kvm(),
             compacting: self.aside.borrow().is_some(),
             waits: self.waits.borrow().clone(),
             no_windows: self.no_windows.borrow().clone(),
@@ -229,6 +236,24 @@ impl<B: Backend> Engine<B> {
             vm: None,
             kubernetes: self.kubernetes.borrow().clone(),
         }
+    }
+
+    /// Fails if a Linux machine is to have virtual machines and cannot. One that has them
+    /// already may keep the choice, so that others can be made.
+    pub fn may_choose(&self, name: &str, choices: &machine::Choices) -> io::Result<()> {
+        if !choices.virtual_machines {
+            return Ok(());
+        }
+        let machines = self.machines.borrow();
+        let before = machines.iter().find(|machine| machine.name == name);
+        if before.is_some_and(|machine| machine.choices.virtual_machines) {
+            return Ok(());
+        }
+        let Some(lacks) = self.backend.lacks_kvm() else {
+            return Ok(());
+        };
+        let words = [&[lacks.why()], lacks.commands()].concat();
+        Err(io::Error::other(words.join("\n")))
     }
 
     /// The status with what the VM uses, which takes a moment to find out.
@@ -989,6 +1014,7 @@ pub(crate) mod tests {
         pub boots: AtomicUsize,
         /// The Linux machines that its agent has.
         pub machines: Arc<std::sync::Mutex<Vec<machine::Machine>>>,
+        pub lacks_kvm: std::sync::Mutex<Option<Lacks>>,
     }
 
     pub struct FakeMachine {
@@ -1007,6 +1033,10 @@ pub(crate) mod tests {
                 running: Arc::new(AtomicBool::new(true)),
                 paused: AtomicBool::new(false),
             })
+        }
+
+        fn lacks_kvm(&self) -> Option<Lacks> {
+            *self.lacks_kvm.lock().unwrap()
         }
     }
 
@@ -1359,6 +1389,29 @@ pub(crate) mod tests {
         assert_eq!(live(Some((false, 0))).await, (1, true));
         assert_eq!(live(Some((true, 0))).await, (1, false));
         assert_eq!(live(None).await, (0, false));
+    }
+
+    #[tokio::test]
+    async fn virtual_machines_are_chosen_only_where_they_can_run() {
+        let backend = Arc::new(FakeBackend::default());
+        let engine = Engine::new(backend.clone());
+        let with = |virtual_machines| machine::Choices {
+            virtual_machines,
+            ..Default::default()
+        };
+        assert!(engine.may_choose("ubuntu", &with(true)).is_ok());
+        *backend.lacks_kvm.lock().unwrap() = Some(Lacks::Permission);
+        let refused = engine.may_choose("ubuntu", &with(true)).unwrap_err();
+        assert!(refused.to_string().contains("udevadm"), "{refused}");
+        assert!(engine.may_choose("ubuntu", &with(false)).is_ok());
+        // From when it could: its other choices can still be made.
+        let dev = machine::Machine {
+            choices: with(true),
+            ..a_machine(false)
+        };
+        engine.machines.send_replace(vec![dev]);
+        assert!(engine.may_choose("ubuntu", &with(true)).is_ok());
+        assert!(engine.may_choose("other", &with(true)).is_err());
     }
 
     #[tokio::test(flavor = "multi_thread")]

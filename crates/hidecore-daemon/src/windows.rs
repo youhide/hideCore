@@ -6,11 +6,13 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use hidecore_core::config::Config;
 use hidecore_core::drives;
 use hidecore_core::guest::{BootConfig, BootShare};
+use hidecore_core::kvm::Lacks;
 use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
 use hidecore_core::wsl::{Ask, Folder, Place, Room};
@@ -36,6 +38,8 @@ pub struct Host {
     folder: PathBuf,
     start: Ask,
     console: PathBuf,
+    /// Whether the box has a `/dev/kvm`, since it started first.
+    kvm: Mutex<Option<bool>>,
 }
 
 impl Host {
@@ -49,6 +53,7 @@ impl Host {
             start: start(config, paths),
             folder: paths.wsl_dir(),
             console: logs.join("console.log"),
+            kvm: Mutex::default(),
         })
     }
 }
@@ -103,8 +108,16 @@ impl Backend for Host {
             log!("{why}");
             waits.send_replace(Some(why));
         };
-        self.distribution
-            .start(&self.start, &self.console, &mut tell)
+        let held = self
+            .distribution
+            .start(&self.start, &self.console, &mut tell)?;
+        *self.kvm.lock().expect("never poisoned") = Some(held.kvm());
+        Ok(held)
+    }
+
+    fn lacks_kvm(&self) -> Option<Lacks> {
+        let has = *self.kvm.lock().expect("never poisoned");
+        has.is_some_and(|has| !has).then_some(Lacks::Wsl)
     }
 }
 

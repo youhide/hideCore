@@ -395,8 +395,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] Snapshots and clones, of machines first and then of volumes
       ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)). *The first step is
       there: snapshot, back, copy and forget, for machines, in the command line and the app. Tried
-      in QEMU on Debian 13 (ext4, copies) and Fedora 45 (Btrfs, clones); not yet on a Mac. The
-      Mac's disk that clones is next, then volumes.*
+      in QEMU on Debian 13 (ext4, copies) and Fedora 45 (Btrfs, clones), and on an Intel Mac (ext4,
+      copies), also when it is given up or killed in the middle. The Mac's disk that clones is
+      next, then volumes.*
 - [ ] Kubernetes (k3s) as an environment, off until asked for
       ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)).
 - [ ] Remote engines over SSH, in the app and through a context of their own. hideOS's
@@ -405,8 +406,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)).
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full
       speed ([ADR 0041](adr/0041-virtual-machines-in-containers-and-machines.md)).
-      Containers have it on Windows and Linux. Missing: machines there, and Macs with an M3
-      or newer. *Tried on Fedora 45: a container with `--device /dev/kvm` ran a small VM, one
+      Containers have it on Windows and Linux, and machines by a switch of their own. Missing:
+      Macs with an M3 or newer. *The switch was tried on Fedora 45, Debian 13 and in the app
+      on Linux, and not on Windows. Tried on Fedora 45: a container with `--device /dev/kvm` ran a small VM, one
       without it had no device and could make none, and with the device closed to the user
       hideCore started without it.*
 - [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in

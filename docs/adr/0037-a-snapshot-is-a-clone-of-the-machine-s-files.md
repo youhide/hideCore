@@ -287,5 +287,10 @@ text in Settings says so.
   machine was whole and ran again each time. On a full disk (ext4) all three were refused before
   anything stopped.
 - The agent's copy cloned 40,000 files in 0.8 to 1.0 s, on XFS and on Btrfs, on a cloud VM.
-- Not tried: any of this on a Mac or on arm64, XFS after a crash or on a full disk. The conversion in place was left out on purpose: it could
-  not have changed the decision.
+- On an Intel Mac (ext4, everything copied): Alpine and Ubuntu, there and back, a copy of each, and a
+  copy of a snapshot. The files, their owners, hard links and holes were the same, and each copy had
+  its own name and machine ID. Without room all was refused before the machine stopped. The client
+  given up and the daemon killed while files were copied, and killed at five moments of a way back: the
+  machine was whole each time, and nothing of the unfinished copy stayed on the disk.
+- Not tried: arm64, XFS after a crash or on a full disk. The conversion in place was left out on
+  purpose: it could not have changed the decision.

@@ -243,12 +243,16 @@ pub async fn measure<B: Backend>(
 /// Makes a machine and tells the client how it goes. A client that leaves
 /// gives it up.
 pub async fn make<B: Backend>(
-    client: Stream,
+    mut client: Stream,
     engine: &Arc<Engine<B>>,
     mut machine: NewMachine,
     host: &ForMachines,
 ) -> io::Result<()> {
     machine.choices = host.choices(machine.choices);
+    if let Err(error) = engine.may_choose(&machine.name, &machine.choices) {
+        let message = error.to_string();
+        return send(&mut client, &ServerMessage::Error { message }).await;
+    }
     let new = Some(machine.name.clone());
     follow(client, engine, StreamTarget::NewMachine { machine }, new).await
 }

@@ -102,6 +102,9 @@ pub enum Answer {
     /// The box runs, and its agent answers at this place.
     Ready {
         place: Place,
+        /// Whether the box has a `/dev/kvm`.
+        #[serde(default)]
+        kvm: bool,
     },
     Done,
     Usage {
@@ -136,10 +139,10 @@ mod tests {
             vm: "id".into(),
             ports: vec![(1024, 50_123)],
         };
-        let ready = serde_json::to_string(&Answer::Ready { place }).expect("serializes");
+        let ready = serde_json::to_string(&Answer::Ready { place, kvm: true }).expect("serializes");
         assert_eq!(
             ready,
-            r#"{"type":"ready","place":{"over":"vsock","vm":"id","ports":[[1024,50123]]}}"#
+            r#"{"type":"ready","place":{"over":"vsock","vm":"id","ports":[[1024,50123]]},"kvm":true}"#
         );
         let back: Answer = serde_json::from_str(&ready).expect("parses");
         assert!(

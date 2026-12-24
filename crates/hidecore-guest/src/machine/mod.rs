@@ -15,6 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::desktop::For;
+use hidecore_core::kvm;
 use hidecore_core::machine::{
     Archive, Choices, Machine, NewMachine, Progress, Rest, STEPS, Share, Ssh, check_name, find,
 };
@@ -283,7 +284,7 @@ impl Machines {
         }
         // Open to every user, as on any Linux: what they do there is their own
         // machine's. There is no udev in the VM to say so.
-        for device in ["/dev/fuse", "/dev/net/tun"] {
+        for device in ["/dev/fuse", "/dev/net/tun", kvm::DEVICE] {
             // In the box they are the computer's, which has one.
             if Path::new(device).exists() && !boxed() {
                 fs::set_permissions(device, fs::Permissions::from_mode(0o666))?;
@@ -488,6 +489,7 @@ impl Machines {
             shares: Vec::new(),
             hidden: Vec::new(),
             address: net::Address::new(net::bridge()?, number),
+            kvm: false,
             system: None,
             script,
         };
@@ -557,14 +559,13 @@ impl Machines {
     fn start_locked(self: &Arc<Self>, kept: &Arc<Kept>, given: Given) -> io::Result<Running> {
         let settings = &kept.settings;
         let name = &settings.name;
-        let own = kept
-            .later
-            .lock()
-            .expect("never poisoned")
-            .choices
-            .shares
-            .clone();
+        let choices = kept.later.lock().expect("never poisoned").choices.clone();
+        let virtual_machines = choices.virtual_machines;
+        let own = choices.shares;
         let shares = own.unwrap_or_else(|| given.shares.clone());
+        if virtual_machines && !Path::new(kvm::DEVICE).exists() {
+            log!("machine {name}: there is no {} to give it", kvm::DEVICE);
+        }
         if settings.number >= ids::room(boxed())? {
             return Err(io::Error::other(subids::MISSING));
         }
@@ -579,6 +580,7 @@ impl Machines {
             shares,
             hidden: given.hidden.clone(),
             address: net::Address::new(net::bridge()?, settings.number),
+            kvm: virtual_machines,
             system: Some(settings.id.clone()),
             script: String::new(),
         };

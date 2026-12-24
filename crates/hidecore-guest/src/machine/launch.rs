@@ -58,6 +58,9 @@ pub struct Launch {
     #[serde(default)]
     pub hidden: Vec<String>,
     pub address: Address,
+    /// Whether it gets `/dev/kvm`.
+    #[serde(default)]
+    pub kvm: bool,
     /// The machine's ID, for its init. `None` runs `script` instead.
     pub system: Option<String>,
     /// What `/bin/sh` runs as PID 1 when there is no init yet.
@@ -333,9 +336,10 @@ fn build(launch: &Launch) -> io::Result<()> {
     for name in ["pts", "shm", "mqueue", "net"] {
         fs::create_dir(format!("{dev}/{name}"))?;
     }
-    for name in [
+    let devices = [
         "null", "zero", "full", "random", "urandom", "tty", "fuse", "net/tun",
-    ] {
+    ];
+    for name in devices.into_iter().chain(launch.kvm.then_some("kvm")) {
         let device = Path::new("/dev").join(name);
         if device.exists() {
             fs::File::create(format!("{dev}/{name}"))?;

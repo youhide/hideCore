@@ -333,6 +333,8 @@ struct Held {
     vm: String,
     cgroup: PathBuf,
     door: PathBuf,
+    /// Whether the box has a `/dev/kvm`.
+    kvm: bool,
 }
 
 /// All that takes root, and the box. Whoever comes back from here with one is root no more.
@@ -361,10 +363,11 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
     let (data, run) = (room.join("data"), room.join("run"));
     remove(&run)?;
     folder(room, 0, 0o755)?;
-    if let Err(error) = own_kvm(room) {
+    let kvm = own_kvm(room).unwrap_or_else(|error| {
         // Everything else works without it.
         log!("box: {error}");
-    }
+        false
+    });
     let door = run.join(DOOR);
     for path in [&data, &run, &door] {
         folder(path, OWNER, 0o700)?;
@@ -398,7 +401,12 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    let held = Held { vm, cgroup, door };
+    let held = Held {
+        vm,
+        cgroup,
+        door,
+        kvm,
+    };
     Ok((held, child))
 }
 
@@ -562,21 +570,24 @@ fn mount_drive(folder: &Folder, target: &Path) -> io::Result<()> {
     ))
 }
 
-/// Gives the box's owner a `/dev/kvm`, if the VM's kernel has one.
+/// Gives the box a `/dev/kvm`, if the VM's kernel has one, and returns whether it does. It is open
+/// to every user: Linux machines have others than the box, and nobody else reaches it (ADR 0041).
 ///
 /// All of the user's distributions have one `/dev` between them: another owner of the device in
 /// it would be another in each. So this makes a device of its own, and puts it over that one in
 /// this distribution's mounts, which are its own.
-fn own_kvm(room: &Path) -> io::Result<()> {
+fn own_kvm(room: &Path) -> io::Result<bool> {
     let device = Path::new(kvm::DEVICE);
     let there = match fs::metadata(device) {
         Ok(there) => there,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(failed(device.display(), error)),
     };
     if there.uid() == OWNER {
-        // From a launcher before this one.
-        return Ok(());
+        // From a launcher before this one, which may have kept it to the owner.
+        fs::set_permissions(device, fs::Permissions::from_mode(0o666))
+            .map_err(|error| failed(device.display(), error))?;
+        return Ok(true);
     }
     let made = (|| {
         // On the distribution's disk: WSL lets nobody open a device in `/run`.
@@ -588,8 +599,10 @@ fn own_kvm(room: &Path) -> io::Result<()> {
         let mode = Mode::from_raw_mode(0o600);
         mknodat(CWD, &own, FileType::CharacterDevice, mode, there.rdev())?;
         chown(&own, Some(OWNER), Some(OWNER))?;
+        // Whatever the umask is.
+        fs::set_permissions(&own, fs::Permissions::from_mode(0o666))?;
         mount_bind(&own, device)?;
-        Ok(())
+        Ok(true)
     })();
     made.map_err(|error: io::Error| failed(device.display(), error))
 }
@@ -621,6 +634,7 @@ impl Held {
                 vm: self.vm.clone(),
                 ports,
             },
+            kvm: self.kvm,
         });
         match ready {
             Ok(ready) => answer(&ready)?,
