@@ -19,7 +19,9 @@ use crate::scroll_bar;
 use crate::shown;
 use crate::theme::Colors;
 use crate::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use hidecore_client::remote::{Answer, LONGEST};
 use line::{By, Line, To};
+use zeroize::Zeroizing;
 
 const CONTEXT: &str = "TextField";
 const CARET: (Pixels, Pixels) = (px(1.5), px(16.));
@@ -129,8 +131,9 @@ pub enum TextFieldEvent {
 
 pub struct TextField {
     line: Line,
-    /// The text that was told of last.
+    /// The text that was told of last, or for a secret how often it had changed.
     told: String,
+    told_changes: u64,
     /// What a screen reader calls it, and what it shows while empty.
     placeholder: SharedString,
     is_search: bool,
@@ -168,7 +171,7 @@ impl TextField {
                 this.line.unmark();
                 this.changed(cx);
                 draw_again(window, cx);
-                if this.edited {
+                if this.edited && !this.line.is_secret() {
                     this.edited = false;
                     cx.emit(TextFieldEvent::Confirmed);
                 }
@@ -186,6 +189,7 @@ impl TextField {
         Self {
             line: Line::new(text),
             told: text.to_owned(),
+            told_changes: 0,
             placeholder: placeholder.into(),
             is_search: false,
             focus_handle,
@@ -206,6 +210,22 @@ impl TextField {
             is_search: true,
             ..self
         }
+    }
+
+    /// Makes it one for what nobody may see: it shows dots, gives nothing to the clipboard
+    /// or to the system, and is not confirmed by the keyboard's going elsewhere.
+    pub fn into_secret(self) -> Self {
+        Self {
+            line: Line::secret(LONGEST),
+            ..self
+        }
+    }
+
+    /// Takes the secret out of the field.
+    pub fn take(&mut self, cx: &mut Context<Self>) -> Answer {
+        let secret = std::mem::replace(&mut self.line, Line::secret(LONGEST));
+        cx.notify();
+        Answer::typed(secret.text())
     }
 
     pub fn text(&self) -> &str {
@@ -248,8 +268,15 @@ impl TextField {
     /// Draws it again, and tells of another text, but not of one still being composed.
     fn changed(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if self.line.marked().is_none() && self.line.text() != self.told {
-            self.told = self.line.text().to_owned();
+        let is_another = match self.line.is_secret() {
+            true => self.line.changes() != self.told_changes,
+            false => self.line.text() != self.told,
+        };
+        if self.line.marked().is_none() && is_another {
+            self.told_changes = self.line.changes();
+            if !self.line.is_secret() {
+                self.told = self.line.text().to_owned();
+            }
             self.edited = true;
             cx.emit(TextFieldEvent::Edited);
         }
@@ -261,6 +288,8 @@ impl TextField {
             Some(Key::Go(to)) => self.line.go(to, keystroke.modifiers.shift),
             Some(Key::Delete(to)) => self.line.delete(to),
             None => match keystroke.key.as_str() {
+                // The next question may be there already, and wants an answer of its own.
+                "enter" if self.line.is_secret() && event.is_held => {}
                 "enter" => {
                     self.line.unmark();
                     self.changed(cx);
@@ -281,12 +310,15 @@ impl TextField {
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         let selected = self.line.selected();
-        if !selected.is_empty() {
+        if !selected.is_empty() && !self.line.is_secret() {
             cx.write_to_clipboard(ClipboardItem::new_string(selected.to_owned()));
         }
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.line.is_secret() {
+            return;
+        }
         self.copy(&Copy, window, cx);
         self.line.paste("");
         self.changed(cx);
@@ -294,7 +326,8 @@ impl TextField {
 
     fn paste_text(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
-        let text = one_line(&text.unwrap_or_default());
+        let text = Zeroizing::new(text.unwrap_or_default());
+        let text = Zeroizing::new(one_line(&text));
         if !text.is_empty() {
             self.line.paste(&text);
             self.changed(cx);
@@ -323,14 +356,13 @@ impl TextField {
             return 0;
         };
         let x = x - origin.x;
-        let end = self.line.text().len();
         let place = if caret {
             drawn.closest_index_for_x(x)
         } else {
-            drawn.index_for_x(x).unwrap_or(end)
+            drawn.index_for_x(x).unwrap_or(usize::MAX)
         };
         // While it is empty, what is drawn is the placeholder.
-        place.min(end)
+        self.line.behind_shown(place)
     }
 
     fn on_mouse_down(
@@ -372,7 +404,7 @@ impl TextField {
 
     /// Lays out what shows, scrolled to where the caret is in sight.
     fn lay_out(&mut self, bounds: Bounds<Pixels>, window: &Window, colors: Colors) {
-        let text = self.line.text();
+        let text = self.line.shown();
         let style = window.text_style();
         let run = |len, underlined: bool, color| TextRun {
             len,
@@ -391,20 +423,21 @@ impl TextField {
             (shown, vec![run])
         } else {
             let marked = self.line.marked().unwrap_or(0..0);
+            let marked = self.line.to_shown(marked.start)..self.line.to_shown(marked.end);
             let runs = [
                 run(marked.start, false, colors.text),
                 run(marked.len(), true, colors.text),
                 run(text.len() - marked.end, false, colors.text),
             ];
             let runs = runs.into_iter().filter(|run| run.len > 0).collect();
-            (SharedString::from(text.to_owned()), runs)
+            (SharedString::from(text.to_string()), runs)
         };
         let size = style.font_size.to_pixels(window.rem_size());
         let drawn = window.text_system().shape_line(shown, size, &runs, None);
         self.offset = if text.is_empty() || !self.focus_handle.is_focused(window) {
             px(0.)
         } else {
-            let caret = drawn.x_for_index(self.line.caret());
+            let caret = drawn.x_for_index(self.line.to_shown(self.line.caret()));
             let (view, whole) = (bounds.size.width, drawn.width() + CARET.0);
             let offset = self.offset.max(caret + CARET.0 - view).min(caret);
             offset.min(whole - view).max(px(0.))
@@ -432,6 +465,7 @@ impl TextField {
         let part = |left, width| Bounds::new(point(origin.x + left, top), size(width, CARET.1));
         let focused = self.focus_handle.is_focused(window);
         let selection = self.line.selection();
+        let selection = self.line.to_shown(selection.start)..self.line.to_shown(selection.end);
         if focused && !selection.is_empty() {
             let left = drawn.x_for_index(selection.start);
             let width = drawn.x_for_index(selection.end) - left;
@@ -439,7 +473,7 @@ impl TextField {
         }
         drawn.paint(*origin, height, TextAlign::Left, None, window, cx)?;
         if focused && selection.is_empty() {
-            let left = match self.line.caret() {
+            let left = match self.line.to_shown(self.line.caret()) {
                 0 => px(0.),
                 caret => drawn.x_for_index(caret),
             };
@@ -457,6 +491,10 @@ impl EntityInputHandler for TextField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
+        // What the system reads it for, such as a dictionary, is no use of a secret.
+        if self.line.is_secret() {
+            return None;
+        }
         let range = self.line.range_from_utf16(range);
         *adjusted = Some(self.line.range_to_utf16(range.clone()));
         Some(self.line.text()[range].to_owned())
@@ -505,7 +543,7 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let typed = one_line(text);
+        let typed = Zeroizing::new(one_line(text));
         // A key that types nothing deletes nothing.
         if typed.is_empty() && !text.is_empty() {
             return;
@@ -524,7 +562,7 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let text = one_line(text);
+        let text = Zeroizing::new(one_line(text));
         let range = range.map(|range| self.line.range_from_utf16(range));
         let selection = selection.map(|selection| line::range_from_utf16(&text, selection));
         self.line.compose(range, &text, selection);
@@ -546,8 +584,8 @@ impl EntityInputHandler for TextField {
             at => origin.x + drawn.x_for_index(at),
         };
         Some(Bounds::from_corners(
-            point(x(range.start), bounds.top()),
-            point(x(range.end), bounds.bottom()),
+            point(x(self.line.to_shown(range.start)), bounds.top()),
+            point(x(self.line.to_shown(range.end)), bounds.bottom()),
         ))
     }
 
@@ -569,13 +607,13 @@ impl Render for TextField {
         let focus_handle = self.focus_handle.clone();
         let laid_out = entity.clone();
         scroll_bar::shown_with_keyboard(div().id("text-field"))
-            .role(if self.is_search {
-                Role::SearchInput
-            } else {
-                Role::TextInput
+            .role(match (self.is_search, self.line.is_secret()) {
+                (true, _) => Role::SearchInput,
+                (_, true) => Role::PasswordInput,
+                _ => Role::TextInput,
             })
             .aria_label(self.placeholder.clone())
-            .aria_value(self.line.text().to_owned())
+            .aria_value(self.line.shown().into_owned())
             .track_focus(&self.focus_handle)
             .key_context(CONTEXT)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -726,6 +764,56 @@ mod tests {
             "ctrl-"
         };
         keys.replace("command-", held)
+    }
+
+    #[gpui::test]
+    fn a_secret_leaves_the_field_only_as_the_answer(cx: &mut TestAppContext) {
+        let (form, _, cx) = form("", cx);
+        let field = form.update_in(cx, |form, window, cx| {
+            let field = cx.new(|cx| TextField::new("", "Answer", window, cx).into_secret());
+            form._events = cx.subscribe(&field, |this: &mut Form, _, event, _| {
+                this.told.push(match event {
+                    TextFieldEvent::Edited => "edited".to_owned(),
+                    TextFieldEvent::Confirmed => "confirmed".to_owned(),
+                    TextFieldEvent::Cancelled => "cancelled".to_owned(),
+                });
+            });
+            form.field = field.clone();
+            cx.notify();
+            field
+        });
+        field.update_in(cx, |field, window, cx| field.focus(window, cx));
+        cx.run_until_parked();
+        cx.write_to_clipboard(ClipboardItem::new_string("before".to_owned()));
+        cx.simulate_input("tr0ub4dor");
+        let copy = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        cx.simulate_keystrokes(&format!("{copy}-a {copy}-c {copy}-x"));
+        let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(clipboard.as_deref(), Some("before"));
+        field.update_in(cx, |field, window, cx| {
+            assert_eq!(field.text(), "tr0ub4dor");
+            assert_eq!(field.told, "");
+            let drawn = &field.drawn.as_ref().unwrap().0;
+            assert_eq!(drawn.text.as_ref(), "•".repeat(9));
+            assert_eq!(field.text_for_range(0..9, &mut None, window, cx), None);
+        });
+        // Going elsewhere is no answer.
+        let other = form.read_with(cx, |form, _| form.other.clone());
+        cx.update(|window, cx| other.focus(window, cx));
+        cx.run_until_parked();
+        let told = |cx: &mut VisualTestContext| form.read_with(cx, |form, _| form.told.clone());
+        assert!(told(cx).iter().all(|told| told == "edited"));
+        field.update_in(cx, |field, window, cx| field.focus(window, cx));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(told(cx).last().unwrap(), "confirmed");
+        field.update(cx, |field, cx| {
+            field.take(cx);
+            assert_eq!(field.text(), "");
+        });
     }
 
     #[gpui::test]

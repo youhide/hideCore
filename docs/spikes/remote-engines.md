@@ -186,7 +186,28 @@ Then the same with doing things there:
 - In the tests: a deletion in two parts went on after the server was turned away from; an answer that was lost was not asked
   for again, and was said to be unknown.
 
-Not tried: macOS, two computers with a network between them, sleep, Podman and rootless Docker in the app, a registry
+Then `ssh`'s questions, with OpenSSH 9.6. In the tests:
+
+- An unknown key was asked for, with settings of the user's that accept anything, and at a jump host. A changed one was
+  refused without a question.
+- A wrong passphrase was asked for again, and the right one let in. It was in no program's arguments or
+  environment, and in no file of the connection's.
+- A closed question sent the server no password. A caller without the word was hung up on.
+- After the server went away, the app's own next attempt asked nobody.
+
+And by hand in the app, under X11:
+
+- An unknown key, then a passphrase, wrong and right, then the containers. The same with a server that takes only
+  passwords, and with one whose PAM asks, which was added in Settings.
+- The passphrase was found once in the app's memory while it was typed, and not at all after it was given.
+- With `sshd` killed, the app said that `ssh` has something to ask, and did not try by itself.
+- Escape closed a question. "Connect in a Terminal" closed it too, and the terminal asked the same.
+- A changed key: only "Try Now" was offered.
+
+Not tried of the questions: macOS, a password followed by a one-time code, a hardware key's touch, the AppImage as
+the program that `ssh` calls, and other versions of OpenSSH.
+
+Not tried of the rest: macOS, two computers with a network between them, sleep, Podman and rootless Docker in the app, a registry
 with a login, Fish or another unusual shell on the server for the terminal's command.
 
 ## To repeat it

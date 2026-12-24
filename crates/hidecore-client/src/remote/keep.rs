@@ -6,8 +6,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::tunnel::{Place, There, Trouble, Tunnel, ping};
-use super::{Address, State};
+use super::question::{About, Answer, Question};
+use super::tunnel::{Place, There, Trouble, Tunnel, Wish, ping};
+use super::{Address, State, Stuck};
 
 /// How long to wait before the next try, at first and at most.
 const RETRY: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(60));
@@ -15,6 +16,8 @@ const RETRY: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs
 const LASTED: Duration = Duration::from_secs(60);
 /// How long an engine may take to answer when it is asked whether it is still there.
 const THERE: Duration = Duration::from_secs(3);
+/// How often it is looked whether a question is still asked.
+const ASKED: Duration = Duration::from_millis(100);
 
 /// An engine on another computer. Dropped, its connection ends.
 pub struct Remote {
@@ -26,6 +29,8 @@ struct Shared {
     now: Mutex<Now>,
     news: Condvar,
     changed: Box<dyn Fn(State) + Send + Sync>,
+    /// Held while a state is told, so that they are told in their order.
+    telling: Mutex<()>,
 }
 
 struct Now {
@@ -36,8 +41,25 @@ struct Now {
     look: bool,
     /// The user did something about it.
     again: bool,
+    login: Login,
+    /// Something had to be typed or touched for the last login. The next one waits for the
+    /// user, whom nobody asks for a code out of nowhere.
+    needs_user: bool,
+    /// How many questions there were.
+    questions: u64,
     /// As of the last connection.
     there: There,
+}
+
+/// The one that is under way.
+#[derive(Default)]
+struct Login {
+    /// The user began it, so they are there for a question.
+    may_ask: bool,
+    last: Option<About>,
+    answer: Option<Answer>,
+    /// It goes no further than a question.
+    ends: Option<Stuck>,
 }
 
 impl Remote {
@@ -69,10 +91,14 @@ impl Remote {
                 ended: false,
                 look: false,
                 again: false,
+                login: Login::default(),
+                needs_user: false,
+                questions: 0,
                 there: There::default(),
             }),
             news: Condvar::new(),
             changed: Box::new(changed),
+            telling: Mutex::new(()),
         });
         let docker = place.docker();
         let keeps = shared.clone();
@@ -109,6 +135,22 @@ impl Remote {
         self.shared.now().again = true;
         self.shared.news.notify_all();
     }
+
+    /// Answers the question `id`, if it is still asked.
+    pub fn answer(&self, id: u64, answer: Answer) {
+        self.shared
+            .now()
+            .reply(id, |login| login.answer = Some(answer));
+        self.shared.news.notify_all();
+    }
+
+    /// Gives up the connection that asks it.
+    pub fn close(&self, id: u64) {
+        self.shared
+            .now()
+            .reply(id, |login| login.ends = Some(Stuck::Closed));
+        self.shared.news.notify_all();
+    }
 }
 
 impl Drop for Remote {
@@ -118,14 +160,27 @@ impl Drop for Remote {
     }
 }
 
+impl Now {
+    fn reply(&mut self, id: u64, reply: impl FnOnce(&mut Login)) {
+        if matches!(&self.state, State::Asking(question) if question.id == id) {
+            reply(&mut self.login);
+        }
+    }
+}
+
 impl Shared {
     fn now(&self) -> MutexGuard<'_, Now> {
         self.now.lock().expect("never poisoned")
     }
 
     fn set(&self, state: State) {
+        self.set_if(state, |_| true);
+    }
+
+    fn set_if(&self, state: State, is_so: impl FnOnce(&Now) -> bool) {
+        let _telling = self.telling.lock().expect("never poisoned");
         let mut now = self.now();
-        if now.closed || now.state == state {
+        if now.closed || now.state == state || !is_so(&now) {
             return;
         }
         now.state = state.clone();
@@ -147,23 +202,92 @@ impl Shared {
         !now.closed
     }
 
+    /// Puts a question to the user, and waits for the answer for as long as it `is_asked`.
+    fn ask(&self, about: About, is_asked: &dyn Fn() -> bool) -> Option<Answer> {
+        let question = {
+            let mut now = self.now();
+            if !matches!(about, About::Key(_)) {
+                now.needs_user = true;
+            }
+            if now.login.may_ask {
+                now.questions += 1;
+                let again = now.login.last.as_ref() == Some(&about);
+                now.login.last = Some(about.clone());
+                let id = now.questions;
+                Some(Question { id, about, again })
+            } else {
+                now.login.ends = Some(Stuck::Asks(None));
+                None
+            }
+        };
+        let id = question.as_ref().map(|question| question.id);
+        if let Some(question) = question {
+            self.set(State::Asking(question));
+        }
+        let is_ours = |state: &State| matches!(state, State::Asking(now) if Some(now.id) == id);
+        let answer = loop {
+            let now = self.now();
+            let waited = self.news.wait_timeout(now, ASKED);
+            let mut now = waited.expect("never poisoned").0;
+            let answer = match is_ours(&now.state) {
+                true => now.login.answer.take(),
+                false => None,
+            };
+            drop(now);
+            // One that was given up stays without a word until `ssh` is gone: the end of the
+            // question would be an empty answer.
+            if answer.is_some() || !is_asked() {
+                break answer;
+            }
+        };
+        self.set_if(State::Connecting, |now| {
+            is_ours(&now.state) && now.login.ends.is_none()
+        });
+        answer
+    }
+
+    fn wish(&self) -> Wish {
+        let mut now = self.now();
+        if now.closed {
+            return Wish::Ends(Trouble::Away(String::new()));
+        }
+        if let Some(why) = now.login.ends.take() {
+            return Wish::Ends(Trouble::Stuck(why));
+        }
+        match now.state {
+            State::Asking(_) => Wish::Asks,
+            _ => Wish::Goes,
+        }
+    }
+
     fn keep(self: &Arc<Self>, address: &Address, place: &Place) {
         let mut retry = RETRY.0;
+        let mut may_ask = true;
         loop {
             {
                 let mut now = self.now();
+                now.login = Login {
+                    may_ask,
+                    ..Login::default()
+                };
                 (now.ended, now.look, now.again) = (false, false, false);
             }
             self.set(State::Connecting);
             let begun = Instant::now();
-            let (tells, wants) = (self.clone(), || !self.now().closed);
+            let (tells, asks) = (self.clone(), self.clone());
+            let ask = move |about, is_asked: &dyn Fn() -> bool| asks.ask(about, is_asked);
             let ended = move || {
                 tells.now().ended = true;
                 tells.news.notify_all();
             };
-            let trouble = match Tunnel::open(place, address, wants, ended) {
+            let trouble = match Tunnel::open(place, address, || self.wish(), ask, ended) {
                 Ok(tunnel) => {
-                    self.now().there = tunnel.there().clone();
+                    {
+                        let mut now = self.now();
+                        now.there = tunnel.there().clone();
+                        let asked = now.login.last.as_ref();
+                        now.needs_user = asked.is_some_and(|last| !matches!(last, About::Key(_)));
+                    }
                     self.set(State::Connected);
                     let Some(trouble) = self.stay(&tunnel, place) else {
                         return;
@@ -174,6 +298,12 @@ impl Shared {
                     trouble
                 }
                 Err(trouble) => trouble,
+            };
+            let trouble = match trouble {
+                Trouble::Away(why) if self.now().needs_user => {
+                    Trouble::Stuck(Stuck::Asks(Some(why)))
+                }
+                other => other,
             };
             let more = match trouble {
                 Trouble::Away(why) => {
@@ -188,7 +318,8 @@ impl Shared {
             if !more {
                 return;
             }
-            retry = if self.now().again {
+            may_ask = self.now().again;
+            retry = if may_ask {
                 RETRY.0
             } else {
                 (retry * 2).min(RETRY.1)

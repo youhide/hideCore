@@ -187,8 +187,18 @@ Off until the user adds a server ([ADR 0039](adr/0039-remote-engines-through-the
   program of the user can reach it then, as it can use the user's `ssh`.
 - The way is the user's own `ssh`, with their keys and their `known_hosts`. hideCore keeps no key and no
   password, writes nothing in `~/.ssh`, and listens on no network.
-- **A server that `ssh` does not know is refused,** and one whose key changed, also when the user's settings would
-  accept it, and for a jump host too. Only the user's own `ssh`, in a terminal, can take a new key.
+- **A server that `ssh` does not know is a question,** with its name and its key's fingerprint, also when the user's
+  settings would accept it, and for a jump host too. Nothing is chosen beforehand, and Enter does not say yes. One
+  whose key changed is refused, and the app has no button to accept it.
+- **What is typed for `ssh`** (a password, a passphrase, a code) goes to it and nowhere else. It is in no argument, no
+  variable, no file and no log, and hideCore wipes it from its memory once `ssh` has it. The toolkit and the
+  system, which bring the keys to the window, keep to their own rules.
+- **`ssh` asks through a program that talks only to the app that started it:** over a socket in a folder of the
+  user's alone, there only during the login, and with a random word that only that `ssh` was given. Another account cannot
+  reach it. A program of the same user could read that word from the `ssh` process and put a question on the screen, as
+  it could already read what the user types and use their `ssh`.
+- **The words of a server are shown as its own,** in a frame, without control characters, and cannot take the form
+  of the question about a key.
 - For this connection the agent and X11 are not forwarded, and the user's other forwards are off.
 - **What a server answers is not believed:** it has the same limits as our own engine's answers. Nothing it says is
   run, opened or made a path here, and a context's address that `ssh` could take for an option is refused.
@@ -202,9 +212,9 @@ Off until the user adds a server ([ADR 0039](adr/0039-remote-engines-through-the
 - Contexts over `tcp://` are listed and never followed.
 
 Tried against a real `sshd`, on Linux: an unknown key, a changed one, a jump host with an unknown key and settings that
-accept all of them, a user who is not let in, an answer without an end, a server that goes while it does something,
-and an app that was killed. Not tried on
-a Mac.
+accept all of them, a wrong and a right passphrase, a stranger who calls the helper, a user who is not let in, an answer without an end, a server that goes while it does something,
+and an app that was killed. The questions were
+not tried on a Mac.
 
 ## Files that the agent reads
 

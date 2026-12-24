@@ -1,9 +1,17 @@
 //! One line of text as it is edited: the caret, what is selected, what an input method
 //! composes, and undoing. Places are in bytes. It knows nothing about the screen.
+//!
+//! A secret one is in memory once, and is wiped when it goes. It shows as dots, says nothing
+//! of its words, and cannot be undone.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
+use zeroize::Zeroize;
+
+/// What a character of a secret shows as.
+const DOT: &str = "•";
 
 /// How many steps can be undone.
 const STEPS: usize = 200;
@@ -51,6 +59,17 @@ pub struct Line {
     run: Option<Run>,
     /// What the pointer pressed on, which a drag keeps selected.
     pressed: (Range<usize>, By),
+    is_secret: bool,
+    /// How often the text changed.
+    changes: u64,
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        if self.is_secret {
+            self.now.text.zeroize();
+        }
+    }
 }
 
 impl Line {
@@ -67,7 +86,56 @@ impl Line {
             redo: Vec::new(),
             run: None,
             pressed: (0..0, By::Character),
+            is_secret: false,
+            changes: 0,
         }
+    }
+
+    /// An empty one for a secret of so many bytes at most. It never grows, which would leave
+    /// a copy behind.
+    pub fn secret(longest: usize) -> Self {
+        let mut line = Self::new("");
+        line.now.text = String::with_capacity(longest);
+        line.is_secret = true;
+        line
+    }
+
+    pub fn is_secret(&self) -> bool {
+        self.is_secret
+    }
+
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// What is seen of the text.
+    pub fn shown(&self) -> Cow<'_, str> {
+        match self.is_secret {
+            true => DOT.repeat(self.now.text.graphemes(true).count()).into(),
+            false => self.text().into(),
+        }
+    }
+
+    /// Where a place of the text is in what is shown.
+    pub fn to_shown(&self, at: usize) -> usize {
+        match self.is_secret {
+            true => self.now.text[..at].graphemes(true).count() * DOT.len(),
+            false => at,
+        }
+    }
+
+    pub fn behind_shown(&self, at: usize) -> usize {
+        if !self.is_secret {
+            return at.min(self.now.text.len());
+        }
+        let mut places = self.now.text.grapheme_indices(true).map(|(at, _)| at);
+        places.nth(at / DOT.len()).unwrap_or(self.now.text.len())
+    }
+
+    /// Whether a secret has room for `text` in the place of `range`.
+    fn has_room(&self, range: &Range<usize>, text: &str) -> bool {
+        let length = self.now.text.len() - range.len() + text.len();
+        !self.is_secret || length <= self.now.text.capacity()
     }
 
     pub fn text(&self) -> &str {
@@ -145,6 +213,8 @@ impl Line {
                 .graphemes(true)
                 .next()
                 .map_or(caret, |next| caret + next.len()),
+            To::WordLeft if self.is_secret => 0,
+            To::WordRight if self.is_secret => text.len(),
             To::WordLeft => words()
                 .map(|(at, _)| at)
                 .take_while(|&at| at < caret)
@@ -202,6 +272,7 @@ impl Line {
                     .unwrap_or(text.len());
                 at..at
             }
+            By::Word if self.is_secret => 0..text.len(),
             By::Word => text
                 .split_word_bound_indices()
                 .take_while(|&(start, _)| start <= at)
@@ -215,7 +286,7 @@ impl Line {
     /// what is selected.
     pub fn insert(&mut self, range: Option<Range<usize>>, text: &str) {
         let range = self.place_of(range);
-        if range.is_empty() && text.is_empty() {
+        if range.is_empty() && text.is_empty() || !self.has_room(&range, text) {
             self.unmark();
             return;
         }
@@ -235,7 +306,7 @@ impl Line {
         selection: Option<Range<usize>>,
     ) {
         let range = self.place_of(range);
-        if range.is_empty() && text.is_empty() {
+        if range.is_empty() && text.is_empty() || !self.has_room(&range, text) {
             self.unmark();
             return;
         }
@@ -261,7 +332,7 @@ impl Line {
     pub fn paste(&mut self, text: &str) {
         self.unmark();
         let range = self.selection();
-        if !(range.is_empty() && text.is_empty()) {
+        if !(range.is_empty() && text.is_empty()) && self.has_room(&range, text) {
             self.remember(None, &range, text);
             self.replace(range, text);
         }
@@ -284,6 +355,7 @@ impl Line {
     }
 
     fn replace(&mut self, range: Range<usize>, text: &str) {
+        self.changes += 1;
         self.now.caret = range.start + text.len();
         self.now.anchor = self.now.caret;
         self.now.text.replace_range(range, text);
@@ -293,6 +365,9 @@ impl Line {
 
     /// Notes how it is before a change, unless that goes on with the last one.
     fn remember(&mut self, run: Option<Run>, range: &Range<usize>, text: &str) {
+        if self.is_secret {
+            return;
+        }
         let before = &self.now.text[..range.start];
         let new_word =
             before.ends_with(char::is_whitespace) && !text.starts_with(char::is_whitespace);
@@ -411,6 +486,38 @@ mod tests {
         after("|ab", |line| line.go(To::Left, false), "|ab");
         after("ab|", |line| line.go(To::Right, false), "ab|");
         after("|", |line| line.go(To::WordRight, false), "|");
+    }
+
+    #[test]
+    fn a_secret_is_dots_and_in_memory_once() {
+        let mut line = Line::secret(12);
+        let place = line.text().as_ptr();
+        line.insert(None, "açã o");
+        assert_eq!(line.shown(), "•••••");
+        assert_eq!(line.text(), "açã o");
+        // Places are those of the characters.
+        assert_eq!(line.to_shown("aç".len()), "••".len());
+        assert_eq!(line.behind_shown("••".len()), "aç".len());
+        assert_eq!(line.behind_shown(100), line.text().len());
+        // Neither a key nor a press tells where a word ends.
+        line.go(To::WordLeft, false);
+        assert_eq!(line.caret(), 0);
+        line.press(1, By::Word);
+        assert!(line.is_all_selected());
+        line.go(To::End, false);
+        // What does not fit is not taken, not even a part of it.
+        line.paste("much too long");
+        line.compose(None, "much too long", None);
+        assert_eq!(line.text(), "açã o");
+        line.insert(None, "12345");
+        assert_eq!(line.text().len(), 12);
+        line.delete(To::Left);
+        line.undo();
+        line.redo();
+        assert_eq!(line.text(), "açã o1234");
+        assert_eq!(line.text().as_ptr(), place);
+        line.delete(To::Start);
+        assert_eq!((line.text(), line.shown().as_ref()), ("", ""));
     }
 
     #[test]

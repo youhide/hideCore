@@ -11,13 +11,15 @@ use futures::channel::{mpsc, oneshot};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task};
 use hidecore_client::docker::Engine;
 use hidecore_client::live::{Action, Far, Live, Snapshot, Sockets};
-use hidecore_client::remote::{self, Address, State, Stuck};
+use hidecore_client::remote::{self, Address, Answer, State, Stuck};
 use hidecore_client::shell::Place;
 use hidecore_core::disk::DiskUse;
 use hidecore_core::paths::Paths;
 
+use crate::asked::Asked;
 use crate::daemon::{self, Problem, Start};
 use crate::quit;
+use crate::shown;
 use crate::work::{Job, Work};
 
 /// Work goes on, or is over.
@@ -59,6 +61,10 @@ pub struct Store {
     address: Option<Address>,
     /// Whether the user was sent to a terminal for what `ssh` has to ask.
     in_a_terminal: bool,
+    /// What `ssh` asks now.
+    asked: Option<Entity<Asked>>,
+    #[cfg(test)]
+    pub answers: Vec<(u64, bool)>,
     snapshot: Snapshot,
     start: Start,
     /// Why terminals or Docker may be without hideCore, though it runs.
@@ -94,6 +100,9 @@ impl Store {
             live,
             address: None,
             in_a_terminal: false,
+            asked: None,
+            #[cfg(test)]
+            answers: Vec::new(),
             snapshot: Snapshot::default(),
             start: Start::NotAsked,
             unfinished: None,
@@ -129,6 +138,9 @@ impl Store {
             live: live.ok(),
             address: Some(address),
             in_a_terminal: false,
+            asked: None,
+            #[cfg(test)]
+            answers: Vec::new(),
             snapshot,
             start: Start::NotAsked,
             unfinished: None,
@@ -156,6 +168,7 @@ impl Store {
                             this.set_up(cx);
                         }
                     }
+                    this.show_question(cx);
                     cx.notify();
                 });
                 if updated.is_err() {
@@ -165,6 +178,46 @@ impl Store {
         })
     }
 
+    /// Has the question that is asked now in the window, with a field of its own.
+    fn show_question(&mut self, cx: &mut Context<Self>) {
+        let connection = self.elsewhere().map(|far| far.connection.clone());
+        let Some(State::Asking(question)) = connection else {
+            self.asked = None;
+            return;
+        };
+        let asked = self.asked.as_ref();
+        if asked.is_some_and(|asked| asked.read(cx).is_about(&question)) {
+            return;
+        }
+        self.asked = None;
+        let this = cx.weak_entity();
+        shown::in_window(cx, move |window, cx| {
+            let _ = this.update(cx, |this, cx| {
+                // It may have been answered or given up while there was no window.
+                let now = this.elsewhere().map(|far| &far.connection);
+                let shows = this.asked.is_some();
+                if !shows && now == Some(&State::Asking(question.clone())) {
+                    let store = cx.weak_entity();
+                    this.asked = Some(cx.new(|cx| Asked::new(store, question, window, cx)));
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    pub fn asked(&self) -> Option<&Entity<Asked>> {
+        self.asked.as_ref()
+    }
+
+    /// What the user says to a question. With `None` they give it up.
+    pub fn answer(&mut self, id: u64, answer: Option<Answer>) {
+        #[cfg(test)]
+        self.answers.push((id, answer.is_some()));
+        if let Some(live) = &self.live {
+            live.answer(id, answer);
+        }
+    }
+
     /// What `snapshot` says, with no engine to ask for anything.
     #[cfg(test)]
     pub fn for_a_test(snapshot: Snapshot, _: &mut Context<Self>) -> Self {
@@ -172,6 +225,9 @@ impl Store {
             live: None,
             address: None,
             in_a_terminal: false,
+            asked: None,
+            #[cfg(test)]
+            answers: Vec::new(),
             snapshot,
             start: Start::NotAsked,
             unfinished: None,
@@ -186,6 +242,7 @@ impl Store {
     #[cfg(test)]
     pub fn hear_for_a_test(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.snapshot = snapshot;
+        self.show_question(cx);
         cx.notify();
     }
 
@@ -304,6 +361,7 @@ impl Store {
 
     /// Ends the connection to another computer. What failed there can still be read.
     pub fn hang_up(&mut self) {
+        self.asked = None;
         self.live = None;
     }
 
@@ -331,6 +389,9 @@ impl Store {
             return;
         };
         self.in_a_terminal = true;
+        if let Some(asked) = self.asked.clone() {
+            self.answer(asked.read(cx).id(), None);
+        }
         let opened = self.act(Action::OpenShell(Place::Server(address)));
         cx.spawn(async move |this, cx| {
             if let Err(error) = opened.await {
