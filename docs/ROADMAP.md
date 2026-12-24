@@ -408,6 +408,17 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 ## Backlog
 
 - MicroVM isolation for untrusted workloads.
+- **The user's other computers.** hideCores on the same network find each other, once that is
+  turned on. Two are paired by a number that both show, over a connection that is encrypted, and
+  either can end it. After remote engines, whose place in the app it shares.
+  - Each is a Docker context, so `docker --context pc build .` works from any terminal.
+  - First of all builds: "Builds run on" another computer, and the image comes back. An x86-64 and
+    an ARM computer make images for both without emulation. Then machines over there.
+  - The app names the computer on every page and in every question, and shows none of this to who has
+    not paired one.
+  - To decide: a paired computer can run anything on the other and see the folders that it shares.
+    `-v ./src:/app` means a folder over there. Ports open there unless they are brought here. A
+    computer asleep is not there: a build may run here instead, and says so.
 
 ## Not planned
 
