@@ -26,9 +26,12 @@ use rustix::mount::{
     mount_bind_recursive, mount_change, mount_remount, move_mount, open_tree, unmount,
 };
 use rustix::process::{
-    Pid, PidfdFlags, Signal, chroot, ioctl_tiocsctty, pidfd_open, pivot_root, setsid,
+    Gid, Pid, PidfdFlags, Signal, Uid, chroot, ioctl_tiocsctty, pidfd_open, pivot_root, setsid,
 };
-use rustix::thread::{ThreadNameSpaceType, UnshareFlags, move_into_thread_name_spaces};
+use rustix::thread::{
+    ThreadNameSpaceType, UnshareFlags, move_into_thread_name_spaces, set_thread_groups,
+    set_thread_res_gid, set_thread_res_uid,
+};
 use serde::{Deserialize, Serialize};
 
 use super::gifts::{Gift, Table};
@@ -481,23 +484,50 @@ impl Beside {
 
     /// Runs a program as the machine's root, and ends with its exit code.
     pub fn command(&self, program: &[impl AsRef<std::ffi::OsStr>]) -> Command {
+        self.command_as(&[0, 0], program)
+    }
+
+    /// The same as another one: `who` is the number of a user, and those of its groups, first
+    /// the one that its files get.
+    pub fn command_as(&self, who: &[u32], program: &[impl AsRef<std::ffi::OsStr>]) -> Command {
+        let who: Vec<_> = who.iter().map(u32::to_string).collect();
         let mut command = Command::new(AGENT);
         command
             .args(["machine-enter", &self.pid.to_string()])
             .arg(self.cgroup())
             .arg(if self.terminal { "terminal" } else { "streams" })
+            .arg(who.join(","))
             .args(program);
         command
     }
 }
 
-/// `machine-enter PID CGROUP terminal|streams PROGRAM ARGS…`: see [`Beside`].
+/// Becomes a user of the machine that this process has entered: for good, unless it is root.
+fn become_one(who: &[u32]) -> io::Result<()> {
+    let [user, group, others @ ..] = who else {
+        return Err(io::Error::other("as whom?"));
+    };
+    // Its root first: the kernel takes all rights from who was root and is not any more.
+    let root = (Uid::ROOT, Gid::ROOT);
+    set_thread_res_gid(root.1, root.1, root.1)?;
+    set_thread_res_uid(root.0, root.0, root.0)?;
+    let others: Vec<_> = others.iter().copied().map(Gid::from_raw).collect();
+    set_thread_groups(&others)?;
+    let (user, group) = (Uid::from_raw(*user), Gid::from_raw(*group));
+    set_thread_res_gid(group, group, group)?;
+    set_thread_res_uid(user, user, user)?;
+    Ok(())
+}
+
+/// `machine-enter PID CGROUP terminal|streams USER,GROUP,… PROGRAM ARGS…`: see [`Beside`].
 pub fn enter(args: &[String]) -> io::Result<u8> {
-    let [pid, cgroup, input, program, args @ ..] = args else {
+    let [pid, cgroup, input, who, program, args @ ..] = args else {
         return Err(io::Error::other("what, and where?"));
     };
     let pid = pid.parse().ok().and_then(Pid::from_raw);
     let pid = pid.ok_or_else(|| io::Error::other("no such process"))?;
+    let who: Result<Vec<u32>, _> = who.split(',').map(str::parse).collect();
+    let who = who.map_err(io::Error::other)?;
     let init = pidfd_open(pid, PidfdFlags::empty())?;
     // Counted as the machine's, and gone with it.
     fs::create_dir_all(cgroup)?;
@@ -524,9 +554,8 @@ pub fn enter(args: &[String]) -> io::Result<u8> {
         .args(args)
         .env_clear()
         .env("PATH", PATH)
-        .uid(0)
-        .gid(0)
         .current_dir("/");
+    become_one(&who)?;
     let status = command.status()?;
     let code = status.code().or(status.signal().map(|signal| 128 + signal));
     Ok(code.and_then(|code| u8::try_from(code).ok()).unwrap_or(1))

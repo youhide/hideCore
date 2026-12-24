@@ -466,7 +466,8 @@ Then the other four, the same way:
 - **Alpine** says that its start is over by a last line in `inittab`, which writes
   to a file the agent looks at. It is stopped by the signal busybox's init takes
   for `poweroff`. A shell in it is `su -l` with a terminal and a cgroup of its own,
-  which ends what the session leaves when the client goes. OpenRC is told that it
+  which ends what the session leaves when the client goes. (Later the agent became the
+  user by itself: not every system has `su`.) OpenRC is told that it
   is in a container by the only word it knows for one like ours, `rc_sys="lxc"`.
 - A distribution's hard links are many: Arch has more folders with some than a
   process may have open files.

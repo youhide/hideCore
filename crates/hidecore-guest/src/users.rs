@@ -73,6 +73,8 @@ impl Files {
 /// The machine's user, as its `passwd` has it now.
 #[derive(Debug, PartialEq, Eq)]
 pub struct User<'a> {
+    pub id: u32,
+    pub group: u32,
     pub name: &'a str,
     pub home: &'a str,
     pub shell: &'a str,
@@ -85,10 +87,30 @@ pub fn user_in(passwd: &str) -> Option<User<'_>> {
         .find(|line| field(line, 2) == Some(&number))?;
     let shell = field(line, 6).filter(|shell| !shell.is_empty());
     Some(User {
+        id: USER,
+        group: field(line, 3)?.parse().ok()?,
         name: field(line, 0)?,
         home: field(line, 5)?,
         shell: shell.unwrap_or("/bin/sh"),
     })
+}
+
+/// The groups that the user is in: its own, and those that `group` has it in.
+pub fn groups_of(user: &User<'_>, group: &str) -> Vec<u32> {
+    let member = |line: &&str| {
+        field(line, 3).is_some_and(|members| members.split(',').any(|one| one.trim() == user.name))
+    };
+    let mut groups: Vec<u32> = group
+        .lines()
+        .filter(member)
+        .filter_map(|line| field(line, 2)?.parse().ok())
+        // A machine has no others.
+        .filter(|group| *group < 65536)
+        .chain([user.group])
+        .collect();
+    groups.sort_unstable();
+    groups.dedup();
+    groups
 }
 
 fn field(line: &str, index: usize) -> Option<&str> {
@@ -119,12 +141,24 @@ mod tests {
         // Once more changes nothing.
         assert_eq!(after.with_user("ana", "/home/ana", "/bin/bash"), after);
         let user = User {
+            id: 1000,
+            group: 1000,
             name: "ana",
             home: "/home/ana",
             shell: "/bin/bash",
         };
         assert_eq!(user_in(&after.passwd), Some(user));
         assert_eq!(user_in("root:x:0:0::/root:/bin/sh"), None);
+    }
+
+    #[test]
+    fn the_groups_of_a_user() {
+        let passwd = "ana:x:1000:100::/home/ana:\n";
+        let user = user_in(passwd).unwrap();
+        assert_eq!((user.group, user.shell), (100, "/bin/sh"));
+        let group = "root:x:0:\nusers:x:100:ana\nwheel:x:10:root,ana\naudio:x:63:anabel\n\
+                     video:x:39:ana\nfar:x:70000:ana\nbroken\nempty:x:7:\n";
+        assert_eq!(groups_of(&user, group), [10, 39, 100]);
     }
 
     #[test]
