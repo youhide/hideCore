@@ -293,12 +293,13 @@ items here.*
 - [x] Linux machines on Windows, in the app and with `machine`, `shell` and `ssh`, `host-exec`,
       and `migrate`. *Tried with Alpine, Arch, Fedora and Ubuntu, with Docker in three of them;
       not with a computer that slept.*
-- [ ] `hidecore delete` on Windows, for all that hideCore keeps there.
+- [x] `hidecore delete` on Windows, for all that hideCore keeps there. *Tried with a container, a
+      machine and the app in use: nothing of it was left, and nothing else had changed.*
 - [ ] Space goes back to Windows when the user asks for it: the file of hideCore's disk grows and
       does not shrink. WSL 3.0.1 and newer can compact one distribution alone, and hold up new
-      terminals of the others meanwhile. *Tried on a distribution of 12 GB: the data was the
-      same. Not on a large one, and one report tells of a disk that Windows' own tool broke, so
-      it needs a copy first. After the first release.*
+      terminals of the others meanwhile. *Tried twice on a disk of 70 GB, in under a
+      minute each: the data was the same. One report tells of a disk that Windows' own tool
+      broke, so it needs a copy first. After the first release.*
 - [x] An installer, `hideCore-<version>-windows-x86_64-setup.exe`, as
       hideTerm's: Inno Setup, for the current user, with no administrator
       prompt of its own, in the Start menu, with a stable download name. A newer

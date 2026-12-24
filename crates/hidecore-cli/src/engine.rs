@@ -367,7 +367,7 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
     let data = service::Data::of(paths)?;
     if !yes {
         print!(
-            "This deletes every container, image and volume in hideCore, in {}.\n\
+            "This deletes every container, image, volume and machine in hideCore, in {}.\n\
              Type `delete` to go on: ",
             data.place()
         );

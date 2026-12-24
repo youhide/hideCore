@@ -6,7 +6,7 @@
 //! hidecore status
 //! hidecore logs [-f] [--vm]
 //! hidecore config     edit config.toml
-//! hidecore delete     every container, image and volume, and the VM
+//! hidecore delete     every container, image, volume and machine, and the VM
 //! hidecore migrate --from CONTEXT
 //!                     images and volumes from another engine
 //! hidecore machine create | list | start | stop | delete
