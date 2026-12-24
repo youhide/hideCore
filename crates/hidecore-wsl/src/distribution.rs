@@ -221,6 +221,13 @@ impl Distribution {
         loop {
             match self.hold(name, start, console) {
                 Err(error) if error.to_string().contains(COMPACTING) => {
+                    // Without where to look for an answer, which WSL adds to all it says.
+                    let error = error.to_string();
+                    let error: Vec<_> = error
+                        .lines()
+                        .filter(|line| !line.contains("http"))
+                        .collect();
+                    let error = error.join(" ");
                     if begun.elapsed() >= COMPACTED {
                         return Err(io::Error::other(format!(
                             "WSL is still at work on hideCore's disk: start hideCore again later. \

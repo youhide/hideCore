@@ -751,6 +751,11 @@ impl<B: Backend> Engine<B> {
         Ok(())
     }
 
+    /// Whether it does not start any more.
+    pub fn is_ending(&self) -> bool {
+        self.ends.load(Ordering::SeqCst)
+    }
+
     /// [`Self::stop`], for good, at the end of the daemon. Clients still come until the
     /// process is gone, and the next one would start the engine again behind its back.
     pub async fn end(&self) -> io::Result<()> {
@@ -759,7 +764,7 @@ impl<B: Backend> Engine<B> {
         // Where the system says so, it is not asked whether it may.
         let mut aside = self.aside.subscribe();
         if aside.borrow_and_update().is_some() {
-            log!("{STAYS}");
+            log!("the disk gives space back: stopping once that is done");
             let _ = aside.wait_for(Option::is_none).await;
         }
         self.stop().await

@@ -321,6 +321,13 @@ async fn run<B: Backend>(
             work(disk, copy.as_deref(), &before, tell)
         })
         .await?;
+    if worked.is_ok() && engine.is_ending() {
+        // The next daemon does the rest: see `resume`.
+        return Err(io::Error::other(
+            "the space is given back, and hideCore stops now, as it was told to. When it starts \
+             again, it looks whether all is there, and only then deletes the copy",
+        ));
+    }
     // Also after a failure: the disk is as it was, or WSL's to answer for.
     step(tell, "Starting hideCore again");
     let safe = |error: io::Error| match engine.disk().map(Disk::copied) {
@@ -604,6 +611,8 @@ mod tests {
         done: Mutex<Vec<&'static str>>,
         /// How much is damaged at the end, and how many errors more there are.
         wrong: Mutex<(u64, u64)>,
+        /// What happens while it is compacted.
+        meanwhile: Mutex<Option<Box<dyn Fn() + Send>>>,
         /// The step that fails.
         fails: &'static str,
         /// How often something was still written after the copy.
@@ -696,6 +705,9 @@ mod tests {
 
         fn compact(&self) -> io::Result<()> {
             self.does("compact")?;
+            if let Some(meanwhile) = &*self.meanwhile.lock().unwrap() {
+                meanwhile();
+            }
             fs::write(self.file(), "0123")
         }
 
@@ -755,6 +767,7 @@ mod tests {
             unreadable: Mutex::default(),
             done: Mutex::default(),
             wrong: Mutex::default(),
+            meanwhile: Mutex::default(),
             fails,
             late: Mutex::new(1),
         });
@@ -949,6 +962,25 @@ mod tests {
         let begun = engine.stand_aside(COMPACTING, |_| ()).await;
         assert_eq!(begun.unwrap_err().to_string(), "hideCore is stopping");
         assert!(!engine.status().compacting);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_daemon_that_ends_leaves_the_rest_to_the_next() {
+        let (backend, engine) = engine("", vec![kept(&["one"])]);
+        let ends = engine.clone();
+        let runtime = tokio::runtime::Handle::current();
+        *backend.meanwhile.lock().unwrap() = Some(Box::new(move || {
+            let end = ends.clone();
+            runtime.spawn(async move { end.end().await });
+            while !ends.is_ending() {
+                std::thread::yield_now();
+            }
+        }));
+        let why = compact(&backend, &engine, true).await.unwrap_err();
+        assert!(why.contains("hideCore stops now"), "{why}");
+        assert!(copy_of(&backend));
+        let noted = backend.copied().unwrap().unwrap();
+        assert_eq!(noted.stage, Stage::Compacted);
     }
 
     /// As when the system tells it to, which asks nobody.
