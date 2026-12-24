@@ -293,10 +293,32 @@ They are those of Linux ([ADR 0023](0023-linux-machines.md)), in the same box. W
   `.wslconfig`: it is the user's, and changes all distributions.
 - **What Activity shows** is the box's own count. The VM's process, `vmmem`, holds all
   distributions: naming it would blame hideCore for Ubuntu.
-- **Disk:** the disk grows and does not shrink by itself. WSL can make it sparse, which it
-  calls experimental and warns about [R22], and its main branch can compact it while the distribution is
-  stopped [R22]. We would offer the second, as an action in the app with the size it gave back, and
-  not turn on the first.
+- **Disk:** the disk's file grows and does not shrink by itself: what is deleted in the box makes room
+  there, not on `C:` **[seen]**. Two things in WSL change that.
+  - `wsl --manage <name> --compact` compacts the disk of one distribution, without an administrator and
+    without `wsl --shutdown` [R26]. It came with the pre-release 2.9.8, so 3.0.1 is the first stable version
+    that has it; 2.7 does not (assumed, from the numbers). WSL discards the free blocks first and says
+    nothing if that fails, so only the file's size tells what came back.
+    **[seen]** with WSL 3.0.5, on a distribution made for it: a file of 6.3 GB, all but 0.5 GB of it deleted,
+    was 0.5 GB after 7 s. One of 12.1 GB with every second file deleted was 6.7 GB after 16 s, and the files
+    left were the same.
+  - A **sparse** disk gives space back as files are deleted **[seen]**. WSL calls it experimental [R22], and
+    there are open reports of disks that then refused writes or no longer attached [R27]. We do not turn
+    it on.
+
+  So giving space back is an action, for when the user asks, and never happens by itself:
+  - Compacting ends what runs in the distribution without a word **[seen]**, so our engine is stopped
+    before, as it is for an update, and nothing starts it meanwhile.
+  - It holds up the other distributions. While it ran, for 18 s on a busy computer, a new command in another
+    one waited 18 s, and so did `wsl -l`. What ran already went on, `docker exec` too **[seen]**. The question
+    names the distributions that run.
+  - Ending `wsl.exe` does not end it: WSL goes on, and refuses to start the distribution until it is
+    done **[seen]**. A power cut in the middle is not tried.
+  - There is a report, open and without a known cause, of a disk that no longer attached after
+    DiskPart had compacted it [R28]. It was another tool and an older WSL, but it is all of a user's data:
+    where a drive has the room, the disk's file is copied before and the copy deleted only once Docker
+    has answered with as much as before. Without the room, the user decides, and the default is not
+    to go on.
 
 ### 9. The installer
 
@@ -392,3 +414,6 @@ computer without WSL: only the page that tells of it.
 | R23 | "How to install Linux on Windows with WSL": <https://learn.microsoft.com/windows/wsl/install> |
 | R24 | "Mount a Linux disk in WSL 2": <https://learn.microsoft.com/windows/wsl/wsl2-mount-disk> |
 | R25 | WSL's `src/linux/init/drvfs.cpp`, `MountFilesystem` and `MountPlan9Share`: <https://github.com/microsoft/WSL/blob/master/src/linux/init/drvfs.cpp> |
+| R26 | WSL's `--compact`: <https://github.com/microsoft/WSL/pull/40481>, and `CompactDistribution` in `LxssUserSession.cpp` of 3.0.5: <https://github.com/microsoft/WSL/blob/3.0.5/src/windows/service/exe/LxssUserSession.cpp>, read on 2026-12-24 |
+| R27 | Reports on sparse disks: <https://github.com/microsoft/WSL/issues/42581>, <https://github.com/microsoft/WSL/issues/41837>, read on 2026-12-24 |
+| R28 | A report on a disk compacted with DiskPart: <https://github.com/microsoft/WSL/issues/42545>, read on 2026-12-24 |
