@@ -87,7 +87,26 @@ of globals that `wayland-info` counts in a machine:
 
 `scripts/check-desktop.sh` does the part without a machine again, with KWin, sway and Mutter in a container.
 
+## On Windows, as far as it went
+
+On one Windows PC with WSLg 1.0.79, in a distribution made for this. WSL's own compositor answered nobody
+there, in our box or outside of it: it took the connection, never answered `get_registry`, and ended with signal 11 after
+about 102 s, again and again. It seemed to wait for `msrdc.exe`, WSL's program on the Windows side. So all but the last
+point is from a second copy of WSL's Weston, started by hand.
+
+- **From our box, a container and a machine** (user ID 1000) a program drew a window of 1920x1200, with its picture in a
+  memfd: 229 to 231 pictures in 4.0 s. A program for X11 worked too, through WSL's Xwayland.
+- **With the folder of the sockets read-only** in the box, making and deleting files there was refused, and drawing went on
+  as before.
+- **It offers no `wp_security_context_v1`.** `weston_rdprail_shell` is in the list, but binding it was refused. Binding
+  `weston_screenshooter` ended the connection.
+- **With no window open** it took about 124 MB in Linux, 96 of them for Xwayland, and `msrdc.exe` took 47 MB on Windows for
+  each distribution. This is from the compositor that was stuck: a healthy one may differ.
+
 ## Not tried
+
+- On Windows: a window on its desktop, the keyboard, the mouse and the clipboard. There is no `wl_seat` without
+  `msrdc.exe`.
 
 - Anything on macOS: how fast vsock carries this, how a window there feels, and the time from a key to the
   letter.

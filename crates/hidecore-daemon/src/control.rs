@@ -13,6 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
 use crate::engine::{Backend, Engine};
+use crate::kubernetes::{self, Here};
 use crate::machines::{self, ForMachines};
 
 /// Tells `quit` when a client wants the daemon to end. `host` is what machines
@@ -22,14 +23,15 @@ pub async fn serve<B: Backend>(
     engine: Arc<Engine<B>>,
     quit: Arc<Notify>,
     host: Arc<ForMachines>,
+    here: Arc<Here>,
 ) {
     loop {
         match listener.accept().await {
             Ok(client) => {
                 let (engine, quit) = (engine.clone(), quit.clone());
-                let host = host.clone();
+                let (host, here) = (host.clone(), here.clone());
                 tokio::spawn(async move {
-                    if let Err(error) = session(client, &engine, &quit, &host).await {
+                    if let Err(error) = session(client, &engine, &quit, &host, &here).await {
                         log!("control connection: {error}");
                     }
                 });
@@ -47,6 +49,7 @@ async fn session<B: Backend>(
     engine: &Arc<Engine<B>>,
     quit: &Notify,
     host: &ForMachines,
+    here: &Here,
 ) -> io::Result<()> {
     let mut decoder = FrameDecoder::new();
     let mut buffer = vec![0; 16 * 1024];
@@ -77,7 +80,9 @@ async fn session<B: Backend>(
                 _ if !greeted => ServerMessage::Error {
                     message: "say hello first".into(),
                 },
-                ClientMessage::Status => ServerMessage::Status(engine.full_status().await),
+                ClientMessage::Status => {
+                    ServerMessage::Status(Box::new(engine.full_status().await))
+                }
                 ClientMessage::Costs => ServerMessage::Costs(engine.costs().await),
                 ClientMessage::Start => result(engine.machine().await.map(drop)),
                 ClientMessage::Stop => result(engine.put_to_sleep().await),
@@ -124,6 +129,19 @@ async fn session<B: Backend>(
                 ClientMessage::AllowCommands { name, on } => {
                     result(engine.allow_commands(&name, on))
                 }
+                ClientMessage::TurnOnKubernetes => {
+                    return kubernetes::turn_on(client, engine, here).await;
+                }
+                ClientMessage::TurnOffKubernetes => {
+                    result(kubernetes::turn_off(engine, here).await)
+                }
+                ClientMessage::KubernetesRoom => match kubernetes::room(engine, here).await {
+                    Ok(room) => ServerMessage::KubernetesRoom { room },
+                    Err(error) => ServerMessage::Error {
+                        message: error.to_string(),
+                    },
+                },
+                ClientMessage::DeleteKubernetes => result(kubernetes::delete(engine, here).await),
                 ClientMessage::Ssh { machine } => {
                     return machines::ssh(client, engine, machine, host).await;
                 }
@@ -143,13 +161,19 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
     let mut machines = engine.machines();
     let mut lost_ports = engine.lost_ports();
     let mut no_windows = engine.no_windows();
+    let mut kubernetes = engine.kubernetes();
     let mut more = [0];
     loop {
         state.borrow_and_update();
         machines.borrow_and_update();
         lost_ports.borrow_and_update();
         no_windows.borrow_and_update();
-        send(&mut client, &ServerMessage::Status(engine.status())).await?;
+        kubernetes.borrow_and_update();
+        send(
+            &mut client,
+            &ServerMessage::Status(Box::new(engine.status())),
+        )
+        .await?;
         tokio::select! {
             changed = state.changed() => {
                 if changed.is_err() {
@@ -167,6 +191,11 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
                 }
             }
             changed = no_windows.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            changed = kubernetes.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }
@@ -250,6 +279,7 @@ fn result(outcome: io::Result<()>) -> ServerMessage {
 mod tests {
     use hidecore_core::files::Place;
     use hidecore_core::machine::{Choices, NewMachine, Progress, Session};
+    use hidecore_core::paths::Paths;
     use hidecore_core::volumes::VolumeJob;
     use hidecore_platform::ipc;
 
@@ -268,6 +298,11 @@ mod tests {
         }
     }
 
+    /// For what has nothing to do with Kubernetes.
+    fn nowhere() -> Here {
+        Here::new(Paths::for_home(std::path::Path::new("/nonexistent")), None)
+    }
+
     /// Asks one thing on a connection of its own.
     async fn ask(
         engine: &Arc<Engine<Arc<FakeBackend>>>,
@@ -276,7 +311,14 @@ mod tests {
         let (mut client, server) = ipc::pair().expect("a pair");
         let engine = engine.clone();
         tokio::spawn(async move {
-            session(server, &engine, &Notify::new(), &ForMachines::default()).await
+            session(
+                server,
+                &engine,
+                &Notify::new(),
+                &ForMachines::default(),
+                &nowhere(),
+            )
+            .await
         });
         let hello = ClientMessage::Hello {
             version: PROTOCOL_VERSION,
@@ -397,7 +439,7 @@ mod tests {
         let quit = Arc::new(Notify::new());
         tokio::spawn({
             let quit = quit.clone();
-            async move { session(server, &engine, &quit, &ForMachines::default()).await }
+            async move { session(server, &engine, &quit, &ForMachines::default(), &nowhere()).await }
         });
         let mut decoder = FrameDecoder::new();
         let mut ask = async |message| {
@@ -422,7 +464,16 @@ mod tests {
         let (mut client, server) = ipc::pair().expect("a pair");
         let session = tokio::spawn({
             let engine = engine.clone();
-            async move { session(server, &engine, &Notify::new(), &ForMachines::default()).await }
+            async move {
+                session(
+                    server,
+                    &engine,
+                    &Notify::new(),
+                    &ForMachines::default(),
+                    &nowhere(),
+                )
+                .await
+            }
         });
         for message in [
             ClientMessage::Hello {
@@ -450,7 +501,9 @@ mod tests {
                 None => {}
             }
             // States on the way may or may not be seen.
-            while next(&mut client, &mut decoder).await != ServerMessage::Status(engine.status()) {}
+            while next(&mut client, &mut decoder).await
+                != ServerMessage::Status(Box::new(engine.status()))
+            {}
             assert_eq!(engine.status().state, expected);
         }
         assert!(engine.quiet_for().is_some(), "watching is not use");
@@ -461,11 +514,20 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_status_says_what_the_vm_costs_and_the_settings_in_use() {
         let engine = Engine::new(Arc::new(FakeBackend::default()));
-        engine.config.set("[vm]\ncpus = 2\n".into()).expect("once");
+        *engine.config.lock().unwrap() = Some("[vm]\ncpus = 2\n".into());
         let (mut client, server) = ipc::pair().expect("a pair");
         tokio::spawn({
             let engine = engine.clone();
-            async move { session(server, &engine, &Notify::new(), &ForMachines::default()).await }
+            async move {
+                session(
+                    server,
+                    &engine,
+                    &Notify::new(),
+                    &ForMachines::default(),
+                    &nowhere(),
+                )
+                .await
+            }
         });
         let mut decoder = FrameDecoder::new();
         let mut ask = async |message| {

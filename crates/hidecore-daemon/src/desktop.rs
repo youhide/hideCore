@@ -547,6 +547,8 @@ mod tests {
     /// connection with an error as soon as it is asked for that.
     fn refuse(mut program: UnixStream) {
         const DISPLAY: u32 = 1;
+        /// Something of its own went wrong.
+        const ERROR: u32 = 3;
         let message = |object: u32, opcode: u32, words: &[u8]| {
             let size = 8 + words.len() as u32;
             let mut all = object.to_ne_bytes().to_vec();
@@ -574,7 +576,7 @@ mod tests {
         // Whatever it wants of it.
         let _ = io::Read::read(&mut program, &mut [0; 4096]).unwrap();
         let mut error = DISPLAY.to_ne_bytes().to_vec();
-        error.extend(7_u32.to_ne_bytes());
+        error.extend(ERROR.to_ne_bytes());
         error.extend(text("not for you"));
         io::Write::write_all(&mut program, &message(DISPLAY, 0, &error)).unwrap();
         // It reads that before it sees the end.
@@ -622,12 +624,17 @@ mod tests {
         };
         let round = TRIES + 1;
         assert_eq!(rest(), round);
-        for state in now.try_iter() {
-            let Some(NoWindows::Failed { error }) = state else {
-                panic!("{state:?}");
-            };
-            assert!(error.contains("not for you"), "{error}");
-        }
+        let failed = |state| match state {
+            Some(NoWindows::Failed { error }) => error,
+            other => panic!("{other:?}"),
+        };
+        let words = now.try_iter().map(failed).last().unwrap();
+        // Built together with the app, it speaks Wayland with a C library, which has no words.
+        let without = "Protocol error 3 on object wl_display@1";
+        assert!(
+            words.contains("not for you") || words.ends_with(without),
+            "{words}"
+        );
         // The user chooses something else.
         io::Write::write_all(&mut wake, b".").unwrap();
         assert_eq!(rest(), 2 * round);

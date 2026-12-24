@@ -87,12 +87,12 @@ impl Launch {
     }
 }
 
-/// Runs one of the three, and says why it could not.
-pub fn run(what: fn(&[String]) -> io::Result<u8>, args: &[String]) -> ExitCode {
+/// Runs what the program was started for, and says why it could not.
+pub fn run(name: &str, what: fn(&[String]) -> io::Result<u8>, args: &[String]) -> ExitCode {
     match what(args) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            log!("machine: {error}");
+            log!("{name}: {error}");
             ExitCode::FAILURE
         }
     }

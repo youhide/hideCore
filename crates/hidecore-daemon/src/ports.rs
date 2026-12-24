@@ -123,7 +123,9 @@ async fn follow<B: Backend>(
                 sites,
                 folders,
                 machines: all,
+                kubernetes,
             }) => {
+                engine.note_kubernetes(|now| now.cluster = kubernetes);
                 (ports, machines) = (published, all);
                 engine.only_machines(&machines);
                 if std::mem::take(&mut first) {
@@ -376,6 +378,15 @@ fn missing(errors: Vec<(SocketAddr, io::Error)>, is_open: bool) -> Option<Missin
     let why = missing.first()?.1.clone();
     let addresses = missing.into_iter().map(|(address, _)| address).collect();
     Some(Missing { addresses, why })
+}
+
+/// Whether nothing on this computer has a TCP port, on no address.
+pub fn is_unused(port: u16) -> bool {
+    is_free(PublishedPort {
+        port,
+        protocol: Protocol::Tcp,
+        exposure: Exposure::Loopback,
+    })
 }
 
 /// Whether nothing on this computer has a port. Of two sockets that listen, one

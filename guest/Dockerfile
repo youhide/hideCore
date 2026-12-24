@@ -13,6 +13,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=alpine /sbin/apk.static /usr/local/bin/apk.static
 COPY --from=alpine /usr/share/apk/keys /usr/share/apk/keys
+# All that rust-toolchain.toml asks for: rustup would get the rest at each use, together with
+# a newer Rust once there is one, which it cannot put in the place of the image's.
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal \
+      --component rustfmt --component clippy \
       --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
 ENV PATH=/root/.cargo/bin:$PATH

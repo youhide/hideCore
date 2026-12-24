@@ -88,7 +88,7 @@ impl At {
     /// its place.
     fn part(&self) -> Option<f32> {
         let (&Self::Bytes { done, total } | &Self::Doing { done, total, .. }) = self;
-        (done < total).then(|| done as f32 / total as f32)
+        (done < total).then_some(done as f32 / total as f32)
     }
 }
 

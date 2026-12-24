@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::desktop::NoWindows;
 use crate::guest::Protocol;
+use crate::kubernetes::Kubernetes;
 use crate::machine::Machine;
 
 /// Where the engine host (the VM on macOS) is in its life.
@@ -90,6 +91,8 @@ pub struct Status {
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]
     pub vm: Option<VmUsage>,
+    #[serde(default)]
+    pub kubernetes: Kubernetes,
 }
 
 /// The certificates that were added to this computer, and that the engine has too.

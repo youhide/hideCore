@@ -1,0 +1,17 @@
+REFUSED ipset hash:ip
+REFUSED ipset hash:net
+REFUSED ipset hash:ip,port
+REFUSED -m comment --comment why -j RETURN
+REFUSED -j REJECT --reject-with icmp-port-unreachable
+REFUSED -p tcp -m multiport --dports 80,443 -j RETURN
+REFUSED -m statistic --mode random --probability 0.5 -j RETURN
+REFUSED -m recent --name one --rcheck --seconds 10 --reap -j RETURN
+REFUSED -m limit --limit 10/minute --limit-burst 10 -j RETURN
+REFUSED -j NFLOG --nflog-group 100
+REFUSED -m physdev --physdev-is-bridged -j RETURN
+REFUSED -m set --match-set try src -j RETURN
+ok      -j MARK --set-xmark 0x10000/0x10000
+ok      -m mark ! --mark 0x1/0x1 -j RETURN
+ok      -m addrtype --src-type LOCAL -j RETURN
+ok      -m conntrack --ctstate INVALID -j DROP
+ipset v7.16: Kernel error received: Invalid argument

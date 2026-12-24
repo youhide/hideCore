@@ -90,6 +90,13 @@ display server beside our distribution, which takes memory also while nobody has
 - Turned off, it goes the same way back, and the display server is gone.
 - What the user turned off for all of WSL in `.wslconfig` stays off. We never write that file, and `hidecore status`
   says that this is why.
+- **The box gets the folder of the sockets, and not a socket,** for a display server that crashed makes a new one.
+  **It gets it read-only:** everybody may write in that folder, and one machine could put a socket of its own there
+  for all the others. Drawing needs no more than that.
+- **The daemon asks the display server for its list of protocols,** and says so if no answer comes. A socket that is
+  there proves nothing: on the PC of the trial WSL's own took every connection and answered none.
+- **It has no `wp_security_context_v1`,** so nothing tells it that a program is to get less. The two protocols of its own
+  that were tried, `weston_rdprail_shell` and `weston_screenshooter`, it refuses to programs by itself.
 
 On Linux and macOS the setting is there too, and on: nothing runs for it until a program opens a window.
 
@@ -155,9 +162,11 @@ program as more than a window. Second, after Wayland works.
 
 1. **vsock with this load,** and the time from a key to the letter, on both Macs. If a window that scrolls stays
    below 30 pictures a second on the Intel one, tiles have to get smaller before anything else is made.
-2. **Whether WSL's sockets work from inside of our box,** whose mounts and user IDs are its own, and what WSL's
-   display server takes while no window is open. For the Windows PC. On that one, WSL's compositor crashed again
-   every 102 seconds, with hideCore and without: if that is common, Windows waits.
+2. **A window on the Windows desktop.** WSL's sockets do work from inside of our box, from a container and from a
+   machine, against a second copy of WSL's compositor
+   ([the trial](../spikes/linux-windows.md#on-windows-as-far-as-it-went)). WSL's own answered nobody on that PC, with
+   hideCore or without. So nobody has seen a window yet, nor tried keys, the mouse or the clipboard. That takes one
+   PC on which WSL's windows work, and Windows waits for it.
 3. **Icons in the Dock.** At first all windows are one program's, hideCore's. One icon for each Linux program needs
    an app bundle for each.
 4. **Desktop files:** whether programs of a machine can be found in the computer's own menu or Spotlight.
@@ -165,7 +174,7 @@ program as more than a window. Second, after Wayland works.
 ## In which order
 
 1. Linux, Wayland: the listener, the switch of a machine, the place for containers.
-2. Windows, once 2 above is answered.
+2. Windows, once the rest of 2 above was tried.
 3. X11 programs on Linux.
 4. macOS: first the way over alone, with pictures that a test makes, and its numbers. Then the compositor and one
    window with keys and mouse. Then menus, the clipboard, Retina and X11.

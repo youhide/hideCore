@@ -25,6 +25,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt"] }
 toml_edit.workspace = true
+yaml-rust2.workspace = true
 
 [dev-dependencies]
 hidecore-client = { path = ".", features = ["testing"] }

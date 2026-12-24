@@ -308,8 +308,9 @@ Not tried: Windows 10, a computer that slept, and Windows on ARM.*
 - [ ] The app updates itself in place, with the installer, which the Release workflow builds. It
       needs a signature, or SmartScreen warns. *Tried from 0.5.0 to 0.5.1 on a Windows computer,
       with installers that the workflow's own scripts made: containers, volumes, machines and
-      settings came through, and a changed or cut download was refused. The workflow made 0.6.0's.
-      Not tried: the way from a public version to the next.*
+      settings came through, and a changed or cut download was refused. The workflow makes the
+      installers since 0.6.0, and the app's own button brought 0.5.1 there. An installer ended by
+      force in the middle leaves the reason for the app to show, and the next one clears up.*
 
 ## M9: The app does, and not only shows
 
@@ -392,7 +393,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       ([ADR 0036](adr/0036-runc-stays-the-oci-runtime.md)).
 - [ ] Snapshots and clones, of machines first and then of volumes
       ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)).
-- [ ] Kubernetes (k3s) as an environment, off until asked for.
+- [ ] Kubernetes (k3s) as an environment, off until asked for
+      ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)).
 - [ ] Remote engines over SSH, in the app and through a context of their own. hideOS's
       computers (M10) need them.
 - [ ] Windows of graphical Linux programs, shown on the host
@@ -404,6 +406,21 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       hideCore started without it.*
 - [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in
       the app's Devices section.
+- [ ] The user's other computers. hideCores on the same network find each other, once that is
+      turned on, and two are paired by a number that both show. Each is a Docker context, so
+      `docker --context pc build .` works from any terminal.
+  - **All of it is set up in Settings,** and off at first: turning it on, pairing, removing, and
+    where builds run. The sidebar and the pages show other computers only while one is connected,
+    so the app stays as it is for who has one computer. Remote engines over SSH go by the same rule.
+  - Builds come first: they run on the other computer, and the image comes back. An x86-64 and an ARM
+    computer make images for both without emulation. Machines over there come after.
+  - While another computer is shown, its name is on every page and in every question.
+  - **Security comes first**
+    ([ADR 0045](adr/0045-the-user-s-other-computers.md)): as installed nothing listens, both users
+    confirm a pair, a paired computer may only build unless it is given more, and removing it counts at
+    once.
+  - To decide: `-v ./src:/app` means a folder over there. Ports open there unless they are brought here.
+    A build whose computer is asleep runs here instead, and says so.
 
 ## Backlog
 

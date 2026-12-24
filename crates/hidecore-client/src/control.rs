@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use hidecore_core::machine::Progress;
 use hidecore_core::model::Status;
 use hidecore_core::protocol::{
     ClientMessage, FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode,
@@ -12,6 +13,10 @@ use hidecore_core::protocol::{
 use hidecore_platform::ipc::BlockingStream as Socket;
 
 use crate::docker::Stopper;
+
+pub(crate) fn unexpected() -> io::Error {
+    io::Error::other("the daemon answered something else")
+}
 
 pub struct Client {
     /// Something else than requests goes here once one made it so.
@@ -22,7 +27,8 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connects and says hello. `None` when no daemon answers.
+    /// Connects and says hello. `None` when no daemon answers, nor one that ends just then:
+    /// a daemon that stays answers each hello, if only to refuse it.
     pub fn connect(socket: &Path) -> io::Result<Option<Self>> {
         let stream = match Socket::connect(socket) {
             Ok(stream) => stream,
@@ -45,8 +51,20 @@ impl Client {
             version: PROTOCOL_VERSION,
             client: format!("hidecore {}", env!("CARGO_PKG_VERSION")),
         };
-        if let ServerMessage::Hello { server, .. } = client.ask(&hello)? {
-            client.server = server;
+        match client.ask(&hello) {
+            Ok(ServerMessage::Hello { server, .. }) => client.server = server,
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::UnexpectedEof
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
         }
         Ok(Some(client))
     }
@@ -103,6 +121,36 @@ impl Client {
         self.next()
     }
 
+    /// Asks for something that is answered once it is done.
+    pub(crate) fn done(&mut self, message: &ClientMessage) -> io::Result<()> {
+        match self.ask(message)? {
+            ServerMessage::Done => Ok(()),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// The same, for what takes long and tells how it goes.
+    pub(crate) fn follow(
+        &mut self,
+        message: &ClientMessage,
+        mut tell: impl FnMut(Progress),
+    ) -> io::Result<()> {
+        let mut answer = self.ask(message)?;
+        loop {
+            match answer {
+                ServerMessage::Progress {
+                    progress: Progress::Done,
+                } => return Ok(()),
+                ServerMessage::Progress {
+                    progress: Progress::Failed { message },
+                } => return Err(io::Error::other(message)),
+                ServerMessage::Progress { progress } => tell(progress),
+                _ => return Err(unexpected()),
+            }
+            answer = self.next()?;
+        }
+    }
+
     /// Asks to be told the engine's state, now and whenever it changes.
     /// [`Self::next_status`] waits for each; nothing else can be asked on
     /// this connection. It does not keep the VM awake.
@@ -118,8 +166,8 @@ impl Client {
 
     pub fn next_status(&mut self) -> io::Result<Status> {
         match self.next()? {
-            ServerMessage::Status(status) => Ok(status),
-            _ => Err(io::Error::other("the daemon answered something else")),
+            ServerMessage::Status(status) => Ok(*status),
+            _ => Err(unexpected()),
         }
     }
 
@@ -148,5 +196,49 @@ impl Client {
             }
             self.decoder.push(&buffer[..read]);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+
+    #[test]
+    fn a_daemon_that_ends_before_its_hello_does_not_run() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("socket");
+        let listener = UnixListener::bind(&socket).unwrap();
+        // It ends with the hello unread, which resets the connection on Linux, and after it.
+        for reads in [false, true] {
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let (mut client, _) = listener.accept().unwrap();
+                    if reads {
+                        assert!(client.read(&mut [0; 4096]).unwrap() > 0);
+                    }
+                });
+                assert!(Client::connect(&socket).unwrap().is_none());
+            });
+        }
+    }
+
+    #[test]
+    fn a_daemon_that_refuses_the_hello_runs() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("socket");
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (mut client, _) = listener.accept().unwrap();
+                assert!(client.read(&mut [0; 4096]).unwrap() > 0);
+                let message = "another protocol".into();
+                let refusal = encode(&ServerMessage::Error { message }).unwrap();
+                client.write_all(&refusal).unwrap();
+            });
+            let error = Client::connect(&socket).err().expect("it runs");
+            assert_eq!(error.to_string(), "another protocol");
+        });
     }
 }

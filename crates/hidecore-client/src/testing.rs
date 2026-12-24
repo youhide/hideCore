@@ -403,7 +403,7 @@ impl Fake {
                             }
                             last = Some(*state);
                             drop(state);
-                            send(&ServerMessage::Status(Status {
+                            send(&ServerMessage::Status(Box::new(Status {
                                 machines: self.machines(),
                                 state: last.expect("just set"),
                                 environments: Vec::new(),
@@ -417,10 +417,11 @@ impl Fake {
                                 no_windows: None,
                                 config: Some(String::new()),
                                 vm: None,
-                            }))?;
+                                kubernetes: Default::default(),
+                            })))?;
                         }
                     }
-                    "status" => send(&ServerMessage::Status(Status {
+                    "status" => send(&ServerMessage::Status(Box::new(Status {
                         machines: self.machines(),
                         state: self.state(),
                         environments: Vec::new(),
@@ -434,7 +435,8 @@ impl Fake {
                         no_windows: None,
                         config: Some(String::new()),
                         vm: None,
-                    }))?,
+                        kubernetes: Default::default(),
+                    })))?,
                     // A VM that uses half a processor, with a machine that uses a quarter.
                     "costs" => {
                         let nanos = u64::try_from(self.begun.elapsed().as_nanos()).expect("small");

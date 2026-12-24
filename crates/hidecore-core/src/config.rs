@@ -23,7 +23,7 @@ use toml::de::{DeTable, DeValue};
 pub const WRONG_EXIT: u8 = 78;
 
 /// Every setting, by its place in the file. What is below one belongs to it.
-pub const SETTINGS: [&str; 23] = [
+pub const SETTINGS: [&str; 25] = [
     "vm.cpus",
     "vm.memory",
     "vm.disk",
@@ -40,6 +40,8 @@ pub const SETTINGS: [&str; 23] = [
     "certificates.from_computer",
     "machines.shares",
     "machines.sleep",
+    "kubernetes.enabled",
+    "kubernetes.port",
     "desktop.windows",
     "desktop.without_limits",
     "updates.check",
@@ -60,6 +62,7 @@ pub struct Config {
     pub domains: DomainsConfig,
     pub certificates: CertificatesConfig,
     pub machines: MachinesConfig,
+    pub kubernetes: KubernetesConfig,
     pub desktop: DesktopConfig,
     pub updates: UpdatesConfig,
     pub app: AppConfig,
@@ -299,6 +302,16 @@ impl Default for MachinesConfig {
             sleep: true,
         }
     }
+}
+
+/// A Kubernetes cluster on the same Docker (ADR 0038).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct KubernetesConfig {
+    /// Without it nothing of it runs, and nothing was downloaded.
+    pub enabled: bool,
+    /// The loopback port of its API. `None`: 6443, or another one when that cannot be had.
+    pub port: Option<u16>,
 }
 
 /// Generated folders that containers keep on the VM's disk, at native speed,
@@ -942,6 +955,7 @@ mod tests {
         // 0.5.0
         "[certificates]\nfrom_computer = false\n",
         // After 0.6.0
+        "[kubernetes]\nenabled = true\nport = 6443\n",
         "[desktop]\nwindows = false\nwithout_limits = true\n",
     ];
 
@@ -987,7 +1001,7 @@ mod tests {
             }
         }
         assert_eq!(
-            found, 34,
+            found, 37,
             "how many there are, or the errors list them no more"
         );
     }

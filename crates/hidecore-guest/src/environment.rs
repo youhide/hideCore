@@ -98,6 +98,25 @@ pub fn root(name: &str) -> io::Result<rustix::fd::OwnedFd> {
     )?)
 }
 
+/// The process that is the first in a running environment, by its number here.
+pub fn init_of(name: &str) -> io::Result<i32> {
+    let procs = Path::new(CGROUPS).join(name).join("init/cgroup.procs");
+    let procs = fs::read_to_string(procs)?;
+    let is_first = |pid: &&str| {
+        let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+        let numbers = status.lines().find_map(|line| line.strip_prefix("NSpid:"));
+        // Its number here and its number inside.
+        numbers.is_some_and(|numbers| {
+            let numbers: Vec<_> = numbers.split_whitespace().collect();
+            numbers.len() == 2 && numbers[1] == "1"
+        })
+    };
+    let first = procs.split_whitespace().find(is_first);
+    first
+        .and_then(|pid| pid.parse().ok())
+        .ok_or_else(|| io::Error::other(format!("the {name} environment is not running")))
+}
+
 /// The docker environment's engine, for reading its volumes and images.
 pub fn engine() -> io::Result<Engine> {
     let name = "docker";
@@ -128,7 +147,7 @@ pub fn recover_volumes() {
 }
 
 /// Where a path the docker environment keeps is on the data disk.
-fn kept_here(path: &Path) -> PathBuf {
+pub fn kept_here(path: &Path) -> PathBuf {
     DOCKER
         .kept
         .iter()
