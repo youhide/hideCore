@@ -271,8 +271,10 @@ How they work is decided in
       What another engine left as `credsStore` in Docker's settings fails no pull. *Tried
       with Ubuntu 26.04's GNOME keyring in a container: login, push and logout, passwords
       exchanged with Docker's own program, and pulls without a keyring, with a locked one
-      and with a broken one. KDE's and hideOS's, and unlocking on the screen, have not been
-      tried.*
+      and with a broken one. In Plasma 6.8 on Fedora 45, in a virtual machine, with KDE's
+      keyring (the `.rpm` and the AppImage) and with GNOME's (the `.rpm`): login, push and pull,
+      unlocking on the screen, and the package removed. With GNOME's also a question that is
+      refused. hideOS's has not been tried.*
 
 ## M8: Windows host
 
@@ -389,7 +391,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] Windows of graphical Linux programs, shown on the host.
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full
       speed. Containers have it on Windows and Linux. Missing: machines there, and Macs with an M3
-      or newer.
+      or newer. *Tried on Fedora 45: a container with `--device /dev/kvm` ran a small VM, one
+      without it had no device and could make none, and with the device closed to the user
+      hideCore started without it.*
 - [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in
       the app's Devices section.
 
