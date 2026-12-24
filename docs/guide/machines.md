@@ -155,6 +155,25 @@ It then starts with hideCore and keeps the engine up.
 
 `hidecore machine stop ubuntu` turns it off. `hidecore machine list` says how each one is and who uses it.
 
+## Run virtual machines in it
+
+For Android's emulator, QEMU, Firecracker and other programs that need `/dev/kvm`. A machine has no such device until you
+turn it on, on the machine's page under **Virtual machines**, or:
+
+```bash
+hidecore machine set ubuntu virtual-machines on
+```
+
+It counts when the machine starts next. `--virtual-machines` does the same for a new one.
+
+Your computer has to allow it:
+
+- **Linux:** the processor has to support it, and `/dev/kvm` has to be open to every user, as it is on Fedora. On Debian it is
+  for a group only: hideCore then shows the commands with which an administrator changes that. They open it to every
+  user of the computer.
+- **Windows:** Windows 11, and a processor that supports it.
+- **Mac:** not yet.
+
 ## Run a command on your computer from a machine
 
 Off, until you allow it for one machine:

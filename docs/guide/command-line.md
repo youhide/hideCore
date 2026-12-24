@@ -40,10 +40,10 @@ them.
 
 | Command | What it does |
 | --- | --- |
-| `hidecore machine create NAME` | Makes one. `--distro`, `--share`, `--no-share`, `--no-ports` and `--keep-running` choose |
+| `hidecore machine create NAME` | Makes one. `--distro`, `--share`, `--no-share`, `--no-ports`, `--keep-running` and `--virtual-machines` choose |
 | `hidecore machine allow` | On Linux, sets user IDs aside for machines, which asks for your password once |
 | `hidecore machine list` | Those there are, their ports, and who uses them |
-| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running` or `commands` |
+| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running`, `virtual-machines` or `commands` |
 | `hidecore machine start NAME` | Starts it |
 | `hidecore machine stop NAME` | Turns it off |
 | `hidecore machine delete NAME` | Deletes it and everything in it, after asking |
