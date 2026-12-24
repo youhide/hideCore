@@ -78,6 +78,7 @@
           <button role="tab" id="tab-containers" aria-controls="tour" aria-selected="true" data-shot="containers" data-alt="All containers in a table, with their state, image, ports and age">Containers</button>
           <button role="tab" id="tab-images" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="images" data-alt="The images, with their tags, sizes and age, and which are in use">Images</button>
           <button role="tab" id="tab-volumes" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="volumes" data-alt="The volumes, with their sizes and who uses them">Volumes</button>
+          <button role="tab" id="tab-builds" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="builds" data-alt="The builds, and one of them open, with its steps">Builds</button>
           <button role="tab" id="tab-machines" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="machines" data-alt="Two Linux machines, Ubuntu and Fedora, and the settings of one of them">Machines</button>
           <button role="tab" id="tab-activity" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="activity" data-alt="What each container and machine uses of the processor, the memory, the disk and the network, with curves of the last minutes">Activity</button>
           <button role="tab" id="tab-settings" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="settings" data-alt="The settings: processors, memory, disk, sleep and shared folders">Settings</button>
@@ -90,8 +91,15 @@
       <div class="bento">
         <article class="card wide reveal">
           <div class="copy">
+            <h3>Run, build and change, without a terminal</h3>
+            <p>Every page has a <b>+</b>, and every row a menu under the right button. Run an image with its ports, folders and variables, build a folder, open a Compose file, pull and push. The app does what <code>docker</code> would do, and what you make in one is there in the other.</p>
+          </div>
+          <img class="shot" src="assets/run.webp" width="2160" height="1402" loading="lazy" alt="The form that runs an image, beside the containers, with its name, ports, folders and variables">
+        </article>
+        <article class="card wide reveal">
+          <div class="copy">
             <h3>Everything about a container, beside the list</h3>
-            <p>Its state, addresses, mounts and variables, its output as it comes, and a shell in your terminal with one click. The files in a volume or an image open without starting anything.</p>
+            <p>Its state, addresses, mounts and variables, its output as it comes, and a shell in your terminal with one click. The files of a container, a volume or an image open in the app, without starting anything.</p>
           </div>
           <img class="shot" src="assets/container.webp" width="2160" height="1402" loading="lazy" alt="A container open beside the list, with its facts and what it uses right now">
         </article>
@@ -148,7 +156,9 @@
         <li><b>Lives next to other engines</b>, on its own Docker context. <code>hidecore migrate</code> copies their images and volumes, and leaves them as they were.</li>
         <li><b>Space comes back</b>: files deleted in the VM shrink its disk on the Mac.</li>
         <li><b>Runs as you</b>, never as root. It starts at login, or only when you open it.</li>
-        <li><b>Several at once</b>: choose rows to start, stop or delete them together. A right click on one shows all that can be done to it.</li>
+        <li><b>Several at once</b>: choose rows to start, stop or delete them together.</li>
+        <li><b>Volumes and images as files</b>: save one, take it along, and load it on another computer.</li>
+        <li><b>Tells you</b> when a container asks for a folder that is not shared, instead of giving it an empty one.</li>
       </ul>
     </section>
 
@@ -160,7 +170,6 @@
       </div>
       <ol class="next">
         <li class="reveal"><span class="tag now">In the works</span><h3>Windows</h3><p>The same app and the same commands, on WSL2. Containers already run on a first computer; what is left is hot reload, the app and an installer.</p></li>
-        <li class="reveal"><span class="tag now">In the works</span><h3>An app you can do everything in</h3><p>Run, make and change things from every page, with a menu under the right mouse button and no terminal.</p></li>
         <li class="reveal"><span class="tag">Next</span><h3>Published benchmarks</h3><p>On Intel and on an M5, with amd64 images through Rosetta there, and the raw results in the repository. hideCore runs on Apple silicon today, but is not measured on it.</p></li>
         <li class="reveal"><span class="tag">Next</span><h3>Containers by IP</h3><p>Every port and protocol of a container from the Mac, without publishing it, and a network that gets along with company VPNs.</p></li>
         <li class="reveal"><span class="tag">Next</span><h3>Editors in a machine</h3><p>VS Code, Zed and JetBrains' IDEs working in a Linux machine over <code>ssh</code>, checked one by one.</p></li>

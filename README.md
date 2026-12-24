@@ -108,10 +108,13 @@ No account, no cloud, no telemetry.
   ([ADR 0026](docs/adr/0026-memory-is-shown-by-who-holds-it.md)).
 - **Projects first.** The app groups containers by Compose project, with their
   services, merged logs and domains.
+- **No terminal needed.** Run an image, build a folder, open a Compose file, pull, push, and
+  save volumes and images to files. What the app makes is there for `docker`, and the
+  other way round.
 - **A shell in one click.** The app opens a shell in any container or machine, in
   your terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-In the works: Windows, and an app in which everything can be done without a terminal.
+In the works: Windows.
 Planned: containers reachable by IP, snapshots of machines, Kubernetes and Docker on other
 computers. The [roadmap](docs/ROADMAP.md) has the order.
 
