@@ -34,6 +34,10 @@ hideCore uses the logins that `docker` has, and never reads them itself. Without
 docker login ghcr.io
 ```
 
+Docker keeps the password in the keychain on a Mac, and in the desktop's keyring on Linux, if there is one and
+it is unlocked when hideCore starts. Without a keyring, as on a server, Docker keeps it in its own file,
+`~/.docker/config.json`, where whoever reads the file reads the password.
+
 ## Save an image to a file
 
 **Save to File…**, in the menu of an image, writes it with all its names to one `.tar` file. If you stop it, or it

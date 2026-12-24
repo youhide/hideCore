@@ -31,16 +31,19 @@ export PATH="$PATH:$HOME/.hidecore/bin"
 
 ## docker pull says "error getting credentials"
 
-Another engine that was on your Mac kept registry passwords with a program of its own. It took the program
-along when it was removed, and left its name in Docker's settings. hideCore 0.3.0 and earlier bring none, and
-even public images fail. With [Homebrew](https://brew.sh):
+Another engine kept registry passwords with a program of its own. It took the program along when it was
+removed, and left its name in Docker's settings: even public images fail. hideCore brings what is missing,
+on a Mac since 0.4.0 and on Linux since 0.5.0, so update it and open a new terminal.
 
-```bash
-brew install docker-credential-helper
-```
+If the message stays, the `docker` in your terminal is not the one that hideCore brings, or the settings name
+another program. Take the line with `"credsStore"` out of `~/.docker/config.json`, and log in again to the
+registries that you use.
 
-If the message names `docker-credential-desktop`, open `~/.docker/config.json` as well, and change
-`"credsStore": "desktop"` to `"credsStore": "osxkeychain"`.
+## docker login says "no keyring is open here"
+
+Docker's settings ask for the desktop's keyring, and this session has none, as over `ssh`. Log in from the
+desktop, or take the line with `"credsStore"` out of `~/.docker/config.json`: Docker then keeps the password in
+that file.
 
 ## My containers or images are gone
 
