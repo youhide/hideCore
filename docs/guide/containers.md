@@ -150,6 +150,16 @@ If Docker says that there is no such device:
 
 On a Mac there is no `/dev/kvm` yet.
 
+## Open a window from a container
+
+On Linux, a program in a container opens windows on your desktop if you give it the way there:
+
+```bash
+docker run -v /run/hidecore/windows:/run/windows -e WAYLAND_DISPLAY=/run/windows/wayland-0 IMAGE
+```
+
+What it can do then, and on which desktops, is the same as [for a machine](machines.md#open-a-window-from-it).
+
 ## From the menu bar or the tray
 
 hideCore's icon stays there with the window closed. Its menu opens pages in the browser and shells in

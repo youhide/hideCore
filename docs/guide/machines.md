@@ -139,6 +139,32 @@ To keep its ports in:
 hidecore machine set ubuntu ports off
 ```
 
+## Open a window from it
+
+On Linux, a program in a machine opens its windows on your desktop, among your own:
+
+```bash
+hidecore shell ubuntu
+sudo apt install -y gnome-text-editor
+gnome-text-editor
+```
+
+It is on for a new machine, and off for one made with `--no-share` or before hideCore could do this. Change
+it beside the machine in the app, or:
+
+```bash
+hidecore machine set ubuntu windows on
+```
+
+A shell that was open before does not know: open a new one. Turned off, it closes no window that is open.
+
+Such a program can open windows, and read the clipboard while one of them has the focus. It sees neither your screen
+nor what you type elsewhere. For that your desktop has to run on Wayland, and be GNOME, or one that can keep a program
+to its windows, as KDE and sway do. On another one there are no windows, unless you allow it in
+Settings, **Windows of Linux programs**, which says what that gives away.
+
+Programs that know only X11 open none yet, and there is no sound.
+
 ## When it sleeps
 
 A machine that nobody uses for five minutes goes to sleep, and the next shell or `ssh` wakes it. It is in
