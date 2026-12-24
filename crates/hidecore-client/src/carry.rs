@@ -10,6 +10,7 @@ use std::thread;
 use hidecore_platform::ipc::BlockingStream as Socket;
 use serde_json::{Map, Value, json};
 
+use crate::answer;
 use crate::docker::{Engine, Payload, end_input, text};
 
 /// Debian 13's slim image, for its GNU tar: the same bytes from any of
@@ -311,11 +312,8 @@ fn wait(engine: &Engine, container: &str) -> io::Result<impl Read + use<>> {
     )
 }
 
-fn exit_code(mut end: impl Read) -> io::Result<i64> {
-    let mut answer = String::new();
-    end.read_to_string(&mut answer)?;
-    let answer: Value = serde_json::from_str(&answer).map_err(io::Error::other)?;
-    answer["StatusCode"]
+fn exit_code(end: impl Read) -> io::Result<i64> {
+    answer::json(end)?["StatusCode"]
         .as_i64()
         .ok_or_else(|| io::Error::other("the engine did not say how the copy ended"))
 }

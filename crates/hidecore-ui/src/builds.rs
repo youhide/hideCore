@@ -20,7 +20,7 @@ use hidecore_client::images::Name;
 use hidecore_client::live::{Action, Building, Snapshot};
 use hidecore_client::model::Image;
 use hidecore_client::new_build::{self, NewBuild};
-use hidecore_client::show::{self, BuildColumn as Column, Mood};
+use hidecore_client::show::{self, BuildColumn as Column, Mood, marked};
 use hidecore_client::time::Time;
 
 use self::cache::CachePane;
@@ -353,9 +353,9 @@ impl BuildPane {
             let arguments = arguments.map(|(name, value)| {
                 let value = match hidden::is_secret(name, value) {
                     true => "hidden".to_owned(),
-                    false => value.clone(),
+                    false => marked(value),
                 };
-                pair(name.clone(), value, colors)
+                pair(marked(name), value, colors)
             });
             groups.push(group("Arguments", colors).children(arguments));
         }

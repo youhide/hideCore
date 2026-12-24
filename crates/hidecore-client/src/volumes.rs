@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::answer::COUNT;
 use crate::carry::{self, CHANGED, Definition, Helper, NOT_EMPTY, remove_container};
 use crate::docker::{Engine, Payload, text};
 use crate::model::{Container, ContainerState, array};
@@ -217,7 +218,7 @@ fn labels_of_copy(labels: &Value) -> Value {
 
 /// The bytes of its files, where Docker knows them.
 fn size(engine: &Engine, name: &str) -> io::Result<Option<u64>> {
-    let usage = engine.get("/system/df", &[("type", "volume")])?;
+    let usage = engine.get_within("/system/df", &[("type", "volume")], COUNT)?;
     let mut volumes = array(&usage["Volumes"]).iter();
     let volume = volumes.find(|volume| volume["Name"] == name);
     Ok(volume.and_then(|volume| volume["UsageData"]["Size"].as_u64()))

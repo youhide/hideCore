@@ -124,6 +124,10 @@ impl Kind for Images {
         show::images(snapshot, filter, column, descending)
     }
 
+    fn all(snapshot: &Snapshot) -> Option<usize> {
+        snapshot.all.images
+    }
+
     fn id(used: &Used<Image>) -> &str {
         &used.item.id
     }

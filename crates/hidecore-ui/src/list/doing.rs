@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use hidecore_client::live::MOST_ITEMS;
+
 use super::*;
 use crate::extra::{self, Asked, Does, Offer};
 use crate::menu::{self, MenuItem};
@@ -401,12 +403,18 @@ impl<K: Kind> List<K> {
         if buttons.is_empty() {
             return None;
         }
-        let count = div()
-            .min_w_0()
-            .truncate()
-            .child(count(K::NAME, self.shown.len()));
+        let count = div().min_w_0().truncate().child(self.counted(cx));
         let buttons = div().flex().flex_none().gap_2().children(buttons);
         Some(pane::bar(colors).gap_3().child(count).child(buttons))
+    }
+
+    /// How many are shown, and that there are more, if there are.
+    pub(super) fn counted(&self, cx: &gpui::App) -> String {
+        let shown = count(K::NAME, self.shown.len());
+        match K::all(self.store.read(cx).snapshot()) {
+            Some(all) => format!("{shown}. Only the first {MOST_ITEMS} of {all} are listed"),
+            None => shown,
+        }
     }
 
     /// As the menu does it, once that has closed.

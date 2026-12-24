@@ -26,6 +26,8 @@ use hidecore_core::protocol::ClientMessage;
 use serde_json::{Value, json};
 
 use crate::activity::{self, Looker, Looking, Sample, Stop};
+pub use crate::answer::MOST_ITEMS;
+use crate::answer::{self, COUNT, shown};
 use crate::builds::{self, Build, BuildState, History, Progress};
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
@@ -92,6 +94,8 @@ pub struct Snapshot {
     pub images: Arc<Vec<Image>>,
     pub volumes: Arc<Vec<Volume>>,
     pub networks: Arc<Vec<Network>>,
+    /// Of which of them the lists have only the first.
+    pub all: All,
     /// Bytes, by volume, as of the last [`Live::read_volume_sizes`].
     pub volume_sizes: Arc<BTreeMap<String, u64>>,
     /// The newest first. Those of the engine's own BuildKit, which `docker
@@ -108,6 +112,15 @@ pub struct Snapshot {
     pub lost_ports: Vec<LostPort>,
     /// The text of `config.toml` that the daemon started with.
     pub config: Option<String>,
+}
+
+/// How many of each kind there are, where that is more than its list has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct All {
+    pub containers: Option<usize>,
+    pub images: Option<usize>,
+    pub volumes: Option<usize>,
+    pub networks: Option<usize>,
 }
 
 impl Snapshot {
@@ -404,8 +417,8 @@ impl Live {
                     }
                     None => return Ok(()),
                 }
-                for line in BufReader::new(samples).lines() {
-                    let sample: Value = serde_json::from_str(&line?).map_err(io::Error::other)?;
+                for line in answer::lines(BufReader::new(samples)) {
+                    let sample: Value = serde_json::from_slice(&line?).map_err(io::Error::other)?;
                     if let Some(usage) = Usage::read(&sample) {
                         on(usage);
                     }
@@ -730,8 +743,8 @@ impl Shared {
         }
         let (tell, told) = mpsc::channel();
         spawn("events", move || {
-            for line in BufReader::new(events).lines() {
-                let Ok(event) = line.map(|line| serde_json::from_str(&line).unwrap_or_default())
+            for line in answer::lines(BufReader::new(events)) {
+                let Ok(event) = line.map(|line| serde_json::from_slice(&line).unwrap_or_default())
                 else {
                     return;
                 };
@@ -808,10 +821,15 @@ impl Shared {
                 let images = lists.images.as_ref().unwrap_or(&snapshot.images);
                 leave_projects(containers, images);
             }
-            changed |= replace(&mut snapshot.containers, lists.containers);
-            changed |= replace(&mut snapshot.images, lists.images);
-            changed |= replace(&mut snapshot.volumes, lists.volumes);
-            changed |= replace(&mut snapshot.networks, lists.networks);
+            let all = &mut snapshot.all;
+            changed |= replace(
+                &mut snapshot.containers,
+                &mut all.containers,
+                lists.containers,
+            );
+            changed |= replace(&mut snapshot.images, &mut all.images, lists.images);
+            changed |= replace(&mut snapshot.volumes, &mut all.volumes, lists.volumes);
+            changed |= replace(&mut snapshot.networks, &mut all.networks, lists.networks);
             changed
         });
         Ok(())
@@ -942,15 +960,23 @@ struct Lists {
     networks: Option<Vec<Network>>,
 }
 
-/// Puts a list just read in the snapshot. False when it is the same.
-fn replace<T: PartialEq>(current: &mut Arc<Vec<T>>, new: Option<Vec<T>>) -> bool {
-    match new {
-        Some(new) if **current != new => {
-            *current = Arc::new(new);
-            true
-        }
-        _ => false,
+/// Puts a list just read in the snapshot, or its first items, and in `all` how many it had.
+/// False when it is the same.
+fn replace<T: PartialEq>(
+    current: &mut Arc<Vec<T>>,
+    all: &mut Option<usize>,
+    new: Option<Vec<T>>,
+) -> bool {
+    let Some(mut new) = new else {
+        return false;
+    };
+    let count = (new.len() > MOST_ITEMS).then_some(new.len());
+    new.truncate(MOST_ITEMS);
+    let changed = **current != new || *all != count;
+    if changed {
+        (*current, *all) = (Arc::new(new), count);
     }
+    changed
 }
 
 fn read<T, K: Ord>(list: &Value, read: impl Fn(&Value) -> T, key: impl Fn(&T) -> K) -> Vec<T> {
@@ -1257,13 +1283,13 @@ fn together(
 }
 
 fn volume_sizes(engine: &Engine) -> io::Result<BTreeMap<String, u64>> {
-    let usage = engine.get("/system/df", &[("type", "volume")])?;
+    let usage = engine.get_within("/system/df", &[("type", "volume")], COUNT)?;
     Ok(array(&usage["Volumes"])
         .iter()
         .filter_map(|volume| {
             // -1 when the engine does not know.
             let size = volume["UsageData"]["Size"].as_i64()?;
-            Some((text(&volume["Name"]), u64::try_from(size).ok()?))
+            Some((shown(&text(&volume["Name"])), u64::try_from(size).ok()?))
         })
         .collect())
 }
@@ -1430,6 +1456,20 @@ impl Drop for Building {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_has_an_end_and_says_so() {
+        let (mut current, mut all) = (Arc::new(Vec::new()), None);
+        let mut put = |count: usize| {
+            let changed = replace(&mut current, &mut all, Some((0..count).collect()));
+            (changed, current.len(), all)
+        };
+        assert_eq!(put(MOST_ITEMS), (true, MOST_ITEMS, None));
+        let more = MOST_ITEMS + 5;
+        assert_eq!(put(more), (true, MOST_ITEMS, Some(more)));
+        assert_eq!(put(more), (false, MOST_ITEMS, Some(more)));
+        assert_eq!(put(3), (true, 3, None));
+    }
 
     #[test]
     fn a_service_waits_for_what_its_file_says() {

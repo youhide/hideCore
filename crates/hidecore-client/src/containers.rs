@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use hidecore_core::shared::Shared;
 use serde_json::{Map, Value, json};
 
+use crate::answer::TELL;
 use crate::command_line;
 use crate::docker::{Engine, Payload, text};
 use crate::logs::Lines;
@@ -822,12 +823,14 @@ fn last_words(engine: &Engine, id: &str, worker: &Worker) -> io::Result<()> {
     let details = engine.get(&format!("/containers/{id}/json"), &[])?;
     let query = [("stdout", "1"), ("stderr", "1"), ("tail", "100")];
     let path = format!("/containers/{id}/logs");
-    let output = engine.stream("GET", &path, &query, Payload::Nothing)?;
+    // A hundred lines, unless the engine means something else by that.
+    const MOST: u64 = 16 << 20;
+    let output = engine.stream_within(&path, &query, TELL)?.take(MOST);
     let mut lines = Lines::default();
     let mut said = Vec::new();
     if details["Config"]["Tty"] == true {
         let mut bytes = Vec::new();
-        io::Read::read_to_end(&mut { output }, &mut bytes)?;
+        { output }.read_to_end(&mut bytes)?;
         said.extend(lines.push(false, &bytes));
     } else {
         crate::docker::Frames::new(io::BufReader::new(output)).read(|is_error, bytes| {

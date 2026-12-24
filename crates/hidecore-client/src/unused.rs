@@ -10,6 +10,7 @@ use std::io;
 
 use serde_json::Value;
 
+use crate::answer::COUNT;
 use crate::docker::{Engine, text};
 use crate::model::{Container, ContainerState, Image, Network, Volume, array};
 use crate::show;
@@ -68,7 +69,7 @@ pub fn find(engine: &Engine, what: What) -> io::Result<Vec<Unused>> {
 }
 
 fn containers(engine: &Engine) -> io::Result<Vec<Unused>> {
-    let list = engine.get("/containers/json", &[("all", "1"), ("size", "1")])?;
+    let list = engine.get_within("/containers/json", &[("all", "1"), ("size", "1")], COUNT)?;
     let ended = |one: &Container| {
         matches!(
             one.state,
@@ -92,7 +93,7 @@ fn images(engine: &Engine) -> io::Result<Vec<Unused>> {
         .into_iter()
         .map(|container| container.image_id)
         .collect();
-    let list = engine.get("/images/json", &[("shared-size", "1")])?;
+    let list = engine.get_within("/images/json", &[("shared-size", "1")], COUNT)?;
     let each = array(&list).iter().map(|value| {
         let image = Image::read(value);
         // -1 when the engine did not count.
@@ -120,7 +121,7 @@ fn volumes(engine: &Engine) -> io::Result<Vec<Unused>> {
         .into_iter()
         .flat_map(|container| container.volumes)
         .collect();
-    let list = engine.get("/system/df", &[("type", "volume")])?;
+    let list = engine.get_within("/system/df", &[("type", "volume")], COUNT)?;
     let each = array(&list["Volumes"])
         .iter()
         // Docker counts too: it also knows of those the list has no names of.

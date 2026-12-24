@@ -6,7 +6,7 @@
 //! program with [`Worker::run`], or one of Docker's answers with [`Worker::follow`].
 
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufReader, Read};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::answer::{self, MOST_ITEMS, marked, shown};
 use crate::docker::{Body, Stopper};
 use crate::logs::{Lines, LogLine};
 
@@ -357,13 +358,13 @@ impl Worker {
     /// [hold](Self::hold) it twice would end it.
     pub(crate) fn follow_held(&self, answer: Body) -> io::Result<()> {
         let mut layers = Layers::default();
-        for line in BufReader::new(answer).lines() {
+        for line in answer::lines(BufReader::new(answer)) {
             let line = line?;
-            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            let Ok(message) = serde_json::from_slice::<Value>(&line) else {
                 continue;
             };
             if let Some(error) = message["error"].as_str() {
-                return Err(io::Error::other(error.to_owned()));
+                return Err(io::Error::other(shown(error)));
             }
             match layers.take(&message) {
                 Heard::Part(part) => self.part(part),
@@ -398,25 +399,27 @@ impl Layers {
             return if text.is_empty() {
                 Heard::Nothing
             } else {
-                Heard::Line(text.to_owned())
+                Heard::Line(marked(text))
             };
         }
         let Some(status) = message["status"].as_str() else {
             return Heard::Nothing;
         };
-        let id = message["id"].as_str().unwrap_or_default();
+        let id = shown(message["id"].as_str().unwrap_or_default());
         let detail = &message["progressDetail"];
         if let (Some(done), total) = (detail["current"].as_u64(), detail["total"].as_u64()) {
             // Unpacking counts again, or in seconds: the layer is there.
             if let Some(total) = total.filter(|total| {
                 *total > 0 && matches!(status, "Downloading" | "Pushing" | "Uploading")
             }) {
-                self.0.insert(id.to_owned(), (done.min(total), total));
+                if self.0.len() < MOST_ITEMS || self.0.contains_key(&id) {
+                    self.0.insert(id, (done.min(total), total));
+                }
                 return self.part();
             }
             return Heard::Nothing;
         }
-        if let Some((done, total)) = self.0.get_mut(id)
+        if let Some((done, total)) = self.0.get_mut(&id)
             && matches!(status, "Download complete" | "Pull complete" | "Pushed")
         {
             *done = *total;
@@ -429,9 +432,9 @@ impl Layers {
             return self.part();
         }
         Heard::Line(if id.is_empty() {
-            status.to_owned()
+            marked(status)
         } else {
-            format!("{id}: {status}")
+            format!("{id}: {}", marked(status))
         })
     }
 

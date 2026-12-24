@@ -10,6 +10,7 @@ use hidecore_core::guest::Protocol;
 use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
 use hidecore_core::model::{Certificates, Https, Lost, LostPort};
 
+pub use crate::answer::marked;
 use crate::builds::{Build, BuildState};
 use crate::files::{Entry, FileKind};
 use crate::live::Snapshot;
