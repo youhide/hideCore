@@ -7,6 +7,7 @@
 //! `HIDECORE_TEST_UPDATE` naming a folder: a server in it says that there is a
 //! new version of an app that is only a folder.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -20,7 +21,7 @@ use gpui::{
 use hidecore_client::config;
 use hidecore_client::show::{self, Size};
 use hidecore_core::paths::Paths;
-use hidecore_update::{Failure, RELEASES_PAGE, Ready, Release, Updater, Version};
+use hidecore_update::{Failure, RELEASES_PAGE, Ready, Release, Unfinished, Updater, Version};
 
 use crate::icons::Icon;
 use crate::quit;
@@ -52,6 +53,9 @@ enum State {
     Replacing(Version),
     /// What went wrong, and the page to get a release from by hand.
     Failed(SharedString, String),
+    /// The old version is still here, or came back, and where to read more of it. It stays
+    /// until the user closes it or tries again, also when the app is opened anew.
+    Unfinished(Unfinished, Option<PathBuf>),
 }
 
 /// Whether another version takes this one's place now. This one then goes by itself,
@@ -92,10 +96,17 @@ impl Updates {
                 let obstacle = cx.background_spawn(async move {
                     // The app that this one replaced, if it just did.
                     updater.clean();
-                    updater.obstacle()
+                    // Then the installer is gone, if it opened this one.
+                    (updater.obstacle(), unfinished(&updater))
                 });
-                let obstacle = obstacle.await;
-                let _ = this.update(cx, |this, _| this.obstacle = obstacle);
+                let (obstacle, unfinished) = obstacle.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.obstacle = obstacle;
+                    if let (State::Quiet, Some(unfinished)) = (&this.state, unfinished) {
+                        this.state = unfinished;
+                        cx.notify();
+                    }
+                });
                 cx.background_executor().timer(FIRST).await;
                 while this.update(cx, |this, cx| this.look(false, cx)).is_ok() {
                     cx.background_executor().timer(EVERY).await;
@@ -143,10 +154,14 @@ impl Updates {
         let Some(updater) = self.updater.clone() else {
             return;
         };
-        // One that is on its way, or ready, is news enough.
+        // One that is on its way, or ready, is news enough. So is one that failed.
         let busy = matches!(
             self.state,
-            State::Looking | State::Downloading(..) | State::Ready(..) | State::Replacing(_)
+            State::Looking
+                | State::Downloading(..)
+                | State::Ready(..)
+                | State::Replacing(_)
+                | State::Unfinished(..)
         );
         if asked {
             self.dismissed = None;
@@ -181,6 +196,37 @@ impl Updates {
                         log::warn!("could not look for a new version: {error}");
                         return;
                     }
+                };
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Gets the release of an update that failed, without another word to say yes to.
+    fn try_again(&mut self, unfinished: Unfinished, cx: &mut Context<Self>) {
+        let Some(updater) = self.updater.clone() else {
+            return;
+        };
+        self.state = State::Looking;
+        self.dismissed = None;
+        cx.notify();
+        self.work = Some(cx.spawn(async move |this, cx| {
+            let look = cx.background_spawn(async move {
+                updater.forget();
+                updater.look_again(&unfinished)
+            });
+            let found = look.await;
+            let _ = this.update(cx, |this, cx| {
+                this.state = match found {
+                    Ok(Some(release)) if release.package.is_some() && this.obstacle.is_none() => {
+                        return this.download(release, cx);
+                    }
+                    Ok(Some(release)) => State::Available(release),
+                    Ok(None) => State::Latest,
+                    Err(error) => State::Failed(
+                        format!("Could not look for a new version: {error}").into(),
+                        RELEASES_PAGE.to_owned(),
+                    ),
                 };
                 cx.notify();
             });
@@ -286,8 +332,12 @@ impl Updates {
         cx.notify();
         self.work = Some(cx.spawn(async move |this, cx| {
             let waiting = ready.clone();
-            let applied = cx.background_spawn(async move { updater.apply(&ready) });
-            let result = applied.await;
+            let applied = cx.background_spawn(async move {
+                let result = updater.apply(&ready);
+                let unfinished = result.is_err().then(|| unfinished(&updater)).flatten();
+                (result, unfinished)
+            });
+            let (result, unfinished) = applied.await;
             if result.is_ok() {
                 // The new one is open, or opens once this one is gone. macOS refuses to
                 // quit while a question is on the screen, and does not say so. The one on
@@ -303,6 +353,12 @@ impl Updates {
                 log::error!("hideCore was updated and did not quit");
             }
             let _ = this.update(cx, |this, cx| {
+                #[cfg(target_os = "linux")]
+                cx.set_global(Replacing(false));
+                if let Some(unfinished) = unfinished {
+                    this.state = unfinished;
+                    return cx.notify();
+                }
                 let version = &release.version;
                 let problem = match result {
                     Ok(()) => format!(
@@ -322,8 +378,6 @@ impl Updates {
                          one and open it."
                     ),
                 };
-                #[cfg(target_os = "linux")]
-                cx.set_global(Replacing(false));
                 this.state = State::Failed(problem.into(), release.page);
                 cx.notify();
             });
@@ -334,6 +388,12 @@ impl Updates {
         match &self.state {
             State::Available(release) | State::Ready(release, _) => {
                 self.dismissed = Some(release.version.clone());
+            }
+            State::Unfinished(..) => {
+                if let Some(updater) = &self.updater {
+                    updater.forget();
+                }
+                self.state = State::Quiet;
             }
             _ => self.state = State::Quiet,
         }
@@ -435,6 +495,22 @@ impl Updates {
                 let get = open(button("get-update", "Releases", colors), from);
                 (problem.to_string(), vec![get, close])
             }
+            State::Unfinished(unfinished, log) => {
+                let mut actions = Vec::new();
+                if let Some(log) = log.clone() {
+                    let show = button("show-update-log", "Show Log", colors)
+                        .on_click(move |_, _, cx| cx.reveal_path(&log));
+                    actions.push(show.into_any_element());
+                }
+                let update = unfinished.clone();
+                let again = accent_button("update-again", "Try Again", colors).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.try_again(update.clone(), cx);
+                    }),
+                );
+                actions.extend([again.into_any_element(), close]);
+                (unfinished.to_string(), actions)
+            }
         })
     }
 }
@@ -446,7 +522,7 @@ impl Render for Updates {
             return div().into_any_element();
         };
         let tone = match &self.state {
-            State::Failed(..) => Tone::Failed,
+            State::Failed(..) | State::Unfinished(..) => Tone::Failed,
             State::Ready(..) if self.not_yet.is_some() => Tone::Failed,
             State::Looking | State::Replacing(_) => Tone::Going(None),
             State::Downloading(release, bytes) => {
@@ -458,6 +534,12 @@ impl Render for Updates {
         };
         strip("update", text, tone, actions, colors).into_any_element()
     }
+}
+
+/// Reads files: not for the window's thread.
+fn unfinished(updater: &Updater) -> Option<State> {
+    let unfinished = updater.unfinished()?;
+    Some(State::Unfinished(unfinished, updater.log()))
 }
 
 #[cfg(not(feature = "testing"))]

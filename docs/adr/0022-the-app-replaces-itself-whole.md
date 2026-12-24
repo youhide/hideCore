@@ -175,6 +175,28 @@ work from a list of files that are not there.
    `hidecore status` read the file themselves where no daemon answers, and give the
    reason; at a login the app comes with its item for that.
 
+### An update that fails
+
+21. **The app that comes back says why.** The one that began the update may be gone by
+   then, so what it knows is in a file, `~/.hidecore/unfinished-update`: the version that
+   was there and the one that was wanted, written before anything stops, and the reason,
+   once there is one. The app reads it when it opens and says "hideCore X could not be
+   installed" with the reason, or, without one, that the update did not finish: then a
+   computer went off, or a program was ended by force. That stays, also when the app is
+   closed and opened, until the user closes the line or presses **Try Again**.
+
+   | | Who writes the reason | When the file goes |
+   |---|---|---|
+   | macOS, Linux | The app: it lives until the new version is in place, and that is one step | Once the new version is in place |
+   | Windows | The installer, which ends the app. If the app is still there, it does | When the installer is done. Until then a hideCore that already has the new number may be a part of each version, and says so too |
+
+   An installer that somebody opens by hand writes nothing: it has pages of its own for
+   that. If it ends well, it takes the file away. A file about another version than the one
+   that runs says nothing and goes.
+
+   What the installer wrote down of itself is not read for this: its words are Inno
+   Setup's, and change.
+
 ## The trial on a Mac
 
 On 22 December 2026, on the Intel Mac, with two versions signed with the
@@ -204,7 +226,17 @@ their own, a small Linux machine running, and a server on the same computer in p
 | An installer that may not write one of the files | It took back what it did and opened the old app after 3.5 s. The engine and the machine came back, and the app offered the version again |
 | Removing it | The folder, the entry in Windows' list and Docker's context were gone, and the `PATH` was as before. The data was there |
 
-Not tried: an installer ended by force in the middle, and a computer that loses its power then.
+On 24 December 2026, with installers of two versions that say why they fail (point 21):
+
+| Tried | What happened |
+|---|---|
+| A daemon that does not answer, so that nothing stops | After 8 s the old app was back and said that the installed one did not stop, with what `hidecore stop` had said |
+| A file of the app that another program holds | The installer tried for half a minute and took back what it did. The old app said that the files could not be put in place |
+| The installer ended by force in the middle | The window's program was the new one and others were not. Opened, it said that the update did not finish. The installer, opened by hand, put it right, and nothing was said any more |
+| An installer opened by hand that fails | The file stayed as it was |
+| **Try Again** | The release was downloaded and ready, without another question |
+
+Not tried: a computer that loses its power in the middle, and a failure on a Mac or on Linux with a real app.
 
 ## Alternatives considered
 
