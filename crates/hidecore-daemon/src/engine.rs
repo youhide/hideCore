@@ -45,6 +45,11 @@ pub trait Backend: Send + Sync + 'static {
     fn lacking(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// The most files that its programs may have open, where this computer says it.
+    fn most_files(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// A running machine. Every call blocks.
@@ -181,6 +186,7 @@ impl<B: Backend> Engine<B> {
             lost_ports: self.lost_ports.borrow().clone(),
             certificates: None,
             lacking: self.backend.lacking(),
+            most_files: self.backend.most_files(),
             config: self.config.get().cloned(),
             vm: None,
         }

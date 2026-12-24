@@ -14,9 +14,11 @@ use hidecore_core::cgroups;
 use hidecore_core::config::Config;
 use hidecore_core::guest::{AGENT_PORT, BootConfig, BootShare};
 use hidecore_core::model::VmUsage;
+use hidecore_core::open_files;
 use hidecore_core::paths::Paths;
 use hidecore_core::service::Manager;
 use hidecore_platform::ipc::BlockingStream;
+use rustix::process::{Resource, getrlimit};
 
 use crate::engine::{Backend, Machine};
 
@@ -34,6 +36,7 @@ pub struct Host {
     packed: PathBuf,
     console: PathBuf,
     lacking: Vec<String>,
+    most_files: Option<u64>,
 }
 
 impl Host {
@@ -78,6 +81,10 @@ impl Host {
         if let Some(without) = cgroups::without(&lacking) {
             log!("{without}");
         }
+        let most_files = getrlimit(Resource::Nofile).maximum;
+        if let Some(few) = open_files::too_few(most_files) {
+            log!("{few}");
+        }
         let has = |name: &str| !lacking.iter().any(|one| one == name);
         // It would not start with a limit that nobody can keep it to.
         let (memory, cpus) = (config.vm.memory, config.vm.cpus);
@@ -111,6 +118,7 @@ impl Host {
             packed,
             console: logs.join("console.log"),
             lacking,
+            most_files,
         })
     }
 
@@ -234,6 +242,10 @@ impl Backend for Host {
 
     fn lacking(&self) -> Vec<String> {
         self.lacking.clone()
+    }
+
+    fn most_files(&self) -> Option<u64> {
+        self.most_files
     }
 
     fn boot(&self) -> io::Result<Box> {

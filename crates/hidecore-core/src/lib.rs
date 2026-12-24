@@ -25,6 +25,7 @@ pub mod licenses;
 pub mod login;
 pub mod machine;
 pub mod model;
+pub mod open_files;
 pub mod paths;
 pub mod protocol;
 #[cfg(target_os = "linux")]

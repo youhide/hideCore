@@ -212,6 +212,7 @@ mod tests {
             lost_ports: Vec::new(),
             certificates: None,
             lacking: Vec::new(),
+            most_files: None,
             config: None,
             vm: None,
         })

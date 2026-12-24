@@ -74,6 +74,10 @@ pub struct Status {
     /// ([`crate::cgroups::missed`]).
     #[serde(default)]
     pub lacking: Vec<String>,
+    /// The most files that this computer lets a program of the engine open, on Linux
+    /// ([`crate::open_files::too_few`]).
+    #[serde(default)]
+    pub most_files: Option<u64>,
     /// What the VM costs this computer. Only in the answer to `status`: it
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]

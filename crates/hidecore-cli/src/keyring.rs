@@ -174,7 +174,8 @@ async fn unlocked(unlock: impl Future<Output = Result<(), Error>>) -> Result<(),
     let tell = async {
         async_io::Timer::after(SILENCE).await;
         eprintln!(
-            "Docker waits for you to unlock the keyring. The question may be behind another window."
+            "Docker waits for you to unlock the keyring. The question may be behind another window. \
+             If there is none, log out and in again: that unlocks it on most systems."
         );
         std::future::pending().await
     };

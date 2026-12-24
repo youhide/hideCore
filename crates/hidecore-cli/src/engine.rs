@@ -10,6 +10,7 @@ use hidecore_core::cgroups;
 use hidecore_core::config::Config;
 use hidecore_core::data;
 use hidecore_core::model::{EngineState, EnvironmentKind, Https};
+use hidecore_core::open_files;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 
@@ -223,6 +224,9 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     }
     if let Some(missed) = cgroups::missed(&status.lacking) {
         println!("{missed}");
+    }
+    if let Some(few) = open_files::too_few(status.most_files) {
+        println!("{few}");
     }
     match &status.https {
         Some(Https::On { port }) => {
