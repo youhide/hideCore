@@ -13,7 +13,7 @@ mod reopen;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 #[cfg(windows)]
-mod windows;
+pub mod windows;
 
 use std::fs;
 use std::io;
