@@ -413,6 +413,7 @@ impl Fake {
                                 certificates: None,
                                 lacking: Vec::new(),
                                 most_files: None,
+                                kvm_refuses: false,
                                 config: Some(String::new()),
                                 vm: None,
                             }))?;
@@ -428,6 +429,7 @@ impl Fake {
                         certificates: None,
                         lacking: Vec::new(),
                         most_files: None,
+                        kvm_refuses: false,
                         config: Some(String::new()),
                         vm: None,
                     }))?,

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use hidecore_client::control::Client;
 use hidecore_core::cgroups;
 use hidecore_core::data;
+use hidecore_core::kvm;
 use hidecore_core::model::{EngineState, EnvironmentKind, Https};
 use hidecore_core::open_files;
 use hidecore_core::paths::Paths;
@@ -240,6 +241,9 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     }
     if let Some(few) = open_files::too_few(status.most_files) {
         println!("{few}");
+    }
+    if status.kvm_refuses {
+        println!("{}", kvm::REFUSED);
     }
     match &status.https {
         Some(Https::On { port }) => {

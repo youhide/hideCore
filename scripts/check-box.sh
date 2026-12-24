@@ -94,10 +94,12 @@ then
   else
     broke "a container that asks for /dev/kvm cannot open it"
   fi
-elif docker run --rm --device /dev/kvm "$shell" true 2>/dev/null; then
-  broke "a container got a /dev/kvm that the user may not open"
+elif [ ! -e /dev/kvm ]; then
+  passed "no /dev/kvm on this computer"
+elif docker run --rm --device /dev/kvm "$shell" sh -c "[ -c /dev/kvm ] && ! ($open)"; then
+  passed "a /dev/kvm that the user may not open refuses a container, too"
 else
-  passed "no container gets the /dev/kvm that the user may not open"
+  broke "a container without /dev/kvm, or with one that the user may not open"
 fi
 
 # 2. What containers write in the user's folders is the user's.
