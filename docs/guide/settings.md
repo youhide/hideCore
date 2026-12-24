@@ -49,6 +49,19 @@ hideCore does not change it.
 address** copies what tools that know no contexts ask for: see
 [those tools](containers.md#tools-that-do-not-know-docker-contexts).
 
+## Other computers
+
+On a Mac and on Linux. **Add** shows the Docker of a server that you reach by SSH: type `ana@server`, or a name from
+your `~/.ssh/config`. Once one is added, the sidebar lets you choose whose Docker you see. Its containers,
+images, volumes, networks, builds and logs are there to look at. To change something, use `docker --context NAME`
+in a terminal.
+
+- hideCore uses your own `ssh`, with its settings and keys, and keeps none of them. Where SSH needs an answer from
+  you, such as for a server it does not know, **Connect in a Terminal** opens it.
+- Your Docker contexts over `ssh://` are listed too. Switch on those that you want in the sidebar.
+- **Remove** takes away what you added here, and changes nothing on the server.
+- Whoever may use a computer's Docker can do everything on it. Add only servers that are yours to run.
+
 ## When nothing uses it
 
 | In the app | `freeze` | What it does |
