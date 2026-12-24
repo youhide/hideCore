@@ -20,13 +20,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hidecore_client::context;
 use hidecore_client::terminal::{self, Found};
 
-const PLUGINS: [&str; 2] = ["docker-compose", "docker-buildx"];
+use crate::logins;
 
-/// What comes before the name in Docker's configuration.
-const KEEPER: &str = "docker-credential-";
+const PLUGINS: [&str; 2] = ["docker-compose", "docker-buildx"];
 
 /// The names that Docker's configuration may ask by for what keeps the passwords. Docker
 /// Desktop's own program keeps them in the same place on a Mac.
@@ -34,14 +32,6 @@ const KEEPER: &str = "docker-credential-";
 const KEEPER_NAMES: [&str; 2] = ["docker-credential-osxkeychain", "docker-credential-desktop"];
 #[cfg(target_os = "linux")]
 const KEEPER_NAMES: [&str; 2] = crate::keyring::NAMES;
-
-/// Where such a program may be besides the `PATH`, which an app opened from the desktop
-/// does not know.
-const PROGRAMS: &[&str] = if cfg!(test) {
-    &[]
-} else {
-    &["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"]
-};
 
 /// Where the systems have the disks that come and go.
 const DISKS: [&str; 4] = ["/Volumes", "/media", "/run/media", "/mnt"];
@@ -118,6 +108,10 @@ fn offer_commands(bundled: &Path, docker_config: &Path, data_dir: &Path) -> io::
                 relink(&keeper, &link)?;
             }
         }
+        if bin.join(KEEPER_NAMES[0]).exists() {
+            // Docker works without, and a file that cannot be written is told of with the context.
+            let _ = logins::have_docker_look(docker_config);
+        }
     }
     Ok(())
 }
@@ -136,40 +130,13 @@ fn keeper(bundled: &Path) -> PathBuf {
 #[cfg(target_os = "linux")]
 fn is_wanted(name: &str, docker_config: &Path) -> bool {
     name != crate::keyring::DETECTED
-        || keeper_in_use(docker_config).as_deref() == Some(name)
+        || logins::keeper_in_use(docker_config).as_deref() == Some(name)
         || !cfg!(test) && crate::keyring::is_open()
 }
 
 #[cfg(not(target_os = "linux"))]
 fn is_wanted(_: &str, _: &Path) -> bool {
     true
-}
-
-/// The program that Docker's configuration has the passwords kept by.
-fn keeper_in_use(docker_config: &Path) -> Option<String> {
-    let store = config(docker_config)?
-        .get("credsStore")?
-        .as_str()?
-        .to_owned();
-    (!store.is_empty()).then(|| format!("{KEEPER}{store}"))
-}
-
-/// Has Docker's configuration ask no more for a program that goes with hideCore: every
-/// `docker pull` would fail.
-fn leave_no_keeper(docker_config: &Path) -> io::Result<()> {
-    let Some(name) = keeper_in_use(docker_config) else {
-        return Ok(());
-    };
-    // What the computer has is not the tests'.
-    let path = std::env::var_os("PATH").filter(|_| !cfg!(test));
-    let path = path.unwrap_or_default();
-    let mut folders = std::env::split_paths(&path).chain(PROGRAMS.iter().map(PathBuf::from));
-    if folders.any(|folder| folder.join(&name).exists()) {
-        return Ok(());
-    }
-    context::change(docker_config, |config| {
-        config.remove("credsStore");
-    })
 }
 
 /// Removes hideCore's links, leaving everything else alone.
@@ -179,7 +146,7 @@ pub fn withdraw(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
     for name in KEEPER_NAMES {
         let link = bin.join(name);
         if is_ours(&link) {
-            kept_passwords |= keeper_in_use(docker_config).as_deref() == Some(name);
+            kept_passwords |= logins::keeper_in_use(docker_config).as_deref() == Some(name);
             fs::remove_file(link)?;
         }
     }
@@ -194,7 +161,7 @@ pub fn withdraw(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
         }
     }
     if kept_passwords {
-        leave_no_keeper(docker_config)?;
+        logins::leave_no_keeper(docker_config, &bin)?;
     }
     Ok(())
 }
@@ -348,9 +315,10 @@ mod tests {
         fs::write(&program, "").unwrap();
         // On Linux Docker finds this one by itself: it is there for who has it already.
         fs::create_dir_all(&docker_config).unwrap();
-        let store = KEEPER_NAMES[0].strip_prefix(KEEPER).unwrap();
+        let store = KEEPER_NAMES[0].strip_prefix(logins::KEEPER).unwrap();
         let config = docker_config.join("config.json");
-        fs::write(&config, format!(r#"{{"credsStore":"{store}"}}"#)).unwrap();
+        let text = format!(r#"{{"auths":{{"example.org":{{}}}},"credsStore":"{store}"}}"#);
+        fs::write(&config, &text).unwrap();
         let own = data.join("bin/docker-credential-desktop");
         fs::write(&own, "the user's").unwrap();
         offer(&bundled, &docker_config, &data).unwrap();
@@ -360,10 +328,17 @@ mod tests {
         fs::remove_file(&own).unwrap();
         offer(&bundled, &docker_config, &data).unwrap();
         assert_eq!(fs::read_link(&own).unwrap(), program);
+        assert_eq!(fs::read_to_string(&config).unwrap(), text);
 
         withdraw(&docker_config, &data).unwrap();
         assert_eq!(fs::read_dir(data.join("bin")).unwrap().count(), 0);
         // What hideCore leaves behind asks for no program that is gone.
+        assert_eq!(fs::read_to_string(&config).unwrap().trim(), "{}");
+
+        // As 0.5.0 left it.
+        fs::write(&config, r#"{"auths":{"example.org":{}}}"#).unwrap();
+        std::os::unix::fs::symlink(&program, &link).unwrap();
+        offer(&bundled, &docker_config, &data).unwrap();
         assert_eq!(fs::read_to_string(&config).unwrap().trim(), "{}");
     }
 
