@@ -7,6 +7,41 @@ for networks. Its **+** makes one, and its line's menu connects containers to it
 
 ![The images, with their sizes and who uses them](../../site/assets/images.webp)
 
+## Pull an image
+
+The **+** of **Images** pulls one by its name, such as `nginx` or `ghcr.io/ana/shop:1`. Choose another
+processor if you need the image for [another computer](processors.md). How far it is shows beside the list, and
+**Stop** gives it up.
+
+**Pull Again…**, in the menu under the right button, asks the registry whether it has a newer one. If it has, the
+name goes to that, and the one you had stays without a name until you delete it.
+
+The same menu has **Run…**, which opens the [form of the containers](containers.md) with the image in it, and
+**Show Container**, with those that were made of it.
+
+## Give it a name, and push it
+
+**Tag…** gives an image one more name. A name belongs to one image: if another has it, hideCore asks before it
+takes it.
+
+**Push…** sends an image to a registry. The name says which: `ana/shop:1` goes to Docker Hub, and
+`ghcr.io/ana/shop:1` to `ghcr.io`. Before you press **Push**, the form says where it goes. Whoever may read it there
+can get it, and that is everybody if it is public.
+
+hideCore uses the logins that `docker` has, and never reads them itself. Without one, log in once in a terminal:
+
+```bash
+docker login ghcr.io
+```
+
+## Save an image to a file
+
+**Save to File…**, in the menu of an image, writes it with all its names to one `.tar` file. If you stop it, or it
+fails, no half file stays under the name you chose.
+
+**Load File…**, under the list of images, takes such a file, also one of `docker save` on another computer. If a name in
+it belongs to another image here, hideCore says so and asks first.
+
 ## Look at the files
 
 Open an image or a volume and press **Files**. You go through its folders and read text files without
@@ -22,6 +57,37 @@ In **Files**, go to the file or folder and press **Save a Copy…**. It asks whe
 links, while sockets and devices are left out.
 
 What comes from an image you do not trust is as good as that image: look before you open it.
+
+## Make a volume, or a copy of one
+
+The **+** of **Volumes** makes an empty one. Containers mount it by its name.
+
+**Duplicate…**, in the menu under the right button, makes a new volume with all that is in this one. The copy
+belongs to no project, so taking the project down leaves it alone.
+
+### While containers write to it
+
+A copy of files that change may be of no single moment, and a database may not open it. If containers that
+have the volume are running, hideCore says which ones and asks what they do meanwhile:
+
+- **Pause:** they stand still until it is copied. The copy is as a power cut would leave it, which databases
+  can start from.
+- **Stop and Start Again:** the safest copy. A container that Docker deletes when it stops (`--rm`) can only
+  be paused.
+- **Leave Running:** nothing stands still.
+
+Keep hideCore open until the copy is done: it has them go on.
+
+## Take a volume to another computer
+
+**Export to a File…**, in the same menu, writes all that is in a volume to one `.tar` file, with its owners
+and rights. **Compress it** makes a smaller `.tar.gz`, which takes longer. If you stop it, or it fails, no half
+file stays under the name you chose. Only you can read the file: what is in a volume may be secret.
+
+There, press **+** in **Volumes** and **Choose File…**. It takes any `.tar` or `.tar.gz`, not only those of
+hideCore, and always makes a new volume: one that is there is never written over.
+
+The first copy downloads a small image that does the copying. It is deleted again afterward.
 
 ## Delete them
 

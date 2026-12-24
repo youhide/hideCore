@@ -23,8 +23,8 @@ hidecore machine create work --distro debian:12
 A name has small letters, digits and dashes. The first time, the system comes from the internet, which
 takes a while.
 
-On Linux, machines were tried on Ubuntu 26.04 and Fedora 45 in virtual machines, and on no real computer
-yet. If something is wrong there, [tell us](https://github.com/youhide/hideCore/issues).
+On Linux, machines were tried on Ubuntu 26.04 and 22.04, Debian 13 and 12, and Fedora 45 in virtual
+machines, and on no real computer yet. The oldest kernel among those was Linux 5.15. If something is wrong there, [tell us](https://github.com/youhide/hideCore/issues).
 
 ### The first one on Linux
 
@@ -57,6 +57,15 @@ hidecore shell ubuntu make test
 You have the same user name as on your computer, a home of your own in the machine, and `sudo` without a
 password. On Linux that home is `/home/NAME.machine`, since your computer's `/home/NAME` may be there too.
 
+## Look at its files
+
+Open a machine in the app and press **Files**, which the menu under the right button has too. It
+works whether the machine runs or not, as long as hideCore is awake. It is only to look: to take something out,
+press **Save a Copy…**.
+
+Your computer's folders that it sees show empty there, since they are not in the machine. **Open Shared
+Folder**, in the same menu, opens those here.
+
 ## Use ssh, scp and git
 
 Once, let `ssh` know the machines. This adds one line at the top of `~/.ssh/config`, after asking:
@@ -70,6 +79,9 @@ From then on:
 ```bash
 ssh ubuntu.hidecore
 ```
+
+In the app, **Copy ssh Command** in a machine's menu has that ready to paste. The first time it asks whether to
+add the line.
 
 There is no port to open and no key to make. `scp`, `git` and other programs that use `ssh` reach it by the
 same name. It starts the machine if it sleeps.

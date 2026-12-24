@@ -25,15 +25,47 @@ it. ⌘A or Ctrl+A takes all. What can be done to them is under the list, and in
 
 Deleting a container loses what it wrote outside its volumes. The volumes and the image stay.
 
+## Run an image
+
+The **+** of **Containers** runs one. Say which image, such as `nginx`; the rest you can leave as it is:
+
+- **Name**: without one, Docker chooses it.
+- **Ports**: one of this computer, and the one of the container it leads to, such as `8080` and `80`. With
+  `127.0.0.1:8080`, only this computer reaches it.
+- **Folders and volumes**: what the container has from outside, and keeps when it goes. A volume that does not
+  exist is made.
+- **Variables**: besides those of the image.
+- **Network**, and whether Docker starts the container again when it ends.
+
+An image that is not here is pulled first, with its progress beside the list. **Stop** gives it up. If
+something was wrong, press **+** again: what you had filled in is still there.
+
+## Pause it, rename it, make it again
+
+These are in the menu under the right button, with its pages, its logs, its files, its image and its project.
+
+Docker cannot change the ports, folders or variables of a container that exists. **Make Again…** opens the form
+with what it was made with. Change what you want, and another container takes its place and starts:
+
+- What the old one wrote outside its folders and volumes is lost, and so are its logs.
+- Its folders and volumes stay, and so does every setting that the form does not show, but for a fixed MAC
+  address.
+- If the new one cannot be made, or ends with an error at once, the old one comes back as it was.
+
+A container that was run with `--rm` cannot be made again: it is gone as soon as it stops.
+
 ## Work with a Compose project
 
-Start a project from its folder:
+The **+** of **Projects** starts one: choose its Compose file, or the folder with one. What Compose does shows
+beside the list. It is the same as this in that folder:
 
 ```bash
 docker compose up -d
 ```
 
-In the app, open it under **Projects**:
+Variables that only your terminal has are not in the app: put them in the project's `.env`.
+
+Open it under **Projects**:
 
 - **Services** has each service with its state, its addresses and its own buttons.
 - **Logs** has the output of all services together.
@@ -42,7 +74,15 @@ Starting a project in the app respects `depends_on`, and waits for a service to 
 project says so. **Stop** and **Delete** are for the whole project. Deleting is
 `docker compose down`: containers and networks go, while volumes, images and your files stay.
 
-The app starts what Compose has made. After a change to `compose.yaml`, run `docker compose up -d` again.
+The menu under the right button has more:
+
+- **Open in the Browser** has each service with a page.
+- **Open Folder** and **Open Compose File** open them on your computer.
+- **Pull and Recreate…** pulls the images of the services, and makes again the containers whose image or part
+  of the Compose file changed. What those wrote outside their volumes is lost.
+- **Delete with Volumes…** also deletes the data. It first lists the volumes, and asks once more.
+
+After a change to `compose.yaml`, start it with **+** again, or use **Pull and Recreate…**.
 
 ## Look into a container
 
@@ -50,6 +90,8 @@ The app starts what Compose has made. After a change to `compose.yaml`, run `doc
 
 - **Overview**: its addresses, ports, mounts, networks and what it uses now.
 - **Logs**: its output as it comes, with a button to copy all of it.
+- **Files**: its folders and files, also while it is stopped, and a button to save a copy. The volumes and
+  folders mounted in it are not there: look for them under **Volumes**, or on your computer.
 - **Environment** and **Labels**.
 - **Inspect**: everything Docker says about it.
 

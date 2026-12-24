@@ -34,8 +34,9 @@ GROUPS = [
         ("moving", "Copy images and volumes from another Docker engine, or run hideCore next to it."),
     ]),
     ("Use", [
-        ("containers", "See, start, stop and look into containers and Compose projects."),
-        ("images-volumes", "See images and volumes, read their files, and get the space back."),
+        ("containers", "Run containers and Compose projects, look into them, change them and stop them."),
+        ("images-volumes", "Pull, tag and push images, make, copy and move volumes, and get the space back."),
+        ("builds", "Build a folder with a Dockerfile, build it again, and clear the cache."),
         ("files", "Mount folders, reload on save, and keep generated folders fast."),
         ("ports", "Publish ports, and open containers by name without one."),
         ("https", "Open the names of containers over HTTPS with a certificate of your own."),

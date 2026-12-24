@@ -19,6 +19,9 @@ What a container writes there is yours, not `root`'s.
 
 To add one, or to share less, open Settings, **Shared folders**. It applies when hideCore starts again.
 
+A container that is to have a folder that is not shared does not start, and `docker` says which folder it
+is. Folders of the system, such as `/etc` or `/lib/modules`, are the engine's own.
+
 On a Mac the first mount from another disk, or from Documents, Desktop or Downloads, waits for macOS's
 question. See [folders macOS asks about](install.md#folders-macos-asks-about).
 
