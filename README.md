@@ -40,6 +40,7 @@ brew install --cask youhide/tap/hidecore
 | System | File |
 |---|---|
 | macOS, Apple silicon and Intel | [`hideCore-macos.dmg`](https://github.com/youhide/hideCore/releases/latest/download/hideCore-macos.dmg) |
+| Windows 11 with WSL2 | [`hideCore-windows-x86_64-setup.exe`](https://github.com/youhide/hideCore/releases/latest/download/hideCore-windows-x86_64-setup.exe), which is [not signed](docs/guide/install.md#windows-says-that-it-does-not-know-the-publisher) |
 | Debian, Ubuntu | `.deb` for [x86_64](https://github.com/youhide/hideCore/releases/latest/download/hidecore_amd64.deb) and [ARM](https://github.com/youhide/hideCore/releases/latest/download/hidecore_arm64.deb) |
 | Fedora | `.rpm` for [x86_64](https://github.com/youhide/hideCore/releases/latest/download/hidecore.x86_64.rpm) and [ARM](https://github.com/youhide/hideCore/releases/latest/download/hidecore.aarch64.rpm) |
 | Other Linux | AppImage for [x86_64](https://github.com/youhide/hideCore/releases/latest/download/hideCore-x86_64.AppImage) and [ARM](https://github.com/youhide/hideCore/releases/latest/download/hideCore-aarch64.AppImage) |
@@ -114,7 +115,6 @@ No account, no cloud, no telemetry.
 - **A shell in one click.** The app opens a shell in any container or machine, in
   your terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-In the works: Windows.
 Planned: containers reachable by IP, snapshots of machines, Kubernetes and Docker on other
 computers. The [roadmap](docs/ROADMAP.md) has the order.
 
@@ -124,7 +124,7 @@ computers. The [roadmap](docs/ROADMAP.md) has the order.
 |---|---|---|
 | macOS 13+ (Apple silicon and Intel) | Virtualization.framework | Now |
 | Linux | Native kernel, no VM | Now |
-| Windows 10/11 | WSL2 | In the works |
+| Windows 11, x64 (10 is not tried) | WSL2 | Now |
 
 ## Building
 

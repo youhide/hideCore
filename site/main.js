@@ -62,10 +62,11 @@ document.querySelectorAll(".card").forEach((card) =>
   }),
 );
 
-// The main button downloads for the system that asks. A phone gets the section.
+// The main button downloads for the system that asks. A phone gets the section, and so
+// does an iPad, which says it is a Mac.
 const system = (navigator.userAgentData?.platform || navigator.platform).toLowerCase();
-const phone = /iphone|ipad|android/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
-const os = phone ? null : system.includes("mac") ? "mac" : system.includes("linux") ? "linux" : null;
+const phone = /iphone|ipad|android/i.test(navigator.userAgent) || (system.includes("mac") && navigator.maxTouchPoints > 1);
+const os = phone ? null : system.includes("mac") ? "mac" : system.includes("win") ? "win" : system.includes("linux") ? "linux" : null;
 const mine = document.querySelector(`.dl[data-os="${os}"]`);
 if (mine) {
   mine.classList.add("mine");

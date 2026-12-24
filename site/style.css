@@ -234,7 +234,6 @@ h2 { margin: 0; font-size: clamp(34px, 4.6vw, 56px); line-height: 1.08; letter-s
   display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
   background: rgba(189, 147, 249, 0.14); color: #d9c4ff;
 }
-.tag.now { background: rgba(80, 250, 123, 0.14); color: #9dfcb5; }
 
 /* Platforms */
 .platforms { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
