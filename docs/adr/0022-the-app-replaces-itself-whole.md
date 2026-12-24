@@ -142,9 +142,23 @@ work from a list of files that are not there.
    that finds a larger number does not start**, and says which version it takes:
    an old engine on newer data may damage it. With the same number, going back
    works.
-17. A `config.toml` with a setting that an older version does not know keeps
-   that one from starting too, with the file, the line and the setting's name.
-   It is not changed.
+17. **An older version passes over the settings that only a newer one knows.** Each
+   version writes the names of all its settings into `data.json`, with its own
+   number, and an older one leaves that list there. A setting that is on the list
+   and that it does not know itself does nothing, stays in the file, and is named
+   in the log, in `hidecore status` and in Settings. Everything else that is wrong
+   stays an error, with the file, the line and the name: a mistake in typing, for
+   it is on nobody's list, and a value that only the newer version knows for a
+   setting that both have, for nobody can say what to do in its place.
+
+   A `data.json` without a list is from 0.6.0 or older, which wrote none and drops
+   the one it finds. Then every setting that is not known is an error, as it always
+   was for those versions themselves: they do not start. So this helps from the
+   first version with a list on, when going back to one that has it too.
+
+   *Considered:* to pass over whatever is not known once a newer version was there.
+   It needs no list, but a mistake in typing would do nothing from then on, for as
+   long as the user stays with the older version.
 18. The other way there is no such surprise: **a version takes every setting that
    an older one took.** One that has no use any more is still read. A test holds
    all of them since 0.1.0, and nothing is taken out of it.

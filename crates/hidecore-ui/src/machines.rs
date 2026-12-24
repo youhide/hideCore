@@ -25,8 +25,7 @@ pub struct Machines;
 /// What the daemon goes by, which may not be what the file says by now.
 pub fn config(snapshot: &Snapshot) -> Config {
     let text = snapshot.config.as_deref();
-    text.and_then(|text| Config::parse(text).ok())
-        .unwrap_or_default()
+    text.and_then(Config::of_engine).unwrap_or_default()
 }
 
 /// This computer's folders that a machine sees: its own list, or that of the settings.

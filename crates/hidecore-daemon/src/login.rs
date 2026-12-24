@@ -26,7 +26,7 @@ pub fn follow(paths: Paths) {
         return;
     }
     std::thread::spawn(move || {
-        if let Err(error) = keep(&paths.config_file, |app| apply(&paths, app)) {
+        if let Err(error) = keep(&paths, |app| apply(&paths, app)) {
             log!("following the start at login: {error}");
         }
     });
@@ -43,7 +43,8 @@ fn is_the_users(_: &Paths) -> bool {
 }
 
 /// Tells `apply` what the file says, now and whenever that is something else.
-fn keep(file: &Path, mut apply: impl FnMut(&AppConfig)) -> io::Result<()> {
+fn keep(paths: &Paths, mut apply: impl FnMut(&AppConfig)) -> io::Result<()> {
+    let file = &paths.config_file;
     let (tell, told) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
         // Reading it is an event too.
@@ -68,7 +69,7 @@ fn keep(file: &Path, mut apply: impl FnMut(&AppConfig)) -> io::Result<()> {
         }
         watched = folders;
         // With a mistake in it, it stays as it was.
-        if let Ok(config) = Config::load(file)
+        if let Ok(config) = Config::load(paths)
             && applied.as_ref() != Some(&config.app)
         {
             apply(&config.app);
@@ -148,15 +149,13 @@ mod tests {
     #[test]
     fn it_hears_of_every_change_to_the_file() {
         let home = tempfile::tempdir().unwrap();
-        let file = home.path().join(".config/hidecore/config.toml");
+        let paths = Paths::for_home(home.path());
+        let file = paths.config_file.clone();
         let (tell, told) = mpsc::channel();
-        std::thread::spawn({
-            let file = file.clone();
-            move || {
-                keep(&file, |app| {
-                    let _ = tell.send((app.login, app.menu_bar));
-                })
-            }
+        std::thread::spawn(move || {
+            keep(&paths, |app| {
+                let _ = tell.send((app.login, app.menu_bar));
+            })
         });
         let next = || told.recv_timeout(Duration::from_secs(10)).unwrap();
         let nothing = || assert!(told.recv_timeout(SETTLED * 3).is_err());

@@ -788,8 +788,8 @@ impl NewContainer {
 /// The shared folders, by the settings that the engine began with, and by the file. Without
 /// an answer from it, by the file alone. What is wrong with that, Settings says.
 fn shared(engines: Option<&str>, paths: &Paths) -> Option<Shared> {
-    let engines = engines.and_then(|text| Config::parse(text).ok());
-    let file = config::read(&paths.config_file).ok();
+    let engines = engines.and_then(Config::of_engine);
+    let file = config::read(paths).ok();
     match (engines, file) {
         (Some(engines), Some(file)) => Some(Shared::of(&engines, paths).soon(&file, paths)),
         (one, other) => Some(Shared::of(&one.or(other)?, paths)),

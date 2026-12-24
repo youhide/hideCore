@@ -151,7 +151,7 @@ impl Global for Chosen {}
 
 /// Reads it before there is a window, which would open in the wrong colors first.
 pub fn init(cx: &mut App) {
-    let config = Paths::current().and_then(|paths| Config::load(&paths.config_file).ok());
+    let config = Paths::current().and_then(|paths| Config::load(&paths).ok());
     cx.set_global(Chosen(config.unwrap_or_default().app.theme));
 }
 

@@ -40,7 +40,7 @@ impl Rule {
         folders.dedup();
         let shared = Shared::of(&self.began, &self.paths);
         // What is wrong with the file, Settings says.
-        let shared = match Config::load(&self.paths.config_file) {
+        let shared = match Config::load(&self.paths) {
             Ok(now) => shared.soon(&now, &self.paths),
             Err(_) => shared,
         };

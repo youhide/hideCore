@@ -39,7 +39,7 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
         }
         Command::Stop { .. } => stop(paths),
         Command::Restart => {
-            config::check(&paths.config_file)?;
+            config::check(paths)?;
             service::stop(paths)?;
             start(paths, home)
         }
@@ -180,14 +180,17 @@ fn stop(paths: &Paths) -> io::Result<()> {
     } else {
         println!("hideCore is not running.");
     }
-    if let Err(wrong) = config::check(&paths.config_file) {
+    if let Err(wrong) = config::check(paths) {
         println!("It cannot start before this is right: {wrong}");
     }
     Ok(())
 }
 
 fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
-    let wrong = config::check(&paths.config_file).err();
+    let (passed_over, wrong) = match config::check(paths) {
+        Ok((config, _)) => (config.passed_over, None),
+        Err(wrong) => (None, Some(wrong)),
+    };
     let Some(mut client) = Client::connect(&paths.control_socket)? else {
         if let Some(wrong) = wrong {
             println!("hideCore does not run, and cannot start: {wrong}");
@@ -235,6 +238,9 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
             let (size, about) = (Size(bytes).to_string(), part.about());
             println!("  {:16}{size:>8}  {about}", part.name());
         }
+    }
+    if let Some(passed_over) = passed_over {
+        println!("{passed_over}");
     }
     if let Some(missed) = cgroups::missed(&status.lacking) {
         println!("{missed}");
@@ -346,7 +352,7 @@ fn edit(paths: &Paths) -> io::Result<()> {
     if !status.success() {
         return Err(io::Error::other("the editor failed"));
     }
-    config::check(file)?;
+    config::check(paths)?;
     println!("{} is valid.", file.display());
     println!("It applies when hideCore starts again: hidecore restart");
     Ok(())

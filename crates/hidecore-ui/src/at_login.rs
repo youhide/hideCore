@@ -24,7 +24,7 @@ pub fn is_wanted() -> bool {
     };
     // What opened this may be older than the choice, or the user's own by now.
     // With a mistake in the file the daemon does not start, and the item says why.
-    let (app, wrong) = match config::check(&paths.config_file) {
+    let (app, wrong) = match config::check(&paths) {
         Ok((config, _)) => (config.app, false),
         Err(_) => (AppConfig::default(), true),
     };

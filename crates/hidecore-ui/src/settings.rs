@@ -3,7 +3,7 @@
 //! changed it.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use gpui::{
@@ -90,7 +90,7 @@ fn folders(text: &str) -> Vec<String> {
 }
 
 pub struct Settings {
-    file: Option<PathBuf>,
+    paths: Option<Paths>,
     /// What the file holds, or what is wrong with it. `None` until it is read.
     config: Option<Result<Config, String>>,
     /// What the daemon started with.
@@ -146,7 +146,7 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
-            file: Paths::current().map(|paths| paths.config_file),
+            paths: Paths::current(),
             config: None,
             applied: None,
             applying: None,
@@ -183,7 +183,7 @@ impl Settings {
                     let snapshot = store.read(cx).snapshot();
                     let https = snapshot.https.clone();
                     let config = snapshot.config.as_deref();
-                    let applied = config.and_then(|text| Config::parse(text).ok());
+                    let applied = config.and_then(Config::of_engine);
                     if (&this.applied, &this.https) != (&applied, &https) {
                         (this.applied, this.https) = (applied, https);
                         cx.notify();
@@ -232,12 +232,12 @@ impl Settings {
 
     /// Reads the file again.
     pub fn read(&mut self, cx: &mut Context<Self>) {
-        let look = |file: &Path| {
+        let look = |paths: &Paths| {
             let status = daemon::status();
             let of_engine = status.map(|status| (status.certificates, status.lacking));
             let (certificates, lacking) = of_engine.unwrap_or_default();
             (
-                config::read(file),
+                config::read(paths),
                 (shell::terminals(), certificates, lacking),
             )
         };
@@ -254,7 +254,7 @@ impl Settings {
 
     fn change(&mut self, change: Change, cx: &mut Context<Self>) {
         self.problem = None;
-        let change = move |file: &Path| config::change(file, &change);
+        let change = move |paths: &Paths| config::change(paths, &change);
         self.work(cx, change, |this, result, cx| match result {
             Ok(config) => this.show(Ok(config), cx),
             // The file is as it was: so is what shows, besides the problem.
@@ -271,10 +271,10 @@ impl Settings {
     fn work<T: Send + 'static>(
         &mut self,
         cx: &mut Context<Self>,
-        what: impl FnOnce(&Path) -> T + Send + 'static,
+        what: impl FnOnce(&Paths) -> T + Send + 'static,
         then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
-        let Some(file) = self.file.clone() else {
+        let Some(paths) = self.paths.clone() else {
             return;
         };
         let before = self.work.take();
@@ -282,7 +282,7 @@ impl Settings {
             if let Some(before) = before {
                 before.await;
             }
-            let result = cx.background_spawn(async move { what(&file) }).await;
+            let result = cx.background_spawn(async move { what(&paths) }).await;
             let _ = this.update(cx, |this, cx| then(this, result, cx));
         }));
     }
@@ -375,7 +375,10 @@ impl Settings {
     fn open_file(&mut self, reveal: bool, cx: &mut Context<Self>) {
         self.work(
             cx,
-            |file| (config::make(file), file.to_owned()),
+            |paths| {
+                let file = &paths.config_file;
+                (config::make(file), file.to_owned())
+            },
             move |this, (made, file), cx| match made {
                 Ok(()) if reveal => cx.reveal_path(&file),
                 Ok(()) => cx.open_with_system(&file),
@@ -1103,7 +1106,7 @@ impl Settings {
     }
 
     fn file_row(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let Some(file) = &self.file else {
+        let Some(file) = self.paths.as_ref().map(|paths| &paths.config_file) else {
             return Vec::new();
         };
         if !self.finds(&["Configuration file", "config.toml", "editor"]) {
@@ -1111,7 +1114,7 @@ impl Settings {
         }
         let colors = Colors::get(cx);
         let path = written(file, std::env::home_dir().as_deref());
-        vec![
+        let mut rows = vec![
             line().child(path_text(path)).child(
                 div()
                     .flex()
@@ -1124,7 +1127,12 @@ impl Settings {
                         cx.listener(|this, _: &ClickEvent, _, cx| this.open_file(false, cx)),
                     )),
             ),
-        ]
+        ];
+        let config = self.config.as_ref().and_then(|config| config.as_ref().ok());
+        if let Some(passed_over) = config.and_then(|config| config.passed_over.as_ref()) {
+            rows.push(line().child(about(passed_over.to_string(), colors)));
+        }
+        rows
     }
 
     /// Says what stops, if anything does, and applies the changes once the user
@@ -1171,6 +1179,7 @@ impl Settings {
             Config {
                 app,
                 updates,
+                passed_over: config.passed_over.clone(),
                 ..applied.clone()
             } == *config
         };
@@ -1256,13 +1265,13 @@ fn line() -> Div {
         .py_3()
 }
 
-fn about(text: &'static str, colors: Colors) -> Div {
+fn about(text: impl Into<SharedString>, colors: Colors) -> Div {
     div()
         .flex_1()
         .min_w_0()
         .text_xs()
         .text_color(colors.muted)
-        .child(text)
+        .child(text.into())
 }
 
 fn path_text(path: String) -> Div {
