@@ -15,6 +15,7 @@ use hidecore_core::config::{FreezePolicy, IdleConfig};
 use hidecore_core::costs::Costs;
 use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
+use hidecore_core::kubernetes::Kubernetes;
 use hidecore_core::machine;
 use hidecore_core::model::{
     Certificates, EngineState, Environment, EnvironmentKind, Https, LostPort, Status, VmUsage,
@@ -128,8 +129,10 @@ pub struct Engine<B: Backend> {
     pub trust: OnceLock<trust::Look>,
     /// Those that it was given when it last started.
     trusted: std::sync::Mutex<Found>,
-    /// The text of `config.toml` the daemon started with.
-    pub config: OnceLock<String>,
+    /// The text of `config.toml` the daemon started with, or that it changed itself since.
+    pub config: std::sync::Mutex<Option<String>>,
+    /// Kubernetes, on this computer and in the engine (ADR 0038).
+    kubernetes: watch::Sender<Kubernetes>,
     /// Which machines may run commands here. Without it, none.
     pub commands: OnceLock<Commands>,
 }
@@ -154,7 +157,8 @@ impl<B: Backend> Engine<B> {
             https: OnceLock::new(),
             trust: OnceLock::new(),
             trusted: Default::default(),
-            config: OnceLock::new(),
+            config: Default::default(),
+            kubernetes: watch::Sender::default(),
             commands: OnceLock::new(),
         })
     }
@@ -193,8 +197,9 @@ impl<B: Backend> Engine<B> {
             lacking: self.backend.lacking(),
             most_files: self.backend.most_files(),
             kvm_refuses: self.backend.kvm_refuses(),
-            config: self.config.get().cloned(),
+            config: self.config.lock().expect("never poisoned").clone(),
             vm: None,
+            kubernetes: self.kubernetes.borrow().clone(),
         }
     }
 
@@ -542,6 +547,28 @@ impl<B: Backend> Engine<B> {
         self.machines.subscribe()
     }
 
+    pub fn note_kubernetes(&self, change: impl FnOnce(&mut Kubernetes)) {
+        self.kubernetes.send_if_modified(|kubernetes| {
+            let before = kubernetes.clone();
+            change(kubernetes);
+            *kubernetes != before
+        });
+    }
+
+    /// Follows it.
+    pub fn kubernetes(&self) -> watch::Receiver<Kubernetes> {
+        self.kubernetes.subscribe()
+    }
+
+    /// The daemon changed `config.toml` and does as it says already. If there was something
+    /// in it before that waits for a new start, that still does.
+    pub fn config_is_now(&self, before: &str, now: String) {
+        let mut config = self.config.lock().expect("never poisoned");
+        if config.as_deref() == Some(before) {
+            *config = Some(now);
+        }
+    }
+
     pub fn note_lost_ports(&self, lost: Vec<LostPort>) {
         self.lost_ports.send_if_modified(|current| {
             let changed = *current != lost;
@@ -558,6 +585,7 @@ impl<B: Backend> Engine<B> {
     /// Nothing runs in a VM that is not there. The machines still are.
     fn forget_containers(&self) {
         self.note_containers(0, Mounts::default());
+        self.note_kubernetes(|now| (now.cluster.state, now.cluster.pods) = Default::default());
         let mut machines = self.machines.borrow().clone();
         for machine in &mut machines {
             machine.without_the_vm();
@@ -828,6 +856,7 @@ pub(crate) mod tests {
     use std::sync::atomic::AtomicBool;
 
     use hidecore_core::guest::{GUEST_PROTOCOL_VERSION, STREAM_PORT, StreamTarget};
+    use hidecore_core::kubernetes::{Credentials, Room};
     use hidecore_core::machine::Progress;
     use hidecore_core::protocol::{FrameDecoder, encode};
 
@@ -920,7 +949,20 @@ pub(crate) mod tests {
                     }
                     HostMessage::SetClock { .. }
                     | HostMessage::StartMachine { .. }
+                    | HostMessage::StopKubernetes
+                    | HostMessage::DeleteKubernetes
                     | HostMessage::Trust { .. } => AgentMessage::Done,
+                    HostMessage::KubernetesRoom => AgentMessage::KubernetesRoom(Room {
+                        cluster: 3 << 20,
+                        ..Room::default()
+                    }),
+                    HostMessage::KubernetesCredentials => AgentMessage::Kubernetes {
+                        credentials: Credentials {
+                            authority: "QQ==".into(),
+                            certificate: "Qg==".into(),
+                            key: "Qw==".into(),
+                        },
+                    },
                     HostMessage::Costs => AgentMessage::Costs(Inside {
                         total: 4 << 30,
                         ..Inside::default()
@@ -957,6 +999,13 @@ pub(crate) mod tests {
                 }
                 Ok(Some(StreamTarget::NewMachine { machine })) => {
                     for progress in [Progress::Step { text: machine.name }, Progress::Done] {
+                        let _ = stream.write_all(&encode(&progress).expect("encodes"));
+                    }
+                    return;
+                }
+                Ok(Some(StreamTarget::Kubernetes { .. })) => {
+                    let text = "Starting Kubernetes".into();
+                    for progress in [Progress::Step { text }, Progress::Done] {
                         let _ = stream.write_all(&encode(&progress).expect("encodes"));
                     }
                     return;

@@ -40,6 +40,8 @@ pub mod docker;
 pub mod files;
 pub mod hidden;
 pub mod images;
+pub mod kubeconfig;
+pub mod kubernetes;
 pub mod live;
 pub mod logins;
 pub mod logs;

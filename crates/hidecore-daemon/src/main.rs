@@ -25,6 +25,7 @@ mod files;
 #[cfg_attr(windows, path = "windows.rs")]
 mod host;
 mod https;
+mod kubernetes;
 #[cfg(not(target_os = "macos"))]
 mod login;
 mod machines;
@@ -95,6 +96,7 @@ mod run {
     use crate::commands::Commands;
     use crate::engine::Engine;
     use crate::host::Host;
+    use crate::kubernetes::{self, Here};
     use crate::machines::ForMachines;
     use crate::ssh::Ssh;
     use crate::unshared::{self, Rule};
@@ -137,7 +139,8 @@ mod run {
 
         let host = hidecore_platform::detect();
         let engine = Engine::new(Host::new(&config, &paths, &guest, host.memory)?);
-        let _ = engine.config.set(text);
+        *engine.config.lock().expect("never poisoned") = Some(text);
+        engine.note_kubernetes(|now| now.wanted = config.kubernetes.enabled);
         if config.certificates.from_computer {
             let _ = engine.trust.set(trust::look(paths.expand("~")));
         }
@@ -179,12 +182,15 @@ mod run {
             ssh: Some(Ssh::beside_this_program(paths.data_dir.join("ssh"))?),
             folders: Some(folders),
         });
+        let here = Arc::new(Here::new(paths.clone(), config.kubernetes.port));
         tokio::spawn(control::serve(
             control_socket,
             engine.clone(),
             quit.clone(),
             for_machines.clone(),
+            here.clone(),
         ));
+        tokio::spawn(kubernetes::keep(engine.clone(), here));
         tokio::spawn(machines::remember(
             engine.clone(),
             paths.data_dir.join("machines.json"),

@@ -4,7 +4,7 @@
 //! writable root over it and runs again as `hidecore-guest agent`: the
 //! guest's init, and the daemon's hands there. The same binary is the
 //! launcher and the init of the environments (`environment NAME`,
-//! `environment-init NAME`) and of the machines (`machine-…`), as
+//! `environment-init NAME`), of the machines (`machine-…`) and of k3s (`kubernetes`), as
 //! `hidecore-runtime` what dockerd runs containers with, and as `mac` and
 //! `xdg-open` a program in a machine. As `hidecore-launch` it starts the box in
 //! WSL, from outside of it, and as `mount` that program for WSL there. Run by hand as any other PID (for a test), it skips
@@ -47,6 +47,8 @@ mod hold;
 mod hybrid;
 #[cfg(target_os = "linux")]
 mod init;
+#[cfg(target_os = "linux")]
+mod kubernetes;
 #[cfg(target_os = "linux")]
 mod limits;
 #[cfg(target_os = "linux")]
@@ -110,11 +112,15 @@ fn main() -> std::process::ExitCode {
         Some("box-init") => boxed::run(boxed::init, &args[1..]),
         Some("environment") => environment::launch(&args[1..]),
         Some("environment-init") => environment::init(&args[1..]),
+        Some("kubernetes") => launch::run("kubernetes", kubernetes::launch::run, &args[1..]),
+        Some("kubernetes-clear") => {
+            launch::run("kubernetes", kubernetes::launch::clear, &args[1..])
+        }
         Some("vsock-ways") => seal::ways(),
-        Some("machine-outside") => launch::run(launch::outside, &args[1..]),
-        Some("machine-inside") => launch::run(launch::inside, &args[1..]),
-        Some("machine-init") => launch::run(launch::init, &args[1..]),
-        Some("machine-enter") => launch::run(launch::enter, &args[1..]),
+        Some("machine-outside") => launch::run("machine", launch::outside, &args[1..]),
+        Some("machine-inside") => launch::run("machine", launch::inside, &args[1..]),
+        Some("machine-init") => launch::run("machine", launch::init, &args[1..]),
+        Some("machine-enter") => launch::run("machine", launch::enter, &args[1..]),
         _ if rustix::process::getpid().is_init() => {
             let error = init::overlay_root();
             // Without a writable root the agent still answers, so the host

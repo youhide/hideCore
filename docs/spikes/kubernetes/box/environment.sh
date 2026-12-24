@@ -31,8 +31,9 @@ inside)
   mount --bind $kit/k3s $root/opt/k3s
   for dir in kubelet rancher docker; do mount --rbind /var/lib/$dir $root/var/lib/$dir; done
   printf '127.0.0.1 localhost\n%s hidecore\n' "$node" > $root/etc/hosts
-  cat /etc/resolv.conf > $root/etc/resolv.conf
-  cd $root; pivot_root . .old; umount -l /.old
+  # A link into /run in the base system.
+  rm -f $root/etc/resolv.conf; cat /etc/resolv.conf > $root/etc/resolv.conf
+  cd $root; pivot_root . .old; mount --make-rprivate /.old; umount -l /.old
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/opt/k3s/bin; unset ROLE
   exec /opt/k3s/bin/k3s server --docker --container-runtime-endpoint=unix:///run/docker.sock \
     --node-name=hidecore --node-ip=$node --flannel-iface=hidecore-k8s --flannel-backend=host-gw \

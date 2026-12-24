@@ -1,6 +1,7 @@
 # 0038. Kubernetes is k3s on our Docker, off until asked for
 
-- **Status:** Proposed. No product code was written. What was not tried is under *Open*.
+- **Status:** Accepted. The first step, on, off and delete from the command line, is written and was
+  tried in the box on Debian 13. What was not tried is under *Open*.
 - **Date:** 2026-12-24
 
 ## Context
@@ -90,8 +91,9 @@ measured.
 | Services that keep a client at one pod | `NETFILTER_XT_MATCH_RECENT` |
 | Network policies | `IP_SET`, `IP_SET_HASH_IP`, `IP_SET_HASH_IPPORT`, `IP_SET_HASH_NET`, `NETFILTER_XT_SET`, `NETFILTER_XT_MATCH_PHYSDEV`, `NETFILTER_NETLINK_LOG`, `NFT_LIMIT`, `NFT_LOG` |
 
-They are in [`kernel.config`](../spikes/kubernetes/kernel.config), as they go into
-`guest/kernel/hidecore.config`. On Debian 13 the computer's kernel loaded what it needed as modules.
+They are in `guest/kernel/hidecore.config`. On the Intel Mac the file is 73,728 bytes larger and the VM
+has 120 kB less memory. Eight starts with the options and eight without, in turns, showed no
+difference above the noise of a Mac that was busy. On Debian 13 the computer's kernel loaded what it needed as modules.
 
 ### 6. What is left out of k3s, and what is set
 
@@ -157,10 +159,18 @@ So the agent writes a mark once the API has answered and the cluster's folder wa
 kubeconfig is given out only after the mark. With it, power was cut at once, twice, and the cluster
 came back both times.
 
-Later on, a cluster comes back from a loss of power, four times out of four, but **without the last of
+**There is a second sign, beside the folder and not in it,** written before the kubeconfig is given out
+for the first time. A folder without the mark and with that sign is not touched: hideCore says that
+something is missing, and that `hidecore kubernetes delete` begins anew. Nothing is deleted on the word
+of one missing file.
+
+Later on, a cluster comes back from a loss of power, but with k3s's own settings **without the last of
 what it had said yes to:** 61 of 175 objects, 8 of 155, 38 of 228 and 4 of 275, each time the newest and
-none before them. k3s does not sync its database at each write. Whether it can be told to, and what that
-costs, is open. Sleep loses nothing: a computer that slept for five minutes in the middle of such
+none before them. Its database does not go to the disk at each write (`synchronous=NORMAL`). So k3s is
+given the address of the same file with `_synchronous=FULL`: then none was lost of 181, of 42 and of 254.
+What a write costs by that is still to be measured.
+
+Sleep loses nothing: a computer that slept for five minutes in the middle of such
 writes, and woke with its clock set right, had all 400 of them.
 
 ### 9. On Linux an administrator is asked once, for `cpuset`
@@ -183,21 +193,25 @@ If `cpuset` is among them, nobody is asked. If not:
    sudo mkdir -p /etc/systemd/system/user@.service.d
    printf '[Service]\nDelegate=cpuset\n' | sudo tee /etc/systemd/system/user@.service.d/hidecore.conf
    sudo systemctl daemon-reload
+   sudo systemctl set-property --runtime user@$(id -u).service AllowedCPUs=0-8191
    ```
 
-   By hand, the computer is started again after that. What is missing is said by `cgroups::missed`, as for
+   What is missing is said by `cgroups::missed`, as for
    the other controllers: `cpuset` is no longer one of the rare ones there once Kubernetes is wanted.
 2. **Then the system asks for the password,** through polkit, as for the machines' IDs
    ([ADR 0031](0031-on-linux-a-machine-has-ids-of-its-own.md)). Refused, or nobody there to ask:
    Kubernetes stays off, and everything else goes on.
-3. **The session that is open gets it at once.** The same step writes `+cpuset` into the cgroups above the
-   user's services, and then the user's own systemd is told (`daemon-reexec`) and hideCore starts again.
-   Three services that ran, one of them held to one processor and one with limits, went on with the same
-   process and on the same processors. To log out and in is no substitute: with lingering on, the user's services
-   outlive that, and only a new start of the computer would do.
-4. **The outcome is looked at, not assumed.** Once, systemd took the controller away again right after it
-   was written, and gave it back by itself at the next login. So hideCore waits until the user's cgroup
-   has it before it tells systemd, and if it does not come, says that the computer has to be started again.
+3. **The session that is open gets it at once,** by the last of these lines. systemd hands a controller
+   on that it has a use for itself, and a choice of processors is one. This choice is all that there can
+   be, so that one that is added or turned on later is not kept out. An empty one hands nothing on. It
+   holds until the computer starts again, when the file takes over: through six logins, two
+   `daemon-reload` and a new start of hideCore. Then the user's own systemd is told (`daemon-reexec`) and
+   hideCore starts again. Three services that ran, one of them held to one processor and one with
+   limits, went on with the same process and on the same processors. To log out and in is no substitute:
+   with lingering on, the user's services outlive that.
+4. **The outcome is looked at, not assumed.** What is still missing after it is said, and that the
+   computer has to be started again. To write `+cpuset` into the cgroups by hand was tried too: once,
+   systemd took it away again at once.
 
 **Another file of the administrator's with a `Delegate=` of its own** loses nothing: systemd adds the
 names of all files up, in any order, and ours has only `cpuset`. A file that says `no`, or nothing, and
@@ -209,6 +223,7 @@ file is there.
 | | The file | What stays |
 |---|---|---|
 | Turning Kubernetes off | Stays | The next time nobody is asked |
+| Deleting the cluster | Goes, if the user says so to a question of its own, with the same password | Else it says so, with the command |
 | `hidecore delete` | Stays: it runs as the user, who may not | It says so, with the command that removes it |
 | Removing the package | Goes, if it is as hideCore wrote it | A session that is open may keep the controller until the next start |
 | Removing the AppImage | Stays: nothing of ours runs then | The guide has the command |
@@ -227,30 +242,56 @@ WSL, and which of the options in 5 its kernel lacks is not known.
 ### 10. Off means nothing
 
 - **Until it is turned on:** no process, no download, no file, and on Linux no question.
-- **Turned off,** its cgroups end, and its containers, firewall rules, links and mounts go. Tried in the
-  box: a container of the user's went on with the engine's same process. Three settings of the
-  network's stayed changed (`route_localnet` and two times of the connection table) until the engine
-  started again, and on Linux the kernel's modules stay loaded until the computer does.
+- **Turned off,** its cgroups end, and its containers go, those that had stopped too, with its firewall
+  rules, links, mounts, logs and the settings of the kernel's that it changed, as they were before. So do
+  its entries in the user's kubeconfig, which is again what it was, byte for byte, unless somebody else
+  wrote in it. Pods of the user's that run stop with it: how many is said before.
+- **The cluster is kept,** which is its state, its volumes, k3s itself, the images that it brought and
+  `kubectl`. `hidecore kubernetes status` says so, and how much room that takes.
+- **Deleting it takes all of that,** and says before what goes and how large each part is. The images are
+  those from `rancher/` that were pulled for it and were not there before: Docker keeps one that a
+  container of the user's was made of. Other images, containers and volumes are the user's, and stay.
+- **To delete it can be part of turning it off:** `hidecore kubernetes off --delete`. It asks first,
+  `--yes` answers, and with neither that nor a terminal nothing is deleted. In the app the question
+  "Turn off Kubernetes?" has a checkbox for it, with the size and a line that it cannot be undone: never
+  ticked beforehand, nor remembered. When it is ticked, the button says "Turn Off and Delete" and looks
+  like one that deletes. Delete is in Settings too, for a cluster that is off.
+- **`hidecore delete` does the same,** and turns it off for good. `hidecore leave` does not: an update by
+  Homebrew runs it, and the containers and volumes stay then too.
+- **What is left:** on Linux the kernel's modules until the computer starts again, and the file of 9. In
+  the engine's firewall, tables with nothing in them, which only a new start of the engine takes away.
+
+`scripts/check-kubernetes-gone.sh` compares before and after, once off and once deleted: rules, links,
+mounts, cgroups, the kernel's settings, what Docker lists, the kubeconfig, the shell's files and
+hideCore's folder.
+
 - **`br_netfilter` is one of those once somebody makes a network policy,** and not before. It is the
   computer's, not the box's: from then on what goes over a bridge there, such as one for virtual
   machines, goes through the computer's own firewall. Without k3s's controller for policies it is never
   loaded, but then a policy is accepted and does nothing, which is worse. So policies stay on, and the
   guide says this.
-- **The cluster is kept.** Deleting it takes its state and its volumes, says so before, and leaves
-  Docker's images.
+
+### 11. Where it comes from, and how it is reached
+
+- **k3s comes from its own image, by digest,** when the cluster is turned on for the first time, by the
+  way that machines' images come ([ADR 0023](0023-linux-machines.md), 2): 93 MB from Docker Hub. So
+  nothing of it is in the app, and hideCore passes none of it on. Its programs go beside the cluster, and
+  the image goes at once.
+- **Its licenses:** k3s and cri-dockerd are Apache-2.0. The 470 modules in its programs are under
+  Apache-2.0, MIT, BSD or ISC, and nine under MPL-2.0. Beside them the image has programs under the GPL
+  and LGPL, such as busybox, iptables and ipset, whose sources k3s's publisher names in
+  `k3s-io/k3s-root`. The image has no texts of licenses. The guide says what is downloaded and from
+  where.
+- **kubeconfig:** a cluster, a user and a context called `hidecore`. Who has a current context keeps it;
+  who has none, or no file, gets ours, so that `kubectl get pods` works. Not written with
+  `kubectl config`, which drops comments and fields it does not know and leaves a readable file readable
+  with our key in it. Written by us instead: our three entries only, the file checked before and after,
+  0600, and not touched when it cannot be read. Renewed at each start: the certificate lasts a year.
+- **`kubectl`** is fetched if the user's terminals find none: some 60 MB from `dl.k8s.io`, by its SHA-256,
+  into hideCore's own folder. Too much to put in the app for those who never ask.
 
 ## What is proposed, and was not tried
 
-- **k3s comes from its own image, by digest,** when the cluster is turned on, by the way
-  that machines' images come ([ADR 0023](0023-linux-machines.md), 2): 93 MB. So nothing of
-  it is in the app.
-- **kubeconfig:** a cluster, a user and a context called `hidecore`, and the current context
-  stays the user's. Not written with `kubectl config`, which drops comments and fields it
-  does not know and leaves a readable file readable with our key in it. Written by us
-  instead: our three entries only, the file checked before and after, 0600, and
-  not touched when it cannot be read. Renewed at each start: the certificate lasts a year.
-- **`kubectl`** is fetched with the cluster if the user has none. It is about 60 MB, too
-  much to put in the app for those who never ask.
 - **Names:** `SERVICE.NAMESPACE.k8s.hidecore.localhost`, by the rules of
   [ADR 0021](0021-local-domains-are-names-under-localhost.md). No Ingress controller of
   ours: who needs one installs it, as a `LoadBalancer` service.
@@ -272,16 +313,15 @@ WSL, and which of the options in 5 its kernel lacks is not known.
 ## Open
 
 1. **Any Mac,** arm64, the kernel's boot time with the options, and k3s on Windows.
-2. **Losing less at a loss of power** (8).
+2. **What `_synchronous=FULL` costs** (8), at each write and in an idle minute.
 3. **Policies on Linux without `br_netfilter`** (10): only one match, `physdev`, asks for it.
-4. **Which address the node gets** (3).
+4. **What to do when the node's address (3) is one of the user's networks'.** It is `10.41.0.1`, and pods
+   and services have `10.42.0.0/16` and `10.43.0.0/16`.
 5. **What counts as nothing of the user's** (7) was tried with an empty cluster only. The agent has to
    learn of the first object before it freezes, and what waits for a time, such as a CronJob, keeps
    it awake.
-6. **Licenses.** k3s and cri-dockerd are Apache-2.0. The other modules in k3s's program,
-   and the programs beside it in its image, were not checked.
-7. **Ingress on port 80** beside our names, and images for the other architecture in pods.
-8. **`gateway-api-crd`,** a manifest of k3s's own, fails to apply at each start. Nothing else suffers.
+6. **Ingress on port 80** beside our names, and images for the other architecture in pods.
+7. **`gateway-api-crd`,** a manifest of k3s's own, fails to apply at each start. Nothing else suffers.
 
 ## In which order
 

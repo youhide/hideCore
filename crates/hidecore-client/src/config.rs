@@ -39,6 +39,7 @@ pub enum Change {
     MachineShares(Option<Vec<String>>),
     /// Whether they go to sleep when nobody uses them.
     MachineSleep(Option<bool>),
+    Kubernetes(Option<bool>),
     Terminal(Option<String>),
     Theme(Option<Appearance>),
     /// Whether hideCore starts when the user logs in.
@@ -99,6 +100,7 @@ impl Change {
             Self::Shares(paths) => (vec!["shares", "paths"], list(paths)),
             Self::MachineShares(paths) => (vec!["machines", "shares"], list(paths)),
             Self::MachineSleep(on) => (vec!["machines", "sleep"], value(on.map(Value::from))),
+            Self::Kubernetes(on) => (vec!["kubernetes", "enabled"], value(on.map(Value::from))),
             Self::Terminal(name) => (
                 vec!["app", "terminal"],
                 value(name.clone().map(Value::from)),
@@ -243,7 +245,7 @@ pub fn make(file: &Path) -> io::Result<()> {
 
 /// Replaces the file in one step, so nobody reads half of it. A link, as in
 /// many dotfiles, stays one: what it points to is written.
-pub(crate) fn save(file: &Path, text: &str) -> io::Result<()> {
+pub fn save(file: &Path, text: &str) -> io::Result<()> {
     let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;

@@ -12,3 +12,11 @@ for runtime in /run/user/*; do
         DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
         /usr/lib/hidecore/bin/hidecore leave || true
 done
+# What Kubernetes asked for, once: that users' services tell which processors their
+# containers get. It holds for those who are logged in until they log out.
+given=/etc/systemd/system/user@.service.d/hidecore.conf
+if [ -f "$given" ]; then
+    rm -f "$given"
+    rmdir "${given%/*}" 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
+fi

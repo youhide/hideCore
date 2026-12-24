@@ -37,14 +37,17 @@ that the cluster's programs write:
 | Kernel | Taken | Refused |
 |---|---|---|
 | The guest's | `MARK`, `mark`, `addrtype`, `conntrack` | the three ipsets, `comment`, `REJECT`, `multiport`, `statistic`, `recent`, `limit`, `NFLOG`, `physdev`, `set` |
-| With `kubernetes/kernel.config` | all 16 | none |
+| With what `guest/kernel/hidecore.config` has now | all 16 | none |
 
 | Built here, x86_64 | Before | With the options | More |
 |---|---:|---:|---:|
 | `bzImage` | 6,931,456 B | 7,005,184 B | 73,728 B (1.1%) |
 | Code (`text` of `vmlinux`) | 12,063,761 B | 12,192,145 B | 128,384 B |
 
-What it adds to the boot was not measured.
+On the Intel Mac (macOS 15, 6.18.70) the kernel's file went from 6,996,992 to 7,070,720 bytes. Starts of
+a development build, eight of each in turns, while the Mac did other work: 2,272 to 3,549 ms without the
+options, median 2,556, and 2,191 to 3,818 ms with them, median 2,592. An idle VM took 0.53 and 0.51 s of
+processor in 35 s, and had 120 kB less memory. Kubernetes itself was not started there.
 
 ## Three ways to Docker's images
 
@@ -212,6 +215,19 @@ Config maps of 4 KB, one after the other, each noted once it was accepted. Then 
 k3s started each time, the node got ready, the system's pods came back, and a new pod ran. Pods without a
 controller were left as `Error` or `ContainerStatusUnknown`, as Kubernetes does.
 
+With `--datastore-endpoint` naming the same file and `_synchronous=FULL` in place of kine's `NORMAL`, all
+its other options as they are by default:
+
+| Round | Accepted | Lost |
+|---|---:|---:|
+| 1 | 0: the power was cut before the API answered | |
+| 2 | 181 | 0 |
+| 3 | not read: the trial's script looked before k3s ran | |
+| 4 | 42 | 0 |
+| 5 | 254 | 0 |
+
+k3s then makes no folder for the database: `server/db` has to be there before.
+
 The same writes, and the computer asleep in the middle of them: QEMU stopped for five minutes, and the
 clock set right after it. 152 had been accepted before, the writing went on by itself, and all 400
 that were accepted by the end were there. The node was `Ready` and a new pod ran.
@@ -290,6 +306,16 @@ when the cluster is turned off is not known: the stop had failed.
 | k3s's image | 93 MB | 272 MB of files |
 | CoreDNS, volume provisioner, pause | 40 MB | 178 MB, with what was downloaded |
 | The cluster's state, small and new | | 8.5 MB |
+
+## Turned on and off by hideCore
+
+What was written into hideCore after these trials, in the box on Debian 13, on an emulated processor.
+`kubernetes on` for the first time took some three minutes there, most of it the two downloads, and 75 s
+with k3s there already. `scripts/check-kubernetes-gone.sh` compares what is there before the first time
+with what is there afterwards. Turned off after pods, a volume, a service and a policy, two things were
+left beside the cluster itself: `kubectl`'s cache in `~/.kube`, and tables of the firewall with nothing
+in them. The cache now goes with a folder that hideCore made. After deleting the cluster the rest was
+gone too, images and all.
 
 ## kubectl and the kubeconfig
 

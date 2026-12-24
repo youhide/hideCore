@@ -1,0 +1,195 @@
+//! Kubernetes (ADR 0038): k3s on our Docker, off until somebody turns it on.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+/// The k3s that is run. It changes by hand, together with [`IMAGE`]: three things that it
+/// does are not promised by anybody, and `scripts/check-kubernetes.sh` looks at each.
+pub const VERSION: &str = "v1.37.4+k3s1";
+
+/// Its image for every processor, by digest.
+pub const IMAGE: &str = "docker.io/rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a";
+
+/// `kubectl` of the same Kubernetes, for who has none: for each system and processor, as Rust
+/// calls them, where it is below `https://dl.k8s.io/release/`, its bytes and its SHA-256.
+pub const KUBECTL: [(&str, &str, &str, u64, &str); 4] = [
+    (
+        "macos",
+        "x86_64",
+        "v1.37.4/bin/darwin/amd64/kubectl",
+        63_273_712,
+        "c05ca5243893c412800aae8f5fbec76408775bc4df5bff20c0d174cc8a51f410",
+    ),
+    (
+        "macos",
+        "aarch64",
+        "v1.37.4/bin/darwin/arm64/kubectl",
+        59_660_194,
+        "8d1fa50cc2f7d4bce004a0fd91c3e4d25cb4f8af4ba72c0ca2f6087c594b4e70",
+    ),
+    (
+        "linux",
+        "x86_64",
+        "v1.37.4/bin/linux/amd64/kubectl",
+        61_964_450,
+        "dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8",
+    ),
+    (
+        "linux",
+        "aarch64",
+        "v1.37.4/bin/linux/arm64/kubectl",
+        57_999_522,
+        "266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871",
+    ),
+];
+
+/// Where its API is inside of the engine.
+pub const API_PORT: u16 = 6443;
+
+/// What the cluster, its user and its context are called in a kubeconfig.
+pub const NAME: &str = "hidecore";
+
+/// The label of a pod's containers that says which pod.
+pub const POD_LABEL: &str = "io.kubernetes.pod.uid";
+
+/// The one that says in which namespace.
+pub const NAMESPACE_LABEL: &str = "io.kubernetes.pod.namespace";
+
+/// Whether a namespace is Kubernetes' own.
+pub fn is_system(namespace: &str) -> bool {
+    matches!(namespace, "kube-system" | "kube-public" | "kube-node-lease")
+}
+
+/// The cluster, as the engine says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cluster {
+    pub state: State,
+    /// The pods of the user's that run.
+    pub pods: u32,
+    /// There is one, whether it is on or not.
+    pub kept: bool,
+}
+
+/// What a cluster takes on the disk, in bytes, and deleting it gives back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Room {
+    /// Its state, and the volumes in it.
+    pub cluster: u64,
+    /// k3s itself.
+    pub program: u64,
+    /// The images that Kubernetes brought for its own pods.
+    pub images: u64,
+}
+
+impl Room {
+    pub fn all(self) -> u64 {
+        self.cluster + self.program + self.images
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum State {
+    #[default]
+    Off,
+    Starting,
+    On,
+    /// It was to be on.
+    Failed {
+        why: String,
+    },
+}
+
+/// The same, as clients see it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kubernetes {
+    /// It is to be on whenever the engine runs.
+    pub wanted: bool,
+    /// The port of its API on this computer. `None` while it is not wanted, or without one.
+    pub port: Option<u16>,
+    /// As the engine last said.
+    pub cluster: Cluster,
+    /// What went wrong on this computer's side, such as with the user's kubeconfig.
+    pub trouble: Option<String>,
+}
+
+/// By what a client knows the cluster, and the cluster its user: each in base64, as in a
+/// kubeconfig.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Credentials {
+    pub authority: String,
+    pub certificate: String,
+    pub key: String,
+}
+
+/// Never the key: messages are shown in errors.
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Credentials")
+    }
+}
+
+impl Credentials {
+    /// Those in a kubeconfig that k3s wrote.
+    pub fn of(kubeconfig: &str) -> Option<Self> {
+        let value = |key: &str| {
+            let value = kubeconfig
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(key)?.strip_prefix(':'))?
+                .trim();
+            let base64 = |byte: u8| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte);
+            (!value.is_empty() && value.bytes().all(base64)).then(|| value.to_owned())
+        };
+        Some(Self {
+            authority: value("certificate-authority-data")?,
+            certificate: value("client-certificate-data")?,
+            key: value("client-key-data")?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_k3s_writes() {
+        let text = "apiVersion: v1\nclusters:\n- cluster:\n    certificate-authority-data: \
+                    QQ==\n    server: https://127.0.0.1:6443\n  name: hidecore\nusers:\n- name: \
+                    hidecore\n  user:\n    client-certificate-data: Qg==\n    \
+                    client-key-data: Qw==\n";
+        let found = Credentials::of(text).unwrap();
+        assert_eq!(
+            [found.authority, found.certificate, found.key],
+            ["QQ==", "Qg==", "Qw=="]
+        );
+        assert_eq!(Credentials::of(&text.replace("Qw==", "\"\"")), None);
+        assert_eq!(Credentials::of("half"), None);
+    }
+
+    #[test]
+    fn the_key_is_in_no_message() {
+        let secret = Credentials {
+            authority: "one".into(),
+            certificate: "two".into(),
+            key: "three".into(),
+        };
+        assert_eq!(format!("{secret:?}"), "Credentials");
+    }
+
+    #[test]
+    fn the_image_is_of_that_version() {
+        assert!(IMAGE.contains(&format!(":{}@sha256:", VERSION.replace('+', "-"))));
+    }
+
+    #[test]
+    fn kubectl_is_of_the_same_kubernetes() {
+        let version = VERSION.split('+').next().unwrap();
+        for (_, _, place, _, hash) in KUBECTL {
+            assert_eq!(place.split('/').next(), Some(version));
+            assert_eq!(hash.len(), 64);
+        }
+        assert!(IMAGE.contains(&VERSION.replace('+', "-")));
+    }
+}
