@@ -22,7 +22,8 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connects and says hello. `None` when no daemon answers.
+    /// Connects and says hello. `None` when no daemon answers, nor one that ends just then:
+    /// a daemon that stays answers each hello, if only to refuse it.
     pub fn connect(socket: &Path) -> io::Result<Option<Self>> {
         let stream = match Socket::connect(socket) {
             Ok(stream) => stream,
@@ -45,8 +46,20 @@ impl Client {
             version: PROTOCOL_VERSION,
             client: format!("hidecore {}", env!("CARGO_PKG_VERSION")),
         };
-        if let ServerMessage::Hello { server, .. } = client.ask(&hello)? {
-            client.server = server;
+        match client.ask(&hello) {
+            Ok(ServerMessage::Hello { server, .. }) => client.server = server,
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::UnexpectedEof
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
         }
         Ok(Some(client))
     }
@@ -148,5 +161,49 @@ impl Client {
             }
             self.decoder.push(&buffer[..read]);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+
+    #[test]
+    fn a_daemon_that_ends_before_its_hello_does_not_run() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("socket");
+        let listener = UnixListener::bind(&socket).unwrap();
+        // It ends with the hello unread, which resets the connection on Linux, and after it.
+        for reads in [false, true] {
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let (mut client, _) = listener.accept().unwrap();
+                    if reads {
+                        assert!(client.read(&mut [0; 4096]).unwrap() > 0);
+                    }
+                });
+                assert!(Client::connect(&socket).unwrap().is_none());
+            });
+        }
+    }
+
+    #[test]
+    fn a_daemon_that_refuses_the_hello_runs() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("socket");
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (mut client, _) = listener.accept().unwrap();
+                assert!(client.read(&mut [0; 4096]).unwrap() > 0);
+                let message = "another protocol".into();
+                let refusal = encode(&ServerMessage::Error { message }).unwrap();
+                client.write_all(&refusal).unwrap();
+            });
+            let error = Client::connect(&socket).err().expect("it runs");
+            assert_eq!(error.to_string(), "another protocol");
+        });
     }
 }
