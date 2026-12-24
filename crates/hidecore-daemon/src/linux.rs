@@ -13,7 +13,7 @@ use hidecore_core::boxed::{self, DOOR, Spec};
 use hidecore_core::cgroups;
 use hidecore_core::config::Config;
 use hidecore_core::guest::{AGENT_PORT, BootConfig, BootShare};
-use hidecore_core::kvm;
+use hidecore_core::kvm::{self, Lacks};
 use hidecore_core::model::VmUsage;
 use hidecore_core::open_files;
 use hidecore_core::paths::Paths;
@@ -231,6 +231,23 @@ impl Host {
     }
 }
 
+/// Looks at this computer's `/dev/kvm`. `None`: it has none that works.
+fn with_kvm<T>(look: impl FnOnce(kvm::Device) -> T) -> Option<T> {
+    // A device may be there without the processor's help. This is only with it.
+    if !Path::new("/sys/class/misc/kvm").exists() {
+        return None;
+    }
+    let there = fs::metadata(kvm::DEVICE).ok()?;
+    let mut acl = [0; 4096];
+    let read = rustix::fs::getxattr(kvm::DEVICE, "system.posix_acl_access", &mut acl);
+    Some(look(kvm::Device {
+        owner: there.uid(),
+        group: there.gid(),
+        mode: there.mode(),
+        acl: read.ok().map(|length| &acl[..length]),
+    }))
+}
+
 impl Backend for Host {
     type Machine = Box;
 
@@ -250,22 +267,15 @@ impl Backend for Host {
     }
 
     fn kvm_refuses(&self) -> bool {
-        // A device may be there without the processor's help. This is only with it.
-        if !Path::new("/sys/class/misc/kvm").exists() {
-            return false;
+        with_kvm(|device| !device.lets(getuid().as_raw(), getgid().as_raw())).unwrap_or(false)
+    }
+
+    fn lacks_kvm(&self) -> Option<Lacks> {
+        match with_kvm(|device| device.lets_everybody()) {
+            None => Some(Lacks::Device),
+            Some(false) => Some(Lacks::Permission),
+            Some(true) => None,
         }
-        let Ok(there) = fs::metadata(kvm::DEVICE) else {
-            return false;
-        };
-        let mut acl = [0; 4096];
-        let read = rustix::fs::getxattr(kvm::DEVICE, "system.posix_acl_access", &mut acl);
-        let device = kvm::Device {
-            owner: there.uid(),
-            group: there.gid(),
-            mode: there.mode(),
-            acl: read.ok().map(|length| &acl[..length]),
-        };
-        !device.lets(getuid().as_raw(), getgid().as_raw())
     }
 
     fn boot(&self, _: &crate::engine::Waits) -> io::Result<Box> {

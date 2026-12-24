@@ -243,6 +243,7 @@ mod tests {
                 lacking: Vec::new(),
                 most_files: None,
                 kvm_refuses: false,
+                lacks_kvm: None,
                 compacting: false,
                 waits: None,
                 config: None,

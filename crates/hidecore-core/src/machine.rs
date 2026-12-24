@@ -211,6 +211,9 @@ pub struct Choices {
     /// `true`: it starts with the VM and never goes to sleep. `false`: it goes
     /// to sleep when nobody uses it. `None`: it does as the setting says.
     pub keep_running: Option<bool>,
+    /// Whether it gets `/dev/kvm`, to run virtual machines of its own (ADR 0041). It counts
+    /// from its next start.
+    pub virtual_machines: bool,
 }
 
 impl Default for Choices {
@@ -219,6 +222,7 @@ impl Default for Choices {
             shares: None,
             ports: true,
             keep_running: None,
+            virtual_machines: false,
         }
     }
 }

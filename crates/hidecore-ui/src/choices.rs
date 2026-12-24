@@ -1,15 +1,17 @@
 //! What can be chosen for a Linux machine, when it is made and later: the
-//! folders it sees, its ports, and whether it sleeps.
+//! folders it sees, its ports, whether it sleeps, and whether virtual machines run in it.
 
 use gpui::{
-    App, ClickEvent, Context, Div, EventEmitter, FontWeight, IntoElement, PathPromptOptions,
-    Render, SharedString, Window, div, prelude::*,
+    App, ClickEvent, ClipboardItem, Context, Div, EventEmitter, FontWeight, IntoElement,
+    PathPromptOptions, Render, SharedString, Subscription, Window, div, prelude::*,
 };
 use hidecore_client::machines;
 use hidecore_client::show::HOST;
 use hidecore_core::config::Config;
+use hidecore_core::kvm::Lacks;
 use hidecore_core::machine::{Choices, Share};
 
+use crate::daemon;
 use crate::icons::Icon;
 use crate::pane::group;
 use crate::theme::Colors;
@@ -22,6 +24,10 @@ pub struct ChoicesEditor {
     choices: Choices,
     config: Config,
     problem: Option<SharedString>,
+    /// Why it cannot have virtual machines on this computer.
+    lacks: Option<Lacks>,
+    /// Looks again when the user comes back to the window, maybe from having changed that.
+    activation: Option<Subscription>,
 }
 
 impl EventEmitter<Changed> for ChoicesEditor {}
@@ -39,6 +45,31 @@ impl ChoicesEditor {
             choices,
             config,
             problem: None,
+            lacks: None,
+            activation: None,
+        }
+    }
+
+    /// Asks the engine what this computer can do.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            // Not the one of who runs the tests.
+            return;
+        }
+        let status = cx.background_spawn(async { daemon::status() });
+        cx.spawn(async move |this, cx| {
+            // It stays as it was while nobody answers.
+            if let Some(status) = status.await {
+                let _ = this.update(cx, |this, cx| this.lacks(status.lacks_kvm, cx));
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn lacks(&mut self, lacks: Option<Lacks>, cx: &mut Context<Self>) {
+        if self.lacks != lacks {
+            self.lacks = lacks;
+            cx.notify();
         }
     }
 
@@ -245,6 +276,67 @@ impl ChoicesEditor {
         )
     }
 
+    fn render_virtual_machines(&self, cx: &mut Context<Self>) -> Div {
+        const TITLE: &str = "Virtual machines";
+        let colors = Colors::get(cx);
+        let on = self.choices.virtual_machines;
+        // Turning it off is always possible.
+        let lacks = self.lacks.filter(|_| !on);
+        let switch = toggle("machine-virtual-machines", TITLE, on, colors)
+            .flex_none()
+            .debug_selector(|| "machine-virtual-machines".into());
+        let switch = match lacks {
+            Some(_) => switch.opacity(0.4),
+            None => switch.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.change(|choices| choices.virtual_machines = !on, cx);
+            })),
+        };
+        let commands = self.lacks.map(Lacks::commands).unwrap_or_default();
+        let copy = (!commands.is_empty()).then(|| {
+            div().flex().child(
+                button("copy-kvm", "Copy", colors)
+                    .debug_selector(|| "copy-kvm".into())
+                    .on_click(move |_: &ClickEvent, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(commands.join("\n")));
+                    }),
+            )
+        });
+        group(TITLE, colors)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("Run virtual machines in it"),
+                            )
+                            .child(about(
+                                "It gets /dev/kvm, for Android's emulator, QEMU and the like. Few \
+                                 machines need it.",
+                                colors,
+                            )),
+                    )
+                    .child(switch),
+            )
+            .children(self.lacks.map(|lacks| about(lacks.why(), colors)))
+            .children(commands.iter().map(|command| {
+                div()
+                    .font_family(crate::MONOSPACE)
+                    .text_xs()
+                    .child(*command)
+            }))
+            .children(copy)
+    }
+
     fn render_sleep(&self, cx: &mut Context<Self>) -> Div {
         const TITLE: &str = "When nobody uses it";
         let colors = Colors::get(cx);
@@ -281,7 +373,16 @@ fn about(text: impl Into<SharedString>, colors: Colors) -> Div {
 }
 
 impl Render for ChoicesEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.activation.is_none() {
+            let look = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                if window.is_window_active() {
+                    this.look(cx);
+                }
+            };
+            self.activation = Some(cx.observe_window_activation(window, look));
+            self.look(cx);
+        }
         let colors = Colors::get(cx);
         div()
             .flex()
@@ -295,5 +396,37 @@ impl Render for ChoicesEditor {
             .child(self.render_folders(cx))
             .child(self.render_ports(cx))
             .child(self.render_sleep(cx))
+            .child(self.render_virtual_machines(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Modifiers, TestAppContext, WindowAppearance, px, size};
+
+    use super::*;
+
+    #[gpui::test]
+    fn virtual_machines_are_turned_on_only_where_they_can_run(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Colors::of(WindowAppearance::Dark)));
+        let (editor, cx) =
+            cx.add_window_view(|_, _| ChoicesEditor::new(Choices::default(), Config::default()));
+        cx.simulate_resize(size(px(500.), px(900.)));
+        let press = |lacks, cx: &mut gpui::VisualTestContext| {
+            editor.update(cx, |editor, cx| editor.lacks(lacks, cx));
+            cx.run_until_parked();
+            let switch = cx
+                .debug_bounds("machine-virtual-machines")
+                .expect("a switch");
+            cx.simulate_click(switch.center(), Modifiers::default());
+            let copies = cx.debug_bounds("copy-kvm").is_some();
+            let on = editor.read_with(cx, |editor, _| editor.choices().virtual_machines);
+            (on, copies)
+        };
+        assert_eq!(press(Some(Lacks::Device), cx), (false, false));
+        assert_eq!(press(Some(Lacks::Permission), cx), (false, true));
+        assert_eq!(press(None, cx), (true, false));
+        // Off is always possible.
+        assert_eq!(press(Some(Lacks::Permission), cx), (false, true));
     }
 }

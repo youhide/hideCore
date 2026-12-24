@@ -38,6 +38,10 @@ pub enum MachineCommand {
         /// for what works without a port, as cron does.
         #[arg(long)]
         keep_running: bool,
+        /// It gets /dev/kvm, so that programs in it can run virtual machines: Android's
+        /// emulator, QEMU, Firecracker.
+        #[arg(long)]
+        virtual_machines: bool,
     },
     /// Changes what was chosen for a machine.
     Set {
@@ -45,7 +49,8 @@ pub enum MachineCommand {
         what: What,
         /// keep-running: on, off (it sleeps when nobody uses it) or default (as
         /// config.toml says). commands: on or off, whether its programs may
-        /// run commands on this computer, as you. ports: on or off. shares: default, none, or its
+        /// run commands on this computer, as you. ports: on or off. virtual-machines: on or
+        /// off, whether it gets /dev/kvm; for when it starts next. shares: default, none, or its
         /// own folders, each PATH or PATH:ro; for when it starts next.
         #[arg(required = true)]
         value: Vec<String>,
@@ -85,6 +90,7 @@ pub enum What {
     Shares,
     #[value(alias = "mac-commands")]
     Commands,
+    VirtualMachines,
 }
 
 /// Takes one choice as the command line has it.
@@ -101,6 +107,9 @@ fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> i
         (What::KeepRunning, _) => return Err(io::Error::other("on, off or default?")),
         (What::Ports, _) => {
             choices.ports = on.ok_or_else(|| io::Error::other("on or off?"))?;
+        }
+        (What::VirtualMachines, _) => {
+            choices.virtual_machines = on.ok_or_else(|| io::Error::other("on or off?"))?;
         }
         (What::Shares, ["default"]) => choices.shares = None,
         (What::Commands, _) => return Err(io::Error::other("commands: on or off")),
@@ -134,6 +143,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             no_share,
             no_ports,
             keep_running,
+            virtual_machines,
         } => {
             let shares = share
                 .iter()
@@ -144,6 +154,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 shares: own.then_some(shares),
                 ports: !no_ports,
                 keep_running: keep_running.then_some(true),
+                virtual_machines,
             };
             let new = machines::new(&name, distro.as_deref(), choices, home)?;
             #[cfg(target_os = "linux")]
@@ -221,11 +232,19 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 }
                 return Ok(());
             }
+            let before = machine.choices.virtual_machines;
             let mut choices = machine.choices;
             choose(&mut choices, what, &value, home)?;
+            let changes = choices.virtual_machines != before;
             machines::choose(&mut client, &name, choices)?;
-            if matches!(what, What::Shares) && machine.running {
-                println!("{name} has its folders as they were until it starts again.");
+            match what {
+                What::Shares if machine.running => {
+                    println!("{name} has its folders as they were until it starts again.");
+                }
+                What::VirtualMachines if machine.running && changes => {
+                    println!("That counts once {name} has stopped and starts again.");
+                }
+                _ => {}
             }
         }
         MachineCommand::Start { name } => machines::start(&mut client, &name)?,

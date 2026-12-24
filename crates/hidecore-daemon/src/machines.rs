@@ -230,6 +230,10 @@ pub async fn make<B: Backend>(
         );
         return send(&mut client, &ServerMessage::Error { message }).await;
     }
+    if let Err(error) = engine.may_choose(&machine.name, &machine.choices) {
+        let message = error.to_string();
+        return send(&mut client, &ServerMessage::Error { message }).await;
+    }
     let _activity = engine.activity();
     let name = machine.name.clone();
     let mut guest = match open(engine, StreamTarget::NewMachine { machine }).await {

@@ -401,8 +401,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] Windows of graphical Linux programs, shown on the host.
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full
       speed ([ADR 0041](adr/0041-virtual-machines-in-containers-and-machines.md)).
-      Containers have it on Windows and Linux. Missing: machines there, and Macs with an M3
-      or newer. *Tried on Fedora 45: a container with `--device /dev/kvm` ran a small VM, one
+      Containers have it on Windows and Linux, and machines by a switch of their own. Missing:
+      Macs with an M3 or newer. *The switch was tried on Fedora 45, Debian 13 and in the app
+      on Linux, and not on Windows. Tried on Fedora 45: a container with `--device /dev/kvm` ran a small VM, one
       without it had no device and could make none, and with the device closed to the user
       hideCore started without it.*
 - [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in

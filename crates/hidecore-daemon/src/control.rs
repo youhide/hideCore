@@ -121,8 +121,13 @@ async fn session<B: Backend>(
                 }
                 ClientMessage::SetMachine { name, choices } => {
                     let choices = host.choices(choices);
-                    let set = HostMessage::SetMachine { name, choices };
-                    result(machines::ask(engine, set).await)
+                    match engine.may_choose(&name, &choices) {
+                        Ok(()) => {
+                            let set = HostMessage::SetMachine { name, choices };
+                            result(machines::ask(engine, set).await)
+                        }
+                        Err(error) => result(Err(error)),
+                    }
                 }
                 ClientMessage::DeleteMachine { name } => {
                     let delete = HostMessage::DeleteMachine { name: name.clone() };

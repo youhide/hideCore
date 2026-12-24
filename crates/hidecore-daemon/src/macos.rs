@@ -9,6 +9,7 @@ use std::time::Duration;
 use hidecore_client::config::whole_mib;
 use hidecore_core::config::Config;
 use hidecore_core::guest::{BootConfig, BootShare, ROSETTA_TAG};
+use hidecore_core::kvm::Lacks;
 use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
 use hidecore_platform::ipc::BlockingStream;
@@ -177,6 +178,14 @@ fn default_memory(host: u64) -> u64 {
 
 impl Backend for Host {
     type Machine = VzMachine;
+
+    fn lacks_kvm(&self) -> Option<Lacks> {
+        Some(if cfg!(target_arch = "aarch64") {
+            Lacks::Mac
+        } else {
+            Lacks::Intel
+        })
+    }
 
     fn boot(&self, _: &crate::engine::Waits) -> io::Result<VzMachine> {
         let begin = std::time::Instant::now();

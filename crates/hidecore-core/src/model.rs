@@ -83,6 +83,10 @@ pub struct Status {
     /// ([`crate::kvm::REFUSED`]).
     #[serde(default)]
     pub kvm_refuses: bool,
+    /// Why Linux machines cannot run virtual machines here. `None`: they can, or nobody knows
+    /// before the engine runs.
+    #[serde(default)]
+    pub lacks_kvm: Option<crate::kvm::Lacks>,
     /// The engine does not run because its disk is giving space back ([`crate::disk`]).
     #[serde(default)]
     pub compacting: bool,

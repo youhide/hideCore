@@ -39,7 +39,7 @@ pub struct MachinePane {
     /// As the list last had it.
     machine: Option<Machine>,
     editor: Entity<ChoicesEditor>,
-    /// Whether its folders were changed while it ran.
+    /// Whether something was changed while it ran that counts from its next start.
     waits: bool,
     problem: Option<SharedString>,
     /// Whether the user's `ssh` knows the machines, once that was looked up.
@@ -240,13 +240,16 @@ impl MachinePane {
         let Some(machine) = &self.machine else {
             return;
         };
-        let folders = machine.running && machine.choices.shares != choices.shares;
+        let before = &machine.choices;
+        let later =
+            before.shares != choices.shares || before.virtual_machines != choices.virtual_machines;
+        let waits = machine.running && later;
         let done = self
             .store
             .read(cx)
             .act(Action::SetMachine(self.name.clone(), choices));
         self.problem = None;
-        self.waits |= folders;
+        self.waits |= waits;
         cx.spawn(async move |this, cx| {
             if let Err(error) = done.await {
                 let _ = this.update(cx, |this, cx| {
@@ -306,8 +309,8 @@ impl Render for MachinePane {
             let restart = button("restart-now", "Restart", colors)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Do(Verb::Restart))));
             strip(
-                "folders-wait",
-                "It has its folders as they were until it starts again.".to_owned(),
+                "choices-wait",
+                "What you changed counts once it starts again.".to_owned(),
                 Tone::News,
                 vec![restart.into_any_element()],
                 colors,
