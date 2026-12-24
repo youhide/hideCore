@@ -15,6 +15,7 @@ macro_rules! log {
 mod agent;
 mod api;
 mod commands;
+mod compact;
 mod control;
 mod docker;
 mod engine;
@@ -93,6 +94,7 @@ mod run {
 
     use crate::api::Reads;
     use crate::commands::Commands;
+    use crate::compact::{self, Kept};
     use crate::engine::Engine;
     use crate::host::Host;
     use crate::machines::ForMachines;
@@ -143,6 +145,8 @@ mod run {
         }
         let commands = Commands::load(paths.data_dir.join("commands.json"));
         let _ = engine.commands.set(commands);
+        let socket = paths.docker_socket.clone();
+        let _ = engine.kept.set(Arc::new(move || Kept::look(&socket)));
         let docker_socket = Listener::bind(&paths.docker_socket)?;
         let docker_watch_socket = Listener::bind(&paths.docker_watch_socket)?;
         let control_socket = Listener::bind(&paths.control_socket)?;
@@ -193,6 +197,7 @@ mod run {
             engine.clone(),
             paths.data_dir.join("returns"),
         ));
+        tokio::spawn(compact::resume(engine.clone()));
         #[cfg(not(target_os = "macos"))]
         crate::login::follow(paths.clone());
         #[cfg(target_os = "macos")]

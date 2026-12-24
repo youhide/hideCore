@@ -26,6 +26,34 @@ pub const INSTALL: &str = "install";
 /// `LAUNCHER hold NAME`: runs the box of the base system `NAME`.
 pub const HOLD: &str = "hold";
 
+/// `launcher_of(NAME) room`: says in one line what the distribution's disk holds ([`Room`]).
+pub const ROOM: &str = "room";
+
+/// The same, once Windows was told which of its blocks are free. How far that is comes before, in
+/// lines of [`Trimming`]. It ends when nobody reads them any more.
+pub const TRIM: &str = "trim";
+
+/// The launcher that came with the base system `name`, for what the one that was imported
+/// may be too old to know. Nobody but root can write it.
+pub fn launcher_of(name: &str) -> String {
+    format!("/hidecore/guest/{name}/hidecore-launch")
+}
+
+/// What is in the distribution's disk, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Room {
+    pub used: u64,
+    /// How much was told to be free, by [`TRIM`].
+    pub trimmed: Option<u64>,
+}
+
+/// How much of the disk was gone through, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trimming {
+    pub done: u64,
+    pub total: u64,
+}
+
 /// A folder of the computer that the box sees.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Folder {

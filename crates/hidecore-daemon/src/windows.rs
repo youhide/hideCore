@@ -13,13 +13,14 @@ use hidecore_core::drives;
 use hidecore_core::guest::{BootConfig, BootShare};
 use hidecore_core::model::VmUsage;
 use hidecore_core::paths::Paths;
-use hidecore_core::wsl::{Ask, Folder, Place};
+use hidecore_core::wsl::{Ask, Folder, Place, Room};
 use hidecore_platform::ipc::{self, BlockingStream};
 use hidecore_platform::windows::vsock;
 use hidecore_wsl::{Distribution, Held, Package, Wsl};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
 
+use crate::compact::{Copied, Disk};
 use crate::engine::{Backend, Machine};
 
 /// What a machine is called in the log.
@@ -31,6 +32,8 @@ const CONNECTS: Duration = Duration::from_secs(5);
 
 pub struct Host {
     distribution: Distribution,
+    /// Where its disk is.
+    folder: PathBuf,
     start: Ask,
     console: PathBuf,
 }
@@ -44,6 +47,7 @@ impl Host {
         Ok(Self {
             distribution: Distribution::new(Wsl::of_this_computer(), paths.wsl_dir(), package),
             start: start(config, paths),
+            folder: paths.wsl_dir(),
             console: logs.join("console.log"),
         })
     }
@@ -90,9 +94,77 @@ fn start(config: &Config, paths: &Paths) -> Ask {
 impl Backend for Host {
     type Machine = Held;
 
+    fn disk(&self) -> Option<&dyn Disk> {
+        Some(self)
+    }
+
     fn boot(&self) -> io::Result<Held> {
         self.distribution.start(&self.start, &self.console)
     }
+}
+
+impl Disk for Host {
+    fn file(&self) -> PathBuf {
+        self.distribution.disk()
+    }
+
+    fn can_compact(&self) -> io::Result<()> {
+        self.distribution.can_compact()
+    }
+
+    fn room(&self) -> io::Result<Room> {
+        self.distribution.room()
+    }
+
+    fn trim(&self, tell: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Option<Room>> {
+        self.distribution.trim(tell)
+    }
+
+    fn others(&self) -> io::Result<Vec<String>> {
+        self.distribution.others()
+    }
+
+    fn copy(&self, to: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+        self.distribution.end()?;
+        self.distribution.copy(to, tell)
+    }
+
+    fn compare(&self, copy: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<usize> {
+        self.distribution.compare(copy, tell)
+    }
+
+    fn compact(&self) -> io::Result<()> {
+        self.distribution.compact()
+    }
+
+    fn copied(&self) -> io::Result<Option<Copied>> {
+        let copied = hidecore_wsl::Copied::read(&self.folder)?;
+        copied
+            .map(|copied| {
+                Ok(Copied {
+                    before: serde_json::from_value(copied.before)?,
+                    file: copied.file,
+                    whole: copied.whole,
+                })
+            })
+            .transpose()
+    }
+
+    fn note(&self, copied: &Copied) -> io::Result<()> {
+        written(copied)?.write(&self.folder)
+    }
+
+    fn forget(&self, copied: &Copied) -> io::Result<()> {
+        written(copied)?.remove(&self.folder)
+    }
+}
+
+fn written(copied: &Copied) -> io::Result<hidecore_wsl::Copied> {
+    Ok(hidecore_wsl::Copied {
+        file: copied.file.clone(),
+        whole: copied.whole,
+        before: serde_json::to_value(&copied.before)?,
+    })
 }
 
 impl Machine for Held {

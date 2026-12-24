@@ -7,6 +7,7 @@
 //! hidecore status
 //! hidecore logs [-f] [--vm]
 //! hidecore config     edit config.toml
+//! hidecore compact    on Windows: the space back that hideCore's disk no longer needs
 //! hidecore delete     every container, image, volume and machine, and the VM
 //! hidecore migrate --from CONTEXT
 //!                     images and volumes from another engine
@@ -25,6 +26,8 @@ macro_rules! println {
     };
 }
 
+#[cfg(windows)]
+mod compact;
 mod engine;
 #[cfg(target_os = "linux")]
 mod keyring;
@@ -119,6 +122,20 @@ enum Command {
     },
     /// Opens `config.toml` in your editor and checks it afterwards.
     Config,
+    /// Gives Windows the space back that hideCore's disk no longer needs. Stops what runs
+    /// meanwhile.
+    #[cfg(windows)]
+    Compact {
+        /// Do not ask first.
+        #[arg(long)]
+        yes: bool,
+        /// Where the disk is copied to before. Without it, where there is room.
+        #[arg(long, value_name = "FOLDER", conflicts_with = "no_copy")]
+        copy_to: Option<std::path::PathBuf>,
+        /// Go on without a copy of the disk.
+        #[arg(long)]
+        no_copy: bool,
+    },
     /// Deletes hideCore's data: every container, image, volume and machine. The
     /// configuration stays.
     Delete {

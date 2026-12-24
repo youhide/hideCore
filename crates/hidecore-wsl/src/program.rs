@@ -1,10 +1,10 @@
 //! `wsl.exe` itself: running it, and whether it will do.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -110,6 +110,56 @@ impl Wsl {
         }
     }
 
+    /// Runs it, and hands on each line that it says as it says it. It is ended when `each` does
+    /// not want more, which is `None`, or when nothing came for as long as `quiet`.
+    pub(crate) fn follow<S: AsRef<OsStr>>(
+        &self,
+        args: impl IntoIterator<Item = S>,
+        quiet: Duration,
+        each: &mut dyn FnMut(&str) -> bool,
+    ) -> io::Result<Option<Ended>> {
+        let mut child = self
+            .command(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| self.missing(error))?;
+        let out = BufReader::new(child.stdout.take().expect("piped"));
+        let said = read(child.stderr.take().expect("piped"));
+        let (line, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for next in out.lines().map_while(Result::ok) {
+                if line.send(next).is_err() {
+                    break;
+                }
+            }
+        });
+        loop {
+            match lines.recv_timeout(quiet) {
+                Ok(line) if each(&line) => {}
+                Ok(_) => {
+                    child.kill()?;
+                    child.wait()?;
+                    return Ok(None);
+                }
+                // It has ended, or `end` ends it.
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    child.kill()?;
+                    child.wait()?;
+                    return Err(silent(quiet));
+                }
+            }
+        }
+        let code = end(&mut child, SOON)?;
+        Ok(Some(Ended {
+            code,
+            out: String::new(),
+            said: text(said),
+        }))
+    }
+
     pub(crate) fn ask(&self, args: &[&str]) -> io::Result<Ended> {
         self.run(args, SOON, |_| Ok(()))
     }
@@ -143,7 +193,12 @@ impl Wsl {
 
     /// The distributions of this user.
     pub(crate) fn distributions(&self) -> io::Result<Vec<String>> {
-        let list = self.ask(&["--list", "--quiet"])?;
+        self.list(&["--list", "--quiet"])
+    }
+
+    /// The names that a way of listing them gives.
+    pub(crate) fn list(&self, args: &[&str]) -> io::Result<Vec<String>> {
+        let list = self.ask(args)?;
         // It fails if there is none, too.
         if !list.worked() {
             return Ok(Vec::new());
@@ -209,6 +264,13 @@ fn text(from: JoinHandle<Vec<u8>>) -> String {
     String::from_utf8_lossy(&all).trim().to_owned()
 }
 
+fn silent(limit: Duration) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!("WSL did not answer within {} s", limit.as_secs()),
+    )
+}
+
 /// Waits for the end of `child`, and ends it itself after `limit`.
 pub(crate) fn end(child: &mut Child, limit: Duration) -> io::Result<Option<i32>> {
     let until = Instant::now() + limit;
@@ -219,10 +281,7 @@ pub(crate) fn end(child: &mut Child, limit: Duration) -> io::Result<Option<i32>>
         if Instant::now() >= until {
             child.kill()?;
             child.wait()?;
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("WSL did not answer within {} s", limit.as_secs()),
-            ));
+            return Err(silent(limit));
         }
         std::thread::sleep(Duration::from_millis(5));
     }

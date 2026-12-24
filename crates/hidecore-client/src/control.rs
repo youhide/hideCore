@@ -113,7 +113,7 @@ impl Client {
     pub fn ask(&mut self, message: &ClientMessage) -> io::Result<ServerMessage> {
         let frame = encode(message).map_err(io::Error::other)?;
         self.stream.write_all(&frame)?;
-        self.next()
+        self.next_message()
     }
 
     /// Asks to be told the engine's state, now and whenever it changes.
@@ -130,7 +130,7 @@ impl Client {
     }
 
     pub fn next_status(&mut self) -> io::Result<Status> {
-        match self.next()? {
+        match self.next_message()? {
             ServerMessage::Status(status) => Ok(status),
             _ => Err(io::Error::other("the daemon answered something else")),
         }
@@ -142,7 +142,7 @@ impl Client {
     }
 
     /// The daemon's next message; an error message is an error.
-    pub(crate) fn next(&mut self) -> io::Result<ServerMessage> {
+    pub fn next_message(&mut self) -> io::Result<ServerMessage> {
         let mut buffer = [0; 16 * 1024];
         loop {
             if let Some(reply) = self

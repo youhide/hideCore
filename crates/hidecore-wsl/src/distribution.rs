@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use hidecore_core::boxed;
 use hidecore_core::model::VmUsage;
 use hidecore_core::wsl::{Answer, Ask, DISTRIBUTION, HOLD, INSTALL, LAUNCHER, Place};
 
+use crate::compact::Copied;
 use crate::program::{self, Wsl};
 
 /// Importing and unpacking write some hundred megabytes, on a disk that may be slow.
@@ -23,9 +24,17 @@ const START: Duration = Duration::from_secs(120);
 const ANSWER: Duration = Duration::from_secs(10);
 /// How long the launcher may take to end the box once its input ended.
 const END: Duration = Duration::from_secs(10);
+/// How often a distribution that WSL is at work on is asked for again.
+const LOOK: Duration = Duration::from_millis(500);
 
 /// The disk that importing makes in the folder it is given.
-const DISK: &str = "ext4.vhdx";
+pub(crate) const DISK: &str = "ext4.vhdx";
+/// What WSL says of a distribution that it is compacting, in every language. It goes on with
+/// that also where who asked for it has ended.
+const COMPACTING: &str = "E_ILLEGAL_STATE_CHANGE";
+/// How long a start waits for the end of that: a disk of 70 GB took a minute.
+const COMPACTED: Duration = Duration::from_secs(10 * 60);
+
 /// Beside it while that lasts: a disk that it left halfway has nothing of the user's.
 const IMPORTING: &str = "importing";
 
@@ -60,7 +69,7 @@ impl Package {
     }
 
     /// What the unpacked base system is called: another file is another name.
-    fn name(&self) -> io::Result<String> {
+    pub(crate) fn name(&self) -> io::Result<String> {
         let file = self.base.metadata()?;
         let changed = file.modified()?.duration_since(UNIX_EPOCH);
         let changed = changed.map_or(0, |since| since.as_nanos());
@@ -69,10 +78,10 @@ impl Package {
 }
 
 pub struct Distribution {
-    wsl: Wsl,
+    pub(crate) wsl: Wsl,
     /// Where its disk is.
-    folder: PathBuf,
-    package: Package,
+    pub(crate) folder: PathBuf,
+    pub(crate) package: Package,
 }
 
 impl Distribution {
@@ -94,7 +103,7 @@ impl Distribution {
             self.import()?;
         }
         let name = self.package.name()?;
-        let held = self.hold(&name, start, console).and_then(|held| {
+        let held = self.hold_in_time(&name, start, console).and_then(|held| {
             let Some(held) = held else {
                 self.install(&name)?;
                 return self.hold(&name, start, console);
@@ -186,6 +195,24 @@ impl Distribution {
             "unpacking hideCore's system in WSL: {}",
             ended.said
         )))
+    }
+
+    /// [`Self::hold`], once WSL is done with compacting the disk, if it is at it.
+    fn hold_in_time(&self, name: &str, start: &Ask, console: &Path) -> io::Result<Option<Held>> {
+        let deadline = Instant::now() + COMPACTED;
+        loop {
+            match self.hold(name, start, console) {
+                Err(error) if error.to_string().contains(COMPACTING) => {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::other(
+                            "WSL is still giving space back to Windows: start hideCore again later",
+                        ));
+                    }
+                    std::thread::sleep(LOOK);
+                }
+                held => return held,
+            }
+        }
     }
 
     /// `None` if there is no base system of that name yet.
@@ -299,6 +326,10 @@ impl Deletion {
                 )));
             }
         }
+        // One that was made before its space was given back may be on another drive.
+        if let Ok(Some(copied)) = Copied::read(&self.folder) {
+            copied.remove(&self.folder)?;
+        }
         // Also a disk that WSL had forgotten.
         match fs::remove_dir_all(&self.folder) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -326,9 +357,14 @@ fn is_same(one: &Path, other: &Path) -> bool {
 /// The launcher in the distribution, as root there. Without a shell in between, which would
 /// make something of what is in the arguments.
 fn inside<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    as_root(LAUNCHER, args)
+}
+
+/// The same for the launcher at a path in there.
+pub(crate) fn as_root<'a>(launcher: &'a str, args: &[&'a str]) -> Vec<&'a str> {
     let mut all = vec!["--distribution", DISTRIBUTION, "--user", "root"];
     // Its own folder, for it sees none of the computer's.
-    all.extend(["--cd", "/", "--exec", LAUNCHER]);
+    all.extend(["--cd", "/", "--exec", launcher]);
     all.extend(args);
     all
 }

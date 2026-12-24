@@ -290,13 +290,13 @@ fn sure(name: &str) -> io::Result<bool> {
 /// The step that is under way, with its bytes on the same line where somebody
 /// watches.
 #[derive(Default)]
-struct Line {
+pub struct Line {
     step: String,
     open: bool,
 }
 
 impl Line {
-    fn show(&mut self, progress: &Progress) {
+    pub fn show(&mut self, progress: &Progress) {
         match progress {
             Progress::Step { text } => {
                 self.end();
@@ -316,7 +316,7 @@ impl Line {
         let _ = io::stdout().flush();
     }
 
-    fn end(&mut self) {
+    pub fn end(&mut self) {
         if std::mem::take(&mut self.open) {
             println!("");
         }

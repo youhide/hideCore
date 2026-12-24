@@ -414,6 +414,7 @@ impl Fake {
                                 lacking: Vec::new(),
                                 most_files: None,
                                 kvm_refuses: false,
+                                compacting: false,
                                 config: Some(String::new()),
                                 vm: None,
                             }))?;
@@ -430,6 +431,7 @@ impl Fake {
                         lacking: Vec::new(),
                         most_files: None,
                         kvm_refuses: false,
+                        compacting: false,
                         config: Some(String::new()),
                         vm: None,
                     }))?,

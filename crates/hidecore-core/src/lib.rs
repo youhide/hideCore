@@ -17,6 +17,7 @@ pub mod cgroups;
 pub mod config;
 pub mod costs;
 pub mod data;
+pub mod disk;
 pub mod domains;
 pub mod drives;
 pub mod files;

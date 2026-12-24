@@ -35,8 +35,8 @@ stays as it is.
 
 On Linux and Windows `cpus` and `memory` limit everything in hideCore together, and `disk` means nothing.
 
-On Windows the file of hideCore's disk grows and does not shrink: deleting images makes room for new ones in it,
-and not on `C:`.
+On Windows the file of hideCore's disk grows and does not shrink by itself: deleting images makes room for new
+ones in it, and not on `C:`. [`hidecore compact`](images-volumes.md#get-the-space-back) gives that room back.
 
 What WSL itself may have is in Windows' own file, `%USERPROFILE%\.wslconfig`. It is for all your distributions, and
 hideCore does not change it.

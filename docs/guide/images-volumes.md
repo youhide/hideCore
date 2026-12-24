@@ -138,8 +138,35 @@ A right click on a network connects a container to it or disconnects one, while 
 
 ## Get the space back
 
-You do not need to do anything. On a Mac, what you delete in Docker also leaves the disk of the Mac. On
-Linux they are plain files.
+On a Mac and on Linux you do not need to do anything. On a Mac, what you delete in Docker also leaves the disk
+of the Mac. On Linux they are plain files.
+
+On Windows, what you delete makes room for new images and volumes, but the file of hideCore's disk stays as
+large as it once was. When you want that space for something else:
+
+```powershell
+hidecore compact
+```
+
+It says how much can go back, and what happens, before it asks you to go on:
+
+- First it tells Windows what is free in the disk. That can take some minutes, while hideCore goes on running.
+  Press Ctrl+C there, and everything stays as it is.
+- Then hideCore stops, with all that runs in it. Afterwards the containers with a restart policy and the
+  machines that are kept running come back.
+- Before the disk is touched, it copies the disk's file to a drive with room for it, beside it if there is
+  room. If Windows damaged the disk on the way, the copy would still be there. It is deleted once hideCore
+  runs again and has every container, image, volume and machine that it had before. The copy takes most of
+  the time. It has all that is in your volumes: another drive may not be encrypted as `C:` is.
+- If no drive has the room, you can go on without a copy, but only by typing more than one word. To choose
+  another folder, use `--copy-to FOLDER`.
+- New terminals of your other distributions wait for some seconds. What runs in them goes on.
+
+It needs WSL 3.0.1 or newer, and says so if yours is older. If you close the terminal once hideCore has
+stopped, it goes on.
+
+If something is wrong afterwards, hideCore says where the copy is and leaves it there. To go back to it, stop
+hideCore, and put the copy in the place of `ext4.vhdx` in `%LOCALAPPDATA%\hideCore\wsl`.
 
 Everything is in `~/.hidecore`. On a Mac its disk takes only what it uses, and may grow to 64 GiB:
 [raise that](settings.md#processors-memory-and-disk) if you need more.

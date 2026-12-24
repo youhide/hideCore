@@ -1,0 +1,855 @@
+//! Giving the space back that the engine's disk no longer needs, when the user asks for it
+//! (ADR 0033, 8): the engine stops, a copy of the disk's file is made where there is room, the
+//! disk is compacted, and the engine comes back. The copy goes only once Docker has all that
+//! it had before.
+
+use std::collections::BTreeSet;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use hidecore_client::docker::{self, text};
+use hidecore_core::disk::{COMPACTING, Compacted, CopyPlace, DiskUse};
+use hidecore_core::machine::Progress;
+use hidecore_core::protocol::ServerMessage;
+use hidecore_core::wsl::Room;
+use hidecore_platform::Drive;
+use hidecore_platform::ipc::Stream;
+use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+use crate::control::send;
+use crate::engine::{Backend, Engine};
+
+/// What stays free on a drive that gets a copy, and what has to be free where the disk is:
+/// Windows does badly without, whatever hideCore does.
+const LEFT: u64 = 5_000_000_000;
+
+/// How long the disk is written to at most once its system was ended: it took 1.5 s.
+const SETTLES: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 10 });
+/// How often a copy is compared before it is given up.
+const COMPARES: usize = 5;
+
+/// The disk of an engine that does not give space back by itself. Every call blocks.
+pub trait Disk: Send + Sync {
+    /// Its file.
+    fn file(&self) -> PathBuf;
+    /// Fails where this computer cannot do it, and says what helps.
+    fn can_compact(&self) -> io::Result<()>;
+    /// What is in it.
+    fn room(&self) -> io::Result<Room>;
+    /// The same, once it was told what is free. The engine may run. `tell` hears how much is done,
+    /// and says whether to go on: if not, this is `None`.
+    fn trim(&self, tell: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Option<Room>>;
+    /// Who else has to wait meanwhile.
+    fn others(&self) -> io::Result<Vec<String>>;
+    /// Ends what writes the file, and copies it. `tell` hears how much is done.
+    fn copy(&self, to: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()>;
+    /// Compares a copy with the file, and puts right what differs. How many places did.
+    fn compare(&self, copy: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<usize>;
+    fn compact(&self) -> io::Result<()>;
+    /// The copy that is written down as being there.
+    fn copied(&self) -> io::Result<Option<Copied>>;
+    fn note(&self, copied: &Copied) -> io::Result<()>;
+    /// Deletes a copy, and what was written down of it.
+    fn forget(&self, copied: &Copied) -> io::Result<()>;
+}
+
+/// A copy of the disk's file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copied {
+    pub file: PathBuf,
+    /// Without this the disk was not touched yet.
+    pub whole: bool,
+    pub before: Kept,
+}
+
+/// What is to be there again afterwards.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    containers: BTreeSet<String>,
+    images: BTreeSet<String>,
+    volumes: BTreeSet<String>,
+    machines: BTreeSet<String>,
+}
+
+/// Says what Docker has. It starts the engine.
+pub type Look = Arc<dyn Fn() -> io::Result<Kept> + Send + Sync>;
+
+impl Kept {
+    /// What the Docker behind `socket` has, without the containers that delete themselves when
+    /// they stop.
+    pub fn look(socket: &Path) -> io::Result<Self> {
+        let docker = docker::Engine::connect(socket)?;
+        let mut kept = Self::default();
+        let mut own_volumes = BTreeSet::new();
+        let containers = docker.get("/containers/json", &[("all", "true")])?;
+        for container in containers.as_array().into_iter().flatten() {
+            let id = text(&container["Id"]);
+            if container["State"] != "running" && container["State"] != "paused" {
+                kept.containers.insert(id);
+                continue;
+            }
+            let Some(inside) = docker.find(&format!("/containers/{id}/json"))? else {
+                continue;
+            };
+            if inside["HostConfig"]["AutoRemove"] != true {
+                kept.containers.insert(id);
+                continue;
+            }
+            // Those that Docker named for it go with it.
+            let mounts = inside["Mounts"].as_array().into_iter().flatten();
+            own_volumes.extend(mounts.map(|mount| text(&mount["Name"])));
+        }
+        let images = docker.get("/images/json", &[])?;
+        for image in images.as_array().into_iter().flatten() {
+            kept.images.insert(text(&image["Id"]));
+        }
+        let volumes = docker.get("/volumes", &[])?;
+        for volume in volumes["Volumes"].as_array().into_iter().flatten() {
+            let name = text(&volume["Name"]);
+            if !(own_volumes.contains(&name) && is_anonymous(&name)) {
+                kept.volumes.insert(name);
+            }
+        }
+        Ok(kept)
+    }
+
+    /// What of this `now` does not have, for the user to read. `None` if it has everything.
+    fn missing(&self, now: &Self) -> Option<String> {
+        let gone = [
+            (&self.containers, &now.containers, "container"),
+            (&self.images, &now.images, "image"),
+            (&self.volumes, &now.volumes, "volume"),
+            (&self.machines, &now.machines, "machine"),
+        ];
+        let gone: Vec<_> = gone
+            .into_iter()
+            .filter_map(|(before, now, what)| match before.difference(now).count() {
+                0 => None,
+                1 => Some(format!("1 {what}")),
+                count => Some(format!("{count} {what}s")),
+            })
+            .collect();
+        (!gone.is_empty()).then(|| gone.join(", "))
+    }
+}
+
+/// As Docker names a volume that nobody gave a name.
+fn is_anonymous(volume: &str) -> bool {
+    volume.len() == 64 && volume.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn by_itself() -> io::Error {
+    io::Error::other(
+        "nothing to do here: what you delete in Docker leaves this computer's disk by itself",
+    )
+}
+
+/// What the disk takes and holds. It wakes the engine.
+pub async fn disk_use<B: Backend>(engine: &Arc<Engine<B>>) -> io::Result<DiskUse> {
+    if engine.disk().is_none() {
+        return Err(by_itself());
+    }
+    // After an update the system that is asked is there only once it was started.
+    engine.machine().await?;
+    let engine = engine.clone();
+    blocking(move || {
+        let disk = engine.disk().ok_or_else(by_itself)?;
+        disk.can_compact()?;
+        let file = disk.file();
+        let takes = file.metadata()?.len();
+        let places = places(&file, takes, &hidecore_platform::drives());
+        Ok(DiskUse {
+            holds: disk.room()?.used,
+            others: disk.others()?,
+            file: file.to_string_lossy().into_owned(),
+            takes,
+            places,
+        })
+    })
+    .await
+}
+
+/// Where a file of `size` bytes can be copied to: beside it, where that has room, or to the
+/// drives that have the most.
+fn places(file: &Path, size: u64, drives: &[Drive]) -> Vec<CopyPlace> {
+    let own = own_drive(file, drives).map(|drive| drive.root.clone());
+    let mut drives: Vec<_> = drives
+        .iter()
+        .filter(|drive| drive.is_for_large_files && drive.free >= size.saturating_add(LEFT))
+        .collect();
+    drives.sort_by_key(|drive| {
+        let is_own = Some(&drive.root) == own.as_ref();
+        (!is_own, std::cmp::Reverse(drive.free))
+    });
+    let place = |drive: &Drive| {
+        let folder = match file.parent() {
+            Some(beside) if Some(&drive.root) == own.as_ref() => beside.join("copy"),
+            _ => drive.root.join("hideCore copy"),
+        };
+        CopyPlace {
+            folder: folder.to_string_lossy().into_owned(),
+            free: drive.free,
+        }
+    };
+    drives.into_iter().map(place).collect()
+}
+
+/// The drive that a file is on: of those that it is below, the nearest.
+fn own_drive<'a>(file: &Path, drives: &'a [Drive]) -> Option<&'a Drive> {
+    let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+    let file = file.to_string_lossy().to_lowercase();
+    // As Windows writes a path that it has looked up.
+    let file = file.strip_prefix(r"\\?\").unwrap_or(&file);
+    drives
+        .iter()
+        .filter(|drive| file.starts_with(&drive.root.to_string_lossy().to_lowercase()))
+        .max_by_key(|drive| drive.root.as_os_str().len())
+}
+
+/// For a client that asked for it: how it goes, and what came of it. If the client leaves before
+/// the engine stops nothing more happens, and from then on it goes on without the client.
+pub async fn serve<B: Backend>(
+    mut client: Stream,
+    engine: &Arc<Engine<B>>,
+    copy: Option<String>,
+) -> io::Result<()> {
+    let (tell, mut told) = unbounded_channel();
+    let left = Arc::new(AtomicBool::new(false));
+    let work = tokio::spawn({
+        let (engine, left) = (engine.clone(), left.clone());
+        async move {
+            let done = run(&engine, copy.map(PathBuf::from), &tell, &left).await;
+            match &done {
+                Ok(done) => log!(
+                    "the disk took {} bytes, and takes {}",
+                    done.before,
+                    done.after
+                ),
+                Err(error) => log!("giving space back: {error}"),
+            }
+            done
+        }
+    });
+    let mut more = [0];
+    loop {
+        tokio::select! {
+            progress = told.recv() => {
+                let Some(progress) = progress else { break };
+                let sent = send(&mut client, &ServerMessage::Progress { progress }).await;
+                if sent.is_err() {
+                    left.store(true, Ordering::Relaxed);
+                    return sent;
+                }
+            },
+            read = client.read(&mut more) => if !matches!(read, Ok(1..)) {
+                left.store(true, Ordering::Relaxed);
+                return Ok(());
+            },
+        }
+    }
+    let last = match work.await.map_err(io::Error::other)? {
+        Ok(done) => ServerMessage::Compacted(done),
+        Err(error) => ServerMessage::Error {
+            message: error.to_string(),
+        },
+    };
+    send(&mut client, &last).await
+}
+
+type Tell = UnboundedSender<Progress>;
+
+/// Who asked may have left.
+fn step(tell: &Tell, text: impl Into<String>) {
+    let _ = tell.send(Progress::Step { text: text.into() });
+}
+
+/// Gives the space back, with a copy of the disk's file in the folder `copy` first. `left` turns
+/// true when who asked is gone.
+async fn run<B: Backend>(
+    engine: &Arc<Engine<B>>,
+    copy: Option<PathBuf>,
+    tell: &Tell,
+    left: &Arc<AtomicBool>,
+) -> io::Result<Compacted> {
+    if engine.disk().is_none() {
+        return Err(by_itself());
+    }
+    let _alone = engine
+        .compacting
+        .try_lock()
+        .map_err(|_| io::Error::other("hideCore is giving space back already"))?;
+    step(tell, "Looking at what is there");
+    engine.machine().await?;
+    blocking({
+        let (engine, copy) = (engine.clone(), copy.clone());
+        move || is_possible(engine.disk().ok_or_else(by_itself)?, copy.as_deref())
+    })
+    .await?;
+    step(tell, "Telling Windows what is free");
+    blocking({
+        let (engine, tell, left) = (engine.clone(), tell.clone(), left.clone());
+        move || trim(engine.disk().ok_or_else(by_itself)?, &tell, &left)
+    })
+    .await?;
+    let before = look(engine).await?;
+    if left.load(Ordering::Relaxed) {
+        return Err(nobody());
+    }
+    step(tell, "Stopping hideCore");
+    let worked = engine
+        .stand_aside(COMPACTING, |backend| {
+            let disk = backend.disk().ok_or_else(by_itself)?;
+            work(disk, copy.as_deref(), &before, tell)
+        })
+        .await?;
+    // Also after a failure: the disk is as it was, or WSL's to answer for.
+    step(tell, "Starting hideCore again");
+    let safe = |error: io::Error| match &copy {
+        Some(copy) if copy.join(FILE).exists() => io::Error::other(format!(
+            "{error}. Nothing else was touched: the disk as it was before is in {}",
+            copy.display()
+        )),
+        _ => error,
+    };
+    let started = engine.machine().await.map(drop);
+    started.map_err(|error| {
+        safe(io::Error::other(format!(
+            "hideCore does not start: {error}"
+        )))
+    })?;
+    step(tell, "Looking whether all of it is there");
+    settle(engine, &before).await.map_err(safe)?;
+    worked
+}
+
+/// The copy's name.
+const FILE: &str = "ext4.vhdx";
+
+/// What would fail later fails while everything still runs.
+fn is_possible(disk: &dyn Disk, copy: Option<&Path>) -> io::Result<()> {
+    disk.can_compact()?;
+    if let Some(copied) = disk.copied()? {
+        if copied.file.exists() {
+            return Err(io::Error::other(format!(
+                "there is a copy of hideCore's disk from an earlier time, {}. If nothing is \
+                 missing in hideCore, delete it, and try again",
+                copied.file.display()
+            )));
+        }
+        // The user deleted it.
+        disk.forget(&copied)?;
+    }
+    let file = disk.file();
+    let size = file.metadata()?.len();
+    let drives = hidecore_platform::drives();
+    if let Some(own) = own_drive(&file, &drives)
+        && own.free < LEFT
+    {
+        return Err(io::Error::other(format!(
+            "{} has only {} MB free. Make some room there first: nothing is to run out of it \
+             meanwhile",
+            own.root.display(),
+            own.free / 1_000_000
+        )));
+    }
+    let Some(copy) = copy else { return Ok(()) };
+    if copy.join(FILE).exists() {
+        return Err(io::Error::other(format!(
+            "{} has a file {FILE} already",
+            copy.display()
+        )));
+    }
+    match own_drive(copy, &drives) {
+        Some(drive) if drive.free < size.saturating_add(LEFT) => Err(io::Error::other(format!(
+            "{} has no room for a copy of hideCore's disk",
+            drive.root.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn nobody() -> io::Error {
+    io::Error::other("who asked for it left before hideCore stopped, so nothing was changed")
+}
+
+/// Has the disk told what is free. WSL does that too before it compacts, but other distributions
+/// wait meanwhile, and on a large disk it can take minutes: what was told already is quick.
+fn trim(disk: &dyn Disk, tell: &Tell, left: &AtomicBool) -> io::Result<()> {
+    let began = Instant::now();
+    let room = disk.trim(&mut |done, total| {
+        let text = String::new();
+        let _ = tell.send(Progress::Doing { text, done, total });
+        !left.load(Ordering::Relaxed)
+    })?;
+    let room = room.ok_or_else(nobody)?;
+    log!(
+        "the disk holds {} bytes; {} were told to be free in {} ms",
+        room.used,
+        room.trimmed.unwrap_or(0),
+        began.elapsed().as_millis()
+    );
+    Ok(())
+}
+
+/// All that is done while the engine is not there.
+fn work(disk: &dyn Disk, copy: Option<&Path>, kept: &Kept, tell: &Tell) -> io::Result<Compacted> {
+    let before = disk.file().metadata()?.len();
+    if let Some(folder) = copy {
+        step(tell, format!("Copying the disk to {}", folder.display()));
+        let mut copied = Copied {
+            file: folder.join(FILE),
+            whole: false,
+            before: kept.clone(),
+        };
+        disk.note(&copied)?;
+        let done = same_copy(disk, &copied.file, tell).and_then(|()| {
+            copied.whole = true;
+            disk.note(&copied)
+        });
+        if let Err(error) = done {
+            if let Err(error) = disk.forget(&copied) {
+                log!("{}: {error}", copied.file.display());
+            }
+            return Err(io::Error::other(format!(
+                "copying hideCore's disk to {}: {error}. The disk is as it was",
+                folder.display()
+            )));
+        }
+    }
+    step(tell, "Giving the space back to Windows");
+    disk.compact()?;
+    Ok(Compacted {
+        before,
+        after: disk.file().metadata()?.len(),
+    })
+}
+
+/// Copies the disk's file, and compares until nothing differs any more: what the engine ran in
+/// may write for some seconds after it was ended.
+fn same_copy(disk: &dyn Disk, copy: &Path, tell: &Tell) -> io::Result<()> {
+    let bytes = &mut |done, total| {
+        let _ = tell.send(Progress::Bytes { done, total });
+    };
+    let ended = Instant::now();
+    disk.copy(copy, bytes)?;
+    for _ in 0..COMPARES {
+        std::thread::sleep(SETTLES.saturating_sub(ended.elapsed()));
+        step(tell, "Comparing the copy with the disk");
+        match disk.compare(copy, bytes)? {
+            0 => return Ok(()),
+            differ => log!("{differ} pieces of the copy differed, and were copied again"),
+        }
+    }
+    Err(io::Error::other(
+        "something goes on writing to the disk, though hideCore has stopped",
+    ))
+}
+
+/// Deletes the copy if everything of `before` is there.
+async fn settle<B: Backend>(engine: &Arc<Engine<B>>, before: &Kept) -> io::Result<()> {
+    let now = look(engine).await?;
+    if let Some(missing) = before.missing(&now) {
+        return Err(io::Error::other(format!(
+            "hideCore runs, but not all that was there before still is: {missing} missing"
+        )));
+    }
+    let engine = engine.clone();
+    blocking(move || {
+        let disk = engine.disk().ok_or_else(by_itself)?;
+        match disk.copied()? {
+            Some(copied) => disk.forget(&copied),
+            None => Ok(()),
+        }
+    })
+    .await
+}
+
+/// What a daemon that ended in the middle of it left: half a copy goes, and a whole one once
+/// everything is there.
+pub async fn resume<B: Backend>(engine: Arc<Engine<B>>) {
+    let copied = blocking({
+        let engine = engine.clone();
+        move || {
+            let Some(disk) = engine.disk() else {
+                return Ok(None);
+            };
+            match disk.copied()? {
+                Some(copied) if !copied.whole || !copied.file.exists() => {
+                    disk.forget(&copied).map(|()| None)
+                }
+                copied => Ok(copied),
+            }
+        }
+    });
+    let settled = match copied.await {
+        Ok(Some(copied)) => settle(&engine, &copied.before)
+            .await
+            .map_err(|error| io::Error::other(format!("{error}: {}", copied.file.display()))),
+        Ok(None) => return,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = settled {
+        log!("the copy of the disk: {error}");
+    }
+}
+
+async fn look<B: Backend>(engine: &Arc<Engine<B>>) -> io::Result<Kept> {
+    let look = engine.kept.get().cloned();
+    let look = look.ok_or_else(|| io::Error::other("nobody can tell what Docker has"))?;
+    let mut kept = blocking(move || look()).await?;
+    let machines = engine.machines();
+    let machines = machines.borrow();
+    kept.machines = machines
+        .iter()
+        .map(|machine| machine.name.clone())
+        .collect();
+    Ok(kept)
+}
+
+async fn blocking<R: Send + 'static>(
+    work: impl FnOnce() -> io::Result<R> + Send + 'static,
+) -> io::Result<R> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(io::Error::other)?
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::Mutex;
+
+    use hidecore_core::model::EngineState;
+
+    use super::*;
+    use crate::engine::tests::{FakeBackend, FakeMachine};
+
+    /// An engine with a disk in a folder of its own.
+    struct WithDisk {
+        engine: Arc<FakeBackend>,
+        room: tempfile::TempDir,
+        copied: Mutex<Option<Copied>>,
+        /// What was done, in order.
+        done: Mutex<Vec<&'static str>>,
+        /// The step that fails.
+        fails: &'static str,
+        /// How often something was still written after the copy.
+        late: Mutex<usize>,
+    }
+
+    impl WithDisk {
+        fn does(&self, what: &'static str) -> io::Result<()> {
+            self.done.lock().unwrap().push(what);
+            if self.fails == what {
+                return Err(io::Error::other(format!("no {what} today")));
+            }
+            Ok(())
+        }
+    }
+
+    impl Backend for Arc<WithDisk> {
+        type Machine = FakeMachine;
+
+        fn boot(&self) -> io::Result<FakeMachine> {
+            self.does("boot")?;
+            self.engine.boot()
+        }
+
+        fn disk(&self) -> Option<&dyn Disk> {
+            Some(self)
+        }
+    }
+
+    impl Disk for Arc<WithDisk> {
+        fn file(&self) -> PathBuf {
+            self.room.path().join(FILE)
+        }
+
+        fn can_compact(&self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn room(&self) -> io::Result<Room> {
+            Ok(Room {
+                used: 4,
+                trimmed: None,
+            })
+        }
+
+        fn trim(&self, tell: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Option<Room>> {
+            self.does("trim")?;
+            Ok(if tell(1, 2) { Some(self.room()?) } else { None })
+        }
+
+        fn others(&self) -> io::Result<Vec<String>> {
+            Ok(vec!["Ubuntu".into()])
+        }
+
+        fn copy(&self, to: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+            fs::create_dir_all(to.parent().unwrap())?;
+            // As far as it came.
+            fs::copy(self.file(), to)?;
+            tell(5, 10);
+            self.does("copy")
+        }
+
+        fn compare(&self, copy: &Path, _: &mut dyn FnMut(u64, u64)) -> io::Result<usize> {
+            self.does("compare")?;
+            let mut late = self.late.lock().unwrap();
+            if *late == 0 {
+                return Ok(0);
+            }
+            *late -= 1;
+            fs::copy(self.file(), copy)?;
+            Ok(1)
+        }
+
+        fn compact(&self) -> io::Result<()> {
+            self.does("compact")?;
+            fs::write(self.file(), "0123")
+        }
+
+        fn copied(&self) -> io::Result<Option<Copied>> {
+            Ok(self.copied.lock().unwrap().clone())
+        }
+
+        fn note(&self, copied: &Copied) -> io::Result<()> {
+            *self.copied.lock().unwrap() = Some(copied.clone());
+            Ok(())
+        }
+
+        fn forget(&self, copied: &Copied) -> io::Result<()> {
+            *self.copied.lock().unwrap() = None;
+            match fs::remove_file(&copied.file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    fn kept(images: &[&str]) -> Kept {
+        Kept {
+            images: images.iter().map(|&image| image.into()).collect(),
+            ..Kept::default()
+        }
+    }
+
+    /// `answers` is what Docker has each time it is asked, and from then on.
+    fn engine(
+        fails: &'static str,
+        answers: Vec<Kept>,
+    ) -> (Arc<WithDisk>, Arc<Engine<Arc<WithDisk>>>) {
+        let backend = Arc::new(WithDisk {
+            engine: Arc::default(),
+            room: tempfile::tempdir().unwrap(),
+            copied: Mutex::default(),
+            done: Mutex::default(),
+            fails,
+            late: Mutex::new(1),
+        });
+        fs::write(backend.file(), "0123456789").unwrap();
+        let engine = Engine::new(backend.clone());
+        let answers = Mutex::new(answers);
+        let look = move || {
+            let mut answers = answers.lock().unwrap();
+            Ok(match answers.len() {
+                1 => answers[0].clone(),
+                _ => answers.remove(0),
+            })
+        };
+        assert!(engine.kept.set(Arc::new(look)).is_ok());
+        (backend, engine)
+    }
+
+    async fn compact(
+        backend: &WithDisk,
+        engine: &Arc<Engine<Arc<WithDisk>>>,
+        copies: bool,
+    ) -> Result<Compacted, String> {
+        let (tell, _told) = unbounded_channel();
+        let copy = copies.then(|| backend.room.path().join("copy"));
+        let done = run(engine, copy, &tell, &Arc::default()).await;
+        done.map_err(|error| error.to_string())
+    }
+
+    fn copy_of(backend: &WithDisk) -> bool {
+        backend.room.path().join("copy").join(FILE).exists()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn it_stops_copies_compacts_and_comes_back() {
+        let (backend, engine) = engine("", vec![kept(&["one"])]);
+        let done = compact(&backend, &engine, true).await.unwrap();
+        assert_eq!((done.before, done.after), (10, 4));
+        let did = backend.done.lock().unwrap().clone();
+        let compares = ["compare", "compare"];
+        assert_eq!(did[..3], ["boot", "trim", "copy"]);
+        assert_eq!(did[3..5], compares);
+        assert_eq!(did[5..], ["compact", "boot"]);
+        assert_eq!(engine.status().state, EngineState::Running);
+        assert!(!engine.status().compacting);
+        assert!(!copy_of(&backend));
+        assert_eq!(backend.copied().unwrap(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_copy_leaves_the_disk_alone() {
+        let (backend, engine) = engine("copy", vec![kept(&["one"])]);
+        let why = compact(&backend, &engine, true).await.unwrap_err();
+        assert!(
+            why.contains("no copy today. The disk is as it was"),
+            "{why}"
+        );
+        let did = backend.done.lock().unwrap().clone();
+        assert_eq!(did, ["boot", "trim", "copy", "boot"]);
+        assert!(!copy_of(&backend));
+        assert_eq!(engine.status().state, EngineState::Running);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn who_leaves_before_it_stops_has_changed_nothing() {
+        let (backend, engine) = engine("", vec![kept(&["one"])]);
+        let (tell, _told) = unbounded_channel();
+        let left = Arc::new(AtomicBool::new(true));
+        let done = run(&engine, None, &tell, &left).await;
+        let why = done.unwrap_err().to_string();
+        assert!(why.contains("nothing was changed"), "{why}");
+        // Not stopped, either: it would have booted again.
+        assert_eq!(*backend.done.lock().unwrap(), ["boot", "trim"]);
+        assert_eq!(engine.status().state, EngineState::Running);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_trim_stops_nothing() {
+        let (backend, engine) = engine("trim", vec![kept(&["one"])]);
+        let why = compact(&backend, &engine, true).await.unwrap_err();
+        assert_eq!(why, "no trim today");
+        assert_eq!(*backend.done.lock().unwrap(), ["boot", "trim"]);
+        assert_eq!(engine.status().state, EngineState::Running);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_disk_that_goes_on_changing_is_not_compacted() {
+        let (backend, engine) = engine("", vec![kept(&["one"])]);
+        *backend.late.lock().unwrap() = usize::MAX;
+        let why = compact(&backend, &engine, true).await.unwrap_err();
+        assert!(why.contains("goes on writing"), "{why}");
+        assert!(!backend.done.lock().unwrap().contains(&"compact"));
+        assert!(!copy_of(&backend));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_compaction_is_said_and_the_copy_goes_if_all_is_there() {
+        let (backend, engine) = engine("compact", vec![kept(&["one"])]);
+        let why = compact(&backend, &engine, true).await.unwrap_err();
+        assert_eq!(why, "no compact today");
+        assert!(!copy_of(&backend));
+        assert_eq!(engine.status().state, EngineState::Running);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_copy_stays_when_something_is_missing() {
+        let answers = vec![kept(&["one", "two", "three"]), kept(&["one", "new"])];
+        let (backend, engine) = engine("", answers);
+        let why = compact(&backend, &engine, true).await.unwrap_err();
+        assert!(why.contains("2 images missing"), "{why}");
+        assert!(why.contains("as it was before is in"), "{why}");
+        assert!(copy_of(&backend));
+        // Not a second time over the only good one.
+        let why = compact(&backend, &engine, true).await.unwrap_err();
+        assert!(why.contains("from an earlier time"), "{why}");
+        assert!(copy_of(&backend));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nobody_starts_the_engine_meanwhile() {
+        let (_, engine) = engine("", vec![kept(&[])]);
+        engine.machine().await.unwrap();
+        let (begun, begins) = std::sync::mpsc::channel();
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        let work = tokio::spawn({
+            let engine = engine.clone();
+            async move {
+                let work = move |_: &_| {
+                    begun.send(()).unwrap();
+                    waits.recv().unwrap();
+                };
+                engine.stand_aside(COMPACTING, work).await
+            }
+        });
+        tokio::task::block_in_place(|| begins.recv()).unwrap();
+        let why = engine.machine().await.err().unwrap();
+        assert_eq!(why.to_string(), COMPACTING);
+        let status = engine.status();
+        assert!(status.compacting && status.state == EngineState::Stopped);
+        go_on.send(()).unwrap();
+        work.await.unwrap().unwrap();
+        engine.machine().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_a_daemon_that_ended_left() {
+        for (whole, has, stays) in [
+            (false, kept(&[]), false),
+            (true, kept(&["one"]), false),
+            (true, kept(&[]), true),
+        ] {
+            let (backend, engine) = engine("", vec![has]);
+            let file = backend.room.path().join("copy");
+            fs::write(&file, "").unwrap();
+            backend
+                .note(&Copied {
+                    file: file.clone(),
+                    whole,
+                    before: kept(&["one"]),
+                })
+                .unwrap();
+            resume(engine).await;
+            assert_eq!((file.exists(), whole), (stays, whole));
+        }
+    }
+
+    #[test]
+    fn where_a_copy_has_room() {
+        let drive = |root: &str, free, is_for_large_files| Drive {
+            root: root.into(),
+            free,
+            is_for_large_files,
+        };
+        let file = Path::new("/c/data/disk");
+        let folders = |drives: &[Drive]| {
+            places(file, 10_000_000_000, drives)
+                .into_iter()
+                .map(|place| place.folder.replace('\\', "/"))
+                .collect::<Vec<_>>()
+        };
+        let (much, little) = (90_000_000_000, 14_000_000_000);
+        let [c, d, e] = ["/c", "/d", "/e"].map(|root| drive(root, much, true));
+        let more = drive("/f", much + 1, true);
+        assert_eq!(
+            folders(&[d.clone(), more, c]),
+            ["/c/data/copy", "/f/hideCore copy", "/d/hideCore copy"]
+        );
+        let full = drive("/c", little, true);
+        assert_eq!(folders(&[full.clone(), e]), ["/e/hideCore copy"]);
+        assert!(folders(&[full, drive("/g", much, false)]).is_empty());
+    }
+
+    #[test]
+    fn what_is_missing() {
+        let before = Kept {
+            containers: ["a".into()].into(),
+            ..kept(&["one", "two"])
+        };
+        assert_eq!(before.missing(&before), None);
+        let missing = before.missing(&kept(&["three"]));
+        assert_eq!(missing.as_deref(), Some("1 container, 2 images"));
+        assert_eq!(kept(&[]).missing(&before), None);
+        assert!(is_anonymous(&"0a".repeat(32)) && !is_anonymous("data"));
+    }
+}

@@ -1,0 +1,48 @@
+//! The drives of this computer, for a copy of something large.
+
+use std::path::PathBuf;
+
+use sysinfo::{DiskRefreshKind, Disks};
+
+/// A drive that stays where it is, and can be written to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drive {
+    pub root: PathBuf,
+    /// In bytes, for this user.
+    pub free: u64,
+    /// Not so on FAT, whose files end at 4 GB.
+    pub is_for_large_files: bool,
+}
+
+/// Those of now. A disk that sleeps wakes up for it.
+pub fn drives() -> Vec<Drive> {
+    let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage());
+    disks
+        .iter()
+        .flat_map(|disks| disks.iter())
+        .filter(|disk| !disk.is_removable() && !disk.is_read_only())
+        .map(|disk| {
+            let system = disk.file_system().to_string_lossy().to_lowercase();
+            Drive {
+                root: disk.mount_point().to_owned(),
+                free: disk.available_space(),
+                is_for_large_files: !system.contains("fat") || system == "exfat",
+            }
+        })
+        .collect()
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_system_s_drive_is_one() {
+        let system = std::env::var("SystemDrive").unwrap();
+        let drives = drives();
+        let own = drives
+            .iter()
+            .find(|drive| drive.root.to_string_lossy().starts_with(&system));
+        assert!(own.is_some_and(|own| own.free > 0 && own.is_for_large_files));
+    }
+}

@@ -12,6 +12,7 @@ use hidecore_platform::ipc::{Listener, Stream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
+use crate::compact;
 use crate::engine::{Backend, Engine};
 use crate::machines::{self, ForMachines};
 
@@ -124,6 +125,13 @@ async fn session<B: Backend>(
                 ClientMessage::AllowCommands { name, on } => {
                     result(engine.allow_commands(&name, on))
                 }
+                ClientMessage::Disk => match compact::disk_use(engine).await {
+                    Ok(disk) => ServerMessage::Disk(disk),
+                    Err(error) => result(Err(error)),
+                },
+                ClientMessage::Compact { copy } => {
+                    return compact::serve(client, engine, copy).await;
+                }
                 ClientMessage::Ssh { machine } => {
                     return machines::ssh(client, engine, machine, host).await;
                 }
@@ -142,11 +150,13 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
     let mut state = engine.state();
     let mut machines = engine.machines();
     let mut lost_ports = engine.lost_ports();
+    let mut aside = engine.aside();
     let mut more = [0];
     loop {
         state.borrow_and_update();
         machines.borrow_and_update();
         lost_ports.borrow_and_update();
+        aside.borrow_and_update();
         send(&mut client, &ServerMessage::Status(engine.status())).await?;
         tokio::select! {
             changed = state.changed() => {
@@ -160,6 +170,11 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
                 }
             }
             changed = lost_ports.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            changed = aside.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }

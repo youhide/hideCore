@@ -113,7 +113,7 @@ pub fn create(
             ServerMessage::Progress { progress } => tell(progress),
             _ => return Err(unexpected()),
         }
-        answer = client.next()?;
+        answer = client.next_message()?;
     }
 }
 

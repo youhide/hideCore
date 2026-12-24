@@ -16,6 +16,7 @@ It is there in every terminal opened after hideCore's first start. If yours does
 | `hidecore status --memory` | The same, and where the memory goes |
 | `hidecore logs` | What hideCore wrote down. `--follow` goes on printing |
 | `hidecore logs --vm` | What Linux and Docker wrote down. On Linux and Windows it is `--engine` |
+| `hidecore compact` | On Windows: gives back the space that hideCore's disk no longer needs, [after asking](images-volumes.md#get-the-space-back). hideCore stops meanwhile |
 | `hidecore config` | Opens [config.toml](settings.md#the-configuration-file) and checks it |
 
 **What a stop does.** `hidecore stop` ends all containers, and hideCore does not start at your next login. Closing the

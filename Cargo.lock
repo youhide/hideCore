@@ -3059,6 +3059,7 @@ dependencies = [
  "rcgen",
  "rustix",
  "rustls",
+ "serde",
  "serde_json",
  "socket2",
  "ssh-key",
@@ -3215,6 +3216,7 @@ name = "hidecore-wsl"
 version = "0.6.1"
 dependencies = [
  "hidecore-core",
+ "serde",
  "serde_json",
  "tempfile",
  "windows-registry 0.101.0",

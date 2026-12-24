@@ -295,10 +295,9 @@ Not tried: Windows 10, a computer that slept, and Windows on ARM.*
 - [x] `hidecore delete` on Windows, for all that hideCore keeps there. *Tried with a container, a
       machine and the app in use: nothing of it was left, and nothing else had changed.*
 - [ ] Space goes back to Windows when the user asks for it: the file of hideCore's disk grows and
-      does not shrink. WSL 3.0.1 and newer can compact one distribution alone, and hold up new
-      terminals of the others meanwhile. *Tried twice on a disk of 70 GB, in under a
-      minute each: the data was the same. One report tells of a disk that Windows' own tool
-      broke, so it needs a copy first. After the first release.*
+      does not shrink. `hidecore compact` does it, with a copy first where a drive has the room. It needs
+      WSL 3.0.1, which can compact one distribution alone, and holds up new terminals of the others
+      meanwhile. *Tried on a disk of 64 GB, with and without a copy. The app does not offer it yet.*
 - [x] An installer, `hideCore-<version>-windows-x86_64-setup.exe`, as
       hideTerm's: Inno Setup, for the current user, with no administrator
       prompt of its own, in the Start menu, with a stable download name. A newer

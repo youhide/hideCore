@@ -24,6 +24,7 @@ use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::agent::Agent;
 use crate::commands::Commands;
+use crate::compact;
 use crate::files::Mounts;
 use crate::host::HOST;
 use crate::os::path_here;
@@ -39,6 +40,11 @@ pub trait Backend: Send + Sync + 'static {
     /// Leaves its place as it was. Nothing runs in it any more, nor will.
     fn leave(&self) -> io::Result<()> {
         Ok(())
+    }
+
+    /// The disk that gives space back only when it is asked to. `None` where there is none.
+    fn disk(&self) -> Option<&dyn compact::Disk> {
+        None
     }
 
     /// The controllers of cgroups that it has to do without.
@@ -99,6 +105,12 @@ pub struct Engine<B: Backend> {
     state: watch::Sender<EngineState>,
     /// The daemon ends: what comes now starts nothing any more.
     ends: AtomicBool,
+    /// Why nothing starts it now, for whoever wants it.
+    aside: watch::Sender<Option<&'static str>>,
+    /// Held while its disk gives space back.
+    pub(crate) compacting: Mutex<()>,
+    /// Says what Docker has. Without it, the disk gives nothing back.
+    pub kept: OnceLock<compact::Look>,
     /// Connections in flight, for idle detection.
     pub(crate) active: AtomicUsize,
     /// When something last used the engine: a connection opened or closed,
@@ -141,6 +153,9 @@ impl<B: Backend> Engine<B> {
             machine: Mutex::new(None),
             state: watch::Sender::new(EngineState::Stopped),
             ends: AtomicBool::new(false),
+            aside: watch::Sender::new(None),
+            compacting: Mutex::default(),
+            kept: OnceLock::new(),
             active: AtomicUsize::new(0),
             used: std::sync::Mutex::new(Instant::now()),
             containers: AtomicU32::new(0),
@@ -193,6 +208,7 @@ impl<B: Backend> Engine<B> {
             lacking: self.backend.lacking(),
             most_files: self.backend.most_files(),
             kvm_refuses: self.backend.kvm_refuses(),
+            compacting: self.aside.borrow().is_some(),
             config: self.config.get().cloned(),
             vm: None,
         }
@@ -310,6 +326,9 @@ impl<B: Backend> Engine<B> {
         }
         if self.ends.load(Ordering::SeqCst) {
             return Err(io::Error::other("hideCore is stopping"));
+        }
+        if let Some(why) = *self.aside.borrow() {
+            return Err(io::Error::other(why));
         }
         self.state.send_replace(EngineState::Starting);
         let begin = Instant::now();
@@ -716,6 +735,40 @@ impl<B: Backend> Engine<B> {
         // Before the lock: who waits for it finds this too.
         self.ends.store(true, Ordering::SeqCst);
         self.stop().await
+    }
+
+    /// Stops for as long as `work` takes, which gets what the engine is made with. Who wants
+    /// the engine meanwhile hears `why` at once. What ran returns with the next start.
+    pub async fn stand_aside<R>(
+        &self,
+        why: &'static str,
+        work: impl FnOnce(&B) -> R,
+    ) -> io::Result<R> {
+        /// Also when the work fails badly.
+        struct Back<'a>(&'a watch::Sender<Option<&'static str>>);
+        impl Drop for Back<'_> {
+            fn drop(&mut self) {
+                self.0.send_replace(None);
+            }
+        }
+        let _back = {
+            let mut slot = self.machine.lock().await;
+            self.stop_locked(&mut slot).await?;
+            // Still under the lock: who waits for it finds this.
+            self.aside.send_replace(Some(why));
+            Back(&self.aside)
+        };
+        Ok(tokio::task::block_in_place(|| work(&self.backend)))
+    }
+
+    /// Follows whether, and why, nothing starts it.
+    pub fn aside(&self) -> watch::Receiver<Option<&'static str>> {
+        self.aside.subscribe()
+    }
+
+    /// See [`Backend::disk`].
+    pub fn disk(&self) -> Option<&dyn compact::Disk> {
+        self.backend.disk()
     }
 
     /// [`Self::stop`], because the user wants nothing to run: it does not come back at

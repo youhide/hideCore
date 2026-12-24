@@ -68,6 +68,34 @@ pub fn grow_ext4(inside: BorrowedFd, blocks: u64) -> io::Result<()> {
     }
 }
 
+/// Tells the disk below the file system that `inside` is a file or folder of which of its
+/// blocks nothing uses, among the `length` bytes from `start`. Returns how many bytes those are,
+/// and `None` where the file system has ended before `start`.
+pub fn trim(inside: BorrowedFd, start: u64, length: u64) -> io::Result<Option<u64>> {
+    /// `struct fstrim_range`, from the kernel's `linux/fs.h`.
+    #[repr(C)]
+    struct Range {
+        start: u64,
+        length: u64,
+        shortest: u64,
+    }
+    /// `FITRIM`, from the same.
+    const TRIM: libc::Ioctl = libc::_IOWR::<Range>(b'X' as u32, 121);
+    let mut range = Range {
+        start,
+        length,
+        shortest: 0,
+    };
+    // SAFETY: the call reads and writes one `Range` through the pointer, which outlives it.
+    match unsafe { libc::ioctl(inside.as_raw_fd(), TRIM, &raw mut range) } {
+        -1 => match io::Error::last_os_error() {
+            error if start > 0 && error.raw_os_error() == Some(libc::EINVAL) => Ok(None),
+            error => Err(error),
+        },
+        _ => Ok(Some(range.length)),
+    }
+}
+
 /// Makes a mount that is not attached yet show its files with the owners that
 /// the user namespace `users` maps them to.
 pub fn map_owners(mount: BorrowedFd, users: BorrowedFd) -> io::Result<()> {

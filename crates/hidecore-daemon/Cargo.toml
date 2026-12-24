@@ -24,6 +24,7 @@ hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 notify.workspace = true
 rustls.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 socket2.workspace = true
 ssh-key.workspace = true

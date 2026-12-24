@@ -25,7 +25,9 @@ use hidecore_core::cgroups;
 use hidecore_core::guest::{AGENT_PORT, STREAM_PORT};
 use hidecore_core::kvm;
 use hidecore_core::subids::{self, Both, Given, Range};
-use hidecore_core::wsl::{Answer, Ask, Folder, HOLD, INSTALL, LAUNCHER, OWNER, Place};
+use hidecore_core::wsl::{
+    self as shared, Answer, Ask, Folder, HOLD, INSTALL, LAUNCHER, OWNER, Place, TRIM,
+};
 use rustix::fs::{CWD, FileType, Mode, mknodat};
 use rustix::mount::{UnmountFlags, mount_bind, unmount};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -67,7 +69,9 @@ pub fn run(args: &[String]) -> ExitCode {
         [INSTALL, name] => install(name),
         [UNPACK, folder] => unpack(Path::new(folder)),
         [HOLD, name] => hand_over(name).and_then(|()| hold(name)),
-        _ => Err(io::Error::other("install NAME, or hold NAME")),
+        [shared::ROOM] => room(false),
+        [TRIM] => room(true),
+        _ => Err(io::Error::other("install NAME, hold NAME, room, or trim")),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -166,7 +170,46 @@ fn hand_over(name: &str) -> io::Result<()> {
     Err(Command::new(launcher).args([HOLD, name]).exec())
 }
 
+/// Says what is in the disk. It takes the root of all distributions to tell what is free, so
+/// the box and its agent cannot.
+fn room(trims: bool) -> io::Result<()> {
+    let disk = File::open(ROOM)?;
+    let trimmed = if trims {
+        // What was deleted a moment ago is free once it is written down.
+        rustix::fs::syncfs(&disk)?;
+        Some(trim(&disk).map_err(|error| failed("telling Windows what is free", error))?)
+    } else {
+        None
+    };
+    let now = rustix::fs::fstatfs(&disk)?;
+    let used = (now.f_blocks - now.f_bfree) * now.f_bsize as u64;
+    say(&shared::Room { used, trimmed })
+}
+
+/// Tells what is free, piece by piece: on a large disk that is slow it takes minutes, and who
+/// waits may want to know how far it is, or to leave it.
+fn trim(disk: &File) -> io::Result<u64> {
+    /// Eight of the groups that ext4 keeps its maps of free blocks for.
+    const PIECE: u64 = 1 << 30;
+    let size = rustix::fs::fstatfs(disk)?;
+    let total = size.f_blocks * size.f_bsize as u64;
+    let (mut done, mut trimmed) = (0, 0);
+    while let Some(free) = sys::trim(disk.as_fd(), done, PIECE)? {
+        trimmed += free;
+        done += PIECE;
+        say(&shared::Trimming {
+            done: done.min(total),
+            total,
+        })?;
+    }
+    Ok(trimmed)
+}
+
 fn answer(answer: &Answer) -> io::Result<()> {
+    say(answer)
+}
+
+fn say(answer: &impl serde::Serialize) -> io::Result<()> {
     let mut line = serde_json::to_vec(answer).map_err(io::Error::other)?;
     line.push(b'\n');
     let mut out = io::stdout().lock();

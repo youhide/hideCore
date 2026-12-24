@@ -46,6 +46,23 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
         Command::Status { memory } => status(paths, home, memory),
         Command::Logs { follow, console } => logs(paths, follow, console),
         Command::Config => edit(paths),
+        #[cfg(windows)]
+        Command::Compact {
+            yes,
+            copy_to,
+            no_copy,
+        } => {
+            if !Client::is_current(&paths.control_socket) {
+                start(paths, home)?;
+            }
+            let mut client = Client::wait(&paths.control_socket, Duration::from_secs(30))?;
+            let wishes = crate::compact::Wishes {
+                yes,
+                copy_to,
+                no_copy,
+            };
+            crate::compact::run(&mut client, &wishes)
+        }
         Command::Delete { yes } => delete(paths, home, yes),
         Command::Leave => leave(paths, home),
         Command::Migrate {
@@ -211,7 +228,9 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
         EngineState::Frozen => "is paused until it is used",
         EngineState::Stopping => "is stopping",
     };
-    if state.is_empty() {
+    if status.compacting {
+        println!("{}.", hidecore_core::disk::COMPACTING);
+    } else if state.is_empty() {
         println!("hideCore is running.");
     } else {
         println!("hideCore is running; the {} {state}.", service::HOST);

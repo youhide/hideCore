@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hidecore_core::model::VmUsage;
-use hidecore_core::wsl::{Answer, Ask, Folder, Place};
-use hidecore_wsl::{Deletion, Distribution, Held, Package, Wsl};
+use hidecore_core::wsl::{Answer, Ask, Folder, Place, Room, Trimming};
+use hidecore_wsl::{Copied, Deletion, Distribution, Held, Package, Wsl};
 
 const PRETEND: &str = "--pretend-to-be-wsl";
 
@@ -23,7 +23,7 @@ fn main() -> ExitCode {
         return pretend(Path::new(&args[1]), &args[2..]);
     }
     type Test = (&'static str, fn(&Computer));
-    let tests: [Test; 12] = [
+    let tests: [Test; 16] = [
         ("the_first_start_imports_and_unpacks", first_start),
         ("the_next_start_only_holds", next_start),
         ("an_update_unpacks_the_new_system", update),
@@ -33,6 +33,10 @@ fn main() -> ExitCode {
         ("what_is_missing_is_named", missing),
         ("why_it_does_not_start", complaints),
         ("it_is_asked_and_ends", asked),
+        ("what_is_in_the_disk", room),
+        ("the_disk_is_copied_and_compacted", compacting),
+        ("a_start_waits_for_the_end_of_compacting", waits),
+        ("a_copy_goes_with_the_data", deleting_a_copy),
         ("deleting", deleting),
         ("deleting_leaves_somebody_elses", deleting_somebody_elses),
         ("deleting_what_wsl_forgot", deleting_a_forgotten_one),
@@ -81,6 +85,15 @@ fn pretend(state: &Path, args: &[String]) -> ExitCode {
             // As the real one may write it.
             fs::write(state.join("folder"), format!(r"\\?\{folder}")).unwrap();
         }
+        ["--list", "--running", "--quiet"] => print!("{}", list()),
+        ["--terminate", "hidecore"] => note("terminate"),
+        ["--manage", "hidecore", "--compact"] => {
+            note("compact");
+            if let Some(why) = said("cannot-compact") {
+                println!("{why}");
+                return ExitCode::FAILURE;
+            }
+        }
         ["--unregister", name] => {
             note("unregister");
             fs::write(state.join("distributions"), list().replace(name, "")).unwrap();
@@ -94,9 +107,43 @@ fn pretend(state: &Path, args: &[String]) -> ExitCode {
             "--cd",
             "/",
             "--exec",
+            own,
+            what @ ("room" | "trim"),
+        ] => {
+            // The one that was imported may not know these.
+            assert!(own.starts_with("/hidecore/guest/base-"), "{own}");
+            let name = own.split('/').nth(3).unwrap();
+            assert!(state.join(name).exists());
+            note(what);
+            let trimmed = (what == "trim").then_some(3);
+            for done in 1..=2 * u64::from(what == "trim") {
+                let line = Trimming { done, total: 2 };
+                println!("{}", serde_json::to_string(&line).unwrap());
+            }
+            if state.join("hangs").exists() {
+                std::thread::sleep(Duration::from_secs(60));
+            }
+            let room = Room { used: 7, trimmed };
+            println!("{}", serde_json::to_string(&room).unwrap());
+        }
+        [
+            "--distribution",
+            "hidecore",
+            "--user",
+            "root",
+            "--cd",
+            "/",
+            "--exec",
             "/hidecore-launch",
             ref rest @ ..,
         ] => {
+            let busy = state.join("compacting");
+            if busy.exists() {
+                // This is the last time that it says so.
+                fs::remove_file(busy).unwrap();
+                println!("In progress.\r\nError code: Wsl/Service/E_ILLEGAL_STATE_CHANGE");
+                return ExitCode::FAILURE;
+            }
             if !list().contains("hidecore") {
                 println!("There is no distribution with the supplied name.");
                 return ExitCode::FAILURE;
@@ -400,4 +447,92 @@ fn deleting_a_forgotten_one(computer: &Computer) {
     computer.delete().unwrap();
     assert_eq!(computer.done(), [""; 0]);
     assert!(!computer.folder().exists());
+}
+
+fn room(computer: &Computer) {
+    drop(computer.start().unwrap());
+    let distribution = computer.distribution();
+    let (used, trimmed) = (7, None);
+    assert_eq!(distribution.room().unwrap(), Room { used, trimmed });
+    let trimmed = Some(3);
+    let mut told = Vec::new();
+    let mut tell = |done, total| {
+        told.push((done, total));
+        true
+    };
+    let room = distribution.trim(&mut tell).unwrap();
+    assert_eq!(room, Some(Room { used, trimmed }));
+    assert_eq!(told, [(1, 2), (2, 2)]);
+    // Who does not want more need not wait for the end.
+    fs::write(computer.state("hangs"), "").unwrap();
+    let began = Instant::now();
+    assert_eq!(distribution.trim(&mut |_, _| false).unwrap(), None);
+    assert!(began.elapsed() < Duration::from_secs(30));
+    fs::remove_file(computer.state("hangs")).unwrap();
+    assert_eq!(distribution.others().unwrap(), ["Ubuntu-24.04"]);
+    distribution.can_compact().unwrap();
+    computer.knows("version", "Versão do WSL: 2.7.10.0\r\n");
+    let why = distribution.can_compact().unwrap_err().to_string();
+    assert!(
+        why.contains("is 2.7.10") && why.contains("wsl --update"),
+        "{why}"
+    );
+}
+
+fn compacting(computer: &Computer) {
+    drop(computer.start().unwrap());
+    computer.done();
+    let distribution = computer.distribution();
+    fs::write(distribution.disk(), vec![7; 5 << 20]).unwrap();
+    let copy = computer.room.path().join("some where").join("ext4.vhdx");
+    distribution.end().unwrap();
+    let mut told = Vec::new();
+    let mut tell = |done, total| told.push((done, total));
+    distribution.copy(&copy, &mut tell).unwrap();
+    assert_eq!(told, [(4 << 20, 5 << 20), (5 << 20, 5 << 20)]);
+    assert!(fs::read(&copy).unwrap() == fs::read(distribution.disk()).unwrap());
+    // What was written late, and more of it.
+    assert_eq!(distribution.compare(&copy, &mut |_, _| {}).unwrap(), 0);
+    let mut late = vec![7; 9 << 20];
+    late[5] = 8;
+    fs::write(distribution.disk(), &late).unwrap();
+    assert_eq!(distribution.compare(&copy, &mut |_, _| {}).unwrap(), 3);
+    assert!(fs::read(&copy).unwrap() == late);
+    assert_eq!(distribution.compare(&copy, &mut |_, _| {}).unwrap(), 0);
+    // One that is there is not written over.
+    let again = distribution.copy(&copy, &mut |_, _| {}).unwrap_err();
+    assert_eq!(again.kind(), io::ErrorKind::AlreadyExists);
+    distribution.compact().unwrap();
+    assert_eq!(computer.done(), ["terminate", "compact"]);
+    computer.knows("cannot-compact", "Not today.");
+    let why = distribution.compact().unwrap_err().to_string();
+    assert_eq!(why, "WSL did not compact hideCore's disk: Not today.");
+}
+
+fn waits(computer: &Computer) {
+    drop(computer.start().unwrap());
+    computer.done();
+    computer.knows("compacting", "");
+    assert!(computer.start().unwrap().running());
+    assert_eq!(computer.done(), ["hold", "the input ended"]);
+}
+
+fn deleting_a_copy(computer: &Computer) {
+    drop(computer.start().unwrap());
+    let own = computer
+        .room
+        .path()
+        .join("another drive")
+        .join("hideCore copy");
+    fs::create_dir_all(&own).unwrap();
+    let copied = Copied {
+        file: own.join("ext4.vhdx"),
+        whole: true,
+        before: serde_json::json!({}),
+    };
+    fs::write(&copied.file, "").unwrap();
+    copied.write(&computer.folder()).unwrap();
+    assert_eq!(Copied::read(&computer.folder()).unwrap(), Some(copied));
+    computer.delete().unwrap();
+    assert!(!own.exists() && own.parent().unwrap().exists());
 }

@@ -331,6 +331,20 @@ They are those of Linux ([ADR 0023](0023-linux-machines.md)), in the same box. W
     where a drive has the room, the disk's file is copied before and the copy deleted only once Docker
     has answered with as much as before. Without the room, the user decides, and the default is not
     to go on.
+  - It is `hidecore compact`. It trims inside first, and says so if that fails, where WSL would not. The engine
+    runs meanwhile, and it goes 1 GB at a time, so that the user sees how far it is and can leave it there
+    with nothing changed. The distribution is mounted with `discard`, so most was told when it was deleted:
+    on a disk of 107 GB that was just started, a trim took 1 s and a second one nothing **[seen]**. Once, on
+    one of 64 GB, it took three minutes. We do not know why, and could not repeat it.
+  - From there on the daemon goes on by itself, so closing the terminal does not end it. Meanwhile it starts
+    nothing, and a client gets the reason instead of a wait.
+  - `wsl --terminate` returns after 0.05 s, but the file system is closed up to 2 s later: a copy that was
+    begun at once lacked it in all of three runs **[seen]**. WSL holds the file open for more than 170 s, so
+    there is nothing to wait for. The copy is compared with the disk, and what differs copied again, until
+    nothing does.
+  - What was there before is written down beside the disk with the place of the copy. If the daemon ends in
+    the middle, the next one waits for WSL to finish, compares, and only then deletes the copy. A copy that
+    was not whole is deleted at once. One that something is missing against stays, and hideCore says where.
 
 ### 9. The installer
 
