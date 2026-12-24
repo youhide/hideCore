@@ -12,6 +12,7 @@ use hidecore_client::control::Client;
 use hidecore_core::autostart::{Autostart, LEAVE};
 use hidecore_core::boxed;
 use hidecore_core::paths::Paths;
+use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_core::service::{self, Manager};
 use hidecore_core::subids;
 
@@ -327,6 +328,178 @@ fn why_not(code: Option<i32>, stderr: &[u8]) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// What Kubernetes does not run without, which systemd keeps to itself unless told.
+const CPUSET: &str = "cpuset";
+
+/// What has systemd give it, from the next start of the computer on.
+const CPUSET_FILE: &str = "/etc/systemd/system/user@.service.d/hidecore.conf";
+
+/// What keeps the computer's own network bridges as they are when a network policy has the
+/// kernel load `br_netfilter`: else it would send what goes over them through the computer's
+/// firewall, too. The engine's network has a setting of its own, which stays on. Whoever
+/// wants it on here sets it after the module is there, as other Docker engines do.
+const BRIDGES_FILE: &str = "/etc/modprobe.d/hidecore.conf";
+
+/// Has root let users' services tell which processors their containers get, at once and from
+/// every start of the computer on. All that runs as root is what stands here. systemd hands
+/// the controller on for as long as it has a use for it itself: a choice of processors, and
+/// this one is all that there can be. It is for this session, as the file only holds for the
+/// next. Where `br_netfilter` is loaded, somebody else uses it, and it stays theirs.
+const GIVE_CPUSET: &str = r#"umask 022 &&
+mkdir -p /etc/systemd/system/user@.service.d &&
+printf '[Service]\nDelegate=cpuset\n' > /etc/systemd/system/user@.service.d/hidecore.conf &&
+{ [ -e /proc/sys/net/bridge ] || { mkdir -p /etc/modprobe.d &&
+echo 'install br_netfilter /sbin/modprobe --ignore-install br_netfilter $CMDLINE_OPTS && { for one in /proc/sys/net/bridge/bridge-nf-call-*tables; do echo 0 > $one; done; :; }' > /etc/modprobe.d/hidecore.conf; }; } &&
+systemctl daemon-reload &&
+systemctl set-property --runtime "user@$1.service" AllowedCPUs=0-8191"#;
+
+/// What of hideCore's is left on the computer that only root can remove.
+pub fn left() -> Option<String> {
+    let there = [CPUSET_FILE, BRIDGES_FILE].map(Path::new);
+    let there: Vec<_> = there.iter().filter(|file| file.exists()).collect();
+    (!there.is_empty()).then(|| {
+        let there: Vec<_> = there.iter().map(|file| file.to_string_lossy()).collect();
+        format!(
+            "What Kubernetes asked an administrator for is still there, and does no harm. To \
+             remove it: sudo rm {}",
+            there.join(" ")
+        )
+    })
+}
+
+/// Removes the files, and leaves what else is in their folders.
+const TAKE_CPUSET: &str = r#"rm -f /etc/systemd/system/user@.service.d/hidecore.conf /etc/modprobe.d/hidecore.conf &&
+{ rmdir /etc/systemd/system/user@.service.d 2>/dev/null; systemctl daemon-reload; }"#;
+
+/// Once the cluster is gone: offers to take back too what root gave for it. `yes`: there is
+/// nobody to ask, and it is only told.
+pub fn take_back_kubernetes(yes: bool) -> io::Result<()> {
+    println!(
+        "What the kernel loaded for Kubernetes, its modules, goes when this computer starts again."
+    );
+    let Some(left) = left() else { return Ok(()) };
+    if yes || !io::stdin().is_terminal() {
+        println!("{left}");
+        return Ok(());
+    }
+    print!(
+        "What it asked your password for is still there, and does no harm: that services tell \
+         which processors they use. Other users of this computer may have Kubernetes by it too.\n\
+         Remove it, which asks for your password? [y/N] "
+    );
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+        return Ok(());
+    }
+    match as_root(TAKE_CPUSET, &[])? {
+        None => println!("It is gone."),
+        Some(refused) => println!("{refused}.\n{left}"),
+    }
+    Ok(())
+}
+
+/// Has root run a script of ours, after asking the user on the screen. Says why it did not.
+fn as_root(script: &str, args: &[&str]) -> io::Result<Option<String>> {
+    let asked = Command::new("pkexec")
+        .args(["/bin/sh", "-c", script, "sh"])
+        .args(args)
+        .stdin(Stdio::null())
+        .output();
+    match asked {
+        Ok(asked) if asked.status.success() => Ok(None),
+        Ok(asked) => Ok(Some(format!(
+            "it was not changed{}",
+            why_not(asked.status.code(), &asked.stderr)
+        ))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(Some("there is no pkexec here to ask with".to_owned()))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether the user's own systemd has the controller, for whoever starts from now on.
+fn is_given(user: &str) -> bool {
+    let place = format!(
+        "/sys/fs/cgroup/user.slice/user-{user}.slice/user@{user}.service/cgroup.controllers"
+    );
+    let has = std::fs::read_to_string(place).unwrap_or_default();
+    has.split_whitespace().any(|name| name == CPUSET)
+}
+
+/// Sees to it that the engine can have Kubernetes, which takes root once for each computer,
+/// and starts hideCore again if it does. `false` if the user would rather not.
+pub fn allow_kubernetes(client: &mut Client, paths: &Paths, yes: bool) -> io::Result<bool> {
+    let lacks = |client: &mut Client| match client.ask(&ClientMessage::Status)? {
+        ServerMessage::Status(status) => Ok(status.lacking.iter().any(|name| name == CPUSET)),
+        _ => Err(io::Error::other("the daemon answered something else")),
+    };
+    if !lacks(client)? {
+        return Ok(true);
+    }
+    if Manager::current() != Manager::Systemd {
+        return Err(io::Error::other(
+            "Kubernetes has to tell its containers which processors they may use, and hideCore's \
+             cgroup has no cpuset controller. Whoever starts hideCore has to give it that one too",
+        ));
+    }
+    let user = rustix::process::getuid().as_raw().to_string();
+    // By an administrator, where nobody could be asked here.
+    let given = is_given(&user);
+    if given {
+        println!(
+            "Your services may tell now which processors their containers use, and hideCore has \
+             to start again to do it: containers that run now stop, and those with a restart \
+             policy come back."
+        );
+    } else {
+        println!(
+            "Kubernetes has to tell its containers which processors they may use, and this \
+             computer does not let your services do that yet. hideCore can change it with a \
+             file, for the services of everyone on this computer: {CPUSET_FILE}\n\
+             Another one keeps the computer's own network bridges as they are, whatever a cluster \
+             does, unless something uses their firewall already: {BRIDGES_FILE}\n\
+             It asks for your password, this once. Then hideCore starts again: containers that \
+             run now stop, and those with a restart policy come back."
+        );
+    }
+    if !yes {
+        print!("Go on? [y/N] ");
+        io::stdout().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            return Ok(false);
+        }
+    }
+    if !given && let Some(refused) = as_root(GIVE_CPUSET, &[&user])? {
+        let script = GIVE_CPUSET.replace("$1", &user);
+        return Err(io::Error::other(format!(
+            "{refused}. Do it yourself as root, then try again:\n\n{script}"
+        )));
+    }
+    // The user's own systemd looks at what it has only as it starts, which stops nothing.
+    let again = Command::new("systemctl")
+        .args(["--user", "daemon-reexec"])
+        .status()?;
+    if !again.success() {
+        return Err(io::Error::other(format!(
+            "systemctl --user daemon-reexec: {again}"
+        )));
+    }
+    Manager::Systemd.start(&app()?)?;
+    *client = Client::wait(&paths.control_socket, Duration::from_secs(30))?;
+    if lacks(client)? {
+        return Err(io::Error::other(
+            "it is changed, and holds from the next start of the computer on: restart it, then \
+             turn Kubernetes on again",
+        ));
+    }
+    Ok(true)
 }
 
 const USERMOD: &str = "/usr/sbin/usermod";

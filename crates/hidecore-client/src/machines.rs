@@ -10,7 +10,7 @@ use hidecore_core::machine::{
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_platform::ipc::BlockingStream as Socket;
 
-use crate::control::Client;
+use crate::control::{Client, unexpected};
 
 /// The machines there are. It does not start the VM.
 pub fn list(client: &mut Client) -> io::Result<Vec<Machine>> {
@@ -99,46 +99,25 @@ pub fn share(text: &str, home: &Path) -> io::Result<Share> {
 pub fn create(
     client: &mut Client,
     machine: NewMachine,
-    mut tell: impl FnMut(Progress),
+    tell: impl FnMut(Progress),
 ) -> io::Result<()> {
-    let mut answer = client.ask(&ClientMessage::NewMachine { machine })?;
-    loop {
-        match answer {
-            ServerMessage::Progress {
-                progress: Progress::Done,
-            } => return Ok(()),
-            ServerMessage::Progress {
-                progress: Progress::Failed { message },
-            } => return Err(io::Error::other(message)),
-            ServerMessage::Progress { progress } => tell(progress),
-            _ => return Err(unexpected()),
-        }
-        answer = client.next()?;
-    }
-}
-
-/// Starts, stops or deletes: `message` is one that is answered when done.
-fn done(client: &mut Client, message: &ClientMessage) -> io::Result<()> {
-    match client.ask(message)? {
-        ServerMessage::Done => Ok(()),
-        _ => Err(unexpected()),
-    }
+    client.follow(&ClientMessage::NewMachine { machine }, tell)
 }
 
 pub fn start(client: &mut Client, name: &str) -> io::Result<()> {
     let name = name.to_owned();
-    done(client, &ClientMessage::StartMachine { name })
+    client.done(&ClientMessage::StartMachine { name })
 }
 
 pub fn stop(client: &mut Client, name: &str) -> io::Result<()> {
     let name = name.to_owned();
-    done(client, &ClientMessage::StopMachine { name })
+    client.done(&ClientMessage::StopMachine { name })
 }
 
 /// Changes what was chosen for a machine.
 pub fn choose(client: &mut Client, name: &str, choices: Choices) -> io::Result<()> {
     let name = name.to_owned();
-    done(client, &ClientMessage::SetMachine { name, choices })
+    client.done(&ClientMessage::SetMachine { name, choices })
 }
 
 /// Whether this computer lets hideCore make machines. On Linux it has to set user
@@ -184,16 +163,12 @@ pub const COMMANDS: &str = "A program in it that can run commands on this comput
 /// Whether the programs in a machine may run commands here, as the user.
 pub fn allow_commands(client: &mut Client, name: &str, on: bool) -> io::Result<()> {
     let name = name.to_owned();
-    done(client, &ClientMessage::AllowCommands { name, on })
+    client.done(&ClientMessage::AllowCommands { name, on })
 }
 
 pub fn delete(client: &mut Client, name: &str) -> io::Result<()> {
     let name = name.to_owned();
-    done(client, &ClientMessage::DeleteMachine { name })
-}
-
-fn unexpected() -> io::Error {
-    io::Error::other("the daemon answered something else")
+    client.done(&ClientMessage::DeleteMachine { name })
 }
 
 /// Starts a program in a machine, and the machine first if it does not run.
@@ -205,7 +180,7 @@ pub fn begin(mut client: Client, session: Session) -> io::Result<(Socket, Vec<u8
     {
         return Err(error);
     }
-    done(&mut client, &ClientMessage::Session { session })?;
+    client.done(&ClientMessage::Session { session })?;
     let early = client.take_early();
     Ok((client.stream, early))
 }
