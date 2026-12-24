@@ -160,7 +160,8 @@ impl<B: Backend> Engine<B> {
             environments: [Environment {
                 name: "docker".into(),
                 kind: EnvironmentKind::Docker,
-                running: state == EngineState::Running,
+                // Frozen, it is as it was: the state says that it stands still.
+                running: matches!(state, EngineState::Running | EngineState::Frozen),
             }]
             .into_iter()
             .chain(self.machines.borrow().iter().map(|machine| Environment {
@@ -1194,6 +1195,7 @@ pub(crate) mod tests {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Running);
         engine.stop().await.expect("stops");
+        assert!(!engine.status().environments[0].running);
         assert_eq!(*engine.machines().borrow(), [a_machine(false)]);
         assert_eq!(engine.status().environments[1].name, "ubuntu");
 
@@ -1204,6 +1206,8 @@ pub(crate) mod tests {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(engine.status().state, EngineState::Frozen);
         assert!(machine.paused.load(Ordering::SeqCst));
+        // Docker did not stop with it.
+        assert!(engine.status().environments[0].running);
         // The next use resumes it, without a new boot.
         let boots = backend.boots.load(Ordering::SeqCst);
         engine.machine().await.expect("resumes");
