@@ -157,16 +157,21 @@ It says how much can go back, and what happens, before it asks you to go on:
 - Before the disk is touched, it copies the disk's file to a drive with room for it, beside it if there is
   room. If Windows damaged the disk on the way, the copy would still be there. It is deleted once hideCore
   runs again and has every container, image, volume and machine that it had before. The copy takes most of
-  the time. It has all that is in your volumes: another drive may not be encrypted as `C:` is.
+  the time.
+- The copy has all that is in your volumes. On another drive only you can open it on this computer, but that
+  drive may not be encrypted as `C:` is. A drive that does not keep who may open a file, such as one with
+  exFAT, is only taken if you name it.
 - If no drive has the room, you can go on without a copy, but only by typing more than one word. To choose
-  another folder, use `--copy-to FOLDER`.
+  another folder, use `--copy-to FOLDER`. With `--yes` nothing is asked, so the copy only goes beside the
+  disk, unless you name a folder.
 - New terminals of your other distributions wait for some seconds. What runs in them goes on.
 
 It needs WSL 3.0.1 or newer, and says so if yours is older. If you close the terminal once hideCore has
 stopped, it goes on.
 
-If something is wrong afterwards, hideCore says where the copy is and leaves it there. To go back to it, stop
-hideCore, and put the copy in the place of `ext4.vhdx` in `%LOCALAPPDATA%\hideCore\wsl`.
+If something is wrong afterwards, hideCore says where the copy is and leaves it there. Its name is
+`hideCore-disk-`, a number and `.vhdx`. To go back to it, stop hideCore, and put the copy in the place of
+`ext4.vhdx` in `%LOCALAPPDATA%\hideCore\wsl`, under that name.
 
 Everything is in `~/.hidecore`. On a Mac its disk takes only what it uses, and may grow to 64 GiB:
 [raise that](settings.md#processors-memory-and-disk) if you need more.

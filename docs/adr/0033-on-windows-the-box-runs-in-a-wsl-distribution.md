@@ -345,6 +345,14 @@ They are those of Linux ([ADR 0023](0023-linux-machines.md)), in the same box. W
   - What was there before is written down beside the disk with the place of the copy. If the daemon ends in
     the middle, the next one waits for WSL to finish, compares, and only then deletes the copy. A copy that
     was not whole is deleted at once. One that something is missing against stays, and hideCore says where.
+  - The note is written to a new file that then takes the old one's place, so that a power cut leaves one of
+    the two whole. One that cannot be read is said once, with where to look for the copy, and put aside.
+  - The copy has a name of its own, and the note says which file it is by the drive's own number for it.
+    Only that file is ever deleted: one that has taken its name stays.
+  - All volumes are in the copy. What is made in the root of another drive can be read by every account of the
+    computer, so hideCore's folder there and the file are the user's alone from the start. A drive that keeps
+    no rights, as exFAT, is never chosen, only named by the user. The question says what is in the copy, and
+    `--yes`, where nobody reads that, copies to another drive only if it is named.
 
 ### 9. The installer
 

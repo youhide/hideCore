@@ -8,6 +8,6 @@ mod compact;
 mod distribution;
 mod program;
 
-pub use compact::Copied;
+pub use compact::{forget, note, noted, put_note_aside};
 pub use distribution::{Deletion, Distribution, Held, Package};
 pub use program::Wsl;

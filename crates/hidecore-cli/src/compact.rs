@@ -8,6 +8,7 @@ use hidecore_client::control::Client;
 use hidecore_client::show::Size;
 use hidecore_core::disk::{CopyPlace, DiskUse};
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
+use hidecore_platform::files;
 
 use crate::machines::Line;
 
@@ -37,7 +38,7 @@ pub fn run(client: &mut Client, wishes: &Wishes) -> io::Result<()> {
         return Ok(());
     }
     let copy = place(wishes, &disk)?;
-    println!("{}", says(&disk, copy.as_deref()));
+    println!("{}", says(&disk, copy.as_ref()));
     if !wishes.yes && !agrees(copy.is_some() || wishes.no_copy)? {
         println!("Nothing was changed.");
         return Ok(());
@@ -49,7 +50,7 @@ pub fn run(client: &mut Client, wishes: &Wishes) -> io::Result<()> {
              without one with --no-copy",
         ));
     }
-    let copy = copy.map(|copy| copy.to_string_lossy().into_owned());
+    let copy = copy.map(|copy| copy.folder.to_string_lossy().into_owned());
     let mut line = Line::default();
     let mut answer = client.ask(&ClientMessage::Compact { copy });
     let done = loop {
@@ -78,23 +79,54 @@ pub fn run(client: &mut Client, wishes: &Wishes) -> io::Result<()> {
     Ok(())
 }
 
+/// Where the copy goes.
+#[derive(Debug, PartialEq, Eq)]
+struct Place {
+    folder: PathBuf,
+    /// It is beside the disk, where all that is in it can be read already.
+    is_beside: bool,
+    /// Whether the drive keeps who may read a file.
+    keeps_rights: bool,
+}
+
 /// The folder for the copy. `None` without one, by the user's wish or for lack of room.
-fn place(wishes: &Wishes, disk: &DiskUse) -> io::Result<Option<PathBuf>> {
+fn place(wishes: &Wishes, disk: &DiskUse) -> io::Result<Option<Place>> {
     if wishes.no_copy {
         return Ok(None);
     }
-    match &wishes.copy_to {
+    if let Some(folder) = &wishes.copy_to {
         // The daemon has another folder that it is in.
-        Some(folder) => std::path::absolute(folder).map(Some),
-        None => Ok(disk
-            .places
-            .first()
-            .map(|CopyPlace { folder, .. }| PathBuf::from(folder))),
+        let folder = std::path::absolute(folder)?;
+        let mut beside = disk.places.iter().filter(|place| place.is_beside);
+        return Ok(Some(Place {
+            is_beside: beside.any(|place| Path::new(&place.folder) == folder),
+            keeps_rights: files::keeps_rights(&folder)?,
+            folder,
+        }));
     }
+    let Some(CopyPlace {
+        folder, is_beside, ..
+    }) = disk.places.first()
+    else {
+        return Ok(None);
+    };
+    // Nobody reads there what the copy has in it.
+    if wishes.yes && !is_beside {
+        return Err(io::Error::other(format!(
+            "there is no room for a copy beside the disk, and on another drive it would have all \
+             that is in your volumes. If that is right, say so with --copy-to \"{folder}\", or go \
+             on without a copy with --no-copy"
+        )));
+    }
+    Ok(Some(Place {
+        folder: folder.into(),
+        is_beside: *is_beside,
+        keeps_rights: true,
+    }))
 }
 
 /// What happens, before anybody is asked.
-fn says(disk: &DiskUse, copy: Option<&Path>) -> String {
+fn says(disk: &DiskUse, copy: Option<&Place>) -> String {
     let mut text = format!(
         "About {} can go back to Windows.\n\n\
          Windows is told first what is free, which can take some minutes. hideCore goes on \
@@ -114,11 +146,12 @@ fn says(disk: &DiskUse, copy: Option<&Path>) -> String {
         }
     }
     text += &match copy {
-        Some(folder) => format!(
+        Some(copy) => format!(
             "Before it is touched, the disk is copied to {}, {}, which takes most of the time. \
-             The copy is deleted once hideCore runs again and has all that it had.",
-            folder.display(),
-            Size(disk.takes)
+             The copy is deleted once hideCore runs again and has all that it had.{}",
+            copy.folder.display(),
+            Size(disk.takes),
+            copy.risk()
         ),
         None => format!(
             "There is NO COPY of the disk, which would need {}: if Windows damaged it on the \
@@ -127,6 +160,26 @@ fn says(disk: &DiskUse, copy: Option<&Path>) -> String {
         ),
     };
     text
+}
+
+impl Place {
+    /// What a copy there means for what is in it.
+    fn risk(&self) -> String {
+        if self.is_beside {
+            return String::new();
+        }
+        let who = if self.keeps_rights {
+            "Only you can open it on this computer, but the drive may not be encrypted: whoever \
+             has the drive could read it."
+        } else {
+            "That drive does not keep who may open a file: everybody who uses this computer, or \
+             has the drive, can read it."
+        };
+        format!(
+            "\n\nThat is another drive, and the copy has all that is in your volumes, passwords \
+             and databases too. {who}"
+        )
+    }
 }
 
 /// `is_plain` where the user knows what they get: otherwise more than a word is to be typed.
@@ -152,6 +205,7 @@ mod tests {
                 .iter()
                 .map(|folder| CopyPlace {
                     folder: (*folder).into(),
+                    is_beside: *folder == "beside",
                     free: 1,
                 })
                 .collect(),
@@ -169,13 +223,29 @@ mod tests {
 
     #[test]
     fn it_is_said_what_happens() {
-        let text = says(&disk(&[], &["Ubuntu", "Debian"]), Some(Path::new("there")));
+        let copy = |is_beside, keeps_rights| Place {
+            folder: "there".into(),
+            is_beside,
+            keeps_rights,
+        };
+        let text = says(&disk(&[], &["Ubuntu", "Debian"]), Some(&copy(true, true)));
         assert!(text.contains("About 21.0 GB"), "{text}");
         assert!(
             text.contains("New terminals of Ubuntu, Debian wait"),
             "{text}"
         );
         assert!(text.contains("copied to there, 71.0 GB"), "{text}");
+        assert!(!text.contains("another drive"), "{text}");
+        for (keeps_rights, who) in [
+            (true, "may not be encrypted"),
+            (false, "everybody who uses"),
+        ] {
+            let text = says(&disk(&[], &[]), Some(&copy(false, keeps_rights)));
+            assert!(
+                text.contains("all that is in your volumes") && text.contains(who),
+                "{text}"
+            );
+        }
         let text = says(&disk(&[], &[]), None);
         assert!(!text.contains("terminals"), "{text}");
         assert!(text.contains("NO COPY"), "{text}");
@@ -183,9 +253,20 @@ mod tests {
 
     #[test]
     fn where_the_copy_goes() {
-        let two = disk(&["first", "second"], &[]);
-        let first = place(&wishes(), &two).unwrap();
-        assert_eq!(first.as_deref(), Some(Path::new("first")));
+        let two = disk(&["beside", "second"], &[]);
+        let first = place(&wishes(), &two).unwrap().unwrap();
+        assert!(first.is_beside && first.folder == Path::new("beside"));
+        // To another drive only where that was read, or named.
+        let far = disk(&["second"], &[]);
+        assert!(!place(&wishes(), &far).unwrap().unwrap().is_beside);
+        let yes = || Wishes {
+            yes: true,
+            ..wishes()
+        };
+        assert_eq!(place(&yes(), &two).unwrap(), Some(first));
+        let why = place(&yes(), &far).unwrap_err().to_string();
+        assert!(why.contains("--copy-to \"second\""), "{why}");
+        assert_eq!(place(&yes(), &disk(&[], &[])).unwrap(), None);
         assert_eq!(place(&wishes(), &disk(&[], &[])).unwrap(), None);
         let none = Wishes {
             no_copy: true,
@@ -194,9 +275,9 @@ mod tests {
         assert_eq!(place(&none, &two).unwrap(), None);
         let own = Wishes {
             copy_to: Some("own".into()),
-            ..wishes()
+            ..yes()
         };
         let own = place(&own, &two).unwrap().unwrap();
-        assert!(own.is_absolute() && own.ends_with("own"));
+        assert!(own.folder.is_absolute() && own.folder.ends_with("own") && !own.is_beside);
     }
 }

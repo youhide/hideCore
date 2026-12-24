@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hidecore_client::docker::{self, text};
-use hidecore_core::disk::{COMPACTING, Compacted, CopyPlace, DiskUse};
+use hidecore_core::disk::{self, COMPACTING, COPY_FOLDER, Compacted, CopyPlace, DiskUse};
 use hidecore_core::machine::Progress;
 use hidecore_core::protocol::ServerMessage;
 use hidecore_core::wsl::Room;
@@ -46,26 +46,25 @@ pub trait Disk: Send + Sync {
     fn trim(&self, tell: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Option<Room>>;
     /// Who else has to wait meanwhile.
     fn others(&self) -> io::Result<Vec<String>>;
+    /// Makes a file for a copy in `folder`, with a name that nothing has there, and writes it down.
+    fn new_copy(&self, folder: &Path, before: &Kept) -> io::Result<Copied>;
     /// Ends what writes the file, and copies it. `tell` hears how much is done.
-    fn copy(&self, to: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()>;
+    fn copy(&self, to: &Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()>;
     /// Compares a copy with the file, and puts right what differs. How many places did.
     fn compare(&self, copy: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<usize>;
     fn compact(&self) -> io::Result<()>;
-    /// The copy that is written down as being there.
+    /// The copy that is written down as being there. Fails where that cannot be read, and says
+    /// where to look.
     fn copied(&self) -> io::Result<Option<Copied>>;
+    /// Takes what cannot be read out of the way. Where it is now.
+    fn put_note_aside(&self) -> io::Result<PathBuf>;
     fn note(&self, copied: &Copied) -> io::Result<()>;
-    /// Deletes a copy, and what was written down of it.
+    /// Deletes a copy, and what was written down of it. Another file that has its name stays.
     fn forget(&self, copied: &Copied) -> io::Result<()>;
 }
 
 /// A copy of the disk's file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Copied {
-    pub file: PathBuf,
-    /// Without this the disk was not touched yet.
-    pub whole: bool,
-    pub before: Kept,
-}
+pub type Copied = disk::Copied<Kept>;
 
 /// What is to be there again afterwards.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +159,7 @@ pub async fn disk_use<B: Backend>(engine: &Arc<Engine<B>>) -> io::Result<DiskUse
     blocking(move || {
         let disk = engine.disk().ok_or_else(by_itself)?;
         disk.can_compact()?;
+        no_copy_is_there(disk)?;
         let file = disk.file();
         let takes = file.metadata()?.len();
         let places = places(&file, takes, &hidecore_platform::drives());
@@ -175,24 +175,27 @@ pub async fn disk_use<B: Backend>(engine: &Arc<Engine<B>>) -> io::Result<DiskUse
 }
 
 /// Where a file of `size` bytes can be copied to: beside it, where that has room, or to the
-/// drives that have the most.
+/// drives that have the most. Not to one where everybody could read it.
 fn places(file: &Path, size: u64, drives: &[Drive]) -> Vec<CopyPlace> {
     let own = own_drive(file, drives).map(|drive| drive.root.clone());
     let mut drives: Vec<_> = drives
         .iter()
         .filter(|drive| drive.is_for_large_files && drive.free >= size.saturating_add(LEFT))
+        .filter(|drive| drive.keeps_rights || Some(&drive.root) == own.as_ref())
         .collect();
     drives.sort_by_key(|drive| {
         let is_own = Some(&drive.root) == own.as_ref();
         (!is_own, std::cmp::Reverse(drive.free))
     });
     let place = |drive: &Drive| {
-        let folder = match file.parent() {
-            Some(beside) if Some(&drive.root) == own.as_ref() => beside.join("copy"),
-            _ => drive.root.join("hideCore copy"),
+        let beside = file.parent().filter(|_| Some(&drive.root) == own.as_ref());
+        let folder = match beside {
+            Some(beside) => beside.join("copy"),
+            None => drive.root.join(COPY_FOLDER),
         };
         CopyPlace {
             folder: folder.to_string_lossy().into_owned(),
+            is_beside: beside.is_some(),
             free: drive.free,
         }
     };
@@ -309,11 +312,13 @@ async fn run<B: Backend>(
         .await?;
     // Also after a failure: the disk is as it was, or WSL's to answer for.
     step(tell, "Starting hideCore again");
-    let safe = |error: io::Error| match &copy {
-        Some(copy) if copy.join(FILE).exists() => io::Error::other(format!(
-            "{error}. Nothing else was touched: the disk as it was before is in {}",
-            copy.display()
-        )),
+    let safe = |error: io::Error| match engine.disk().map(Disk::copied) {
+        Some(Ok(Some(copied))) if copied.whole && copied.file.exists() => {
+            io::Error::other(format!(
+                "{error}. Nothing else was touched: the disk as it was before is {}",
+                copied.file.display()
+            ))
+        }
         _ => error,
     };
     let started = engine.machine().await.map(drop);
@@ -327,23 +332,34 @@ async fn run<B: Backend>(
     worked
 }
 
-/// The copy's name.
-const FILE: &str = "ext4.vhdx";
+/// Fails if a copy is written down that is still there: it may be the only good one.
+fn no_copy_is_there(disk: &dyn Disk) -> io::Result<()> {
+    let copied = disk.copied().map_err(|error| {
+        let aside = disk.put_note_aside();
+        io::Error::other(match aside {
+            Ok(aside) => format!(
+                "{error}. This is said once: the note is {} now",
+                aside.display()
+            ),
+            Err(not) => format!("{error}. The note is to be deleted too ({not})"),
+        })
+    })?;
+    let Some(copied) = copied else { return Ok(()) };
+    if copied.file.exists() {
+        return Err(io::Error::other(format!(
+            "there is a copy of hideCore's disk from an earlier time, {}. If nothing is missing in \
+             hideCore, delete it, and try again",
+            copied.file.display()
+        )));
+    }
+    // The user deleted it.
+    disk.forget(&copied)
+}
 
 /// What would fail later fails while everything still runs.
 fn is_possible(disk: &dyn Disk, copy: Option<&Path>) -> io::Result<()> {
     disk.can_compact()?;
-    if let Some(copied) = disk.copied()? {
-        if copied.file.exists() {
-            return Err(io::Error::other(format!(
-                "there is a copy of hideCore's disk from an earlier time, {}. If nothing is \
-                 missing in hideCore, delete it, and try again",
-                copied.file.display()
-            )));
-        }
-        // The user deleted it.
-        disk.forget(&copied)?;
-    }
+    no_copy_is_there(disk)?;
     let file = disk.file();
     let size = file.metadata()?.len();
     let drives = hidecore_platform::drives();
@@ -358,12 +374,6 @@ fn is_possible(disk: &dyn Disk, copy: Option<&Path>) -> io::Result<()> {
         )));
     }
     let Some(copy) = copy else { return Ok(()) };
-    if copy.join(FILE).exists() {
-        return Err(io::Error::other(format!(
-            "{} has a file {FILE} already",
-            copy.display()
-        )));
-    }
     match own_drive(copy, &drives) {
         Some(drive) if drive.free < size.saturating_add(LEFT) => Err(io::Error::other(format!(
             "{} has no room for a copy of hideCore's disk",
@@ -401,13 +411,14 @@ fn work(disk: &dyn Disk, copy: Option<&Path>, kept: &Kept, tell: &Tell) -> io::R
     let before = disk.file().metadata()?.len();
     if let Some(folder) = copy {
         step(tell, format!("Copying the disk to {}", folder.display()));
-        let mut copied = Copied {
-            file: folder.join(FILE),
-            whole: false,
-            before: kept.clone(),
+        let failed = |error: io::Error| {
+            io::Error::other(format!(
+                "copying hideCore's disk to {}: {error}. The disk is as it was",
+                folder.display()
+            ))
         };
-        disk.note(&copied)?;
-        let done = same_copy(disk, &copied.file, tell).and_then(|()| {
+        let mut copied = disk.new_copy(folder, kept).map_err(failed)?;
+        let done = same_copy(disk, &copied, tell).and_then(|()| {
             copied.whole = true;
             disk.note(&copied)
         });
@@ -415,10 +426,7 @@ fn work(disk: &dyn Disk, copy: Option<&Path>, kept: &Kept, tell: &Tell) -> io::R
             if let Err(error) = disk.forget(&copied) {
                 log!("{}: {error}", copied.file.display());
             }
-            return Err(io::Error::other(format!(
-                "copying hideCore's disk to {}: {error}. The disk is as it was",
-                folder.display()
-            )));
+            return Err(failed(error));
         }
     }
     step(tell, "Giving the space back to Windows");
@@ -431,16 +439,16 @@ fn work(disk: &dyn Disk, copy: Option<&Path>, kept: &Kept, tell: &Tell) -> io::R
 
 /// Copies the disk's file, and compares until nothing differs any more: what the engine ran in
 /// may write for some seconds after it was ended.
-fn same_copy(disk: &dyn Disk, copy: &Path, tell: &Tell) -> io::Result<()> {
+fn same_copy(disk: &dyn Disk, copied: &Copied, tell: &Tell) -> io::Result<()> {
     let bytes = &mut |done, total| {
         let _ = tell.send(Progress::Bytes { done, total });
     };
     let ended = Instant::now();
-    disk.copy(copy, bytes)?;
+    disk.copy(copied, bytes)?;
     for _ in 0..COMPARES {
         std::thread::sleep(SETTLES.saturating_sub(ended.elapsed()));
         step(tell, "Comparing the copy with the disk");
-        match disk.compare(copy, bytes)? {
+        match disk.compare(&copied.file, bytes)? {
             0 => return Ok(()),
             differ => log!("{differ} pieces of the copy differed, and were copied again"),
         }
@@ -526,6 +534,9 @@ mod tests {
 
     use hidecore_core::model::EngineState;
 
+    /// What the disk's file is called here.
+    const FILE: &str = "disk";
+
     use super::*;
     use crate::engine::tests::{FakeBackend, FakeMachine};
 
@@ -534,6 +545,8 @@ mod tests {
         engine: Arc<FakeBackend>,
         room: tempfile::TempDir,
         copied: Mutex<Option<Copied>>,
+        /// Whether what is written down of it is no longer to be read.
+        unreadable: Mutex<bool>,
         /// What was done, in order.
         done: Mutex<Vec<&'static str>>,
         /// The step that fails.
@@ -590,10 +603,16 @@ mod tests {
             Ok(vec!["Ubuntu".into()])
         }
 
-        fn copy(&self, to: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
-            fs::create_dir_all(to.parent().unwrap())?;
+        fn new_copy(&self, folder: &Path, before: &Kept) -> io::Result<Copied> {
+            fs::create_dir_all(folder)?;
+            let copied = noted(folder.join(FILE), false, before.clone());
+            self.note(&copied)?;
+            Ok(copied)
+        }
+
+        fn copy(&self, to: &Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
             // As far as it came.
-            fs::copy(self.file(), to)?;
+            fs::copy(self.file(), &to.file)?;
             tell(5, 10);
             self.does("copy")
         }
@@ -615,7 +634,15 @@ mod tests {
         }
 
         fn copied(&self) -> io::Result<Option<Copied>> {
+            if *self.unreadable.lock().unwrap() {
+                return Err(io::Error::other("look there"));
+            }
             Ok(self.copied.lock().unwrap().clone())
+        }
+
+        fn put_note_aside(&self) -> io::Result<PathBuf> {
+            *self.unreadable.lock().unwrap() = false;
+            Ok("aside".into())
         }
 
         fn note(&self, copied: &Copied) -> io::Result<()> {
@@ -629,6 +656,16 @@ mod tests {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
                 _ => Ok(()),
             }
+        }
+    }
+
+    fn noted(file: PathBuf, whole: bool, before: Kept) -> Copied {
+        Copied {
+            file,
+            identity: (0, 0),
+            made_folder: false,
+            whole,
+            before,
         }
     }
 
@@ -648,6 +685,7 @@ mod tests {
             engine: Arc::default(),
             room: tempfile::tempdir().unwrap(),
             copied: Mutex::default(),
+            unreadable: Mutex::default(),
             done: Mutex::default(),
             fails,
             late: Mutex::new(1),
@@ -758,12 +796,24 @@ mod tests {
         let (backend, engine) = engine("", answers);
         let why = compact(&backend, &engine, true).await.unwrap_err();
         assert!(why.contains("2 images missing"), "{why}");
-        assert!(why.contains("as it was before is in"), "{why}");
+        assert!(why.contains("as it was before is "), "{why}");
         assert!(copy_of(&backend));
         // Not a second time over the only good one.
         let why = compact(&backend, &engine, true).await.unwrap_err();
         assert!(why.contains("from an earlier time"), "{why}");
         assert!(copy_of(&backend));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_note_that_cannot_be_read_is_said_once() {
+        let (backend, engine) = engine("", vec![kept(&["one"])]);
+        *backend.unreadable.lock().unwrap() = true;
+        // Not used up where nobody but the log hears it.
+        resume(engine.clone()).await;
+        let why = compact(&backend, &engine, true).await.unwrap_err();
+        assert!(why.starts_with("look there. This is said once"), "{why}");
+        assert!(!backend.done.lock().unwrap().contains(&"trim"));
+        compact(&backend, &engine, true).await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -803,11 +853,7 @@ mod tests {
             let file = backend.room.path().join("copy");
             fs::write(&file, "").unwrap();
             backend
-                .note(&Copied {
-                    file: file.clone(),
-                    whole,
-                    before: kept(&["one"]),
-                })
+                .note(&noted(file.clone(), whole, kept(&["one"])))
                 .unwrap();
             resume(engine).await;
             assert_eq!((file.exists(), whole), (stays, whole));
@@ -820,6 +866,7 @@ mod tests {
             root: root.into(),
             free,
             is_for_large_files,
+            keeps_rights: true,
         };
         let file = Path::new("/c/data/disk");
         let folders = |drives: &[Drive]| {
@@ -837,7 +884,15 @@ mod tests {
         );
         let full = drive("/c", little, true);
         assert_eq!(folders(&[full.clone(), e]), ["/e/hideCore copy"]);
-        assert!(folders(&[full, drive("/g", much, false)]).is_empty());
+        assert!(folders(&[full.clone(), drive("/g", much, false)]).is_empty());
+        // As exFAT is.
+        let open = Drive {
+            keeps_rights: false,
+            ..drive("/h", much, true)
+        };
+        assert!(folders(&[full, open]).is_empty());
+        let all = places(file, 1, &[drive("/c", much, true), drive("/d", much, true)]);
+        assert_eq!([all[0].is_beside, all[1].is_beside], [true, false]);
     }
 
     #[test]

@@ -12,8 +12,9 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use hidecore_core::boxed;
 use hidecore_core::model::VmUsage;
 use hidecore_core::wsl::{Answer, Ask, DISTRIBUTION, HOLD, INSTALL, LAUNCHER, Place};
+use serde::de::IgnoredAny;
 
-use crate::compact::Copied;
+use crate::compact;
 use crate::program::{self, Wsl};
 
 /// Importing and unpacking write some hundred megabytes, on a disk that may be slow.
@@ -327,8 +328,8 @@ impl Deletion {
             }
         }
         // One that was made before its space was given back may be on another drive.
-        if let Ok(Some(copied)) = Copied::read(&self.folder) {
-            copied.remove(&self.folder)?;
+        if let Ok(Some(copied)) = compact::noted::<IgnoredAny>(&self.folder) {
+            compact::forget(&self.folder, &copied)?;
         }
         // Also a disk that WSL had forgotten.
         match fs::remove_dir_all(&self.folder) {

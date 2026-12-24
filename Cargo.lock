@@ -3216,6 +3216,7 @@ name = "hidecore-wsl"
 version = "0.6.1"
 dependencies = [
  "hidecore-core",
+ "hidecore-platform",
  "serde",
  "serde_json",
  "tempfile",

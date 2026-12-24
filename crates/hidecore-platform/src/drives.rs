@@ -12,6 +12,8 @@ pub struct Drive {
     pub free: u64,
     /// Not so on FAT, whose files end at 4 GB.
     pub is_for_large_files: bool,
+    /// Whether it keeps who may open a file. Where it does not, everybody may.
+    pub keeps_rights: bool,
 }
 
 /// Those of now. A disk that sleeps wakes up for it.
@@ -27,6 +29,7 @@ pub fn drives() -> Vec<Drive> {
                 root: disk.mount_point().to_owned(),
                 free: disk.available_space(),
                 is_for_large_files: !system.contains("fat") || system == "exfat",
+                keeps_rights: crate::files::keeps_rights(disk.mount_point()).unwrap_or(false),
             }
         })
         .collect()
@@ -43,6 +46,6 @@ mod tests {
         let own = drives
             .iter()
             .find(|drive| drive.root.to_string_lossy().starts_with(&system));
-        assert!(own.is_some_and(|own| own.free > 0 && own.is_for_large_files));
+        assert!(own.is_some_and(|own| own.free > 0 && own.is_for_large_files && own.keeps_rights));
     }
 }

@@ -20,7 +20,7 @@ use hidecore_wsl::{Distribution, Held, Package, Wsl};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
 
-use crate::compact::{Copied, Disk};
+use crate::compact::{Copied, Disk, Kept};
 use crate::engine::{Backend, Machine};
 
 /// What a machine is called in the log.
@@ -124,7 +124,11 @@ impl Disk for Host {
         self.distribution.others()
     }
 
-    fn copy(&self, to: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+    fn new_copy(&self, folder: &Path, before: &Kept) -> io::Result<Copied> {
+        self.distribution.new_copy(folder, before.clone())
+    }
+
+    fn copy(&self, to: &Copied, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
         self.distribution.end()?;
         self.distribution.copy(to, tell)
     }
@@ -138,33 +142,20 @@ impl Disk for Host {
     }
 
     fn copied(&self) -> io::Result<Option<Copied>> {
-        let copied = hidecore_wsl::Copied::read(&self.folder)?;
-        copied
-            .map(|copied| {
-                Ok(Copied {
-                    before: serde_json::from_value(copied.before)?,
-                    file: copied.file,
-                    whole: copied.whole,
-                })
-            })
-            .transpose()
+        hidecore_wsl::noted(&self.folder)
+    }
+
+    fn put_note_aside(&self) -> io::Result<PathBuf> {
+        hidecore_wsl::put_note_aside(&self.folder)
     }
 
     fn note(&self, copied: &Copied) -> io::Result<()> {
-        written(copied)?.write(&self.folder)
+        hidecore_wsl::note(&self.folder, copied)
     }
 
     fn forget(&self, copied: &Copied) -> io::Result<()> {
-        written(copied)?.remove(&self.folder)
+        hidecore_wsl::forget(&self.folder, copied)
     }
-}
-
-fn written(copied: &Copied) -> io::Result<hidecore_wsl::Copied> {
-    Ok(hidecore_wsl::Copied {
-        file: copied.file.clone(),
-        whole: copied.whole,
-        before: serde_json::to_value(&copied.before)?,
-    })
 }
 
 impl Machine for Held {

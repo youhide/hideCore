@@ -4,11 +4,13 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use hidecore_core::disk::{COPY_FOLDER, Copied};
 use hidecore_core::wsl::{DISTRIBUTION, ROOM, Room, TRIM, Trimming, launcher_of};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use hidecore_platform::files;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::distribution::{DISK, Distribution, as_root};
 use crate::program::{Ended, SOON};
@@ -20,6 +22,8 @@ const COMPACTS: Duration = Duration::from_secs(60 * 60);
 /// How long nothing may be heard while Windows is told what is free. What was written just before
 /// has to reach the disk first.
 const TRIMS: Duration = Duration::from_secs(5 * 60);
+/// What the name of a copy begins with.
+const COPY: &str = "hideCore-disk-";
 /// How much of the disk is copied at once.
 const PIECE: usize = 4 << 20;
 
@@ -28,43 +32,60 @@ const LOOKS: &str = "looking into hideCore's disk";
 
 /// Beside the disk while there is a copy of it.
 const NOTE: &str = "copy.json";
+/// The same while it is written, and one that could not be read.
+const NEW_NOTE: &str = "copy.json.new";
+const BAD_NOTE: &str = "copy.json.unreadable";
 
-/// A copy of the disk's file that is there, or is being made.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Copied {
-    /// It has a folder of its own.
-    pub file: PathBuf,
-    /// Without this the disk was not touched yet.
-    pub whole: bool,
-    /// What Docker had then, as the daemon wrote it down.
-    pub before: Value,
+/// The copy that the disk in `folder` has. Where the note cannot be read, this says where to look.
+pub fn noted<T: DeserializeOwned>(folder: &Path) -> io::Result<Option<Copied<T>>> {
+    let file = folder.join(NOTE);
+    let note = match fs::read(&file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        note => note?,
+    };
+    serde_json::from_slice(&note).map(Some).map_err(|error| {
+        io::Error::other(format!(
+            "hideCore's disk was copied at an earlier time, and the note of where to, {}, cannot be \
+             read ({error}). Look for a file {COPY}*.vhdx in {}, in a folder \"{COPY_FOLDER}\" on \
+             your other drives, or where you had it copied to. If nothing is missing in hideCore, \
+             delete it",
+            file.display(),
+            folder.join("copy").display(),
+        ))
+    })
 }
 
-impl Copied {
-    /// The one that the disk in `folder` has.
-    pub fn read(folder: &Path) -> io::Result<Option<Self>> {
-        match fs::read(folder.join(NOTE)) {
-            Ok(note) => Ok(Some(serde_json::from_slice(&note)?)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
+/// Takes a note that cannot be read out of the way, once the user was told. Where it is now.
+pub fn put_note_aside(folder: &Path) -> io::Result<PathBuf> {
+    let aside = folder.join(BAD_NOTE);
+    files::replace(&folder.join(NOTE), &aside).map(|()| aside)
+}
 
-    pub fn write(&self, folder: &Path) -> io::Result<()> {
-        let mut note = File::create(folder.join(NOTE))?;
-        note.write_all(&serde_json::to_vec(self)?)?;
-        note.sync_all()
-    }
+/// Writes down that there is a copy. A power cut leaves this note or the one before it.
+pub fn note<T: Serialize>(folder: &Path, copied: &Copied<T>) -> io::Result<()> {
+    let new = folder.join(NEW_NOTE);
+    let mut file = File::create(&new)?;
+    file.write_all(&serde_json::to_vec(copied)?)?;
+    file.sync_all()?;
+    drop(file);
+    files::replace(&new, &folder.join(NOTE))
+}
 
-    /// Deletes the copy, and what was written down of it.
-    pub fn remove(&self, folder: &Path) -> io::Result<()> {
-        gone(fs::remove_file(&self.file))?;
-        if let Some(own) = self.file.parent() {
-            // Not with something in it that is not hideCore's.
-            let _ = fs::remove_dir(own);
-        }
-        gone(fs::remove_file(folder.join(NOTE)))
+/// Deletes the copy, and then what was written down of it. What took its name since stays.
+pub fn forget<T>(folder: &Path, copied: &Copied<T>) -> io::Result<()> {
+    let is_it = match File::open(&copied.file) {
+        Ok(file) => files::identity(&file)? == copied.identity,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
+    if is_it {
+        gone(fs::remove_file(&copied.file))?;
     }
+    if let Some(own) = copied.file.parent().filter(|_| copied.made_folder) {
+        // Not with something in it that is not hideCore's.
+        let _ = fs::remove_dir(own);
+    }
+    gone(fs::remove_file(folder.join(NOTE)))
 }
 
 fn gone(removed: io::Result<()>) -> io::Result<()> {
@@ -152,16 +173,67 @@ impl Distribution {
         Err(failed("ending hideCore's distribution", &ended))
     }
 
-    /// Copies the disk of a distribution that has ended to `file`, which must not be there.
+    /// Makes an empty file for a copy of the disk in `folder`, and writes down that it is there.
+    /// It has every volume in it, so nobody but the user may read it.
+    pub fn new_copy<T: Serialize>(&self, folder: &Path, before: T) -> io::Result<Copied<T>> {
+        let made_folder = !folder.exists();
+        fs::create_dir_all(folder)?;
+        let copied = self.make_copy(folder, made_folder, before);
+        if copied.is_err() && made_folder {
+            let _ = fs::remove_dir(folder);
+        }
+        copied
+    }
+
+    fn make_copy<T: Serialize>(
+        &self,
+        folder: &Path,
+        made_folder: bool,
+        before: T,
+    ) -> io::Result<Copied<T>> {
+        // In hideCore's own folder it has the rights of the disk.
+        let is_beside = folder.parent() == Some(&self.folder);
+        let is_ours = made_folder || folder.file_name() == Some(COPY_FOLDER.as_ref());
+        // A drive that keeps no rights is one that the user has named.
+        if !is_beside && is_ours && files::keeps_rights(folder)? {
+            files::only_users(folder)?;
+        }
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let now = now.unwrap_or_default().as_millis();
+        let path = folder.join(format!("{COPY}{now}.vhdx"));
+        let file = if is_beside {
+            File::create_new(&path)?
+        } else {
+            files::new_private_file(&path)?
+        };
+        let copied = files::identity(&file).and_then(|identity| {
+            let copied = Copied {
+                file: path.clone(),
+                identity,
+                made_folder,
+                whole: false,
+                before,
+            };
+            note(&self.folder, &copied)?;
+            Ok(copied)
+        });
+        drop(file);
+        if copied.is_err() {
+            let _ = fs::remove_file(&path);
+        }
+        copied
+    }
+
+    /// Copies the disk of a distribution that has ended to the file that was made for it.
     /// `tell` hears how many bytes are done, and of how many.
-    pub fn copy(&self, file: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+    pub fn copy<T>(&self, copied: &Copied<T>, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
         // WSL holds it open for minutes more, and lets others read.
         let mut from = File::open(self.disk())?;
         let total = from.metadata()?.len();
-        if let Some(folder) = file.parent() {
-            fs::create_dir_all(folder)?;
+        let mut to = OpenOptions::new().write(true).open(&copied.file)?;
+        if files::identity(&to)? != copied.identity {
+            return Err(io::Error::other("another file has taken the copy's place"));
         }
-        let mut to = OpenOptions::new().write(true).create_new(true).open(file)?;
         // What has no room is to fail now.
         to.set_len(total)?;
         let mut piece = vec![0; PIECE];
