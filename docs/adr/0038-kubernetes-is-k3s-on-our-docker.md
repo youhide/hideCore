@@ -185,8 +185,9 @@ no more. With a made-up list of controllers k3s's check passes, and then kubelet
 **When Kubernetes is turned on, and at no other time,** hideCore looks at the box's own controllers.
 If `cpuset` is among them, nobody is asked. If not:
 
-1. **The user reads what would change first,** in the app and on the command line: that it is one file,
-   which one, that it is for the services of all users of this computer, that hideCore starts again after
+1. **The user reads what would change first,** in the app and on the command line: that it is a file,
+   which one, that it is for the services of all users of this computer, that a second one looks after the
+   computer's bridges (10), that hideCore starts again after
    it, which stops containers, and the same as commands to run by hand:
 
    ```bash
@@ -258,18 +259,27 @@ WSL, and which of the options in 5 its kernel lacks is not known.
   like one that deletes. Delete is in Settings too, for a cluster that is off.
 - **`hidecore delete` does the same,** and turns it off for good. `hidecore leave` does not: an update by
   Homebrew runs it, and the containers and volumes stay then too.
-- **What is left:** on Linux the kernel's modules until the computer starts again, and the file of 9. In
+- **What is left:** on Linux the kernel's modules until the computer starts again, and the files of 9. In
   the engine's firewall, tables with nothing in them, which only a new start of the engine takes away.
 
 `scripts/check-kubernetes-gone.sh` compares before and after, once off and once deleted: rules, links,
 mounts, cgroups, the kernel's settings, what Docker lists, the kubeconfig, the shell's files and
 hideCore's folder.
 
-- **`br_netfilter` is one of those once somebody makes a network policy,** and not before. It is the
-  computer's, not the box's: from then on what goes over a bridge there, such as one for virtual
-  machines, goes through the computer's own firewall. Without k3s's controller for policies it is never
-  loaded, but then a policy is accepted and does nothing, which is worse. So policies stay on, and the
-  guide says this.
+- **`br_netfilter` is one of those once somebody makes a network policy,** and not before. The module is
+  the computer's, but its settings are not: each network namespace has its own, and the box's stays on
+  whatever the computer's is. With the computer's off a policy kept out whom it should, and with the
+  box's off it did not. Loaded, it turns the computer's on as well, and from then on what goes over a
+  bridge there, such as one for virtual machines, would go through the computer's own firewall.
+- **So the step of 9 writes a second file,** `/etc/modprobe.d/hidecore.conf`, which has the computer's
+  settings off as the module is loaded, as they are without it. It is an `install` line for modprobe, which
+  is done before the module counts as loaded: who wants the settings on, as another Docker or a
+  Kubernetes of the computer's own does, turns them on after that and finds them so. A setting in
+  `sysctl.d` would come too early, or by a rule of udev's too late, and could undo theirs. Where the
+  module is there already, somebody uses it, and the file is not written.
+- **Without that file,** where nothing was asked because `cpuset` was there already, it is as the kernel
+  has it, and the guide says so. Without k3s's controller for policies the module is never loaded, but
+  then a policy is accepted and does nothing, which is worse.
 
 ### 11. Where it comes from, and how it is reached
 
@@ -306,7 +316,7 @@ hideCore's folder.
 - **`config.toml`:** whether it is on, and the port of its API on the host.
 - **Agent:** the socket of 4, the mark of 8, freezing and waking, `/var/lib/kubelet` and k3s's folder in
   the docker environment, and pods left out of `ports.rs`' names.
-- **Linux:** the question of 9, and its file in the packages' removal.
+- **Linux:** the question of 9, and its files in the packages' removal.
 - **App:** the two pages and the switch.
 - **Kernel:** the options above.
 
@@ -314,14 +324,13 @@ hideCore's folder.
 
 1. **Any Mac,** arm64, the kernel's boot time with the options, and k3s on Windows.
 2. **What `_synchronous=FULL` costs** (8), at each write and in an idle minute.
-3. **Policies on Linux without `br_netfilter`** (10): only one match, `physdev`, asks for it.
-4. **What to do when the node's address (3) is one of the user's networks'.** It is `10.41.0.1`, and pods
+3. **What to do when the node's address (3) is one of the user's networks'.** It is `10.41.0.1`, and pods
    and services have `10.42.0.0/16` and `10.43.0.0/16`.
-5. **What counts as nothing of the user's** (7) was tried with an empty cluster only. The agent has to
+4. **What counts as nothing of the user's** (7) was tried with an empty cluster only. The agent has to
    learn of the first object before it freezes, and what waits for a time, such as a CronJob, keeps
    it awake.
-6. **Ingress on port 80** beside our names, and images for the other architecture in pods.
-7. **`gateway-api-crd`,** a manifest of k3s's own, fails to apply at each start. Nothing else suffers.
+5. **Ingress on port 80** beside our names, and images for the other architecture in pods.
+6. **`gateway-api-crd`,** a manifest of k3s's own, fails to apply at each start. Nothing else suffers.
 
 ## In which order
 

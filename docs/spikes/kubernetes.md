@@ -183,6 +183,21 @@ tables are there, empty. The modules stay loaded. `br_netfilter` came with `xt_p
 network policy that is for a pod. With no policy it was not loaded, and with
 `--disable-network-policy` not with one either.
 
+### The bridges of the computer
+
+Debian 13, with a policy that lets one of two pods in, and the settings `bridge-nf-call-*tables`:
+
+| The computer's | The box's | The pod that may | The other |
+|---|---|---|---|
+| on, as the module comes | on | in | kept out |
+| off | on | in | kept out |
+| off | off | in | in |
+
+Then with `/etc/modprobe.d/hidecore.conf` there, each time after the module was taken out: loaded by
+hand, by a firewall rule, by `systemd-modules-load` and by a rule in a new network namespace, the
+computer's settings were off, and those of the new namespace on. On Fedora 45 with SELinux the same by
+hand, by systemd, and by a rule in hideCore's box. Without the file they were on.
+
 ## A first start that is cut short
 
 k3s killed (`cgroup.kill`) 0.5, 2, 5, 9, 14, 20 and 30 s after its very first start: seven times out of
@@ -200,6 +215,10 @@ With the power cut, which is QEMU killed with `kill -9`:
 
 With the cluster's folder synced (`sync -f`, 0.03 s) once the API answered, a mark written after it, and
 the power cut at once: good, twice out of twice. The same without the sync: good, once out of once.
+
+With hideCore, which marks a first start that is done and else begins again, and the power cut 4, 15
+and 40 s after k3s first began: `hidecore kubernetes on` was good three times out of three, with a new
+pod that ran.
 
 ## Power lost while it writes
 

@@ -336,29 +336,41 @@ const CPUSET: &str = "cpuset";
 /// What has systemd give it, from the next start of the computer on.
 const CPUSET_FILE: &str = "/etc/systemd/system/user@.service.d/hidecore.conf";
 
+/// What keeps the computer's own network bridges as they are when a network policy has the
+/// kernel load `br_netfilter`: else it would send what goes over them through the computer's
+/// firewall, too. The engine's network has a setting of its own, which stays on. Whoever
+/// wants it on here sets it after the module is there, as other Docker engines do.
+const BRIDGES_FILE: &str = "/etc/modprobe.d/hidecore.conf";
+
 /// Has root let users' services tell which processors their containers get, at once and from
 /// every start of the computer on. All that runs as root is what stands here. systemd hands
 /// the controller on for as long as it has a use for it itself: a choice of processors, and
 /// this one is all that there can be. It is for this session, as the file only holds for the
-/// next.
+/// next. Where `br_netfilter` is loaded, somebody else uses it, and it stays theirs.
 const GIVE_CPUSET: &str = r#"umask 022 &&
 mkdir -p /etc/systemd/system/user@.service.d &&
 printf '[Service]\nDelegate=cpuset\n' > /etc/systemd/system/user@.service.d/hidecore.conf &&
+{ [ -e /proc/sys/net/bridge ] || { mkdir -p /etc/modprobe.d &&
+echo 'install br_netfilter /sbin/modprobe --ignore-install br_netfilter $CMDLINE_OPTS && { for one in /proc/sys/net/bridge/bridge-nf-call-*tables; do echo 0 > $one; done; :; }' > /etc/modprobe.d/hidecore.conf; }; } &&
 systemctl daemon-reload &&
 systemctl set-property --runtime "user@$1.service" AllowedCPUs=0-8191"#;
 
 /// What of hideCore's is left on the computer that only root can remove.
 pub fn left() -> Option<String> {
-    Path::new(CPUSET_FILE).exists().then(|| {
+    let there = [CPUSET_FILE, BRIDGES_FILE].map(Path::new);
+    let there: Vec<_> = there.iter().filter(|file| file.exists()).collect();
+    (!there.is_empty()).then(|| {
+        let there: Vec<_> = there.iter().map(|file| file.to_string_lossy()).collect();
         format!(
             "What Kubernetes asked an administrator for is still there, and does no harm. To \
-             remove it: sudo rm {CPUSET_FILE}"
+             remove it: sudo rm {}",
+            there.join(" ")
         )
     })
 }
 
-/// Removes the file, and leaves what else is in its folder.
-const TAKE_CPUSET: &str = r#"rm -f /etc/systemd/system/user@.service.d/hidecore.conf &&
+/// Removes the files, and leaves what else is in their folders.
+const TAKE_CPUSET: &str = r#"rm -f /etc/systemd/system/user@.service.d/hidecore.conf /etc/modprobe.d/hidecore.conf &&
 { rmdir /etc/systemd/system/user@.service.d 2>/dev/null; systemctl daemon-reload; }"#;
 
 /// Once the cluster is gone: offers to take back too what root gave for it. `yes`: there is
@@ -373,8 +385,8 @@ pub fn take_back_kubernetes(yes: bool) -> io::Result<()> {
         return Ok(());
     }
     print!(
-        "The file that let services tell which processors they use is still there, and does no \
-         harm: {CPUSET_FILE}. Other users of this computer may have Kubernetes by it too.\n\
+        "What it asked your password for is still there, and does no harm: that services tell \
+         which processors they use. Other users of this computer may have Kubernetes by it too.\n\
          Remove it, which asks for your password? [y/N] "
     );
     io::stdout().flush()?;
@@ -447,8 +459,10 @@ pub fn allow_kubernetes(client: &mut Client, paths: &Paths, yes: bool) -> io::Re
     } else {
         println!(
             "Kubernetes has to tell its containers which processors they may use, and this \
-             computer does not let your services do that yet. hideCore can change it with one \
+             computer does not let your services do that yet. hideCore can change it with a \
              file, for the services of everyone on this computer: {CPUSET_FILE}\n\
+             Another one keeps the computer's own network bridges as they are, whatever a cluster \
+             does, unless something uses their firewall already: {BRIDGES_FILE}\n\
              It asks for your password, this once. Then hideCore starts again: containers that \
              run now stop, and those with a restart policy come back."
         );
