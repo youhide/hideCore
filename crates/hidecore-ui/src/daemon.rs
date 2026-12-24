@@ -178,6 +178,14 @@ fn problem(stderr: &[u8]) -> String {
     if text.is_empty() {
         return "It ended without saying why: see `hidecore logs`.".to_owned();
     }
+    sentence(text)
+}
+
+/// What an error says, as the beginning of a sentence. hideCore is written as it is.
+pub fn sentence(text: &str) -> String {
+    if text.starts_with("hideCore") {
+        return text.to_owned();
+    }
     let mut letters = text.chars();
     let first = letters.next().into_iter().flat_map(char::to_uppercase);
     first.chain(letters).collect()

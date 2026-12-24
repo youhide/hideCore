@@ -12,13 +12,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use hidecore_core::config::Config;
+use hidecore_core::disk::{Compacted, DiskUse};
 use hidecore_core::machine::{Choices, Machine, NewMachine, Progress as MachineProgress};
 use hidecore_core::model::{EngineState, Https, LostPort};
 use hidecore_core::paths::Paths;
@@ -29,6 +30,7 @@ use crate::activity::{self, Looker, Looking, Sample, Stop};
 pub use crate::answer::MOST_ITEMS;
 use crate::answer::{self, COUNT, shown};
 use crate::builds::{self, Build, BuildState, History, Progress};
+use crate::compact;
 use crate::config;
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
@@ -113,6 +115,8 @@ pub struct Snapshot {
     pub lost_ports: Vec<LostPort>,
     /// The text of `config.toml` that the daemon started with.
     pub config: Option<String>,
+    /// The engine is away because its disk gives space back, whoever asked for that.
+    pub compacting: bool,
 }
 
 /// How many of each kind there are, where that is more than its list has.
@@ -349,29 +353,53 @@ impl Live {
         let control = self.shared.sockets.control.clone();
         let making = following.clone();
         spawn("machine", move || {
-            let connect = || {
-                Client::connect(&control)?
-                    .ok_or_else(|| io::Error::other("hideCore is not running"))
-            };
             let mut make = || {
-                let mut client = connect()?;
-                let stopper = client.stopper()?;
-                match &mut *making.lock().expect("never poisoned") {
-                    Following::Open(open) => *open = Some(stopper),
-                    Following::Closed => return Err(io::ErrorKind::Interrupted.into()),
-                }
+                let mut client = connect_until(&control, &making)?;
                 let name = machine.name.clone();
                 machines::create(&mut client, machine.clone(), |progress| {
                     on(Make::Going(progress));
                 })?;
                 on(Make::Starting);
                 // The first connection was for the making alone.
-                machines::start(&mut connect()?, &name)
+                machines::start(&mut connect(&control)?, &name)
             };
             let result = make();
             on(Make::Ended(result));
         });
         Making {
+            _stop: Copying { following },
+        }
+    }
+
+    /// Asks what the engine's disk takes and holds, on a thread of its own, then calls `done`
+    /// there. This wakes the engine.
+    pub fn disk_use(&self, done: impl FnOnce(io::Result<DiskUse>) + Send + 'static) {
+        let control = self.shared.sockets.control.clone();
+        spawn("disk", move || {
+            done(connect(&control).and_then(|mut client| compact::disk(&mut client)));
+        });
+    }
+
+    /// Gives back what the engine's disk no longer needs, with a copy of it in the folder
+    /// `copy` first, and tells how it goes. Dropping the [`Compacting`] ends it as long as the
+    /// engine runs. Once that has stopped it goes on, and nobody hears how.
+    pub fn compact(
+        &self,
+        copy: Option<PathBuf>,
+        mut on: impl FnMut(Compaction) + Send + 'static,
+    ) -> Compacting {
+        let following = Arc::new(Mutex::new(Following::default()));
+        let control = self.shared.sockets.control.clone();
+        let asking = following.clone();
+        spawn("compact", move || {
+            let result = connect_until(&control, &asking).and_then(|mut client| {
+                compact::run(&mut client, copy.as_deref(), |progress| {
+                    on(Compaction::Going(progress));
+                })
+            });
+            on(Compaction::Ended(result));
+        });
+        Compacting {
             _stop: Copying { following },
         }
     }
@@ -580,12 +608,14 @@ impl Shared {
                             || snapshot.https != status.https
                             || snapshot.lost_ports != status.lost_ports
                             || snapshot.config != status.config
+                            || snapshot.compacting != status.compacting
                             || *snapshot.machines != status.machines;
                         snapshot.machines = Arc::new(status.machines);
                         snapshot.domains = status.domains;
                         snapshot.https = status.https;
                         snapshot.lost_ports = status.lost_ports;
                         snapshot.config = status.config;
+                        snapshot.compacting = status.compacting;
                         changed
                     });
                     self.set_engine(Some(status.state), status.waits);
@@ -1298,6 +1328,21 @@ fn volume_sizes(engine: &Engine) -> io::Result<BTreeMap<String, u64>> {
         .collect())
 }
 
+fn connect(control: &Path) -> io::Result<Client> {
+    Client::connect(control)?.ok_or_else(|| io::Error::other("hideCore is not running"))
+}
+
+/// A connection that ends with what follows it.
+fn connect_until(control: &Path, following: &Mutex<Following>) -> io::Result<Client> {
+    let client = connect(control)?;
+    let stopper = client.stopper()?;
+    match &mut *following.lock().expect("never poisoned") {
+        Following::Open(open) => *open = Some(stopper),
+        Following::Closed => return Err(io::ErrorKind::Interrupted.into()),
+    }
+    Ok(client)
+}
+
 /// Something followed until this is dropped.
 pub struct Watching {
     _stop: Arc<Mutex<Option<Stopper>>>,
@@ -1398,6 +1443,18 @@ pub enum Make {
 
 /// A machine being made. Dropping it gives it up.
 pub struct Making {
+    _stop: Copying,
+}
+
+/// How giving space back goes.
+#[derive(Debug)]
+pub enum Compaction {
+    Going(MachineProgress),
+    Ended(io::Result<Compacted>),
+}
+
+/// Space being given back: see [`Live::compact`].
+pub struct Compacting {
     _stop: Copying,
 }
 

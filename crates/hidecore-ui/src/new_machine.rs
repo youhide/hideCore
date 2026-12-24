@@ -2,9 +2,6 @@
 //! computer, and then how the making goes. It goes on while something else
 //! shows.
 
-use std::cmp::Ordering;
-use std::time::{Duration, Instant};
-
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
@@ -14,23 +11,22 @@ use gpui::{
 };
 use hidecore_client::live::{Make, Making};
 use hidecore_client::machines;
-use hidecore_client::show::{self, Mood, Size};
-use hidecore_core::machine::{Choices, DISTROS, Distro, Progress, STEPS};
+use hidecore_client::show;
+use hidecore_core::machine::{Choices, DISTROS, Distro, STEPS};
 use hidecore_core::subids;
 
 use crate::choices::ChoicesEditor;
 use crate::chrome;
 use crate::daemon;
 use crate::form::{Form, FormEvent};
-use crate::icons::{Icon, icon};
+use crate::icons::Icon;
 use crate::machines::config;
 use crate::pane::{self, group};
+use crate::steps::Steps;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
-use crate::widgets::{
-    Tone, button, dot, icon_button, main_button, problem_bar, progress_bar, segmented, spinner,
-};
+use crate::widgets::{Tone, button, icon_button, main_button, problem_bar, segmented, spinner};
 
 pub struct NewMachine {
     store: Entity<Store>,
@@ -61,52 +57,8 @@ struct Going {
     name: String,
     /// The system it gets, such as `Ubuntu 26.04`.
     system: String,
-    /// Which of [`STEPS`] is under way, and since when.
-    step: usize,
-    since: Instant,
-    /// How long each one before took.
-    took: Vec<Duration>,
-    /// What the step is at, and how much of it is done.
-    at: Option<At>,
+    steps: Steps,
     _making: (Making, Task<()>),
-}
-
-enum At {
-    Bytes {
-        done: u64,
-        total: u64,
-    },
-    Doing {
-        text: SharedString,
-        done: u64,
-        total: u64,
-    },
-}
-
-impl At {
-    /// From 0 to 1, where it is known. What came whole is not all: it has to be put in
-    /// its place.
-    fn part(&self) -> Option<f32> {
-        let (&Self::Bytes { done, total } | &Self::Doing { done, total, .. }) = self;
-        (done < total).then_some(done as f32 / total as f32)
-    }
-}
-
-impl Going {
-    fn begin(&mut self, step: usize) {
-        if step > self.step {
-            // One that was not told of took no time.
-            self.took.push(self.since.elapsed());
-            self.took.resize(step, Duration::ZERO);
-            self.since = Instant::now();
-        }
-        self.step = step;
-        self.at = None;
-    }
-
-    fn part(&self) -> Option<f32> {
-        self.at.as_ref().and_then(At::part)
-    }
 }
 
 impl EventEmitter<FormEvent> for NewMachine {}
@@ -151,9 +103,9 @@ impl Form for NewMachine {
             let text = format!(
                 "Creating {}: {}",
                 going.name,
-                STEPS[going.step].to_lowercase()
+                going.steps.title().to_lowercase()
             );
-            return Some((text, Tone::Going(going.part())));
+            return Some((text, Tone::Going(going.steps.part())));
         }
         let problem = self.problem.as_ref().filter(|_| self.failed)?;
         // The rest is the end of what a package manager said.
@@ -235,10 +187,7 @@ impl NewMachine {
         self.going = Some(Going {
             name,
             system: format!("{} {}", self.distro.title_here(), self.release),
-            step: 0,
-            since: Instant::now(),
-            took: Vec::new(),
-            at: None,
+            steps: Steps::new(STEPS.to_vec()),
             _making: (making, follow),
         });
         cx.notify();
@@ -325,21 +274,8 @@ impl NewMachine {
             return;
         };
         match news {
-            Make::Going(Progress::Step { text }) => {
-                if let Some(step) = STEPS.iter().position(|step| *step == text) {
-                    going.begin(step);
-                }
-            }
-            Make::Going(Progress::Bytes { done, total }) => {
-                going.at = Some(At::Bytes { done, total });
-            }
-            Make::Going(Progress::Doing { text, done, total }) => {
-                let text = text.into();
-                going.at = Some(At::Doing { text, done, total });
-            }
-            // Said again at the end.
-            Make::Going(Progress::Done | Progress::Failed { .. }) => {}
-            Make::Starting => going.begin(STEPS.len() - 1),
+            Make::Going(progress) => going.steps.hear(progress),
+            Make::Starting => going.steps.begin_last(),
             Make::Ended(result) => {
                 let name = going.name.clone();
                 self.going = None;
@@ -365,92 +301,8 @@ impl NewMachine {
         cx.notify();
     }
 
-    /// Every step, for the user to see where it is, and what the one under way is at.
     fn render_going(&self, going: &Going, cx: &mut Context<Self>) -> Div {
         let colors = Colors::get(cx);
-        let steps = STEPS.iter().enumerate().map(|(index, title)| {
-            let mark = match index.cmp(&going.step) {
-                Ordering::Less => icon(Icon::Check, px(14.), colors.good).into_any_element(),
-                Ordering::Equal => spinner(px(16.), colors.accent).into_any_element(),
-                Ordering::Greater => dot(Mood::Quiet, colors).into_any_element(),
-            };
-            let passed = show::took_whole(going.since.elapsed().as_secs());
-            let (said, state) = match (index.cmp(&going.step), &going.at) {
-                (Ordering::Less, _) => {
-                    // Not the ones that nothing was heard of.
-                    let took = Some(going.took[index]).filter(|took| !took.is_zero());
-                    let took = took.map(|took| show::took_whole(took.as_secs().max(1)));
-                    (took.unwrap_or_default(), "done")
-                }
-                (Ordering::Greater, _) => (String::new(), "to come"),
-                (Ordering::Equal, Some(At::Bytes { done, total })) if *total > 0 => {
-                    (format!("{} of {}", Size(*done), Size(*total)), "now")
-                }
-                (Ordering::Equal, Some(At::Doing { done, total, .. })) if done < total => {
-                    (format!("{}%", done * 100 / total), "now")
-                }
-                (Ordering::Equal, _) => (passed, "now"),
-            };
-            let now = index == going.step;
-            let under = now.then(|| {
-                let detail = match &going.at {
-                    Some(At::Doing { text, .. }) => text.clone(),
-                    _ => SharedString::default(),
-                };
-                div()
-                    .pl(px(28.))
-                    .child(progress_bar(title, going.part(), colors))
-                    // It has its place before there is something in it.
-                    .child(
-                        div()
-                            .h(px(26.))
-                            .pt_2()
-                            .text_xs()
-                            .text_color(colors.muted)
-                            .truncate()
-                            .child(detail),
-                    )
-            });
-            div()
-                .id(*title)
-                .role(Role::ListItem)
-                .aria_label(format!("{title}, {state}"))
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .text_sm()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .size(px(16.))
-                                .child(mark),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .when(now, |title| title.font_weight(FontWeight::MEDIUM))
-                                .when(!now, |title| title.text_color(colors.muted))
-                                .child(*title),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_xs()
-                                .text_color(colors.muted)
-                                .child(said),
-                        ),
-                )
-                .children(under)
-        });
         let text = format!(
             "You can go on with something else meanwhile. {} starts once it is done.",
             going.name
@@ -460,16 +312,7 @@ impl NewMachine {
             .flex_col()
             .gap_5()
             .p_4()
-            .child(
-                div()
-                    .id("making")
-                    .role(Role::List)
-                    .aria_label("Steps")
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .children(steps),
-            )
+            .child(going.steps.render(colors))
             .child(div().text_xs().text_color(colors.muted).child(text))
             .child(
                 div().flex().child(

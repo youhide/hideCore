@@ -13,6 +13,34 @@ pub const COMPACTING: &str =
 pub const STAYS: &str = "hideCore is giving space back to Windows, and nothing may touch its disk \
                          meanwhile: it stops only once that is done. Try again in some minutes";
 
+/// What is done, in order, as [`Progress::Step`](crate::machine::Progress::Step) tells it.
+pub const LOOKING: &str = "Looking at what is there";
+/// The last step in which nothing changes yet: it ends if who asked for it leaves.
+pub const TELLING: &str = "Telling Windows what is free";
+pub const STOPPING: &str = "Stopping hideCore";
+/// It goes on with where to.
+pub const COPYING: &str = "Copying the disk";
+pub const COMPARING: &str = "Comparing the copy with the disk";
+pub const GIVING: &str = "Giving the space back to Windows";
+/// Also after one that failed.
+pub const STARTING: &str = "Starting hideCore again";
+pub const CHECKING: &str = "Looking whether all of it is there";
+
+/// All steps, those of a copy only where one is made.
+pub fn steps(with_copy: bool) -> Vec<&'static str> {
+    let copy: &[&str] = if with_copy {
+        &[COPYING, COMPARING]
+    } else {
+        &[]
+    };
+    [
+        &[LOOKING, TELLING, STOPPING],
+        copy,
+        &[GIVING, STARTING, CHECKING],
+    ]
+    .concat()
+}
+
 /// The disk as it is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskUse {

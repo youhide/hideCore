@@ -569,7 +569,7 @@ impl Welcome {
                 (text, again)
             }
             Moving::Failed(problem) if here => {
-                notes.push(Note::Bad(sentence(problem)));
+                notes.push(Note::Bad(daemon::sentence(problem)));
                 (
                     format!("Could not see what {from} has."),
                     look("look-again", "Try Again", cx),
@@ -652,13 +652,6 @@ impl Welcome {
         }
         rows
     }
-}
-
-/// An error as a sentence of its own.
-fn sentence(text: &str) -> String {
-    let mut letters = text.chars();
-    let first = letters.next().into_iter().flat_map(char::to_uppercase);
-    first.chain(letters).collect()
 }
 
 /// `Copying from the other engine, 3 of 16: volume shop_db, 1.2 GB`.

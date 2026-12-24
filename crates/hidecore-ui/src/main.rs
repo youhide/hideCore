@@ -50,6 +50,7 @@ mod scroll_bar;
 mod settings;
 mod shown;
 mod sidebar;
+mod steps;
 mod store;
 mod table;
 mod text_field;

@@ -33,8 +33,10 @@ use crate::widgets::{
     Tone, button, caption, icon_button, problem_bar, segmented, stepper, strip, toggle,
 };
 
+mod compact;
 mod docker;
 
+use compact::Compact;
 use docker::Known;
 
 const REVEAL: &str = if cfg!(target_os = "macos") {
@@ -124,8 +126,11 @@ pub struct Settings {
     updates: Entity<Updates>,
     /// Over the settings while it is open.
     acknowledgements: Option<(Entity<Acknowledgements>, Subscription)>,
+    compact: Entity<Compact>,
+    /// Whether that is over the settings.
+    compacts: bool,
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 4],
 }
 
 /// Whether the engine runs in a VM of hideCore's own.
@@ -147,6 +152,7 @@ impl Settings {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let compact = cx.new(|cx| Compact::new(store.clone(), cx));
         let mut this = Self {
             paths: Paths::current(),
             config: None,
@@ -169,8 +175,15 @@ impl Settings {
             store: store.clone(),
             updates,
             acknowledgements: None,
+            compact: compact.clone(),
+            compacts: false,
             scroll: ScrollHandle::new(),
             _subscriptions: [
+                cx.observe(&compact, |_, _, cx| cx.notify()),
+                cx.subscribe(&compact, |this: &mut Self, _, _: &compact::Closed, cx| {
+                    this.compacts = false;
+                    cx.notify();
+                }),
                 cx.observe(store, |this: &mut Self, store, cx| {
                     let start = store.read(cx).start().clone();
                     if this
@@ -212,8 +225,28 @@ impl Settings {
     }
 
     /// `None` while another page is over the settings.
-    pub fn scroll(&self) -> Option<&ScrollHandle> {
-        self.acknowledgements.is_none().then_some(&self.scroll)
+    pub fn scroll(&self, cx: &App) -> Option<ScrollHandle> {
+        match &self.acknowledgements {
+            Some(_) => None,
+            None if self.compacts => Some(self.compact.read(cx).scroll().clone()),
+            None => Some(self.scroll.clone()),
+        }
+    }
+
+    /// How giving space back goes, or what came of it, while the page about it is not to be
+    /// seen: the settings are not, unless they are `open`.
+    pub fn away(&self, open: bool, cx: &App) -> Option<(String, Tone)> {
+        if open && self.acknowledgements.is_none() {
+            // The page or its row says it.
+            return None;
+        }
+        self.compact.read(cx).line()
+    }
+
+    /// Shows the page about that, once the settings are open.
+    pub fn show_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.acknowledgements = None;
+        self.show_compact(window, cx);
     }
 
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
@@ -222,12 +255,16 @@ impl Settings {
         if let Some((page, _)) = &self.acknowledgements {
             page.update(cx, |page, cx| page.set_filter(filter, cx));
         }
+        // The search is about the settings.
+        self.compacts &= filter.is_empty();
         cx.notify();
     }
 
     /// The section was chosen in the sidebar.
     pub fn opened(&mut self, cx: &mut Context<Self>) {
         self.acknowledgements = None;
+        self.compacts = self.compact.read(cx).is_open();
+        self.compact.update(cx, Compact::forget);
         scroll_bar::to_top(&self.scroll);
         self.read(cx);
     }
@@ -423,7 +460,7 @@ impl Settings {
     fn row(
         &self,
         title: &'static str,
-        text: &'static str,
+        text: &str,
         reset: Option<Change>,
         control: impl IntoElement,
         cx: &mut Context<Self>,
@@ -451,7 +488,7 @@ impl Settings {
             .min_w_0()
             .gap_0p5()
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-            .child(div().text_xs().text_color(colors.muted).child(text));
+            .child(about(text.to_owned(), colors).flex_none());
         Some(
             line().child(words).child(
                 div()
@@ -598,6 +635,9 @@ impl Settings {
                 control,
                 cx,
             ));
+        }
+        if cfg!(windows) {
+            rows.push(self.disk_row(cx));
         }
         rows.into_iter().flatten().collect()
     }
@@ -1349,6 +1389,9 @@ impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some((page, _)) = &self.acknowledgements {
             return page.clone().into_any_element();
+        }
+        if self.compacts {
+            return self.compact.clone().into_any_element();
         }
         let colors = Colors::get(cx);
         let (notice, groups) = match self.config.clone() {

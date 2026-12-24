@@ -11,7 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hidecore_client::docker::{self, text};
-use hidecore_core::disk::{self, COMPACTING, COPY_FOLDER, Compacted, CopyPlace, DiskUse, Stage};
+use hidecore_core::disk::{
+    self, CHECKING, COMPACTING, COMPARING, COPY_FOLDER, COPYING, Compacted, CopyPlace, DiskUse,
+    GIVING, LOOKING, STARTING, STOPPING, Stage, TELLING,
+};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
 use hidecore_core::machine::Progress;
 use hidecore_core::protocol::ServerMessage;
@@ -296,14 +299,14 @@ async fn run<B: Backend>(
         .compacting
         .try_lock()
         .map_err(|_| io::Error::other("hideCore is giving space back already"))?;
-    step(tell, "Looking at what is there");
+    step(tell, LOOKING);
     engine.machine().await?;
     blocking({
         let (engine, copy) = (engine.clone(), copy.clone());
         move || is_possible(engine.disk().ok_or_else(by_itself)?, copy.as_deref())
     })
     .await?;
-    step(tell, "Telling Windows what is free");
+    step(tell, TELLING);
     let room = blocking({
         let (engine, tell, left) = (engine.clone(), tell.clone(), left.clone());
         move || trim(engine.disk().ok_or_else(by_itself)?, &tell, &left)
@@ -314,7 +317,7 @@ async fn run<B: Backend>(
     if left.load(Ordering::Relaxed) {
         return Err(nobody());
     }
-    step(tell, "Stopping hideCore");
+    step(tell, STOPPING);
     let worked = engine
         .stand_aside(COMPACTING, |backend| {
             let disk = backend.disk().ok_or_else(by_itself)?;
@@ -329,7 +332,7 @@ async fn run<B: Backend>(
         ));
     }
     // Also after a failure: the disk is as it was, or WSL's to answer for.
-    step(tell, "Starting hideCore again");
+    step(tell, STARTING);
     let safe = |error: io::Error| match engine.disk().map(Disk::copied) {
         Some(Ok(Some(copied))) if copied.stage != Stage::Copying => {
             io::Error::other(format!("{error}. {}", copied.stays()))
@@ -346,7 +349,7 @@ async fn run<B: Backend>(
             return Err(safe(io::Error::other(format!("{first}. And {then}"))));
         }
     };
-    step(tell, "Looking whether all of it is there");
+    step(tell, CHECKING);
     settle(engine, &before).await.map_err(safe)?;
     Ok(done)
 }
@@ -430,7 +433,7 @@ fn work(disk: &dyn Disk, copy: Option<&Path>, kept: &Kept, tell: &Tell) -> io::R
     let before = disk.file().metadata()?.len();
     let mut copy_of = None;
     if let Some(folder) = copy {
-        step(tell, format!("Copying the disk to {}", folder.display()));
+        step(tell, format!("{COPYING} to {}", folder.display()));
         let failed = |error: io::Error| {
             io::Error::other(format!(
                 "copying hideCore's disk to {}: {error}. The disk is as it was",
@@ -450,7 +453,7 @@ fn work(disk: &dyn Disk, copy: Option<&Path>, kept: &Kept, tell: &Tell) -> io::R
         }
         copy_of = Some(copied);
     }
-    step(tell, "Giving the space back to Windows");
+    step(tell, GIVING);
     disk.compact()?;
     if let Some(copied) = &mut copy_of {
         copied.stage = Stage::Compacted;
@@ -475,7 +478,7 @@ fn same_copy(disk: &dyn Disk, copied: &mut Copied, tell: &Tell) -> io::Result<()
     disk.copy(copied, bytes)?;
     for _ in 0..COMPARES {
         std::thread::sleep(SETTLES.saturating_sub(ended.elapsed()));
-        step(tell, "Comparing the copy with the disk");
+        step(tell, COMPARING);
         match disk.compare(copied, bytes)? {
             0 => return Ok(()),
             differ => log!("{differ} pieces of the copy differed, and were copied again"),
