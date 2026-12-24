@@ -397,7 +397,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       computers (M10) need them.
 - [ ] Windows of graphical Linux programs, shown on the host.
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full
-      speed. Containers have it on Windows and Linux. Missing: machines there, and Macs with an M3
+      speed ([ADR 0041](adr/0041-virtual-machines-in-containers-and-machines.md), proposed).
+      Containers have it on Windows and Linux. Missing: machines there, and Macs with an M3
       or newer. *Tried on Fedora 45: a container with `--device /dev/kvm` ran a small VM, one
       without it had no device and could make none, and with the device closed to the user
       hideCore started without it.*
