@@ -53,7 +53,8 @@ address** copies what tools that know no contexts ask for: see
 
 On a Mac and on Linux. **Add** shows the Docker of a server that you reach by SSH: type `ana@server`, or a name from
 your `~/.ssh/config`. Once one is added, the sidebar lets you choose whose Docker you see. Its projects, containers,
-images, volumes, networks and logs are there as your own are, with the server's name at the top of each page.
+images, volumes, networks and logs are there as your own are, with the server's name at the top of each page. So is
+**Activity**, with what its containers use.
 
 - You can start, stop and delete there, run and pull images, make volumes and networks, and open a shell in a container.
   Every question names the server. What you began goes on when you turn to another computer, and the foot of the
