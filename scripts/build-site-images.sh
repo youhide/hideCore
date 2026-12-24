@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 
 mkdir -p site/assets
 # Without loss they are the smaller ones, too: flat colors and text.
-for name in projects projects-light containers container images volumes machines activity settings; do
+for name in projects projects-light containers container run images volumes builds machines activity settings; do
     cwebp -quiet -lossless -z 9 "$folder/$name.png" -o "site/assets/$name.webp"
 done
 # Some chats take no WebP, and none a large file.

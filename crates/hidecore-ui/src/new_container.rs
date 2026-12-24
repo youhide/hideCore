@@ -207,6 +207,38 @@ impl NewContainer {
         cx.notify();
     }
 
+    /// Filled in, for a picture of the app.
+    #[cfg(feature = "pictures")]
+    pub fn show_example(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let variable = |name: &str, value: &str| Variable {
+            name: name.into(),
+            value: value.into(),
+        };
+        let asked = Asked {
+            image: "postgres:alpine".into(),
+            name: "reports-db".into(),
+            ports: vec![Published {
+                address: "127.0.0.1".into(),
+                host: "5433".into(),
+                container: 5432,
+                protocol: "tcp".into(),
+            }],
+            mounts: vec![Mount {
+                source: "reports".into(),
+                target: "/var/lib/postgresql".into(),
+                read_only: false,
+                name: None,
+            }],
+            variables: vec![
+                variable("POSTGRES_USER", "reports"),
+                variable("POSTGRES_DB", "reports"),
+            ],
+            restart: Restart::UnlessStopped,
+            ..Asked::default()
+        };
+        self.fill(&asked, window, cx);
+    }
+
     /// Docker said what the container was made with.
     pub fn read(
         &mut self,

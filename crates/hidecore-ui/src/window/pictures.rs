@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{AsyncApp, Context, Window, WindowAppearance};
+use hidecore_client::builds::Build;
 use image::{Rgba, RgbaImage};
 
 use super::{MainWindow, Section};
@@ -18,15 +19,20 @@ const FOLDER: &str = "HIDECORE_PICTURES";
 /// Opened, it is the first page, over the section.
 const WELCOME: &str = "welcome";
 
+/// Opened, it is the section's form, filled in.
+const FORM: &str = "form";
+
 /// What a picture shows: its name, the section, what is open in it, and for how long
 /// to look before.
-const PICTURES: [(&str, Section, Option<&str>, u64); 9] = [
+const PICTURES: [(&str, Section, Option<&str>, u64); 11] = [
     ("welcome", Section::Projects, Some(WELCOME), 2),
     ("projects", Section::Projects, Some("shop"), 3),
     ("containers", Section::Containers, None, 2),
     ("container", Section::Containers, Some("shop-api-1"), 4),
+    ("run", Section::Containers, Some(FORM), 2),
     ("images", Section::Images, None, 2),
     ("volumes", Section::Volumes, None, 3),
+    ("builds", Section::Builds, Some("shop-api"), 3),
     ("machines", Section::Machines, Some("ubuntu"), 3),
     // Its curves need a while.
     ("activity", Section::Activity, None, 45),
@@ -122,13 +128,26 @@ impl MainWindow {
         let snapshot = self.store.read(cx).snapshot();
         let container = snapshot.containers.iter().find(|one| one.name == name);
         let id = container.map_or(name, |container| &container.id).to_owned();
+        let of_image = |build: &&Build| build.images.iter().any(|image| image.contains(name));
+        let build = snapshot.builds.iter().find(of_image);
         match section {
             Section::Projects => self
                 .projects
                 .update(cx, |list, cx| list.select(id, window, cx)),
-            Section::Containers => self
-                .containers
-                .update(cx, |list, cx| list.select(id, window, cx)),
+            Section::Containers => self.containers.update(cx, |list, cx| {
+                if name == FORM {
+                    let form = list.make(window, cx);
+                    form.update(cx, |form, cx| form.show_example(window, cx));
+                } else {
+                    list.select(id, window, cx);
+                }
+            }),
+            Section::Builds => {
+                if let Some(id) = build.map(|build| build.id.clone()) {
+                    self.builds
+                        .update(cx, |list, cx| list.select(id, window, cx));
+                }
+            }
             Section::Machines => self
                 .machines
                 .update(cx, |list, cx| list.select(id, window, cx)),
