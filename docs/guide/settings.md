@@ -126,15 +126,15 @@ On Linux, machines that may and containers that are given the way
 switch in Settings, or:
 
 ```toml
-[windows]
-enabled = false
+[desktop]
+windows = false
 ```
 
 On a desktop that cannot keep a program to its windows there are none. This allows them all the same, and such a
 program may then also see your screen, and type as you:
 
 ```toml
-[windows]
+[desktop]
 without_limits = true
 ```
 

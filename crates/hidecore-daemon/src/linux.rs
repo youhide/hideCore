@@ -108,7 +108,7 @@ impl Host {
                 } else {
                     "pasta".into()
                 },
-                windows: config.windows.enabled.then(desktop::folder).flatten(),
+                windows: config.desktop.windows.then(desktop::folder).flatten(),
                 memory: memory.map(|size| size.0),
                 cpus,
                 ports: fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")

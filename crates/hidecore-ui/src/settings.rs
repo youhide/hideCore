@@ -736,10 +736,10 @@ impl Settings {
             return Vec::new();
         }
         let colors = Colors::get(cx);
-        let (on, all) = (config.windows.enabled, config.windows.without_limits);
+        let (on, all) = (config.desktop.windows, config.desktop.without_limits);
         let control = toggle("windows", TITLE, on, colors).on_click(cx.listener(
             move |this, _: &ClickEvent, _, cx| {
-                this.change(Change::Windows(on.then_some(false)), cx);
+                this.change(Change::DesktopWindows(on.then_some(false)), cx);
             },
         ));
         let text = "Those in machines, which have a switch each, and in containers that are given \
@@ -760,7 +760,7 @@ impl Settings {
         let limits = (on && limits).then(|| {
             let control = toggle("windows-limits", LIMITS, all, colors).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
-                    this.change(Change::WindowsWithoutLimits((!all).then_some(true)), cx);
+                    this.change(Change::DesktopWithoutLimits((!all).then_some(true)), cx);
                 },
             ));
             let text = "For a desktop that cannot keep a program to its windows. There a program in \

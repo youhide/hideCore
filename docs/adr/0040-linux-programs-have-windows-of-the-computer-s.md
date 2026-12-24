@@ -71,7 +71,7 @@ Linux desktop to look into, and none is planned: `ssh` and a remote desktop prog
 - The sockets are below `$XDG_RUNTIME_DIR/hidecore/windows`, in the folder of the login, for a second name can only
   be beside the first.
 - Where it is neither, there are no windows, and Settings says why. The user can allow it with a sentence that says
-  what it gives away (`[windows] without_limits`).
+  what it gives away (`[desktop] without_limits`).
 - A session with X11 has none: its socket lets every program read every key. The user can still pass it on by
   hand, as with any Docker.
 - When the desktop ends its session, the listener goes. The daemon asks again at the next one.
@@ -82,7 +82,7 @@ The box is given the sockets that WSL puts into our distribution. Nothing of our
 display server beside our distribution, which takes memory also while nobody has a window. So from 0.6.1 on
 `/etc/wsl.conf` in our distribution has `guiApplications = false`, and that stays as it is by default:
 
-- **One setting for the computer turns it on,** "Windows of Linux programs" in Settings and `[windows] enabled` in
+- **One setting for the computer turns it on,** "Windows of Linux programs" in Settings and `[desktop] windows` in
   `config.toml`. Until then the switches of the machines are there and say what is missing.
 - **It asks first,** because our distribution has to start again for it: containers and machines stop, and those
   with a restart policy come back. The daemon writes the line in the distribution, ends that distribution and no

@@ -202,7 +202,7 @@ mod run {
             std::thread::spawn(open_the_app);
         }
         #[cfg(target_os = "linux")]
-        crate::desktop::keep(&engine, &config.windows);
+        crate::desktop::keep(&engine, &config.desktop);
         tokio::spawn(commands::answer(engine.clone(), for_machines.clone()));
         tokio::spawn(ssh::keep(engine.clone(), for_machines.clone()));
         let web = config

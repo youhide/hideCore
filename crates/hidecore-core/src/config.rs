@@ -40,8 +40,8 @@ pub const SETTINGS: [&str; 23] = [
     "certificates.from_computer",
     "machines.shares",
     "machines.sleep",
-    "windows.enabled",
-    "windows.without_limits",
+    "desktop.windows",
+    "desktop.without_limits",
     "updates.check",
     "app.terminal",
     "app.theme",
@@ -60,7 +60,7 @@ pub struct Config {
     pub domains: DomainsConfig,
     pub certificates: CertificatesConfig,
     pub machines: MachinesConfig,
-    pub windows: WindowsConfig,
+    pub desktop: DesktopConfig,
     pub updates: UpdatesConfig,
     pub app: AppConfig,
     /// Settings in the file that do nothing here, which is no mistake.
@@ -171,23 +171,23 @@ impl Default for CertificatesConfig {
     }
 }
 
-/// Windows of Linux programs on this computer's desktop (ADR 0040).
+/// What Linux programs get of this computer's desktop (ADR 0040).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct WindowsConfig {
-    /// Whether machines and containers can open any. Which of them do is chosen for each.
+pub struct DesktopConfig {
+    /// Whether machines and containers can open windows. Which of them do is chosen for each.
     /// On Windows it starts a display server of WSL's, which takes memory by itself.
-    pub enabled: bool,
+    pub windows: bool,
     /// Also on a desktop that then gives them the screen and the keyboard.
     pub without_limits: bool,
 }
 
 // On Windows alone it is what could be derived.
 #[allow(clippy::derivable_impls)]
-impl Default for WindowsConfig {
+impl Default for DesktopConfig {
     fn default() -> Self {
         Self {
-            enabled: cfg!(not(windows)),
+            windows: cfg!(not(windows)),
             without_limits: false,
         }
     }
@@ -942,7 +942,7 @@ mod tests {
         // 0.5.0
         "[certificates]\nfrom_computer = false\n",
         // After 0.6.0
-        "[windows]\nenabled = false\nwithout_limits = true\n",
+        "[desktop]\nwindows = false\nwithout_limits = true\n",
     ];
 
     #[test]

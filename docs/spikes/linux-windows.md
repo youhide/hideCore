@@ -72,7 +72,7 @@ of globals that `wayland-info` counts in a machine:
 | KWin 6.8.4 | the second socket | 59 | reached |
 | Mutter 51.2 | a second name for its own | 41 | reached |
 | Weston 15.0.2 | none, and `hidecore status` says why | 0 | |
-| Weston, with `without_limits` | a second name for its own | 21 | reached |
+| Weston, with `[desktop] without_limits` | a second name for its own | 21 | reached |
 
 - Pictures of the screen, made-up keys and the like were not among sway's and KWin's.
 - A machine's switch, turned off, took the socket away and left the window that was open. Turned on, the same

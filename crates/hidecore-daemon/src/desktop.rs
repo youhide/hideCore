@@ -18,9 +18,9 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use hidecore_core::config::WindowsConfig;
+use hidecore_core::config::DesktopConfig;
 use hidecore_core::desktop::{For, NoWindows, SOCKET};
 use hidecore_core::machine::Machine;
 use rustix::event::{PollFd, PollFlags, poll};
@@ -38,9 +38,11 @@ use crate::engine::{Backend, Engine};
 const ENGINE: &str = "io.github.youhide.hidecore";
 /// What only GNOME's compositor offers, to GTK.
 const GNOME: &str = "gtk_shell1";
-/// How long a desktop may take from its socket to its first answer.
+/// How often a desktop is asked again that does not answer yet, or that ends every connection.
 const TRIES: u32 = 20;
 const BETWEEN: Duration = Duration::from_millis(250);
+/// A desktop that was there for this long was good, however it ended.
+const GOOD: Duration = Duration::from_secs(5);
 
 /// The folder of this login, which goes with it.
 fn login() -> Option<PathBuf> {
@@ -56,8 +58,8 @@ pub fn folder() -> Option<PathBuf> {
 
 /// Has the sockets there for as long as the daemon runs, for the containers and for the
 /// machines that may open windows.
-pub fn keep<B: Backend>(engine: &Arc<Engine<B>>, config: &WindowsConfig) {
-    if !config.enabled {
+pub fn keep<B: Backend>(engine: &Arc<Engine<B>>, config: &DesktopConfig) {
+    if !config.windows {
         return;
     }
     let (Some(login), Some(all)) = (login(), folder()) else {
@@ -81,6 +83,7 @@ pub fn keep<B: Backend>(engine: &Arc<Engine<B>>, config: &WindowsConfig) {
         wanted: wanted.clone(),
         woken: woken.into(),
         comes,
+        between: BETWEEN,
     };
     let told = engine.clone();
     std::thread::spawn(move || {
@@ -143,24 +146,39 @@ struct Keeper {
     wanted: Arc<Mutex<Vec<For>>>,
     woken: OwnedFd,
     comes: OwnedFd,
+    /// Between two tries.
+    between: Duration,
+}
+
+/// How serving a desktop ended.
+enum End {
+    /// The daemon ends.
+    Daemon,
+    /// The desktop went, and had been good.
+    Gone,
+    /// No program could have a window, or not for long, and why.
+    Failed(String),
 }
 
 impl Keeper {
     fn run(&self, tell: &dyn Fn(Option<NoWindows>)) -> io::Result<()> {
-        // One that has just come may not answer yet.
+        // One that has just come may not answer yet. One that never will is left alone, until
+        // another comes or the user chooses something else.
         let mut tries = TRIES;
         loop {
-            let desktop = self.find();
-            if let Ok(desktop) = desktop {
-                tell(None);
-                if !self.serve(desktop)? {
-                    return Ok(());
-                }
-                tries = TRIES;
-                continue;
-            }
-            tell(desktop.err());
-            let wait = (tries > 0).then_some(BETWEEN);
+            let why = match self.find() {
+                Ok(desktop) => match self.serve(desktop, tell)? {
+                    End::Daemon => return Ok(()),
+                    End::Gone => {
+                        tries = TRIES;
+                        continue;
+                    }
+                    End::Failed(error) => NoWindows::Failed { error },
+                },
+                Err(why) => why,
+            };
+            tell(Some(why));
+            let wait = (tries > 0).then_some(self.between);
             tries = tries.saturating_sub(1);
             let mut fds = [
                 PollFd::new(&self.comes, PollFlags::IN),
@@ -170,8 +188,11 @@ impl Keeper {
             if self.has_come()? {
                 tries = TRIES;
             }
-            if fds_ready(&fds[1]) && !self.is_wanted()? {
-                return Ok(());
+            if fds_ready(&fds[1]) {
+                if !self.is_wanted()? {
+                    return Ok(());
+                }
+                tries = TRIES;
             }
         }
     }
@@ -213,10 +234,19 @@ impl Keeper {
         Err(why)
     }
 
-    /// Has the sockets there until the desktop goes. `false` if the daemon ends before it.
-    fn serve(&self, mut desktop: Desktop) -> io::Result<bool> {
+    /// Has the sockets there until the desktop goes, or the daemon ends.
+    fn serve(&self, mut desktop: Desktop, tell: &dyn Fn(Option<NoWindows>)) -> io::Result<End> {
         let mut open: BTreeMap<For, Listener> = BTreeMap::new();
+        let begun = Instant::now();
+        let ended = |why: String| {
+            if begun.elapsed() < GOOD {
+                End::Failed(why)
+            } else {
+                End::Gone
+            }
+        };
         loop {
+            let mut failed = None;
             let wanted = self.wanted.lock().expect("never poisoned").clone();
             open.retain(|one, _| wanted.contains(one));
             for one in wanted {
@@ -231,10 +261,15 @@ impl Keeper {
                         log!("windows for {one:?}: {error}");
                         // The connection is of no use after an error of its own.
                         if desktop.is_gone() {
-                            return Ok(true);
+                            return Ok(ended(error.to_string()));
                         }
+                        failed = Some(error.to_string());
                     }
                 }
+            }
+            match failed {
+                Some(error) if open.is_empty() => return Ok(End::Failed(error)),
+                _ => tell(None),
             }
             loop {
                 let connection = desktop.connection.as_fd().try_clone_to_owned()?;
@@ -245,10 +280,10 @@ impl Keeper {
                 wait_for(&mut fds, None)?;
                 let (said, chosen) = (fds_ready(&fds[0]), fds_ready(&fds[1]));
                 if chosen && !self.is_wanted()? {
-                    return Ok(false);
+                    return Ok(End::Daemon);
                 }
                 if said && !desktop.hear() {
-                    return Ok(true);
+                    return Ok(ended("the desktop ended the connection".into()));
                 }
                 if chosen {
                     break;
@@ -454,6 +489,8 @@ fn forget(place: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
 
     #[test]
@@ -506,6 +543,101 @@ mod tests {
         assert!(its.exists());
     }
 
+    /// Answers a program as a desktop that has something for less trusted ones, and ends the
+    /// connection with an error as soon as it is asked for that.
+    fn refuse(mut program: UnixStream) {
+        const DISPLAY: u32 = 1;
+        let message = |object: u32, opcode: u32, words: &[u8]| {
+            let size = 8 + words.len() as u32;
+            let mut all = object.to_ne_bytes().to_vec();
+            all.extend((size << 16 | opcode).to_ne_bytes());
+            all.extend(words);
+            all
+        };
+        let text = |text: &str| {
+            let mut all = (text.len() as u32 + 1).to_ne_bytes().to_vec();
+            all.extend(text.as_bytes());
+            all.resize(4 + (text.len() + 4) / 4 * 4, 0);
+            all
+        };
+        let number = |bytes: &[u8]| u32::from_ne_bytes(bytes.try_into().unwrap());
+        // It asks for the list of what there is, and to be told when that is all.
+        let mut asked = [0; 24];
+        io::Read::read_exact(&mut program, &mut asked).unwrap();
+        let (registry, all) = (number(&asked[8..12]), number(&asked[20..]));
+        let mut offer = 1_u32.to_ne_bytes().to_vec();
+        offer.extend(text("wp_security_context_manager_v1"));
+        offer.extend(1_u32.to_ne_bytes());
+        let mut answer = message(registry, 0, &offer);
+        answer.extend(message(all, 0, &[0; 4]));
+        io::Write::write_all(&mut program, &answer).unwrap();
+        // Whatever it wants of it.
+        let _ = io::Read::read(&mut program, &mut [0; 4096]).unwrap();
+        let mut error = DISPLAY.to_ne_bytes().to_vec();
+        error.extend(7_u32.to_ne_bytes());
+        error.extend(text("not for you"));
+        io::Write::write_all(&mut program, &message(DISPLAY, 0, &error)).unwrap();
+        // It reads that before it sees the end.
+        let _ = io::Read::read_to_end(&mut program, &mut Vec::new());
+    }
+
+    #[test]
+    fn a_desktop_that_refuses_is_not_asked_for_ever() {
+        let login = tempfile::tempdir().unwrap();
+        let asked = Arc::new(AtomicU32::new(0));
+        let desktop = |name: &str| {
+            let socket = UnixListener::bind(login.path().join(name)).unwrap();
+            let asked = asked.clone();
+            std::thread::spawn(move || {
+                for program in socket.incoming() {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    refuse(program.unwrap());
+                }
+            });
+        };
+        desktop("wayland-0");
+        let (woken, mut wake) = io::pipe().unwrap();
+        let keeper = Keeper {
+            comes: watch(login.path()).unwrap(),
+            login: login.path().to_owned(),
+            all: login.path().join("windows"),
+            without_limits: false,
+            wanted: Arc::new(Mutex::new(vec![For::Containers])),
+            woken: woken.into(),
+            between: Duration::from_millis(2),
+        };
+        let (told, now) = std::sync::mpsc::channel();
+        let keeping = std::thread::spawn(move || keeper.run(&|state| told.send(state).unwrap()));
+        // How often it was asked, once it is left alone.
+        let rest = || {
+            let mut before = u32::MAX;
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let times = asked.load(Ordering::SeqCst);
+                if times == before {
+                    return times;
+                }
+                before = times;
+            }
+        };
+        let round = TRIES + 1;
+        assert_eq!(rest(), round);
+        for state in now.try_iter() {
+            let Some(NoWindows::Failed { error }) = state else {
+                panic!("{state:?}");
+            };
+            assert!(error.contains("not for you"), "{error}");
+        }
+        // The user chooses something else.
+        io::Write::write_all(&mut wake, b".").unwrap();
+        assert_eq!(rest(), 2 * round);
+        // Another desktop comes: both are there, and the first is the one that is asked.
+        desktop("wayland-1");
+        assert_eq!(rest(), 3 * round);
+        drop(wake);
+        keeping.join().unwrap().unwrap();
+    }
+
     /// With a desktop of its own, which `DESKTOP` starts, as `kwin_wayland --virtual`: once,
     /// and again after it has ended. `scripts/check-desktop.sh` runs it under several.
     #[test]
@@ -531,6 +663,7 @@ mod tests {
             without_limits: false,
             wanted: wanted.clone(),
             woken: woken.into(),
+            between: BETWEEN,
         };
         let now = Arc::new(Mutex::new(None));
         let told = now.clone();

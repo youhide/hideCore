@@ -252,7 +252,7 @@ impl ChoicesEditor {
         const TITLE: &str = "Windows on this desktop";
         let colors = Colors::get(cx);
         let on = self.choices.windows;
-        let text = if !self.config.windows.enabled {
+        let text = if !self.config.desktop.windows {
             "Settings has windows of Linux programs turned off for all machines."
         } else if on {
             "Its programs open windows here, and read the clipboard while they have the focus. \
