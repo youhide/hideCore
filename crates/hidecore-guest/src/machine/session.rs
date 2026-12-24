@@ -221,6 +221,9 @@ fn by_systemd(
         "--service-type=exec",
         "--description=hidecore shell",
         "--property=PAMName=login",
+        // An interactive shell ends with its terminal, and not by a SIGTERM: without
+        // this, systemd waits 90 s before it ends one whose window is closed.
+        "--property=SendSIGHUP=yes",
     ]
     .map(str::to_owned)
     .to_vec();
@@ -378,6 +381,25 @@ mod tests {
         assert_eq!(said(), "lynx in /usr\n");
         let run = by_systemd("unit", &user, "/usr", None, None, &program);
         assert!(run.contains(&"--setenv=BROWSER=xdg-open".to_owned()));
+    }
+
+    #[test]
+    fn a_shell_hears_that_its_window_is_closed() {
+        for id in [0, 1000] {
+            let user = User {
+                id,
+                group: id,
+                name: "ana",
+                home: "/home/ana",
+                shell: "/bin/bash",
+            };
+            let run = by_systemd("unit", &user, "/", Some("xterm"), Some("/dev/pts/0"), &[]);
+            let shell = run.iter().position(|word| word == "--").unwrap();
+            let asked = run
+                .iter()
+                .position(|word| word == "--property=SendSIGHUP=yes");
+            assert!(asked.is_some_and(|asked| asked < shell), "{run:?}");
+        }
     }
 
     #[test]
