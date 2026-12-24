@@ -75,7 +75,7 @@ impl Taken {
     fn between(before: (Instant, Cost), now: (Instant, Cost)) -> Option<Self> {
         let elapsed = now.0.duration_since(before.0).as_nanos();
         let cpu = now.1.cpu.checked_sub(before.1.cpu)?;
-        (elapsed > 0).then(|| Self {
+        (elapsed > 0).then_some(Self {
             cpus: cpu as f64 / elapsed as f64,
             memory: now.1.memory,
         })

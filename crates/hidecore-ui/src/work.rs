@@ -260,7 +260,7 @@ impl Work {
     /// its place.
     fn done(&self) -> Option<f32> {
         let (Part::Bytes { done, total } | Part::Items { done, total }) = self.part?;
-        (done < total).then(|| done as f32 / total as f32)
+        (done < total).then_some(done as f32 / total as f32)
     }
 
     /// What it is at, and how much is done.
