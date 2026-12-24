@@ -18,6 +18,8 @@ mod daemon;
 mod engine;
 mod extra;
 mod files;
+#[cfg(target_os = "linux")]
+mod fonts;
 mod form;
 mod icons;
 mod images;
@@ -191,6 +193,8 @@ fn main() {
     #[cfg(target_os = "macos")]
     application.on_reopen(menu_bar::show_window);
     application.run(move |cx: &mut App| {
+        #[cfg(target_os = "linux")]
+        fonts::lend(cx);
         motion::follow(cx);
         cx.bind_keys([
             KeyBinding::new("tab", FocusNext, None),

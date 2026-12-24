@@ -142,3 +142,6 @@ cargo run --release -p hidecore-platform --example spike -- guest/out/x86_64
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT), at your option.
+
+On Linux the app carries DejaVu Sans and DejaVu Sans Mono, for a computer without fonts, under
+[their own license](assets/fonts/LICENSE-DejaVu.txt).

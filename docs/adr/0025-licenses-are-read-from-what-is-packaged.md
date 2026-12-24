@@ -58,6 +58,9 @@ A list kept by hand is wrong after the first update.
 8. The guest's part is made by the Guest workflow, as the image is, and what it
    fetched is kept with it: a release carries the sources of what was tested.
 
+DejaVu is inside the app on Linux, for a computer without fonts. No file of a package shows it:
+`linux.rs` names it.
+
 `guest/kernel/patches/` is under the kernel's license, GPL-2.0-only, and not
 under hideCore's.
 

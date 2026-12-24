@@ -262,6 +262,9 @@ How they work is decided in
 - [x] Updates: an AppImage replaces itself, and a package tells of a new
       version (ADR 0022). *Tried from one version to the next on Ubuntu 26.04 in
       QEMU, with containers running and a stand-in for GitHub.*
+- [x] The app opens on a computer without fonts, or with others than those that GPUI looks for:
+      it carries DejaVu, cut down. *Tried without any font, with only Open Sans and with only
+      Noto Sans, on X11 and on Wayland.*
 - [x] Docker keeps registry passwords in the desktop's keyring. hideCore is the program
       that Docker asks (`docker-credential-secretservice`), and offers itself only where the
       keyring is there and unlocked, as Docker uses such a program as soon as it finds one.

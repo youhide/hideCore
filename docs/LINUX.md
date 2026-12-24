@@ -109,6 +109,9 @@ scripts/bundle-linux.sh guest/out/x86_64 ~/hideCore
   tray, and opening hideCore again brings the window back. Without a tray, closing the window
   quits the app. If the tray goes while the window is away, the window comes back by itself.
   Containers run on either way.
+- The app is drawn with the computer's fonts. Where it has none of those that GPUI looks for, or
+  no DejaVu Sans Mono for logs and code, the app uses its own DejaVu, cut down to Latin letters
+  (166 KB, `scripts/subset-fonts.sh`).
 - Containers see the home folder, `/tmp`, `/mnt`, `/media` and `/run/media`. `[shares]` in
   `config.toml` says otherwise.
 - `[vm]` limits the engine as a whole: `memory` and `cpus` are the most that everything in it
