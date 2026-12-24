@@ -1,6 +1,6 @@
 # 0043. Who starts hidecored on Linux
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
 - **Amends:** [ADR 0028](0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md), section 4, and
   [ADR 0035](0035-hidecore-starts-at-login-unless-told-not-to.md)
