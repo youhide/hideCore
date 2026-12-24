@@ -410,6 +410,15 @@ fn as_root(script: &str, args: &[&str]) -> io::Result<Option<String>> {
     }
 }
 
+/// Whether the user's own systemd has the controller, for whoever starts from now on.
+fn is_given(user: &str) -> bool {
+    let place = format!(
+        "/sys/fs/cgroup/user.slice/user-{user}.slice/user@{user}.service/cgroup.controllers"
+    );
+    let has = std::fs::read_to_string(place).unwrap_or_default();
+    has.split_whitespace().any(|name| name == CPUSET)
+}
+
 /// Sees to it that the engine can have Kubernetes, which takes root once for each computer,
 /// and starts hideCore again if it does. `false` if the user would rather not.
 pub fn allow_kubernetes(client: &mut Client, paths: &Paths, yes: bool) -> io::Result<bool> {
@@ -426,13 +435,24 @@ pub fn allow_kubernetes(client: &mut Client, paths: &Paths, yes: bool) -> io::Re
              cgroup has no cpuset controller. Whoever starts hideCore has to give it that one too",
         ));
     }
-    println!(
-        "Kubernetes has to tell its containers which processors they may use, and this computer \
-         does not let your services do that yet. hideCore can change it with one file, for the \
-         services of everyone on this computer: {CPUSET_FILE}\n\
-         It asks for your password, this once. Then hideCore starts again: containers that run \
-         now stop, and those with a restart policy come back."
-    );
+    let user = rustix::process::getuid().as_raw().to_string();
+    // By an administrator, where nobody could be asked here.
+    let given = is_given(&user);
+    if given {
+        println!(
+            "Your services may tell now which processors their containers use, and hideCore has \
+             to start again to do it: containers that run now stop, and those with a restart \
+             policy come back."
+        );
+    } else {
+        println!(
+            "Kubernetes has to tell its containers which processors they may use, and this \
+             computer does not let your services do that yet. hideCore can change it with one \
+             file, for the services of everyone on this computer: {CPUSET_FILE}\n\
+             It asks for your password, this once. Then hideCore starts again: containers that \
+             run now stop, and those with a restart policy come back."
+        );
+    }
     if !yes {
         print!("Go on? [y/N] ");
         io::stdout().flush()?;
@@ -442,8 +462,7 @@ pub fn allow_kubernetes(client: &mut Client, paths: &Paths, yes: bool) -> io::Re
             return Ok(false);
         }
     }
-    let user = rustix::process::getuid().as_raw().to_string();
-    if let Some(refused) = as_root(GIVE_CPUSET, &[&user])? {
+    if !given && let Some(refused) = as_root(GIVE_CPUSET, &[&user])? {
         let script = GIVE_CPUSET.replace("$1", &user);
         return Err(io::Error::other(format!(
             "{refused}. Do it yourself as root, then try again:\n\n{script}"
