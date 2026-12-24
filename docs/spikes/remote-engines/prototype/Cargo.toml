@@ -1,0 +1,12 @@
+# Thrown away: no part of hideCore. See ../../remote-engines.md.
+[package]
+name = "remote-engine-prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+hidecore-client = { path = "../../../../crates/hidecore-client", features = ["testing"] }
+hidecore-core = { path = "../../../../crates/hidecore-core" }
+
+[workspace]
