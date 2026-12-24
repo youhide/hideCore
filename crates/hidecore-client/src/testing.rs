@@ -416,6 +416,7 @@ impl Fake {
                                 kvm_refuses: false,
                                 config: Some(String::new()),
                                 vm: None,
+                                kubernetes: Default::default(),
                             }))?;
                         }
                     }
@@ -432,6 +433,7 @@ impl Fake {
                         kvm_refuses: false,
                         config: Some(String::new()),
                         vm: None,
+                        kubernetes: Default::default(),
                     }))?,
                     // A VM that uses half a processor, with a machine that uses a quarter.
                     "costs" => {

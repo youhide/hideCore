@@ -69,7 +69,6 @@ fn hex(hash: Sha256) -> String {
 }
 
 /// The SHA-256 of a file, as a release has it.
-#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn checksum(file: &Path) -> io::Result<String> {
     let mut hash = Sha256::new();
     let mut file = File::open(file)?;

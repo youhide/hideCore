@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use hidecore_client::control::Client;
 use hidecore_core::cgroups;
 use hidecore_core::data;
+use hidecore_core::kubernetes::State;
 use hidecore_core::kvm;
 use hidecore_core::model::{EngineState, EnvironmentKind, Https};
 use hidecore_core::open_files;
@@ -20,6 +21,7 @@ use hidecore_client::context;
 use hidecore_client::migrate::{Side, find_source};
 use hidecore_client::show::{Size, trusted, why_lost};
 use hidecore_client::terminal::Found;
+use hidecore_client::{kubeconfig, kubernetes};
 
 use crate::migrate;
 use crate::{Command, service, tools};
@@ -70,6 +72,7 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
             )
         }
         Command::Machine(_)
+        | Command::Kubernetes(_)
         | Command::Shell { .. }
         | Command::Ssh(_)
         | Command::SshProxy { .. } => unreachable!("run before"),
@@ -248,6 +251,13 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     if let Some(few) = open_files::too_few(status.most_files) {
         println!("{few}");
     }
+    let kubernetes = &status.kubernetes;
+    if kubernetes.wanted || kubernetes.cluster.state != State::Off {
+        println!("Kubernetes is {}.", kubernetes::state(kubernetes));
+        if let Some(trouble) = &kubernetes.trouble {
+            println!("  {trouble}");
+        }
+    }
     if status.kvm_refuses {
         println!("{}", kvm::REFUSED);
     }
@@ -373,13 +383,17 @@ fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
     stopped.and(withdrawn).and(tidied)
 }
 
-/// Takes the context and the links back from Docker's configuration.
+/// Takes the context and the links back from Docker's configuration, and the cluster from
+/// Kubernetes'.
 fn withdraw(paths: &Paths, docker_config: &Path) -> io::Result<()> {
     let docker = context::withdraw(docker_config, &paths.data_dir);
     #[cfg(unix)]
     let docker = docker.and(hidecore_client::terminal::withdraw(&paths.data_dir));
     let tools = tools::withdraw(docker_config, &paths.data_dir);
-    docker.and(tools)
+    let home = paths.expand("~");
+    let kubernetes = kubeconfig::remove(&kubeconfig::usual(&home), &kubeconfig::note(paths));
+    let own = kubernetes::remove_file(&kubernetes::own_kubeconfig(paths));
+    docker.and(tools).and(kubernetes).and(own)
 }
 
 fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
@@ -399,9 +413,14 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
         }
     }
     service::stop(paths)?;
+    kubernetes::forget(paths)?;
     withdraw(paths, &context::docker_config(home))?;
     data.remove()?;
     println!("hideCore's data is gone. `hidecore start` begins anew.");
+    #[cfg(target_os = "linux")]
+    if let Some(left) = service::left() {
+        println!("{left}");
+    }
     Ok(())
 }
 

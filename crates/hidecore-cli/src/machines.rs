@@ -113,7 +113,7 @@ fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> i
     Ok(())
 }
 
-fn connect(paths: &Paths) -> io::Result<Client> {
+pub fn connect(paths: &Paths) -> io::Result<Client> {
     Client::connect(&paths.control_socket)?
         .ok_or_else(|| io::Error::other("hideCore is not running: hidecore start"))
 }
@@ -290,13 +290,13 @@ fn sure(name: &str) -> io::Result<bool> {
 /// The step that is under way, with its bytes on the same line where somebody
 /// watches.
 #[derive(Default)]
-struct Line {
+pub struct Line {
     step: String,
     open: bool,
 }
 
 impl Line {
-    fn show(&mut self, progress: &Progress) {
+    pub fn show(&mut self, progress: &Progress) {
         match progress {
             Progress::Step { text } => {
                 self.end();
@@ -316,7 +316,7 @@ impl Line {
         let _ = io::stdout().flush();
     }
 
-    fn end(&mut self) {
+    pub fn end(&mut self) {
         if std::mem::take(&mut self.open) {
             println!("");
         }

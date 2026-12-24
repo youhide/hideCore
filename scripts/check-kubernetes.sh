@@ -1,0 +1,128 @@
+#!/bin/sh
+# Tries what hideCore's Kubernetes is to do (ADR 0038), above all what k3s promises nobody:
+# to be run at each new k3s (`VERSION` in crates/hidecore-core/src/kubernetes.rs). hideCore
+# has to run with Kubernetes on. The check turns it off and on again, so not on a cluster
+# that somebody works in. What it makes it removes.
+# Needs docker, hidecore and kubectl.
+# Usage: scripts/check-kubernetes.sh
+set -eu
+registry=${REGISTRY:-public.ecr.aws/docker/library}
+small=$registry/alpine:3
+export DOCKER_CONTEXT=hidecore
+unset DOCKER_HOST
+for tool in docker hidecore kubectl; do
+  command -v "$tool" >/dev/null || { echo "it needs $tool" >&2; exit 2; }
+done
+
+failed=0
+passed() { echo "ok      $1"; }
+broke() { echo "FAILED  $1"; failed=1; }
+is() { if [ "$2" = "$3" ]; then passed "$1"; else broke "$1: $2, not $3"; fi; }
+
+name=hidecore-check-$$
+k() { kubectl --context hidecore "$@"; }
+in_ours() { k --namespace "$name" "$@"; }
+clean() {
+  k delete namespace "$name" --wait=false >/dev/null 2>&1 || true
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  docker rmi -f "$name" >/dev/null 2>&1 || true
+}
+trap clean EXIT
+trap 'exit 1' INT TERM
+k get --raw /readyz >/dev/null || { echo "turn it on first: hidecore kubernetes on" >&2; exit 2; }
+docker image inspect "$small" >/dev/null 2>&1 || docker pull -q "$small" >/dev/null
+
+# What runs in the engine, by its name.
+inside() {
+  docker run --rm --privileged --pid host --network host --cgroupns host "$small" sh -c "$1"
+}
+
+# 1. Docker is not in the cluster's cgroup: freezing or ending that would do so to the engine.
+of_docker='cat /proc/$(pidof dockerd)/cgroup /proc/$(pidof containerd | cut -d" " -f1)/cgroup'
+if inside "$of_docker" | grep -q kubernetes; then
+  broke "k3s took Docker into its cgroup"
+else
+  passed "Docker is in its own cgroup"
+fi
+
+# 2. kubelet goes by what it was told: it deletes no images, however full the disk is.
+settings=$(k get --raw /api/v1/nodes/hidecore/proxy/configz)
+case $settings in
+  *'"imageGCHighThresholdPercent":100'*) passed "kubelet deletes no images" ;;
+  *) broke "kubelet would delete images" ;;
+esac
+case $settings in
+  *'"evictionHard":{"memory.available":"50Mi"}'*) passed "a full disk is no reason to end pods" ;;
+  *) broke "kubelet ends pods for something else than memory" ;;
+esac
+
+# 3. An image that was just built runs without a registry, and so does the next one.
+k create namespace "$name" >/dev/null
+answer() {
+  printf 'FROM %s\nCMD ["sh", "-c", "echo %s; exec sleep 1000"]\n' "$small" "$1" |
+    docker build -q -t "$name" - >/dev/null
+  in_ours delete pod built --ignore-not-found --now >/dev/null 2>&1
+  in_ours run built --image "$name" >/dev/null
+  in_ours wait pod built --for condition=Ready --timeout 120s >/dev/null 2>&1 || true
+  in_ours logs built 2>/dev/null || true
+}
+for try in $(seq 30); do
+  k --namespace "$name" get serviceaccount default >/dev/null 2>&1 && break
+  sleep 1
+done
+is "an image that was built here runs in a pod" "$(answer one)" one
+is "built again, the new one runs" "$(answer two)" two
+
+# 4. A service answers from another pod by its name, and a policy holds.
+in_ours apply -f - >/dev/null <<IN
+apiVersion: v1
+kind: Pod
+metadata: {name: server, labels: {app: server}}
+spec:
+  containers:
+  - name: a
+    image: $small
+    command: [nc, -lk, -p, "80", -e, sh, -c, 'while read -r l && [ "\${#l}" -gt 1 ]; do :; done; printf "HTTP/1.0 200 OK\r\n\r\nhello\n"']
+---
+apiVersion: v1
+kind: Service
+metadata: {name: server}
+spec: {selector: {app: server}, ports: [{port: 80}]}
+IN
+in_ours wait pod server --for condition=Ready --timeout 120s >/dev/null 2>&1 || true
+ask() { in_ours exec built -- wget -q -T 3 -O - http://server 2>/dev/null || echo nothing; }
+# The first name may be asked for before the names' own pod is there.
+for try in $(seq 20); do
+  answer=$(ask)
+  [ "$answer" = nothing ] || break
+  sleep 2
+done
+is "a service answers by its name" "$answer" hello
+in_ours apply -f - >/dev/null <<'IN'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: nobody}
+spec: {podSelector: {matchLabels: {app: server}}, policyTypes: [Ingress]}
+IN
+sleep 5
+is "a policy keeps others out" "$(ask)" nothing
+in_ours delete networkpolicy nobody >/dev/null
+
+# 5. Off, nothing of it is left, and what else runs goes on.
+docker run -d --name "$name" --restart no "$small" sleep 1000 >/dev/null
+docker_before=$(inside 'pidof dockerd')
+hidecore kubernetes off --yes >/dev/null
+is "Docker goes on" "$(inside 'pidof dockerd')" "$docker_before"
+is "and so do its containers" "$(docker inspect -f '{{.State.Running}}' "$name")" true
+is "no pod is left" "$(docker ps -aq --filter label=io.kubernetes.pod.uid | wc -l | tr -d ' ')" 0
+is "no process is left" "$(inside 'pidof k3s | wc -w' | tr -d ' ')" 0
+left=$(inside 'nsenter -t 1 -m -- /usr/sbin/iptables-save; ip link' |
+  grep -cE 'KUBE-|FLANNEL|cni0|hidecore-k8s' || true)
+is "no rule and no link is left" "$left" 0
+
+# 6. On again, it is as it was.
+hidecore kubernetes on >/dev/null
+in_ours wait pod server --for condition=Ready --timeout 180s >/dev/null 2>&1 || true
+is "on again, the pods come back" "$(in_ours get pod server -o jsonpath='{.status.phase}')" Running
+
+exit "$failed"

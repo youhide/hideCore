@@ -17,6 +17,7 @@ use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, KernelRecord, MAX_DATAGRAM,
     MemInfo, Protocol, STREAM_PORT, StreamTarget, datagram_header,
 };
+use hidecore_core::kubernetes::{API_PORT, Cluster, State};
 use hidecore_core::machine::{NewMachine, Progress, Session};
 use hidecore_core::protocol::{FrameDecoder, encode};
 use hidecore_core::volumes::{VolumeJob, VolumeReply};
@@ -28,11 +29,15 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 use crate::door::{Listener, Stream};
+use crate::kubernetes::Kubernetes;
 use crate::machine::{self, All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
 use crate::{
     binfmt, costs, environment, events, hold, init, limits, network, ports, replaced, trust,
 };
+
+/// How long a connection to the cluster's API waits for one that is starting.
+const API_PATIENCE: Duration = Duration::from_secs(60);
 
 /// What the agent keeps between requests.
 #[derive(Default)]
@@ -42,6 +47,7 @@ struct Agent {
     /// Memory held by [`HostMessage::Allocate`] until [`HostMessage::Free`].
     held: Mutex<Vec<Vec<u8>>>,
     machines: Arc<Machines>,
+    kubernetes: Arc<Kubernetes>,
 }
 
 pub fn main() -> ExitCode {
@@ -110,6 +116,7 @@ fn start_system(agent: &Agent) {
         if let Err(error) = agent.machines.load() {
             log!("machines: {error}");
         }
+        agent.kubernetes.look();
     }
 }
 
@@ -174,14 +181,14 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
             }
         }
     });
-    let machines = agent.machines.clone();
+    let (machines, kubernetes) = (agent.machines.clone(), agent.kubernetes.clone());
     tokio::spawn(async move {
         loop {
             match streams.accept().await {
                 Ok(stream) => {
-                    let machines = machines.clone();
+                    let (machines, kubernetes) = (machines.clone(), kubernetes.clone());
                     tokio::spawn(async move {
-                        if let Err(error) = forward(stream, machines).await {
+                        if let Err(error) = forward(stream, machines, kubernetes).await {
                             log!("stream: {error}");
                         }
                     });
@@ -217,7 +224,11 @@ async fn refused(what: &str, error: &std::io::Error) {
 }
 
 /// One stream: its target, then bytes both ways until either side closes.
-async fn forward(mut stream: Stream, machines: Arc<Machines>) -> std::io::Result<()> {
+async fn forward(
+    mut stream: Stream,
+    machines: Arc<Machines>,
+    kubernetes: Arc<Kubernetes>,
+) -> std::io::Result<()> {
     let mut decoder = FrameDecoder::new();
     let mut buffer = vec![0; 4096];
     let target = loop {
@@ -330,8 +341,76 @@ async fn forward(mut stream: Stream, machines: Arc<Machines>) -> std::io::Result
         StreamTarget::Session { session } => begin(stream, early, session, machines).await?,
         StreamTarget::Asked { id } => answer_ask(stream, early, id, machines).await?,
         StreamTarget::Ssh { machine } => begin_ssh(stream, early, machine, machines).await?,
+        StreamTarget::Kubernetes { places } => {
+            turn_on_kubernetes(stream, places, kubernetes).await?;
+        }
+        StreamTarget::KubernetesApi => {
+            let mut state = kubernetes.watch();
+            // The request may be what woke the VM: the host turns the cluster on meanwhile.
+            let on = state.wait_for(|cluster| cluster.state == State::On);
+            let on = tokio::time::timeout(API_PATIENCE, on).await;
+            on.map_err(std::io::Error::other)?
+                .map_err(std::io::Error::other)?;
+            let tcp = tokio::net::TcpStream::connect(("127.0.0.1", API_PORT)).await?;
+            tcp.set_nodelay(true)?;
+            hidecore_stream::relay(tcp, early_first(early, stream)).await?;
+        }
     }
     Ok(())
+}
+
+/// Turns the cluster on and says how it goes. Whoever asked leaves to give it up.
+async fn turn_on_kubernetes(
+    stream: Stream,
+    places: Vec<String>,
+    kubernetes: Arc<Kubernetes>,
+) -> std::io::Result<()> {
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let gone = Arc::new(tokio::sync::Notify::new());
+    let turning = tokio::spawn({
+        let gone = gone.clone();
+        async move {
+            let say = |progress| {
+                let _ = tell.send(progress);
+            };
+            let on = kubernetes.turn_on(places, say, gone.notified()).await;
+            let _ = tell.send(match on {
+                Ok(()) => Progress::Done,
+                Err(error) => Progress::Failed {
+                    message: error.to_string(),
+                },
+            });
+        }
+    });
+    let result = carry_progress(&mut reader, &mut writer, &mut told).await;
+    // Kept for one that comes to wait a moment later.
+    gone.notify_one();
+    let _ = turning.await;
+    result
+}
+
+/// Passes on what is told, until there is no more of it or the host leaves.
+async fn carry_progress(
+    reader: &mut (impl tokio::io::AsyncRead + Unpin),
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+    told: &mut tokio::sync::mpsc::UnboundedReceiver<Progress>,
+) -> std::io::Result<()> {
+    let mut more = [0];
+    loop {
+        tokio::select! {
+            progress = told.recv() => {
+                let Some(progress) = progress else { return Ok(()) };
+                let frame = encode(&progress).map_err(std::io::Error::other)?;
+                writer.write_all(&frame).await?;
+            }
+            read = reader.read(&mut more) => {
+                if !matches!(read, Ok(1..)) {
+                    return Ok(());
+                }
+            }
+        }
+    }
 }
 
 /// Makes a machine and says how it goes. Whoever asked leaves to give it up.
@@ -363,23 +442,7 @@ async fn make_machine(
             .await;
         }
     });
-    let mut more = [0];
-    let result = loop {
-        tokio::select! {
-            progress = told.recv() => {
-                let Some(progress) = progress else { break Ok(()) };
-                let frame = encode(&progress).map_err(std::io::Error::other)?;
-                if let Err(error) = writer.write_all(&frame).await {
-                    break Err(error);
-                }
-            }
-            read = reader.read(&mut more) => {
-                if !matches!(read, Ok(1..)) {
-                    break Ok(());
-                }
-            }
-        }
-    };
+    let result = carry_progress(&mut reader, &mut writer, &mut told).await;
     gone.store(true, Ordering::SeqCst);
     let _ = making.await;
     result
@@ -617,7 +680,7 @@ async fn connect_docker() -> std::io::Result<tokio::net::UnixStream> {
 
 /// The Docker environment's engine, once its containerd answers too: Docker
 /// takes connections before it starts it.
-async fn engine() -> std::io::Result<hidecore_guest::places::Engine> {
+pub async fn engine() -> std::io::Result<hidecore_guest::places::Engine> {
     connect_docker().await?;
     let engine = environment::engine()?;
     connect(&engine.containerd).await?;
@@ -664,10 +727,15 @@ async fn connection(
                 return pass_asks(stream, agent.machines.asks.follow()).await;
             }
             if message == HostMessage::Subscribe {
-                return feed(stream, running, agent.machines.watch()).await;
+                let cluster = agent.kubernetes.watch();
+                return feed(stream, running, agent.machines.watch(), cluster).await;
             }
             let power_off = message == HostMessage::PowerOff;
-            let reply = if power_off {
+            let reply = if let Some(answer) = of_kubernetes(&message, &agent).await {
+                answer.unwrap_or_else(|error| AgentMessage::Error {
+                    message: error.to_string(),
+                })
+            } else if power_off {
                 // Stopping the environments takes time: off the runtime.
                 let agent = agent.clone();
                 tokio::task::spawn_blocking(move || stop_services(&agent))
@@ -696,12 +764,30 @@ async fn connection(
     }
 }
 
+/// Does what `message` asks of the cluster, if that takes the runtime.
+async fn of_kubernetes(
+    message: &HostMessage,
+    agent: &Agent,
+) -> Option<std::io::Result<AgentMessage>> {
+    let done = |()| AgentMessage::Done;
+    Some(match message {
+        HostMessage::StopKubernetes => agent.kubernetes.turn_off().await.map(done),
+        HostMessage::DeleteKubernetes => agent.kubernetes.delete().await.map(done),
+        HostMessage::KubernetesRoom => {
+            let room = agent.kubernetes.room().await;
+            room.map(AgentMessage::KubernetesRoom)
+        }
+        _ => return None,
+    })
+}
+
 /// A subscription: what runs now and after every change, until the host
 /// hangs up.
 async fn feed(
     mut stream: Stream,
     mut running: watch::Receiver<ports::Running>,
     mut machines: watch::Receiver<All>,
+    mut cluster: watch::Receiver<Cluster>,
 ) -> std::io::Result<()> {
     loop {
         let current = running.borrow_and_update().clone();
@@ -714,12 +800,17 @@ async fn feed(
             sites: current.sites,
             folders: all.watched.folders.into_iter().collect(),
             machines: all.machines,
+            kubernetes: Cluster {
+                pods: current.pods,
+                ..cluster.borrow_and_update().clone()
+            },
         };
         let frame = encode(&message).map_err(std::io::Error::other)?;
         AsyncWriteExt::write_all(&mut stream, &frame).await?;
         let changed = tokio::select! {
             changed = running.changed() => changed,
             changed = machines.changed() => changed,
+            changed = cluster.changed() => changed,
         };
         if changed.is_err() {
             return Ok(());
@@ -730,6 +821,8 @@ async fn feed(
 /// Stops every service, the last started first: the environments before the
 /// network.
 fn stop_services(agent: &Agent) {
+    // It works on Docker, so it goes first.
+    agent.kubernetes.stop_with_the_engine();
     let services = std::mem::take(&mut *agent.services.lock().expect("never poisoned"));
     std::thread::scope(|scope| {
         // The machines meanwhile: they need nothing of Docker's.
@@ -868,6 +961,9 @@ fn handle(
                 paths: paths.filter(|path| engine.is_missing(path)).collect(),
             }
         }
+        HostMessage::KubernetesCredentials => AgentMessage::Kubernetes {
+            credentials: agent.kubernetes.credentials()?,
+        },
         HostMessage::KernelLog => AgentMessage::KernelLog {
             records: kernel_log()?,
         },
@@ -882,9 +978,14 @@ fn handle(
                 stderr,
             }
         }
-        // Answered by `connection`: one stops the machine, the other turns
-        // the connection into a feed.
-        HostMessage::PowerOff | HostMessage::Subscribe | HostMessage::Asks => AgentMessage::Done,
+        // Answered by `connection`: they stop the machine or the cluster, or turn the
+        // connection into a feed.
+        HostMessage::PowerOff
+        | HostMessage::Subscribe
+        | HostMessage::Asks
+        | HostMessage::StopKubernetes
+        | HostMessage::KubernetesRoom
+        | HostMessage::DeleteKubernetes => AgentMessage::Done,
     })
 }
 

@@ -1,0 +1,7 @@
+#!/bin/sh
+# This container may not lower oom_score_adj: drop it from the bundle.
+prev=; for a in "$@"; do [ "$prev" = --bundle ] && b=$a; prev=$a; done
+if [ -n "$b" ] && [ -f "$b/config.json" ]; then
+  jq -c 'if (.process.oomScoreAdj//0) < 0 then del(.process.oomScoreAdj) else . end' "$b/config.json" > "$b/c.new" && cat "$b/c.new" > "$b/config.json"; rm -f "$b/c.new"
+fi
+exec /usr/bin/runc "$@"

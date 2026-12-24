@@ -393,7 +393,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       ([ADR 0036](adr/0036-runc-stays-the-oci-runtime.md)).
 - [ ] Snapshots and clones, of machines first and then of volumes
       ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)).
-- [ ] Kubernetes (k3s) as an environment, off until asked for.
+- [ ] Kubernetes (k3s) as an environment, off until asked for
+      ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)).
 - [ ] Remote engines over SSH, in the app and through a context of their own. hideOS's
       computers (M10) need them.
 - [ ] Windows of graphical Linux programs, shown on the host.

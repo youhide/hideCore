@@ -203,7 +203,7 @@ pub async fn ask<B: Backend>(engine: &Arc<Engine<B>>, message: HostMessage) -> i
     answer(agent, message).await
 }
 
-async fn answer(mut agent: Agent, message: HostMessage) -> io::Result<()> {
+pub async fn answer(mut agent: Agent, message: HostMessage) -> io::Result<()> {
     agent.send(&message).await?;
     match agent.next().await? {
         AgentMessage::Done => Ok(()),

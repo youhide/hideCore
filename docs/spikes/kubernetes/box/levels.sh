@@ -1,0 +1,2 @@
+# levels.sh: which controllers each cgroup above the box has, and hands on
+cd /sys/fs/cgroup; for g in . user.slice user.slice/user-1000.slice user.slice/user-1000.slice/user@1000.service user.slice/user-1000.slice/user@1000.service/app.slice user.slice/user-1000.slice/user@1000.service/app.slice/hidecore.service user.slice/user-1000.slice/user@1000.service/app.slice/hidecore.service/box; do echo "$(basename $g): has $(cat $g/cgroup.controllers) | hands on $(cat $g/cgroup.subtree_control)"; done; systemctl show user@1000.service -p DelegateControllers
