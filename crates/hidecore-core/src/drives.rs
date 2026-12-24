@@ -127,6 +127,15 @@ pub fn translate_request(body: &mut Value, holds: Holds) -> bool {
     })
 }
 
+/// Asks for the folders in the body of a request by other names, all of them paths in the
+/// box. `name` has none for one that is to stay. `false` if all did.
+pub fn rename(body: &mut Value, holds: Holds, name: &dyn Fn(&str) -> Option<String>) -> bool {
+    each(body, holds, name, &|bind| {
+        let end = bind.find(':')?;
+        Some(name(&bind[..end])? + &bind[end..])
+    })
+}
+
 /// Translates the body of an answer. `false` if nothing in it had to be.
 pub fn translate_answer(body: &mut Value, holds: Holds) -> bool {
     each(body, holds, &out_of_box, &|bind| {
@@ -329,6 +338,32 @@ mod tests {
         // It has nothing more to translate.
         assert!(!translate_request(&mut body, Holds::Container));
         assert_eq!(body, expected);
+    }
+
+    #[test]
+    fn folders_by_other_names() {
+        let name = |path: &str| {
+            let rest = path.strip_prefix("/mnt/c/SHOP")?;
+            Some(format!("/mnt/c/shop{rest}"))
+        };
+        let mut body = json!({ "HostConfig": {
+            "Binds": ["/mnt/c/SHOP/src:/mnt/c/SHOP:ro", "/mnt/c/shop:/app", "data:/data"],
+            "Mounts": [{ "Type": "bind", "Source": "/mnt/c/SHOP", "Target": "/x" }],
+        }});
+        assert!(rename(&mut body, Holds::Container, &name));
+        let binds = json!([
+            "/mnt/c/shop/src:/mnt/c/SHOP:ro",
+            "/mnt/c/shop:/app",
+            "data:/data"
+        ]);
+        assert_eq!(body["HostConfig"]["Binds"], binds);
+        assert_eq!(body["HostConfig"]["Mounts"][0]["Source"], "/mnt/c/shop");
+        assert!(!rename(&mut body, Holds::Container, &name));
+
+        let options = json!({ "o": "bind", "device": "/mnt/c/SHOP" });
+        let mut body = json!({ "Name": "code", "DriverOpts": options });
+        assert!(rename(&mut body, Holds::Volume, &name));
+        assert_eq!(body["DriverOpts"]["device"], "/mnt/c/shop");
     }
 
     #[test]

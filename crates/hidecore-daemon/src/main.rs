@@ -87,6 +87,7 @@ mod run {
     use hidecore_platform::ipc::{self, Listener};
     use tokio::sync::Notify;
 
+    use crate::api::Reads;
     use crate::commands::Commands;
     use crate::engine::Engine;
     use crate::host::Host;
@@ -142,7 +143,13 @@ mod run {
             paths.control_socket.display()
         );
         let refuse = unshared::refuse(&engine, Rule::new(config.clone(), paths.clone()));
-        tokio::spawn(docker::serve(docker_socket, engine.clone(), Some(refuse)));
+        let folders = os::Folders::new(&config, &paths);
+        let reads = Reads {
+            name: Some(Arc::new(move |path| folders.by_its_share(path))),
+            refuse: Some(refuse),
+            ..Reads::default()
+        };
+        tokio::spawn(docker::serve(docker_socket, engine.clone(), reads));
         tokio::spawn(docker::watch(docker_watch_socket, engine.clone()));
         let quit = Arc::new(Notify::new());
         let folders = os::Folders::new(&config, &paths);

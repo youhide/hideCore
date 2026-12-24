@@ -42,6 +42,10 @@ impl Folders {
         path.to_owned()
     }
 
+    pub fn by_its_share(&self, _: &str) -> Option<String> {
+        None
+    }
+
     pub fn every(&self, folders: &[PathBuf]) -> Vec<String> {
         let folders = folders.iter();
         folders

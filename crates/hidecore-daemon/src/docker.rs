@@ -15,20 +15,16 @@ use hidecore_core::protocol::encode;
 use hidecore_platform::ipc::{Listener, Stream};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 
-use crate::api::{self, Reads, Refuse};
+use crate::api::{self, Reads};
 use crate::engine::{Backend, Engine};
 
-pub async fn serve<B: Backend>(
-    mut listener: Listener,
-    engine: Arc<Engine<B>>,
-    unshared: Option<Refuse>,
-) {
+pub async fn serve<B: Backend>(mut listener: Listener, engine: Arc<Engine<B>>, reads: Reads) {
     loop {
         match listener.accept().await {
             Ok(client) => {
-                let (engine, unshared) = (engine.clone(), unshared.clone());
+                let (engine, reads) = (engine.clone(), reads.clone());
                 tokio::spawn(async move {
-                    if let Err(error) = forward(client, &engine, unshared).await {
+                    if let Err(error) = forward(client, &engine, reads).await {
                         log!("docker connection: {error}");
                     }
                 });
@@ -65,11 +61,11 @@ pub async fn watch<B: Backend>(mut listener: Listener, engine: Arc<Engine<B>>) {
 async fn forward<B: Backend>(
     client: Stream,
     engine: &Arc<Engine<B>>,
-    unshared: Option<Refuse>,
+    reads: Reads,
 ) -> io::Result<()> {
     let _activity = engine.activity();
     match engine.connect(STREAM_PORT).await {
-        Ok(guest) => carry(client, guest, unshared).await,
+        Ok(guest) => carry(client, guest, reads).await,
         Err(error) => {
             // One that only looked whether somebody listens needs no answer.
             let _ = refuse(client, &error).await;
@@ -150,7 +146,7 @@ async fn observe<B: Backend>(client: Stream, engine: &Arc<Engine<B>>) -> io::Res
         return Ok(());
     };
     tokio::select! {
-        result = carry(client, guest, None) => match result {
+        result = carry(client, guest, Reads::default()) => match result {
             // The guest went away while it powered off.
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(()),
             result => result,
@@ -159,14 +155,10 @@ async fn observe<B: Backend>(client: Stream, engine: &Arc<Engine<B>>) -> io::Res
     }
 }
 
-async fn carry(client: Stream, mut guest: Stream, unshared: Option<Refuse>) -> io::Result<()> {
+async fn carry(client: Stream, mut guest: Stream, reads: Reads) -> io::Result<()> {
     guest
         .write_all(&encode(&StreamTarget::Docker).map_err(io::Error::other)?)
         .await?;
-    let reads = Reads {
-        translate: cfg!(windows),
-        refuse: unshared,
-    };
     if reads.translate || reads.refuse.is_some() {
         return relay(read(client, reads), guest).await;
     }
@@ -224,7 +216,7 @@ mod tests {
         tokio::spawn(serve(
             Listener::bind(&socket).expect("binds"),
             engine.clone(),
-            None,
+            Reads::default(),
         ));
 
         let mut client = ipc::connect(&socket).await.expect("connects");
@@ -268,7 +260,7 @@ mod tests {
         let connect = || {
             let (client, server) = ipc::pair().expect("a pair");
             let engine = engine.clone();
-            tokio::spawn(async move { forward(server, &engine, None).await });
+            tokio::spawn(async move { forward(server, &engine, Reads::default()).await });
             client
         };
         let why = r#"{"message":"hideCore could not start its engine: no \"mount\" here"}"#;
