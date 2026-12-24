@@ -10,6 +10,7 @@ use hidecore_core::model::EngineState;
 
 use crate::daemon::{self, Start};
 use crate::pane;
+use crate::scroll_bar;
 use crate::store::Store;
 use crate::theme::Colors;
 use crate::widgets::{Tone, button, dot, late, spinner, strip};
@@ -19,6 +20,7 @@ pub fn state(snapshot: &Snapshot, start: &Start) -> (&'static str, Mood) {
     if let Some(far) = &snapshot.far {
         return match far.connection {
             State::Connecting => ("Connecting", Mood::Going),
+            State::Asking(_) => ("Waits for you", Mood::Waiting),
             State::Connected if snapshot.problem.is_some() => ("Trouble", Mood::Bad),
             State::Connected => ("Connected", Mood::Good),
             State::Away(_) => ("Out of reach", Mood::Waiting),
@@ -81,8 +83,12 @@ pub fn footer(store: &Entity<Store>, cx: &App) -> impl IntoElement + use<> {
                 .text_color(colors.muted)
                 .min_w_0()
                 .child(dot(mood, colors))
-                .child(text)
-                .children(far.map(|name| pane::elsewhere(&name, colors))),
+                .child(div().flex_none().child(text))
+                // As much of the name as there is room for.
+                .children(far.map(|name| {
+                    let name = pane::elsewhere(&name, colors);
+                    name.flex_initial().min_w_0()
+                })),
         )
         .when(asleep, |footer| {
             footer.child(button("wake", "Wake", colors).on_click(wake(store)))
@@ -139,12 +145,19 @@ fn not_there(store: &Entity<Store>, far: &Far, cx: &App) -> Option<AnyElement> {
     let colors = Colors::get(cx);
     let snapshot = store.read(cx).snapshot();
     let name = &far.name;
+    if let State::Asking(_) = &far.connection {
+        // Its answer goes before the lists.
+        let asked = store.read(cx).asked().cloned();
+        let asked = asked.map(|asked| div().w_full().max_w(px(520.)).child(asked));
+        let page = div().flex().justify_center().p_8().children(asked);
+        return Some(scroll_bar::page("question", "Question", page).into_any_element());
+    }
     if snapshot.loaded {
         // The lists stay as last seen, under a line that says so.
         return None;
     }
     let (title, text) = match &far.connection {
-        State::Connecting => {
+        State::Connecting | State::Asking(_) => {
             return Some(waiting(format!("Connecting to {name}"), "", colors));
         }
         State::Connected => match &snapshot.problem {
@@ -199,6 +212,8 @@ pub fn lost(store: &Entity<Store>, cx: &App) -> Option<impl IntoElement + use<>>
     let seen = show::ago(seen, pane::now());
     let why = match &far.connection {
         State::Connecting => "Connecting again.".to_owned(),
+        // The question is under it, in the place of the list.
+        State::Asking(_) => return None,
         State::Connected => return None,
         State::Away(why) => why.clone(),
         State::Stuck(why) => why.to_string(),

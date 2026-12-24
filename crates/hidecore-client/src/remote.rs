@@ -3,7 +3,8 @@
 //! One `ssh` for each engine carries everything: it finds the engine's socket over there,
 //! forwards it to one in a folder of the user's alone, and ends with this program. hideCore
 //! keeps no key and no password, writes nothing in `~/.ssh`, and listens on no network.
-//! A server that `ssh` does not know is refused, whatever the user's settings say.
+//! What `ssh` asks, the user answers, in hideCore's window or in a terminal. A server that it
+//! does not know is always asked about, whatever the user's settings say.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -11,7 +12,10 @@ use std::path::PathBuf;
 use hidecore_core::paths::Paths;
 
 #[cfg(unix)]
+mod desk;
+#[cfg(unix)]
 mod keep;
+mod question;
 #[cfg(unix)]
 mod tunnel;
 #[cfg(all(test, target_os = "linux"))]
@@ -19,7 +23,10 @@ mod tunnel;
 mod with_a_server;
 
 #[cfg(unix)]
+pub use desk::help;
+#[cfg(unix)]
 pub use keep::Remote;
+pub use question::{About, Answer, Key, LONGEST, Question};
 #[cfg(unix)]
 pub(crate) use tunnel::Place;
 
@@ -174,6 +181,8 @@ fn is_plain_path(path: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     Connecting,
+    /// `ssh` needs an answer to go on.
+    Asking(Question),
     /// Docker answers.
     Connected,
     /// It cannot be reached. That is tried again by itself.
@@ -188,8 +197,13 @@ pub enum Stuck {
     Unknown,
     /// The server has another key than the one `ssh` has. Somebody may be in between.
     Changed(String),
-    /// The server does not let the user in without a question.
+    /// The server does not let the user in.
     Refused(String),
+    /// The user gave up what was asked.
+    Closed,
+    /// Something will be asked, so that waits until the user connects. With why the last
+    /// connection ended, if there was one.
+    Asks(Option<String>),
     /// There is a socket, and the user may not open it.
     Denied(String),
     /// The server is there, and no Docker.
@@ -200,7 +214,10 @@ pub enum Stuck {
 impl Stuck {
     /// Whether `ssh` in a terminal can ask what it has to ask.
     pub fn is_for_a_terminal(&self) -> bool {
-        matches!(self, Self::Unknown | Self::Refused(_))
+        matches!(
+            self,
+            Self::Unknown | Self::Refused(_) | Self::Closed | Self::Asks(_)
+        )
     }
 }
 
@@ -208,8 +225,8 @@ impl fmt::Display for Stuck {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::Unknown => f.write_str(
-                "SSH does not know this computer yet. Connect to it in a terminal, compare the \
-                 key that it shows with the server's own, and say yes there.",
+                "SSH does not know this computer yet, and its key was not accepted. Compare it \
+                 with the server's own, and say yes to it here or in a terminal.",
             ),
             Self::Changed(said) => write!(
                 f,
@@ -217,11 +234,18 @@ impl fmt::Display for Stuck {
                  again, or somebody may be in between. hideCore does not connect until SSH \
                  trusts it. SSH says: {said}"
             ),
-            Self::Refused(said) => write!(
-                f,
-                "The server did not let SSH in without a question. Keys in an SSH agent work \
-                 here; a passphrase, a password or a code is not asked for yet. SSH says: {said}"
-            ),
+            Self::Refused(said) => {
+                write!(f, "The server did not let SSH in. SSH says: {said}")
+            }
+            Self::Closed => f.write_str("What SSH asked was closed without an answer."),
+            Self::Asks(ended) => {
+                if let Some(why) = ended.as_ref().filter(|why| !why.is_empty()) {
+                    write!(f, "{why} ")?;
+                }
+                f.write_str(
+                    "SSH has something to ask before it connects, so hideCore waits for you.",
+                )
+            }
             Self::Denied(path) => write!(
                 f,
                 "Docker is there, and the user of this connection may not use it ({path})."

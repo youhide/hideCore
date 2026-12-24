@@ -48,7 +48,7 @@ use crate::model::{
     Condition, Container, ContainerState, Details, Image, Network, Project, Usage, Volume, array,
     leave_projects,
 };
-use crate::remote::{Address, State as Connection};
+use crate::remote::{Address, Answer, State as Connection};
 #[cfg(unix)]
 use crate::remote::{Place as Folder, Remote};
 use crate::shell;
@@ -360,6 +360,21 @@ impl Live {
         #[cfg(unix)]
         if let Some((remote, _)) = &self.remote {
             remote.again();
+        }
+    }
+
+    /// What the user says to a question of the connection's. With `None` they give it up.
+    #[cfg_attr(
+        windows,
+        expect(unused_variables, reason = "nothing connects there yet")
+    )]
+    pub fn answer(&self, id: u64, answer: Option<Answer>) {
+        #[cfg(unix)]
+        if let Some((remote, _)) = &self.remote {
+            match answer {
+                Some(answer) => remote.answer(id, answer),
+                None => remote.close(id),
+            }
         }
     }
 

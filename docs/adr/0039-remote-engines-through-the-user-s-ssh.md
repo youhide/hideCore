@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-23
-- **Amended:** 2026-12-24, with steps 1 to 4 and 6 built. [What differs](#as-built) from the text below.
+- **Amended:** 2026-12-24, with steps 1 to 6 built. [What differs](#as-built) from the text below.
 
 ## Context
 
@@ -171,16 +171,36 @@ Each is useful by itself.
 
 ## As built
 
-Steps 1 to 4 and 6 are there. Where this says something else than the text above, this holds.
+Steps 1 to 6 are there. Where this says something else than the text above, this holds.
 
 - **It is off until the user sets one up, in Settings,** under "Other computers". There every context over
   `ssh://` is listed with a switch, and Add. Only one that is switched on is in the sidebar, and without any
   the app has no trace of this: nothing is read, and no `ssh` runs. A context that others made is
   therefore not in the sidebar by itself. The names that are switched on are the app's own (`app.json`).
-- **Nothing is asked in the app yet, so nothing is accepted there.** `ssh` runs with `BatchMode` and
-  `StrictHostKeyChecking yes`: an unknown computer is refused, also where the user's file would accept it, and so
-  is one with another key. Where a person has to decide, a button opens the user's own `ssh` in their terminal.
-  The app tries again when they come back to it.
+- **`ssh` asks in the app** (step 5), on the page of the server that is being connected, or in Settings under the
+  address that is being added:
+  - *Who calls.* `SSH_ASKPASS` is the app's own program, not `hidecore`: it is always there, and of the same version. A
+    variable names a socket, and another a random word made for this connection. The socket is in the
+    connection's folder, 0700, and is there only while `ssh` logs in. A caller without the word is hung up
+    on, and the user sees nothing of it.
+  - *An unknown key* is shown with the server's name, the kind of key and the fingerprint. No button is chosen
+    beforehand, Enter and Space do not say yes, and "Trust This Server" does nothing in its first 0.7 seconds on the
+    screen, so that a click meant for something else cannot hit it. `ssh` writes `known_hosts`. We
+    ask for `StrictHostKeyChecking ask`, also at a jump host, so a file that accepts new keys does not do it here.
+  - *A changed key* is refused by `ssh` without a question. The app says so, and offers only to try again.
+  - *Words of `ssh` or the server* are in a frame that says whose they are, without control characters. What begins with
+    the `(user@host)` that `ssh` puts before a server's words is only ever a question for a secret, whatever it says. So a
+    server cannot make one look like the question about a key. (`ssh` does that since 8.5.)
+  - *Any other question for yes or no* is answered with no, such as a key that differs from the one known for the
+    address. The terminal is there for those.
+  - *An answer* is typed as dots, cannot be copied, and goes to `ssh` through the socket and a pipe: in no argument, no
+    variable, no file and no log. Its memory is wiped when it was handed over.
+  - *Closing a question* ends `ssh` before its helper, so that no empty password is tried.
+  - *Only an attempt that the user began asks.* One that the app makes by itself, and meets a question, waits for the
+    user. So does a lost connection whose login needed something typed or touched.
+  - *Connect in a Terminal* is beside every question, and opens the user's own `ssh`. The app tries again when
+    they come back to it.
+  - There is no `BatchMode` in our settings. Who has it in their own file is asked nothing, and is told so.
 - **Our values reach jump hosts too.** They are in a file made for the connection, which then includes the
   user's. `ssh` takes the first value it finds and gives the same file to the jump host's `ssh`. So nothing has to be
   said about a jump host before connecting, as section 2 has it.
@@ -255,7 +275,8 @@ Steps 1 to 4 and 6 are there. Where this says something else than the text above
 
 - What `ssh NAME` reaches, hideCore reaches, with nothing to set up on the server.
 - A context that others made by hand is in the app at once, and one made in the app works without it.
-- hideCore depends on the `ssh` of the system: 8.4 or later for the questions, by way of `DISPLAY` before that.
+- hideCore depends on the `ssh` of the system: 8.4 or later for the questions. An older one asks nothing, and is
+  refused by servers that need an answer.
 - `live.rs` no longer has one engine with one kind of state. That is the largest part of the work.
 - An agent that only a shell's startup file names is not known to an app that was not started there. A key in
   such an agent is then asked for by its passphrase. `IdentityAgent` in `~/.ssh/config` works in both.

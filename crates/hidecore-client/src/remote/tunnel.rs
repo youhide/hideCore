@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant};
 use hidecore_platform::files;
 use hidecore_platform::ipc::BlockingStream as Socket;
 
+use super::desk::Desk;
+use super::question::{About, Answer};
 use super::{Address, Stuck, is_plain_path};
 use crate::answer::{self, shown};
 
@@ -34,16 +37,19 @@ const LOOK: Duration = Duration::from_millis(50);
 const CONTROL: &str = "./control";
 const DOCKER: &str = "./docker.sock";
 const SETTINGS: &str = "ssh_config";
+const QUESTIONS: &str = "questions";
 
 /// What holds for every computer on the way. `ssh` goes by the first value it finds, so
 /// these come before the user's; and it hands the file to the `ssh` that it starts for a jump
 /// host, which gets none of the options of its command line.
 const ALWAYS: &str = "\
 # hideCore's, for its connections to other computers. Made anew for each.
-BatchMode yes
-StrictHostKeyChecking yes
+StrictHostKeyChecking ask
+CheckHostIP no
 UpdateHostKeys no
 VerifyHostKeyDNS no
+FingerprintHash sha256
+VisualHostKey no
 ForwardAgent no
 ForwardX11 no
 Tunnel no
@@ -65,6 +71,17 @@ pub struct Place {
     folder: PathBuf,
     /// The user's settings, and the computer's.
     settings: Vec<PathBuf>,
+    /// What `ssh` runs to ask something.
+    helper: PathBuf,
+}
+
+/// How it is with who wants a connection, while it is being made.
+pub enum Wish {
+    Goes,
+    /// The user has a question to answer, which takes as long as it takes.
+    Asks,
+    /// Nobody wants it any more, or not like this.
+    Ends(Trouble),
 }
 
 /// Why there is no connection.
@@ -94,7 +111,18 @@ impl Place {
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let folder = within.join(format!("{}-{number}", std::process::id()));
         files::new_private_folder(&folder)?;
-        Ok(Self { folder, settings })
+        Ok(Self {
+            folder,
+            settings,
+            helper: ourselves()?,
+        })
+    }
+
+    /// With another program for the questions than this one.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn helped_by(mut self, helper: PathBuf) -> Self {
+        self.helper = helper;
+        self
     }
 
     /// The engine's socket while there is a connection.
@@ -105,14 +133,12 @@ impl Place {
     fn command(&self) -> Command {
         let mut command = Command::new("ssh");
         command.current_dir(&self.folder).env("PATH", path());
-        // A question would come from no window of hideCore's.
-        command.env("SSH_ASKPASS_REQUIRE", "never");
         command
     }
 
     /// What an earlier connection left, and the settings.
     fn prepare(&self) -> io::Result<()> {
-        for name in ["control", "docker.sock", SETTINGS] {
+        for name in ["control", "docker.sock", QUESTIONS, SETTINGS] {
             match fs::remove_file(self.folder.join(name)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
@@ -134,6 +160,14 @@ impl Drop for Place {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.folder);
     }
+}
+
+/// This program, also after it was replaced by a newer one.
+fn ourselves() -> io::Result<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return Ok(format!("/proc/{}/exe", std::process::id()).into());
+    }
+    std::env::current_exe()
 }
 
 /// Where programs are that the user's settings may name, such as one for the way to the
@@ -173,6 +207,9 @@ pub struct Tunnel {
     ended: Arc<AtomicBool>,
     said: Arc<Mutex<Vec<u8>>>,
     there: There,
+    /// While it logs in. It goes after `ssh`, which would take the end of a question for an
+    /// empty answer, and send that to the server.
+    desk: Option<Desk>,
 }
 
 /// What the other computer said of its Docker.
@@ -185,17 +222,22 @@ pub struct There {
 }
 
 impl Tunnel {
-    /// Returns once Docker answers through it. It is given up when nobody `wants` it any
-    /// more. `ended` is called when it ends by itself.
+    /// Returns once Docker answers through it, or when the `wish` for it ends. `ask` gets
+    /// what `ssh` asks, and whether it still does. `ended` is called when it ends by itself.
     pub fn open(
         place: &Place,
         address: &Address,
-        wants: impl Fn() -> bool,
+        wish: impl Fn() -> Wish,
+        ask: impl Fn(About, &dyn Fn() -> bool) -> Option<Answer> + Send + 'static,
         ended: impl FnOnce() + Send + 'static,
     ) -> Result<Self, Trouble> {
         place.prepare()?;
-        let mut ssh = place
-            .command()
+        let desk = Desk::open(&place.folder.join(QUESTIONS), ask)?;
+        let mut ssh = place.command();
+        desk.serve(&mut ssh, &place.helper);
+        let mut ssh = ssh
+            // With what it starts for the way, it is ended together.
+            .process_group(0)
             .args(["-F", SETTINGS, "-T"])
             // The user's for this server, for a person at a shell. A port that is taken
             // would end ours.
@@ -222,6 +264,7 @@ impl Tunnel {
             ended: Arc::default(),
             said: Arc::default(),
             there: There::default(),
+            desk: Some(desk),
         };
         let said = tunnel.said.clone();
         let errors = errors.expect("piped");
@@ -248,24 +291,35 @@ impl Tunnel {
         let _ = (tunnel.hold.as_mut().expect("piped"))
             .write_all(format!("asked='{asked}'\n{FIND}").as_bytes());
 
-        let until = Instant::now() + FOUND;
+        let mut until = Instant::now() + FOUND;
+        let mut last = Instant::now();
         let mut has_command = true;
         let word = loop {
-            match told.recv_timeout(LOOK) {
+            let word = told.recv_timeout(LOOK);
+            let since = last.elapsed();
+            last = Instant::now();
+            let wish = wish();
+            if let Wish::Asks = wish {
+                until += since;
+            }
+            match word {
                 Ok(word) if word == "without" => has_command = false,
                 Ok(word) => break word,
                 Err(RecvTimeoutError::Disconnected) => return Err(tunnel.why()),
-                Err(RecvTimeoutError::Timeout) if !wants() => {
-                    return Err(Trouble::Away(String::new()));
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Wish::Ends(trouble) = wish {
+                        return Err(trouble);
+                    }
+                    if Instant::now() > until {
+                        return Err(Trouble::Away(
+                            "The other computer did not say where Docker is.".to_owned(),
+                        ));
+                    }
                 }
-                Err(RecvTimeoutError::Timeout) if Instant::now() > until => {
-                    return Err(Trouble::Away(
-                        "The other computer did not say where Docker is.".to_owned(),
-                    ));
-                }
-                Err(RecvTimeoutError::Timeout) => {}
             }
         };
+        // It is in, and asks no more.
+        tunnel.desk = None;
         let socket = match word.split_once(' ') {
             // What it says goes into an argument of `ssh`, which reads some signs as its own.
             Some(("socket", path)) if is_plain_path(path) => path.to_owned(),
@@ -279,6 +333,7 @@ impl Tunnel {
         // By our socket alone, and no settings: the user's forwards would be asked for too.
         let forward = place
             .command()
+            .env("SSH_ASKPASS_REQUIRE", "never")
             .args(["-F", "none", "-S", CONTROL, "-O", "forward", "-L"])
             .arg(format!("{DOCKER}:{socket}"))
             .args(["--", "x"])
@@ -330,14 +385,20 @@ impl Tunnel {
 impl Drop for Tunnel {
     fn drop(&mut self) {
         self.hold = None;
-        let until = Instant::now() + ENDS;
+        // One that logs in does not look at that, and may go on to the next question.
+        let patience = match self.desk {
+            Some(_) => Duration::ZERO,
+            None => ENDS,
+        };
+        let until = Instant::now() + patience;
         while Instant::now() < until {
             if !matches!(self.ssh.try_wait(), Ok(None)) {
                 return;
             }
             thread::sleep(Duration::from_millis(5));
         }
-        let _ = self.ssh.kill();
+        let group = rustix::process::Pid::from_child(&self.ssh);
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
         let _ = self.ssh.wait();
     }
 }
@@ -362,7 +423,7 @@ fn reason(said: &str) -> Trouble {
     if has(&["IDENTIFICATION HAS CHANGED"]) {
         return Trouble::Stuck(Stuck::Changed(last));
     }
-    if has(&["host key is known for"]) {
+    if has(&["host key is known for", "Host key verification failed"]) {
         return Trouble::Stuck(Stuck::Unknown);
     }
     if has(&["Permission denied (", "Too many authentication failures"]) {

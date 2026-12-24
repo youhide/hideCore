@@ -6,6 +6,7 @@
 mod about;
 mod acknowledgements;
 mod activity;
+mod asked;
 #[cfg(not(target_os = "macos"))]
 mod at_login;
 mod builds;
@@ -154,6 +155,9 @@ fn has_a_screen() -> bool {
 }
 
 fn main() {
+    // For what `ssh` asks it runs this program, and that is no app.
+    #[cfg(unix)]
+    hidecore_client::remote::help();
     env_logger::init();
     #[cfg(target_os = "linux")]
     if std::env::args().any(|arg| arg == hidecore_core::autostart::LEAVE) {

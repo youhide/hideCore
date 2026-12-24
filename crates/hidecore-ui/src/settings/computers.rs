@@ -11,6 +11,7 @@ use hidecore_client::remote::{Address, State};
 use super::{Settings, about, line};
 use crate::engines;
 use crate::icons::Icon;
+use crate::scroll_bar;
 use crate::store::Store;
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::theme::Colors;
@@ -246,11 +247,18 @@ impl Settings {
         ));
         let mut buttons: Vec<AnyElement> = vec![cancel.into_any_element()];
         let mut words = None;
-        let is_going = matches!(state, Some((State::Connecting | State::Connected, _)));
+        let trying = adding.trying.as_ref();
+        let asked = trying.and_then(|trying| trying.store.read(cx).asked().cloned());
+        let is_going = matches!(
+            state,
+            Some((State::Connecting | State::Asking(_) | State::Connected, _))
+        );
         match state {
             Some((State::Connecting | State::Connected, _)) => {
                 words = Some(("Connecting…".to_owned(), colors.muted));
             }
+            // The question has its own words and buttons, below.
+            Some((State::Asking(_), _)) => {}
             Some((State::Away(why), _)) => words = Some((why, colors.bad)),
             Some((State::Stuck(why), trying)) => {
                 words = Some((why.to_string(), colors.bad));
@@ -286,10 +294,16 @@ impl Settings {
                 .child(div().min_w_0().child(text))
         });
         let words = words.unwrap_or_else(|| div().flex_1());
+        let fields = line()
+            .child(field(&adding.address))
+            .child(field(&adding.name));
+        if let Some(asked) = asked {
+            let show = scroll_bar::in_sight(&self.scroll, asked.read(cx).unseen());
+            let show = line().relative().child(show);
+            return vec![fields, show.child(asked)];
+        }
         vec![
-            line()
-                .child(field(&adding.address))
-                .child(field(&adding.name)),
+            fields,
             line().child(words).child(
                 div()
                     .flex()

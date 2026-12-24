@@ -60,6 +60,7 @@ nix = "0.31"
 rcgen = { version = "0.14.12", default-features = false, features = ["pem", "ring"] }
 rsa = { version = "0.10", default-features = false, features = ["pkcs1v15"] }
 rustix = "1"
+zeroize = "1.9.2"
 # On GPUI's own runtime: with Tokio's, all of zbus would want one.
 ksni = { version = "0.3.9", default-features = false, features = ["async-io"] }
 # ksni's.

@@ -15,6 +15,9 @@ testing = ["dep:hidecore-guest", "dep:tempfile"]
 name = "fake-daemon"
 required-features = ["testing"]
 
+[[example]]
+name = "asks"
+
 [dependencies]
 hidecore-core.workspace = true
 hidecore-grpc.workspace = true
@@ -27,6 +30,7 @@ sha2.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt"] }
 toml_edit.workspace = true
 yaml-rust2.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 hidecore-client = { path = ".", features = ["testing"] }

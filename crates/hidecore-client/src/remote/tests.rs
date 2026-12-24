@@ -8,14 +8,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use super::keep::Remote;
 use super::tunnel::Place;
-use super::{Address, State, Stuck};
+use super::{About, Address, Answer, Question, State, Stuck};
 use crate::docker::{Engine, Payload};
 use crate::live::{Action, Live};
 use crate::testing::Daemon;
@@ -67,8 +68,8 @@ impl Server {
         }
         let settings = format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\n\
-             PidFile none\nStrictModes no\nPasswordAuthentication no\nUsePAM no\n\
-             PermitRootLogin prohibit-password\n{more}\n",
+             PidFile none\nStrictModes no\nUsePAM no\n{more}\nPasswordAuthentication no\n\
+             PermitRootLogin prohibit-password\n",
             server.path("host"),
             server.path("user.pub"),
         );
@@ -152,7 +153,8 @@ impl Server {
         );
         let (tell, told) = mpsc::channel();
         let address = Address::parse(address).unwrap();
-        let remote = Remote::at(address, place.unwrap(), move |state| {
+        let place = place.unwrap().helped_by(helper());
+        let remote = Remote::at(address, place, move |state| {
             let _ = tell.send(state);
         });
         (remote.unwrap(), told)
@@ -177,6 +179,16 @@ impl Drop for Server {
             self.fall();
         }
     }
+}
+
+/// Stands for the app: this program is that of the tests. Cargo builds it with them, but
+/// not when only some are asked for.
+fn helper() -> PathBuf {
+    let ours = std::env::current_exe().unwrap();
+    let mut above = ours.ancestors().map(|folder| folder.join("examples/asks"));
+    above
+        .find(|path| path.is_file())
+        .expect("cargo build -p hidecore-client --example asks")
 }
 
 fn settled(told: &Receiver<State>) -> State {
@@ -239,7 +251,10 @@ fn docker_answers_through_it_and_is_there_again() {
 #[ignore = "needs root and sshd"]
 fn a_server_is_trusted_only_by_the_user() {
     let server = Server::start("");
-    let unknown = State::Stuck(Stuck::Unknown);
+    let is_asked = |address: &str| {
+        let state = server.comes_to(address);
+        matches!(&state, State::Asking(question) if matches!(question.about, About::Key(_)))
+    };
     // Also where the settings say that any will do, for the server or for one on the way.
     for lax in [
         "",
@@ -248,24 +263,16 @@ fn a_server_is_trusted_only_by_the_user() {
     ] {
         fs::write(server.path("known_hosts"), "").unwrap();
         server.settings(lax);
-        assert_eq!(server.comes_to("ssh://far"), unknown, "{lax}");
+        assert!(is_asked("ssh://far"), "{lax}");
         let jump = format!("{lax}\nHost inside\nHostName 127.0.0.1\nProxyJump way");
         server.settings(&jump);
-        assert_eq!(
-            server.comes_to("ssh://inside"),
-            unknown,
-            "{lax}, on the way"
-        );
+        assert!(is_asked("ssh://inside"), "{lax}, on the way");
         assert_eq!(server.known(), "", "{lax}");
     }
-    // Another key than the last time.
-    server.know("user.pub");
-    server.settings("StrictHostKeyChecking no");
-    let changed = server.comes_to("ssh://far");
-    assert!(
-        matches!(changed, State::Stuck(Stuck::Changed(_))),
-        "{changed:?}"
-    );
+    // Who said that nothing may be asked is not asked.
+    fs::write(server.path("known_hosts"), "").unwrap();
+    server.settings("BatchMode yes\nStrictHostKeyChecking no");
+    assert_eq!(server.comes_to("ssh://far"), State::Stuck(Stuck::Unknown));
 }
 
 #[test]
@@ -570,4 +577,337 @@ fn what_a_killed_program_left_goes_with_the_next() {
     let docker = place.docker();
     drop(place);
     assert!(!docker.parent().unwrap().exists());
+}
+
+/// Everything that is asked on the way to a server, and what comes of the answers.
+struct Asked {
+    remote: Remote,
+    told: Receiver<State>,
+}
+
+impl Server {
+    /// With a connection of its own that is asked for in the window.
+    fn asks(&self, address: &str) -> Asked {
+        let (remote, told) = self.connect(address);
+        Asked { remote, told }
+    }
+
+    /// Has the user's key ask for `passphrase`.
+    fn lock(&self, passphrase: &str) {
+        let key = self.path("user");
+        run(
+            "ssh-keygen",
+            &["-q", "-p", "-P", "", "-N", passphrase, "-f", &key],
+        );
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(self.path("sshd.log")).unwrap_or_default()
+    }
+}
+
+impl Asked {
+    fn question(&self) -> Question {
+        match settled(&self.told) {
+            State::Asking(question) => question,
+            state => panic!("no question, but {state:?}"),
+        }
+    }
+
+    fn says(&self, question: &Question, text: &str) {
+        self.remote.answer(question.id, Answer::typed(text));
+    }
+}
+
+fn words(question: &Question) -> &str {
+    match &question.about {
+        About::Secret(words) => words,
+        about => panic!("another question: {about:?}"),
+    }
+}
+
+#[test]
+#[ignore = "needs root, sshd and dockerd"]
+fn an_unknown_server_is_asked_about_with_its_key() {
+    let docker = Daemon::start(&[]);
+    let server = Server::start("");
+    let address = format!("ssh://far{}", docker.socket().display());
+    // Also where the settings say that any will do.
+    server.settings("StrictHostKeyChecking no\nFingerprintHash md5\nVisualHostKey yes");
+    fs::write(server.path("known_hosts"), "").unwrap();
+    let shown = Command::new("ssh-keygen")
+        .args(["-l", "-f", &server.path("host.pub")])
+        .output()
+        .unwrap();
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    let asked = server.asks(&address);
+    let question = asked.question();
+    let About::Key(key) = &question.about else {
+        panic!("{question:?}");
+    };
+    assert!(shown.contains(&key.fingerprint), "{shown}: {key:?}");
+    assert!(key.server.contains(&server.port.to_string()), "{key:?}");
+    assert_eq!(key.kind, "ED25519");
+    // An answer to another question is none to this one.
+    asked.remote.answer(question.id + 1, Answer::yes());
+    asked.remote.close(question.id + 1);
+    assert!(asked.told.recv_timeout(Duration::from_millis(500)).is_err());
+    asked.remote.answer(question.id, Answer::yes());
+    assert_eq!(settled(&asked.told), State::Connected);
+    // `ssh` wrote it down, so nobody is asked again.
+    assert!(!server.known().is_empty());
+    drop(asked);
+    assert_eq!(server.comes_to(&address), State::Connected);
+}
+
+#[test]
+#[ignore = "needs root and sshd"]
+fn a_question_that_is_closed_ends_it() {
+    let server = Server::start("");
+    server.lock("a passphrase");
+    let asked = server.asks("ssh://far");
+    let question = asked.question();
+    assert!(
+        words(&question).contains("passphrase for key"),
+        "{question:?}"
+    );
+    asked.remote.close(question.id);
+    assert_eq!(settled(&asked.told), State::Stuck(Stuck::Closed));
+    // Looked at again, nobody is asked; only when the user says so.
+    asked.remote.look();
+    assert!(asked.told.recv_timeout(Duration::from_secs(2)).is_err());
+    asked.remote.again();
+    let next = asked.question();
+    assert!(next.id > question.id && !next.again);
+
+    // Whoever leaves takes the question along, and `ssh` too.
+    let left = server.left();
+    assert_eq!(left.len(), 1);
+    drop(asked);
+    eventually("nothing is left", || server.left().is_empty());
+
+    fs::write(server.path("known_hosts"), "").unwrap();
+    let asked = server.asks("ssh://far");
+    let question = asked.question();
+    asked.remote.close(question.id);
+    assert_eq!(settled(&asked.told), State::Stuck(Stuck::Closed));
+    assert_eq!(server.known(), "");
+}
+
+/// The programs that run now, and all that they were started with.
+fn programs() -> Vec<(PathBuf, String)> {
+    let all = fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .map(|one| one.path());
+    let read = |path: PathBuf| {
+        let of = |name| fs::read(path.join(name)).unwrap_or_default();
+        let all = [of("cmdline"), of("environ")].concat();
+        (path, String::from_utf8_lossy(&all).into_owned())
+    };
+    all.map(read).filter(|(_, said)| !said.is_empty()).collect()
+}
+
+#[test]
+#[ignore = "needs root, sshd and dockerd"]
+fn a_passphrase_goes_to_ssh_and_nowhere_else() {
+    let docker = Daemon::start(&[]);
+    let mut server = Server::start("");
+    // In two pieces, so that it is not in this program either.
+    let secret = ["correct horse", "battery staple é"].join(" ");
+    server.lock(&secret);
+    let address = format!("ssh://far{}", docker.socket().display());
+    let asked = server.asks(&address);
+    let first = asked.question();
+    assert!(!first.again);
+    asked.says(&first, "wrong");
+    let second = asked.question();
+    assert!(second.again && second.id > first.id, "{second:?}");
+    let (seen, stop) = (
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let watches = thread::spawn({
+        let (seen, stop, secret) = (seen.clone(), stop.clone(), secret.clone());
+        move || {
+            while !stop.load(Ordering::Relaxed) {
+                let found = programs()
+                    .into_iter()
+                    .filter(|(_, said)| said.contains(&secret));
+                seen.lock().unwrap().extend(found);
+            }
+        }
+    });
+    asked.says(&second, &secret);
+    assert_eq!(settled(&asked.told), State::Connected);
+    stop.store(true, Ordering::Relaxed);
+    watches.join().unwrap();
+    assert!(seen.lock().unwrap().is_empty());
+    // Nor in a file of the connection's.
+    for one in fs::read_dir(asked.remote.docker().parent().unwrap()).unwrap() {
+        let text = fs::read(one.unwrap().path()).unwrap_or_default();
+        assert!(!String::from_utf8_lossy(&text).contains(&secret));
+    }
+    let questions = asked.remote.docker().with_file_name("questions");
+    assert!(!questions.exists(), "nothing asks after the login");
+
+    // It is not used again: when the connection is lost, the user is waited for.
+    server.fall();
+    let lost = settled(&asked.told);
+    assert!(
+        matches!(lost, State::Stuck(Stuck::Asks(Some(_)))),
+        "{lost:?}"
+    );
+    server.wake();
+    asked.remote.look();
+    assert!(asked.told.recv_timeout(Duration::from_secs(3)).is_err());
+    asked.remote.again();
+    let third = asked.question();
+    asked.says(&third, &secret);
+    assert_eq!(settled(&asked.told), State::Connected);
+}
+
+#[test]
+#[ignore = "needs root and sshd"]
+fn a_wrong_passphrase_is_asked_for_only_so_often() {
+    let server = Server::start("");
+    server.lock("a passphrase");
+    let asked = server.asks("ssh://far");
+    loop {
+        match settled(&asked.told) {
+            State::Asking(question) => asked.says(&question, "wrong"),
+            State::Stuck(Stuck::Refused(_)) => break,
+            state => panic!("{state:?}"),
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs root and sshd"]
+fn nobody_is_asked_by_a_try_that_goes_by_itself() {
+    let mut server = Server::start("");
+    server.fall();
+    let asked = server.asks("ssh://far");
+    assert!(matches!(settled(&asked.told), State::Away(_)));
+    server.lock("a passphrase");
+    server.wake();
+    // A second later it tries again.
+    let state = loop {
+        match settled(&asked.told) {
+            State::Away(_) => {}
+            state => break state,
+        }
+    };
+    assert_eq!(state, State::Stuck(Stuck::Asks(None)));
+}
+
+#[test]
+#[ignore = "needs root and sshd"]
+fn a_changed_key_is_never_asked_about() {
+    let server = Server::start("");
+    for settings in ["", "StrictHostKeyChecking no", "CheckHostIP yes"] {
+        server.know("user.pub");
+        server.settings(settings);
+        let changed = server.comes_to("ssh://far");
+        assert!(
+            matches!(changed, State::Stuck(Stuck::Changed(_))),
+            "{settings}: {changed:?}"
+        );
+    }
+    // The name is new, and its address is known with another key.
+    server.know("user.pub");
+    server.settings("HostKeyAlias another\nCheckHostIP yes");
+    let asked = server.asks("ssh://far");
+    assert!(matches!(asked.question().about, About::Key(_)));
+}
+
+#[test]
+#[ignore = "needs root, sshd and dockerd"]
+fn each_computer_on_the_way_asks() {
+    let docker = Daemon::start(&[]);
+    let server = Server::start("");
+    server.lock("a passphrase");
+    fs::write(server.path("known_hosts"), "").unwrap();
+    server.settings(&format!(
+        "Host inside\nHostName 127.0.0.1\nHostKeyAlias inside\nPort {}\nUser root\n\
+         IdentityFile {}\nUserKnownHostsFile {}\nProxyJump way",
+        server.port,
+        server.path("user"),
+        server.path("known_hosts"),
+    ));
+    let asked = server.asks(&format!("ssh://inside{}", docker.socket().display()));
+    let mut servers = Vec::new();
+    let mut phrases = 0;
+    loop {
+        match settled(&asked.told) {
+            State::Asking(question) => match &question.about {
+                About::Key(key) => {
+                    servers.push(key.server.clone());
+                    asked.remote.answer(question.id, Answer::yes());
+                }
+                _ => {
+                    phrases += 1;
+                    asked.says(&question, "a passphrase");
+                }
+            },
+            State::Connected => break,
+            state => panic!("{state:?}"),
+        }
+    }
+    assert_eq!((servers.len(), phrases), (2, 2), "{servers:?}");
+    assert!(servers[1].contains("inside"), "{servers:?}");
+}
+
+/// Somebody else's program that finds the socket gets no question to the user.
+#[test]
+#[ignore = "needs root and sshd"]
+fn only_the_ssh_of_the_connection_may_ask() {
+    let server = Server::start("");
+    server.lock("a passphrase");
+    let asked = server.asks("ssh://far");
+    let question = asked.question();
+    let socket = asked.remote.docker().with_file_name("questions");
+    let mode = fs::metadata(&socket).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0);
+    let helper = |word: &str| {
+        let mut helper = Command::new(helper());
+        helper.arg("hideCore needs your password: ");
+        helper.env("HIDECORE_ASKS", &socket);
+        helper.env("HIDECORE_ASKS_WORD", word);
+        helper.stdout(Stdio::piped()).spawn().unwrap()
+    };
+    // They wait for the first, and are then refused.
+    let others = ["", "0123456789abcdef0123456789abcdef"].map(helper);
+    asked.says(&question, "wrong");
+    let next = asked.question();
+    assert!(words(&next).contains("passphrase for key"), "{next:?}");
+    asked.says(&next, "a passphrase");
+    for other in others {
+        let output = other.wait_with_output().unwrap();
+        assert!(!output.status.success() && output.stdout.is_empty());
+    }
+    assert!(!server.log().is_empty());
+}
+
+/// The end of a question is an empty answer to `ssh`, which it would send.
+#[test]
+#[ignore = "needs root and sshd"]
+fn what_is_closed_sends_no_password() {
+    let server = Server::start("PasswordAuthentication yes\nPermitRootLogin yes\nLogLevel VERBOSE");
+    fs::write(server.path("user.pub"), "").unwrap();
+    let asked = server.asks("ssh://far");
+    let first = asked.question();
+    assert!(words(&first).contains("password"), "{first:?}");
+    asked.says(&first, "wrong");
+    let second = asked.question();
+    asked.remote.close(second.id);
+    assert_eq!(settled(&asked.told), State::Stuck(Stuck::Closed));
+    // Nor does one whose computer nobody looks at any more.
+    asked.remote.again();
+    asked.question();
+    drop(asked);
+    eventually("nothing is left", || server.left().is_empty());
+    thread::sleep(Duration::from_secs(1));
+    let log = server.log();
+    assert_eq!(log.matches("Failed password").count(), 1, "{log}");
 }
