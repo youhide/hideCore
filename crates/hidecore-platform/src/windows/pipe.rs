@@ -89,8 +89,9 @@ struct End {
     /// This end is over both ways, for whoever waits for something too.
     over: Event,
     is_over: AtomicBool,
-    /// In milliseconds; 0 is for as long as it takes.
-    patience: AtomicU64,
+    /// That of a read, and that of a write.
+    patience: Patience,
+    write_patience: Patience,
     /// Held to write: what one writes is not to be among what another does.
     writing: Mutex<()>,
 }
@@ -123,7 +124,8 @@ impl End {
             said_all: AtomicBool::new(false),
             over: Event::new()?,
             is_over: AtomicBool::new(false),
-            patience: AtomicU64::new(0),
+            patience: Patience::default(),
+            write_patience: Patience::default(),
             writing: Mutex::new(()),
         })
     }
@@ -188,10 +190,7 @@ impl End {
         if buffer.is_empty() || over() {
             return Ok(0);
         }
-        let patience = match self.patience.load(Ordering::SeqCst) {
-            0 => None,
-            millis => Some(Duration::from_millis(millis)),
-        };
+        let patience = self.patience.get();
         let len = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
         // SAFETY: the buffer is borrowed until `carry` returns, and has `len` bytes.
         let read = unsafe {
@@ -219,7 +218,7 @@ impl End {
         if self.said_all.load(Ordering::SeqCst) {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
-        self.put(bytes, None)
+        self.put(bytes, self.write_patience.get())
     }
 
     fn put(&self, bytes: &[u8], patience: Option<Duration>) -> io::Result<usize> {
@@ -259,6 +258,28 @@ impl End {
         // Also what tokio waits for.
         // SAFETY: the pipe is open; without a call it means all that this process began.
         unsafe { CancelIoEx(self.pipe.as_raw_handle(), null_mut()) };
+    }
+}
+
+/// How long to wait, in milliseconds; 0 is for ever.
+#[derive(Default)]
+struct Patience(AtomicU64);
+
+impl Patience {
+    fn get(&self) -> Option<Duration> {
+        match self.0.load(Ordering::SeqCst) {
+            0 => None,
+            millis => Some(Duration::from_millis(millis)),
+        }
+    }
+
+    fn set(&self, patience: Option<Duration>) {
+        let millis = patience.map_or(0, |patience| {
+            u64::try_from(patience.as_millis())
+                .unwrap_or(u64::MAX)
+                .max(1)
+        });
+        self.0.store(millis, Ordering::SeqCst);
     }
 }
 
@@ -310,12 +331,13 @@ impl BlockingStream {
 
     /// How long a read waits, of this and of its clones.
     pub fn set_read_timeout(&self, patience: Option<Duration>) -> io::Result<()> {
-        let millis = patience.map_or(0, |patience| {
-            u64::try_from(patience.as_millis())
-                .unwrap_or(u64::MAX)
-                .max(1)
-        });
-        self.0.patience.store(millis, Ordering::SeqCst);
+        self.0.patience.set(patience);
+        Ok(())
+    }
+
+    /// The same for a write. What it was to write may be there in part after that.
+    pub fn set_write_timeout(&self, patience: Option<Duration>) -> io::Result<()> {
+        self.0.write_patience.set(patience);
         Ok(())
     }
 

@@ -70,6 +70,10 @@ impl Kind for Containers {
         show::containers(&snapshot.containers, filter, column, descending)
     }
 
+    fn all(snapshot: &Snapshot) -> Option<usize> {
+        snapshot.all.containers
+    }
+
     fn id(item: &Container) -> &str {
         &item.id
     }

@@ -120,6 +120,21 @@ fn patience_ends() {
 }
 
 #[test]
+fn patience_with_one_that_does_not_read_ends_too() {
+    let (mut one, _other) = BlockingStream::pair().unwrap();
+    one.set_write_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let error = one.write_all(&[b'x'; 8 << 20]).unwrap_err();
+    assert!(
+        matches!(
+            error.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn what_was_said_last_is_read_after_its_end_is_gone() {
     let (mut one, mut other) = BlockingStream::pair().unwrap();
     one.write_all(b"goodbye").unwrap();

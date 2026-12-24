@@ -55,6 +55,10 @@ impl Kind for Volumes {
         show::volumes(snapshot, filter, column, descending)
     }
 
+    fn all(snapshot: &Snapshot) -> Option<usize> {
+        snapshot.all.volumes
+    }
+
     fn id(used: &Used<Volume>) -> &str {
         &used.item.name
     }

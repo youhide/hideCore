@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::answer::{marked, turns};
 use crate::time::Time;
 
 /// One line a container wrote.
@@ -137,6 +138,8 @@ fn plain(line: &[u8]) -> String {
             },
             '\t' => text.push_str("    "),
             char if char.is_control() => {}
+            // The rest would read otherwise than it is.
+            char if turns(char) => text.push_str(&marked(&char.to_string())),
             char => text.push(char),
         }
     }
@@ -149,6 +152,13 @@ mod tests {
 
     fn texts(lines: &[LogLine]) -> Vec<&str> {
         lines.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_line_reads_as_it_is() {
+        let line = "sum \u{202e}001\u{202c}\n";
+        let lines = Lines::default().push(false, line.as_bytes());
+        assert_eq!(texts(&lines), ["sum <U+202E>001<U+202C>"]);
     }
 
     #[test]
