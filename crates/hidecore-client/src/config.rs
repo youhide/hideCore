@@ -9,6 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use hidecore_core::config::{Appearance, ByteSize, Config, FreezePolicy, VmConfig, Wrong};
+use hidecore_core::paths::Paths;
 use hidecore_platform::files::new_private_file;
 use toml_edit::{Array, Document, DocumentMut, Item, Table, TableLike, Value};
 
@@ -142,16 +143,22 @@ pub fn duration(duration: Duration) -> String {
 
 /// Reads the file; the defaults where there is none. The error says where the
 /// file is wrong.
-pub fn read(file: &Path) -> Result<Config, String> {
-    Config::load(file).map_err(|error| error.to_string())
+pub fn read(paths: &Paths) -> Result<Config, String> {
+    Config::load(paths).map_err(|error| error.to_string())
 }
 
 /// Reads the file as the daemon does when it starts, with its text: what is wrong here would
 /// keep it from starting. For whoever is about to stop one that runs.
-pub fn check(file: &Path) -> io::Result<(Config, String)> {
-    let (config, text) = Config::load_with_text(file).map_err(io::Error::other)?;
+pub fn check(paths: &Paths) -> io::Result<(Config, String)> {
+    let (config, text) = Config::load_with_text(paths).map_err(io::Error::other)?;
     #[cfg(target_os = "macos")]
-    fits(file, &text, &config.vm, &hidecore_platform::macos::limits()).map_err(io::Error::other)?;
+    fits(
+        &paths.config_file,
+        &text,
+        &config.vm,
+        &hidecore_platform::macos::limits(),
+    )
+    .map_err(io::Error::other)?;
     Ok((config, text))
 }
 
@@ -202,7 +209,8 @@ pub fn whole_mib(bytes: u64) -> u64 {
 
 /// Makes a change in the file, and gives what it holds then. Nothing is
 /// written if the file is wrong already, or would be.
-pub fn change(file: &Path, change: &Change) -> Result<Config, String> {
+pub fn change(paths: &Paths, change: &Change) -> Result<Config, String> {
+    let file = &paths.config_file;
     let problem = |what: &str, error: io::Error| format!("{what} {}: {error}", file.display());
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
@@ -210,10 +218,10 @@ pub fn change(file: &Path, change: &Change) -> Result<Config, String> {
         Err(error) => return Err(problem("reading", error)),
     };
     let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
-    let before = Config::parse_file(file, &text).map_err(|error| error.to_string())?;
+    let before = Config::parse_file(paths, &text).map_err(|error| error.to_string())?;
     let text = edit(&text, change, &before).map_err(|error| wrong(&error))?;
     // The file is right, so what is wrong is the new value.
-    let config = Config::parse(&text).map_err(|error| error.message().to_owned())?;
+    let config = Config::parse_for(paths, &text).map_err(|error| error.message().to_owned())?;
     save(file, &text).map_err(|error| problem("writing", error))?;
     Ok(config)
 }
@@ -559,9 +567,10 @@ paths = [
     #[test]
     fn a_wrong_file_is_left_alone() {
         let folder = tempdir("wrong");
-        let file = folder.join("config.toml");
+        let paths = in_folder(&folder);
+        let file = paths.config_file.clone();
         std::fs::write(&file, "[vm]\ncpu = 4\n").unwrap();
-        let error = change(&file, &Change::Cpus(Some(2))).unwrap_err();
+        let error = change(&paths, &Change::Cpus(Some(2))).unwrap_err();
         assert!(
             error.contains("config.toml") && error.contains("cpu"),
             "{error}"
@@ -570,7 +579,7 @@ paths = [
         std::fs::write(&file, MINE).unwrap();
         let outside = Change::Hybrid("~/api".into(), Some(vec!["../x".into()]));
         assert_eq!(
-            change(&file, &outside).unwrap_err(),
+            change(&paths, &outside).unwrap_err(),
             "\"../x\" is not a folder inside the project, such as \"node_modules\""
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), MINE);
@@ -585,12 +594,13 @@ paths = [
         let dotfiles = folder.join("dotfiles.toml");
         std::fs::write(&dotfiles, MINE).unwrap();
         std::fs::set_permissions(&dotfiles, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let file = folder.join("config.toml");
-        symlink(&dotfiles, &file).unwrap();
-        let config = change(&file, &Change::Cpus(Some(2))).unwrap();
+        let paths = in_folder(&folder);
+        let file = &paths.config_file;
+        symlink(&dotfiles, file).unwrap();
+        let config = change(&paths, &Change::Cpus(Some(2))).unwrap();
         assert_eq!(config.vm.cpus, Some(2));
         assert!(file.symlink_metadata().unwrap().is_symlink());
-        assert_eq!(read(&dotfiles).unwrap(), config);
+        assert_eq!(read(&paths).unwrap(), config);
         let mode = dotfiles.metadata().unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         std::fs::remove_dir_all(folder).unwrap();
@@ -613,12 +623,37 @@ paths = [
     #[test]
     fn a_file_that_was_not_there() {
         let folder = tempdir("new");
-        let file = folder.join("hidecore").join("config.toml");
-        change(&file, &Change::Rosetta(Some(false))).unwrap();
-        let text = std::fs::read_to_string(&file).unwrap();
+        let mut paths = in_folder(&folder);
+        paths.config_file = folder.join("hidecore").join("config.toml");
+        let file = &paths.config_file;
+        change(&paths, &Change::Rosetta(Some(false))).unwrap();
+        let text = std::fs::read_to_string(file).unwrap();
         assert!(text.starts_with("# hideCore's configuration."), "{text}");
         assert!(text.ends_with("[vm]\nrosetta = false\n"), "{text}");
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_newer_ones_setting_stays() {
+        let folder = tempdir("newer");
+        let paths = in_folder(&folder);
+        std::fs::create_dir_all(&paths.data_dir).unwrap();
+        let mark = r#"{"format":1,"version":"99.0.0","newest":{"version":"99.0.0","settings":["app.sound"]}}"#;
+        std::fs::write(paths.data_dir.join("data.json"), mark).unwrap();
+        std::fs::write(&paths.config_file, "[app]\nsound = true # loud\n").unwrap();
+        let config = change(&paths, &Change::Login(Some(false))).unwrap();
+        assert_eq!(config.passed_over.unwrap().settings, ["app.sound"]);
+        assert_eq!(
+            std::fs::read_to_string(&paths.config_file).unwrap(),
+            "[app]\nsound = true # loud\nlogin = false\n"
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn in_folder(folder: &Path) -> Paths {
+        let mut paths = Paths::for_home(folder);
+        paths.config_file = folder.join("config.toml");
+        paths
     }
 
     fn tempdir(name: &str) -> std::path::PathBuf {

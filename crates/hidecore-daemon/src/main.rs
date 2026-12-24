@@ -106,7 +106,7 @@ mod run {
     pub async fn run(args: Args) -> io::Result<ExitCode> {
         let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
         paths.check_sockets().map_err(io::Error::other)?;
-        let (config, text) = match config::check(&paths.config_file) {
+        let (config, text) = match config::check(&paths) {
             Ok(read) => read,
             Err(wrong) => return Ok(give_up(&paths, &wrong)),
         };
@@ -129,6 +129,9 @@ mod run {
         // An older hideCore must not touch what a newer one changed (ADR 0022).
         data::claim(&paths.data_dir)?;
         os::log_to_file(&paths.daemon_log())?;
+        if let Some(passed_over) = &config.passed_over {
+            log!("{passed_over}");
+        }
 
         os::prepare();
 

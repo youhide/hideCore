@@ -244,7 +244,7 @@ fn cancelled(cancel: &AtomicBool) -> io::Result<()> {
 /// What [`Platform::settings`] is on every system.
 fn read_settings() -> io::Result<()> {
     let paths = Paths::current().ok_or_else(|| io::Error::other("no home folder"))?;
-    hidecore_client::config::check(&paths.config_file).map(drop)
+    hidecore_client::config::check(&paths).map(drop)
 }
 
 /// Gives each folder or file the other's name, in one step: there is never a moment

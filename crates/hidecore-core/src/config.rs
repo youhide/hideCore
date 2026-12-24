@@ -1,7 +1,8 @@
 //! `config.toml`: what the user can set, and every default in one place.
 //!
 //! An empty file is a valid configuration. Unknown keys are errors, so a typo
-//! never silently does nothing. Values that depend on the machine (how many
+//! never silently does nothing; only those that a newer hideCore knows, which
+//! used the data before, are passed over and named (ADR 0022). Values that depend on the machine (how many
 //! CPUs, how much memory) stay `None` here and are resolved by the daemon,
 //! which knows the host.
 
@@ -11,12 +12,40 @@ use std::path::{Component, Path};
 use std::str::FromStr;
 use std::time::Duration;
 
+use crate::data::Newest;
 use crate::paths::Paths;
 use serde::{Deserialize, Deserializer};
+use toml::Spanned;
+use toml::de::{DeTable, DeValue};
 
 /// What the daemon ends with when the file is wrong, `EX_CONFIG` of `sysexits.h`: to start
 /// it again is of no use before the user has changed the file.
 pub const WRONG_EXIT: u8 = 78;
+
+/// Every setting, by its place in the file. What is below one belongs to it.
+pub const SETTINGS: [&str; 21] = [
+    "vm.cpus",
+    "vm.memory",
+    "vm.disk",
+    "vm.rosetta",
+    "idle.freeze",
+    "idle.after",
+    "shares.paths",
+    "hybrid.projects",
+    "domains.enabled",
+    "domains.port",
+    "domains.https.certificate",
+    "domains.https.key",
+    "domains.https.port",
+    "certificates.from_computer",
+    "machines.shares",
+    "machines.sleep",
+    "updates.check",
+    "app.terminal",
+    "app.theme",
+    "app.login",
+    "app.menu_bar",
+];
 
 /// The whole configuration file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -31,6 +60,32 @@ pub struct Config {
     pub machines: MachinesConfig,
     pub updates: UpdatesConfig,
     pub app: AppConfig,
+    /// Settings in the file that do nothing here, which is no mistake.
+    #[serde(skip)]
+    pub passed_over: Option<PassedOver>,
+}
+
+/// Settings that only the newest hideCore knows that used the data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PassedOver {
+    pub version: String,
+    pub settings: Vec<String>,
+}
+
+impl fmt::Display for PassedOver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { version, settings } = self;
+        let (these, are) = match settings.len() {
+            1 => ("this setting", "is"),
+            _ => ("these settings", "are"),
+        };
+        write!(
+            f,
+            "hideCore {version} was used here, and {these} in config.toml {are} not known to this \
+             older one, which goes on without: {}",
+            settings.join(", ")
+        )
+    }
 }
 
 /// The Linux VM on macOS (and the WSL2 distribution on Windows).
@@ -351,21 +406,49 @@ impl Config {
         toml::from_str(text)
     }
 
-    /// The same for the text of the file at `path`, which what is wrong is told of.
-    pub fn parse_file(path: &Path, text: &str) -> Result<Self, ConfigError> {
-        Self::parse(text).map_err(|error| {
+    /// The text that the daemon says it goes by. It took it, so no key in it is a mistake.
+    pub fn of_engine(text: &str) -> Option<Self> {
+        let mut table = DeTable::parse(text).ok()?;
+        pass_over(table.get_mut(), "", None, &mut Vec::new());
+        Self::deserialize(toml::Deserializer::from(table)).ok()
+    }
+
+    /// Parses the text of the file for the hideCore of `paths`: what a newer one that was there
+    /// knows and this one does not is [`Self::passed_over`].
+    pub fn parse_for(paths: &Paths, text: &str) -> Result<Self, toml::de::Error> {
+        let Some(newest) = Newest::of(&paths.data_dir) else {
+            return Self::parse(text);
+        };
+        let mut table = DeTable::parse(text)?;
+        let mut settings = Vec::new();
+        pass_over(table.get_mut(), "", Some(&newest.settings), &mut settings);
+        let config = Self::deserialize(toml::Deserializer::from(table))?;
+        let passed_over = (!settings.is_empty()).then_some(PassedOver {
+            version: newest.version,
+            settings,
+        });
+        Ok(Self {
+            passed_over,
+            ..config
+        })
+    }
+
+    /// The same, and what is wrong is told with the file and the line.
+    pub fn parse_file(paths: &Paths, text: &str) -> Result<Self, ConfigError> {
+        Self::parse_for(paths, text).map_err(|error| {
             let at = error.span().map(|span| span.start);
-            ConfigError::Wrong(Wrong::new(path, text, at, error.message()))
+            ConfigError::Wrong(Wrong::new(&paths.config_file, text, at, error.message()))
         })
     }
 
     /// Reads the configuration file. A missing file means the defaults.
-    pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        Self::load_with_text(path).map(|(config, _)| config)
+    pub fn load(paths: &Paths) -> Result<Self, ConfigError> {
+        Self::load_with_text(paths).map(|(config, _)| config)
     }
 
     /// The same, and the file's own text: empty for a missing one.
-    pub fn load_with_text(path: &Path) -> Result<(Self, String), ConfigError> {
+    pub fn load_with_text(paths: &Paths) -> Result<(Self, String), ConfigError> {
+        let path = &paths.config_file;
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -376,8 +459,59 @@ impl Config {
                 });
             }
         };
-        Ok((Self::parse_file(path, &text)?, text))
+        Ok((Self::parse_file(paths, &text)?, text))
     }
+}
+
+/// Takes out of `table`, which is at `place`, what this hideCore does not know and is in
+/// `newest`, or anything if that is `None`. The rest is for the parser to judge, which knows
+/// the lines.
+fn pass_over(
+    table: &mut DeTable<'_>,
+    place: &str,
+    newest: Option<&[String]>,
+    passed: &mut Vec<String>,
+) {
+    // The table's own way to do so needs names without a place in the text.
+    for (name, mut value) in std::mem::take(table) {
+        let key = match place {
+            "" => name.get_ref().to_string(),
+            _ => format!("{place}.{}", name.get_ref()),
+        };
+        if stays(&key, &mut value, newest, passed) {
+            table.insert(name, value);
+        }
+    }
+}
+
+/// Whether the parser is to see `key`, less what is taken out of it.
+fn stays(
+    key: &str,
+    value: &mut Spanned<DeValue<'_>>,
+    newest: Option<&[String]>,
+    passed: &mut Vec<String>,
+) -> bool {
+    if SETTINGS.contains(&key) {
+        return true;
+    }
+    let ours = SETTINGS.iter().any(|one| is_below(one, key));
+    if !ours && newest.is_none_or(|newest| newest.iter().any(|one| one == key)) {
+        passed.push(key.to_owned());
+        return false;
+    }
+    let DeValue::Table(table) = value.get_mut() else {
+        return true;
+    };
+    pass_over(table, key, newest, passed);
+    let theirs = newest.is_some_and(|newest| newest.iter().any(|one| is_below(one, key)));
+    // What is left of a section of theirs is a mistake in it.
+    ours || !theirs || !table.is_empty()
+}
+
+/// Whether `setting` is in the section `section`.
+fn is_below(setting: &str, section: &str) -> bool {
+    let rest = setting.strip_prefix(section);
+    rest.is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// A size in bytes. In the file: a number of bytes, or a string such as
@@ -530,6 +664,74 @@ mod tests {
         assert!(config.hybrid.projects.is_empty());
     }
 
+    /// What the parser itself knows in the section `place`, and below.
+    fn known(place: &str, found: &mut Vec<String>) {
+        let text = match place {
+            "" => "zzz = 1".to_owned(),
+            _ => format!("[{place}]\nzzz = 1"),
+        };
+        let error = Config::parse(&text).expect_err("no such setting");
+        let Some((_, names)) = error.message().split_once("unknown field `zzz`, expected ") else {
+            // No section, but a setting.
+            return found.push(place.to_owned());
+        };
+        for name in names.split('`').skip(1).step_by(2) {
+            let place = match place {
+                "" => name.to_owned(),
+                _ => format!("{place}.{name}"),
+            };
+            known(&place, found);
+        }
+    }
+
+    #[test]
+    fn the_list_has_every_setting() {
+        let mut found = Vec::new();
+        known("", &mut found);
+        assert_eq!(SETTINGS.to_vec(), found);
+    }
+
+    #[test]
+    fn a_newer_ones_settings_are_no_mistake() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::for_home(home.path());
+        std::fs::create_dir_all(&paths.data_dir).unwrap();
+        let text = "[app]\nsound = true\ntheme = \"dark\"\n\n[cluster]\non = true\n\n\
+                    [cluster.limits]\nmemory = 1\n[hybrid.projects]\n\"~/a\" = [\"b\"]\n";
+        assert!(
+            Config::parse_for(&paths, text).is_err(),
+            "nobody newer was here"
+        );
+        let mark = r#"{"format":1,"version":"99.0.0","newest":{"version":"99.0.0",
+            "settings":["app.sound","app.theme","cluster.on","cluster.limits"]}}"#;
+        std::fs::write(paths.data_dir.join("data.json"), mark).unwrap();
+        let config = Config::parse_for(&paths, text).unwrap();
+        assert_eq!(config.app.theme, Appearance::Dark);
+        assert_eq!(config.hybrid.projects["~/a"], ["b"]);
+        let passed = config.passed_over.unwrap();
+        let passed = passed.settings.join(" ");
+        assert_eq!(passed, "app.sound cluster.limits cluster.on");
+        for text in ["[app]\n", "[cluster]\n"] {
+            let config = Config::parse_for(&paths, text).unwrap();
+            assert_eq!(config, Config::default(), "{text}");
+        }
+        // Mistakes stay mistakes, in their line.
+        for (text, line) in [
+            ("[app]\nsound = true\nthem = 1\n", 3),
+            ("[app]\nsound = true\n\n[cluster]\nonn = true\n", 4),
+            ("[app]\nsound = true\ntheme = \"blue\"\n", 3),
+            ("[clusters]\n", 1),
+        ] {
+            let error = Config::parse_file(&paths, text).unwrap_err().to_string();
+            assert!(error.contains(&format!("line {line} ")), "{error}");
+        }
+        // The daemon took this one.
+        assert!(
+            Config::of_engine("[app]\nsound = 1\nlogin = false\n").is_some_and(|c| !c.app.login)
+        );
+        assert!(Config::of_engine("[app]\nlogin = 2\n").is_none());
+    }
+
     #[test]
     fn reads_every_section() {
         let config = Config::parse(
@@ -584,8 +786,10 @@ mod tests {
 
     #[test]
     fn what_is_wrong_is_told_with_its_line() {
+        let mut paths = Paths::for_home(Path::new("/a"));
+        paths.config_file = "/a/config.toml".into();
         let said = |text: &str| {
-            let error = Config::parse_file(Path::new("/a/config.toml"), text);
+            let error = Config::parse_file(&paths, text);
             error.unwrap_err().to_string()
         };
         let unknown = said("# mine\n\n[vm]\n  cpu = 4 # not all\n");
@@ -738,7 +942,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_the_defaults() {
-        let config = Config::load(Path::new("/nonexistent/hidecore/config.toml")).unwrap();
+        let config = Config::load(&Paths::for_home(Path::new("/nonexistent"))).unwrap();
         assert_eq!(config, Config::default());
     }
 }

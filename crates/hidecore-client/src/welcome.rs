@@ -54,7 +54,7 @@ fn offered(all: Vec<Source>) -> (Vec<Source>, bool) {
 impl Facts {
     pub fn read(paths: &Paths, home: &Path) -> Self {
         let docker_config = context::docker_config(home);
-        let domains = config::read(&paths.config_file)
+        let domains = config::read(paths)
             .map(|config| config.domains)
             .unwrap_or_default();
         let bin = terminal::folder(&paths.data_dir);

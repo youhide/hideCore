@@ -161,8 +161,7 @@ impl Updates {
         self.work = Some(cx.spawn(async move |this, cx| {
             let look = cx.background_spawn(async move {
                 let wanted = asked || {
-                    let file = Paths::current().map(|paths| paths.config_file);
-                    let config = file.and_then(|file| config::read(&file).ok());
+                    let config = Paths::current().and_then(|paths| config::read(&paths).ok());
                     config.is_none_or(|config| config.updates.check)
                 };
                 wanted.then(|| updater.look())

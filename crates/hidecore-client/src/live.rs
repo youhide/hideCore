@@ -547,7 +547,7 @@ impl Shared {
         loop {
             let ended = self.daemon_session(&mut retry);
             // Where it cannot start, that is what the user has to know.
-            let wrong = Paths::current().and_then(|paths| config::check(&paths.config_file).err());
+            let wrong = Paths::current().and_then(|paths| config::check(&paths).err());
             let problem = wrong.or(ended.err()).map(|error| error.to_string());
             self.set_engine(None, problem);
             if !self.wait(Some(retry), |_| false) {
@@ -1072,7 +1072,7 @@ fn act(sockets: &Sockets, action: &Action) -> io::Result<()> {
     if let Action::OpenShell(place) = action {
         let paths = Paths::current().ok_or_else(|| io::Error::other("there is no home folder"))?;
         // Without a file it can read, the system's own terminal still does.
-        let config = Config::load(&paths.config_file).unwrap_or_default();
+        let config = Config::load(&paths).unwrap_or_default();
         let terminal = config.app.terminal.as_deref();
         return shell::open(place, &paths.data_dir, terminal);
     }

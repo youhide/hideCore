@@ -28,7 +28,7 @@ pub use system::{NOTHING_RAN, stop_for_update};
 /// Starts this app's daemon, in the place of one of another version. One that runs goes on
 /// where the new one would not start.
 pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
-    config::check(&paths.config_file)?;
+    config::check(paths)?;
     system::start(paths, app)
 }
 
