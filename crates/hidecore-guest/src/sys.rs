@@ -1,12 +1,15 @@
 //! The guest's only unsafe code (ADRs 0011 and 0023): entering new namespaces,
-//! tying a child's life to its parent's, and what rustix has no call for.
+//! tying a child's life to its parent's, starting a program that sees next to
+//! nothing (ADR 0044), and what rustix has no call for.
 
 #![allow(unsafe_code)]
 
+use std::ffi::{CStr, CString};
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 
-use rustix::process::Signal;
+use rustix::fs::CWD;
+use rustix::process::{Pid, Signal};
 use rustix::thread::UnshareFlags;
 
 /// Moves the calling process into new namespaces of the kinds in `flags`.
@@ -169,6 +172,244 @@ pub fn open_handle(mount: BorrowedFd, kind: i32, handle: &[u8]) -> io::Result<Ow
     }
     // SAFETY: the kernel has just made it, and nobody else has it.
     Ok(unsafe { OwnedFd::from_raw_fd(file as i32) })
+}
+
+/// What a program sees that [`alone`] starts.
+pub struct Alone<'a> {
+    /// The folder with the system it sees, only to be read. It has a folder `mnt`.
+    pub system: &'a CStr,
+    /// The one folder besides, which is at `/mnt`.
+    pub folder: &'a CStr,
+    pub writes: bool,
+    /// The program's path in that system.
+    pub program: &'a CStr,
+    /// What it is called, and what it is told.
+    pub args: &'a [CString],
+    /// All the rights it has, as root of itself (`CAP_…`).
+    pub rights: &'a [u32],
+    /// What the kernel refuses to it besides.
+    pub filter: &'a [libc::sock_filter],
+}
+
+/// Where a program that runs alone is on the way.
+const STEPS: [&str; 8] = [
+    "starting it",
+    "namespaces",
+    "the system it sees",
+    "its folder",
+    "its root",
+    "its rights",
+    "its filter",
+    "the program",
+];
+
+/// What an [`alone`] writes at its end: whether the program ended by itself, by a signal, or
+/// never began, and with which code, signal, or error at which step.
+const CODE: i32 = 0;
+const SIGNAL: i32 = 1;
+const NEVER: i32 = 2;
+
+/// Reads how a program ended that [`alone`] started: its code, or 128 and its signal.
+pub fn how_it_ended(mut end: impl io::Read) -> io::Result<i32> {
+    let mut words = [0; 12];
+    end.read_exact(&mut words)
+        .map_err(|_| io::Error::other("it was ended"))?;
+    let word = |at: usize| {
+        let bytes = words[4 * at..].first_chunk().expect("three words");
+        i32::from_ne_bytes(*bytes)
+    };
+    match word(0) {
+        CODE => Ok(word(1)),
+        SIGNAL => Ok(128 + word(1)),
+        _ => {
+            let step = usize::try_from(word(2)).ok().and_then(|at| STEPS.get(at));
+            Err(io::Error::other(format!(
+                "{}: {}",
+                step.unwrap_or(&"its start"),
+                io::Error::from_raw_os_error(word(1))
+            )))
+        }
+    }
+}
+
+fn say_end(end: BorrowedFd, words: [i32; 3]) {
+    let mut bytes = [0; 12];
+    for (to, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *to = word.to_ne_bytes();
+    }
+    let _ = rustix::io::write(end, &bytes);
+}
+
+/// Starts a program that has nothing of this system but what `alone` says: its own mounts,
+/// processes and network. `stdio` is its input, output and errors. `end` gets how it ended,
+/// for [`how_it_ended`]; who waits for the process that this returns learns nothing.
+///
+/// That process goes when the thread ends that called this, and the program with it.
+pub fn alone(alone: &Alone, stdio: [BorrowedFd; 3], end: BorrowedFd) -> io::Result<Pid> {
+    let mut args: Vec<_> = alone.args.iter().map(|arg| arg.as_ptr()).collect();
+    args.push(std::ptr::null());
+    let environment = [c"PATH=/usr/bin:/bin".as_ptr(), std::ptr::null()];
+    // SAFETY: this process has other threads, so until `execve` a child may only do what is
+    // allowed in a signal's handler: `outer` and `inner` make system calls and touch no lock
+    // and no heap. What they borrow is copied with the process.
+    match unsafe { libc::fork() } {
+        -1 => Err(io::Error::last_os_error()),
+        // SAFETY: as above, and it does not return.
+        0 => unsafe { outer(alone, stdio, end, &args, &environment) },
+        pid => Ok(Pid::from_raw(pid).expect("a process")),
+    }
+}
+
+/// Waits for the program, in a process of its own: the first in the new namespace of
+/// processes is the program itself.
+///
+/// # Safety
+///
+/// Only in a new process. `args` and `environment` end with a null.
+unsafe fn outer(
+    alone: &Alone,
+    stdio: [BorrowedFd; 3],
+    end: BorrowedFd,
+    args: &[*const libc::c_char],
+    environment: &[*const libc::c_char],
+) -> ! {
+    let error = |error: rustix::io::Errno, step: i32| [NEVER, error.raw_os_error(), step];
+    let words = (|| {
+        let kill = Some(Signal::KILL);
+        rustix::process::set_parent_process_death_signal(kill).map_err(|no| error(no, 0))?;
+        // SAFETY: it asks for no table of descriptors of its own.
+        unsafe { rustix::thread::unshare_unsafe(UnshareFlags::NEWPID) }
+            .map_err(|no| error(no, 1))?;
+        // SAFETY: as in `alone`. The child does not return.
+        let program = match unsafe { libc::fork() } {
+            -1 => return Err([NEVER, errno(), 0]),
+            0 => unsafe {
+                let words = inner(alone, stdio, args, environment);
+                say_end(end, words);
+                libc::_exit(127)
+            },
+            program => program,
+        };
+        // It has the ends of all pipes, which would never end then.
+        // SAFETY: the calls take numbers, and what is closed is not used any more: `end` is
+        // from here on number 3, which stays.
+        let mut status = 0;
+        unsafe {
+            if end.as_raw_fd() != 3 {
+                libc::dup2(end.as_raw_fd(), 3);
+            }
+            libc::syscall(libc::SYS_close_range, 4, libc::c_uint::MAX, 0);
+            while libc::waitpid(program, &mut status, 0) < 0 {
+                if errno() != libc::EINTR {
+                    return Err([NEVER, errno(), 0]);
+                }
+            }
+        }
+        if libc::WIFSIGNALED(status) {
+            return Ok([SIGNAL, libc::WTERMSIG(status), 0]);
+        }
+        Ok([CODE, libc::WEXITSTATUS(status), 0])
+    })();
+    // SAFETY: the end's number is 3 since the program began. If it did not, it is the one
+    // that was given. A program that never began has said so itself, and is read first.
+    unsafe {
+        let end = match words {
+            Ok(_) => BorrowedFd::borrow_raw(3),
+            Err(_) => end,
+        };
+        say_end(end, words.unwrap_or_else(|words| words));
+        libc::_exit(0)
+    }
+}
+
+fn errno() -> i32 {
+    // SAFETY: it is this thread's own.
+    unsafe { *libc::__errno_location() }
+}
+
+/// Becomes the program. Returns why it could not.
+///
+/// # Safety
+///
+/// As for [`outer`].
+unsafe fn inner(
+    alone: &Alone,
+    stdio: [BorrowedFd; 3],
+    args: &[*const libc::c_char],
+    environment: &[*const libc::c_char],
+) -> [i32; 3] {
+    use rustix::mount::{
+        MountPropagationFlags, MoveMountFlags, OpenTreeFlags, UnmountFlags, mount_change,
+        move_mount, open_tree, unmount,
+    };
+
+    let mut step = 0;
+    let mut become_it = || -> io::Result<()> {
+        rustix::process::set_parent_process_death_signal(Some(Signal::KILL))?;
+        step = 1;
+        // SAFETY: as in `outer`.
+        unsafe {
+            rustix::thread::unshare_unsafe(
+                UnshareFlags::NEWNS
+                    | UnshareFlags::NEWNET
+                    | UnshareFlags::NEWIPC
+                    | UnshareFlags::NEWUTS
+                    | UnshareFlags::NEWCGROUP,
+            )?;
+        }
+        mount_change(
+            c"/",
+            MountPropagationFlags::PRIVATE | MountPropagationFlags::REC,
+        )?;
+        step = 2;
+        let copy = OpenTreeFlags::OPEN_TREE_CLONE
+            | OpenTreeFlags::OPEN_TREE_CLOEXEC
+            | OpenTreeFlags::AT_SYMLINK_NOFOLLOW;
+        let limits = libc::MOUNT_ATTR_NOSUID | libc::MOUNT_ATTR_NODEV;
+        let system = open_tree(CWD, alone.system, copy)?;
+        limit_mount(system.as_fd(), limits | libc::MOUNT_ATTR_RDONLY, 0)?;
+        step = 3;
+        let folder = open_tree(CWD, alone.folder, copy)?;
+        let read = if alone.writes {
+            0
+        } else {
+            libc::MOUNT_ATTR_RDONLY
+        };
+        limit_mount(folder.as_fd(), limits | libc::MOUNT_ATTR_NOEXEC | read, 0)?;
+        step = 4;
+        let to_path = MoveMountFlags::MOVE_MOUNT_F_EMPTY_PATH;
+        move_mount(&system, c"", CWD, c"/mnt", to_path)?;
+        move_mount(&folder, c"", CWD, c"/mnt/mnt", to_path)?;
+        rustix::process::chdir(c"/mnt")?;
+        // The old root is over the new one then, and goes.
+        rustix::process::pivot_root(c".", c".")?;
+        unmount(c".", UnmountFlags::DETACH)?;
+        rustix::process::chdir(c"/")?;
+        step = 5;
+        for right in 0..64 {
+            // SAFETY: the call takes numbers. The last ones the kernel does not know.
+            if !alone.rights.contains(&right)
+                && unsafe { libc::prctl(libc::PR_CAPBSET_DROP, right, 0, 0, 0) } != 0
+                && errno() != libc::EINVAL
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        for (number, file) in stdio.iter().enumerate() {
+            // SAFETY: the calls take numbers; the three that every program has are its own.
+            if unsafe { libc::dup2(file.as_raw_fd(), number as i32) } < 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        step = 6;
+        filter_calls(alone.filter, false)?;
+        step = 7;
+        // SAFETY: both lists end with a null, and all that they point to is there.
+        unsafe { libc::execve(alone.program.as_ptr(), args.as_ptr(), environment.as_ptr()) };
+        Err(io::Error::last_os_error())
+    };
+    let error = become_it().err().and_then(|error| error.raw_os_error());
+    [NEVER, error.unwrap_or(libc::EINVAL), step]
 }
 
 /// Has the kernel ask `filter` about each system call of this thread, and of all that it

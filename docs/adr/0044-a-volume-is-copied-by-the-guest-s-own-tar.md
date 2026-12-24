@@ -1,6 +1,6 @@
 # 0044. A volume is copied by the guest's own tar, without an image
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-24
 
 ## Context
@@ -33,21 +33,38 @@ starts two containers.
 ### 2. It sees the volume and nothing else
 
 A tar file may come from anywhere, and what reads it now is in a container. The agent gives `tar` as
-little: mounts, processes and network of its own, a root with the base system read-only and the volume at
-`/volume`, read-only too when it only reads. It has the few rights over files that a container gets for it
-today. It is ended with the connection that asked for it.
+little: mounts, processes and network of its own, a root with the base system read-only and the volume at `/mnt`, read-only
+too when it only reads. It has the few rights over files that a container got for it: over owners, modes,
+attributes and device files, and the one that `trusted.*` attributes need. What else that last one is good
+for, a filter refuses, as it does sockets, more namespaces, mounts and modules. It is ended with the
+connection that asked for it, and with the agent.
+
+Compressed files are packed and unpacked by the agent, not by `tar`, which would need a second program for
+that.
 
 ### 3. A volume appears when it is whole
 
 Without a container, nothing holds a volume that is being filled, and *Delete Unused* or `docker volume
 prune` could take it. So the files are first unpacked into a folder of hideCore's beside Docker's volumes,
-on the same disk. Then Docker makes the volume, and the agent puts that folder in the place of the empty
-one, in one step (`renameat2` with `RENAME_EXCHANGE`). Until then there is no volume to see, to use or to
-delete, and one that fails or is stopped leaves nothing. What a crash leaves in that folder goes at the
-next start of the engine.
+on the same disk. Once they are written to it, a mark says that they are whole. Then Docker makes the volume,
+and the agent puts the folder in the place of the empty one, in one step (`rename`, which does so only over
+a folder that is empty). Until then there is no volume to see, to use or to delete, and one that fails or is
+stopped leaves nothing. If the last step fails, the empty volume is deleted.
 
-A crash between the last two steps leaves an empty volume with the right name. They follow each other at
-once, and the job does not say that it is done.
+**A crash between the last two steps** leaves an empty volume with the right name, which must not pass for a
+good one. So the next start of the engine finishes it, before Docker runs: the folder goes in the place of
+the volume's. It does so only if all of this holds, and the disk tells each:
+
+- the files have their mark, so they were whole;
+- the volume is a plain one of Docker's `local` driver, and empty;
+- it was made after the mark. Just before the mark's step the agent asked Docker, and there was none with
+  that name. So it is the one that was made for these files, or one that somebody made in the same instant
+  and has not used.
+
+Any other folder that is left goes away, and no volume that is there is touched.
+
+*Considered:* to delete the empty volume instead. It is as safe, by the same signs, and throws away files
+that are whole.
 
 ### 4. A duplicate stays inside
 
@@ -62,16 +79,30 @@ For a duplicate, the agent leads one `tar` into the other, and tells the app how
   whole.
 - **A volume whose files are elsewhere**, such as on NFS, is there only while a container has it. For
   those the container and its image remain, on the reading side. They need the network anyway.
-- **Moving from another engine** needs the image there. On hideCore's side it goes the new way.
+- **Moving from another engine** needs the image there. On hideCore's side it goes the new way. What an
+  older hideCore left there of a copy that was cut short is still found by its container, and starts over.
 
-## What is to be checked
+### 6. An engine that is older than the app
 
-- The files' tests of today, which compare every attribute, on the new way: a tar of the old way read by
-  the new one, and the other way around.
-- A tar with paths and links that lead outside, and one that fills the disk.
-- Stopped halfway, on each side, and the agent killed: nothing is left after the next start.
-- In the VM, in the box on Linux, where the agent is root only among its own IDs, and in WSL.
-- Offline. And how long 38 bytes, 1 GB in one file and 100,000 small files take, before and after.
+The guest's protocol gets another number, so a guest of another version is never asked for this. A daemon
+from before an update that still runs hangs up on what it does not know. The app then says which version
+runs and which it is itself, and that hideCore has to be quit and opened again. It does not go back to the
+containers: that would be two ways to keep and to try.
+
+## What was checked
+
+The numbers and how they were taken are in [the spike](../spikes/m9-volumes.md).
+
+- A copy with every attribute compared, through the new way on one side and the container on the other, with
+  the guest's own `tar`. Files written by the old way are read by the new one.
+- A tar with absolute paths, with `..`, and with a file through a link that leads out: nothing gets there.
+  What runs in `tar`'s place sees no process, no other folder that it can write to, and mounts nothing.
+- A disk that is full. Stopped halfway, the app killed, the daemon gone, the engine killed: no volume, and
+  nothing left after the next start. Whole files with an empty volume beside them: the volume is whole after
+  the next start.
+- In the box on Linux without root, on Debian 13, with no image for it in Docker.
+
+Not yet: in the VM on a Mac, on Apple silicon, and in WSL.
 
 ## Consequences
 

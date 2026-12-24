@@ -3,6 +3,7 @@
 //! images and volumes from another engine (ADR 0016), which goes on when the
 //! page is closed: a line under the sections says how far it is.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -56,6 +57,8 @@ enum Moving {
 struct Found {
     source: Side,
     target: Side,
+    /// Where the daemon in front of `target` listens.
+    control: PathBuf,
     plan: Plan,
     /// Bytes free on the disk that has hideCore's.
     free: Option<u64>,
@@ -181,6 +184,7 @@ impl Welcome {
                 std::io::Result::Ok(Found {
                     source,
                     target,
+                    control: paths.control_socket.clone(),
                     plan,
                     free: migrate::free_space(&paths.data_dir),
                 })
@@ -211,13 +215,14 @@ impl Welcome {
             let Found {
                 source,
                 target,
+                control,
                 plan,
                 ..
             } = &*found;
             let mut hear = |event| {
                 let _ = tell.unbounded_send(Ok(event));
             };
-            let report = migrate::copy(source, target, plan, &stop, &mut hear);
+            let report = migrate::copy(source, target, control, plan, &stop, &mut hear);
             let _ = tell.unbounded_send(Err(report));
         };
         if let Err(error) = std::thread::Builder::new().name("copy".into()).spawn(copy) {

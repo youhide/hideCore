@@ -174,12 +174,9 @@ impl Engine {
         self.exchange_on(stream, "POST", &self.target(path, query), body, None)
     }
 
-    /// Attaches to a container: its framed output, and its input.
-    pub fn attach(&self, container: &str, stdin: bool) -> io::Result<(Frames, Socket)> {
-        let mut query = vec![("stream", "1"), ("stdout", "1"), ("stderr", "1")];
-        if stdin {
-            query.push(("stdin", "1"));
-        }
+    /// Attaches to a container's output, which is framed.
+    pub fn attach(&self, container: &str) -> io::Result<Frames> {
+        let query = [("stream", "1"), ("stdout", "1"), ("stderr", "1")];
         let target = self.target(&format!("/containers/{container}/attach"), &query);
         let mut stream = self.open()?;
         write!(
@@ -187,14 +184,13 @@ impl Engine {
             "POST {target} HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\n\
              Upgrade: tcp\r\nContent-Length: 0\r\n\r\n"
         )?;
-        let input = stream.try_clone()?;
         let mut reader = BufReader::new(Timed::new(stream, None));
         let head = Head::read(&mut reader)?;
         // 101, or 200 from engines that skip the upgrade's ceremony.
         if head.status != 101 && head.status != 200 {
             return Err(refusal(head.status, head.body(reader)));
         }
-        Ok((Frames::new(reader), input))
+        Ok(Frames::new(reader))
     }
 
     /// Turns a connection into one of another protocol: the bytes that came
@@ -470,15 +466,6 @@ impl<R: BufRead> Frames<R> {
                 left -= read;
             }
         }
-    }
-}
-
-/// Ends a container's input, leaving its output open.
-pub fn end_input(input: &Socket) -> io::Result<()> {
-    match input.shutdown(Shutdown::Write) {
-        // The container is gone already.
-        Err(error) if error.kind() == io::ErrorKind::NotConnected => Ok(()),
-        result => result,
     }
 }
 

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs the client's tests against a real Docker engine, in guest/Dockerfile's
-# image with the guest's own Docker. They need root and minutes, so neither
-# check-linux.sh nor CI runs them. Run them after changing hidecore-client.
+# image with the guest's own Docker, and the tests of the agent that need root.
+# They need minutes, so neither check-linux.sh nor CI runs them. Run them after
+# changing hidecore-client, or how the agent copies volumes.
 #
 # Usage: scripts/check-docker-client.sh [TEST…]   (a name, or part of one)
 set -eu
@@ -44,5 +45,6 @@ docker run --rm --init --privileged -v hidecore-guest-build:/build -v "$PWD:/src
   # As in check-linux.sh, with which it shares the folder.
   export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
   export RUST_BACKTRACE=1
-  exec timeout 1500 cargo test --locked --no-fail-fast -p hidecore-client -- --ignored "$@"
+  exec timeout 1500 cargo test --locked --no-fail-fast -p hidecore-client \
+    -p hidecore-guest --lib --tests -- --ignored "$@"
 ' sh "$@"

@@ -1,17 +1,19 @@
-//! A volume's files as a tar stream, into a volume and out of one: a `tar` in a container
-//! on each side, because Docker's own archive API drops extended attributes and writes the
-//! holes of sparse files out. [`migrate`](crate::migrate) carries volumes from one engine
-//! to another this way, and [`volumes`](crate::volumes) within one and to files.
+//! A volume's files as a tar stream, from a `tar` in a container: Docker's own archive API
+//! drops extended attributes and writes the holes of sparse files out. This is for the
+//! volumes of other engines ([`migrate`](crate::migrate)), and for those whose files are there
+//! only while a container has them ([`volumes`](crate::volumes)). All others go through the
+//! guest's agent ([`tape`](crate::tape)).
 
+use std::collections::HashMap;
 use std::fmt;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::thread;
+use std::time::{Duration, Instant};
 
-use hidecore_platform::ipc::BlockingStream as Socket;
 use serde_json::{Map, Value, json};
 
 use crate::answer;
-use crate::docker::{Engine, Payload, end_input, text};
+use crate::docker::{Engine, Payload, text};
 
 /// Debian 13's slim image, for its GNU tar: the same bytes from any of
 /// [`HELPER_REPOSITORIES`], because Docker checks them against the digest.
@@ -25,13 +27,10 @@ const HELPER_REPOSITORIES: [&str; 3] = [
     "mirror.gcr.io/library/debian",
 ];
 
-/// What both `tar`s must agree on. The labels of SELinux belong to the
-/// machine, not to the files.
+/// The labels of SELinux belong to the machine, not to the files. The guest's `tar` has the
+/// same options (`tape.rs` in `hidecore-guest`).
 const TAR_FLAGS: &str = "--file=- --directory=/volume --numeric-owner --acls --xattrs \
      --xattrs-include=* --xattrs-exclude=security.selinux";
-
-/// The writing side found files in a volume that should be new.
-pub const NOT_EMPTY: i64 = 90;
 
 /// The reading side's word for files that changed while it read them. What it wrote is a
 /// whole tar all the same.
@@ -98,15 +97,24 @@ impl Helper {
 
     /// Takes it out of the engine again, if it was not there before.
     pub fn remove(self, engine: &Engine) {
-        if self.fetched {
-            // Left behind, it is only a small image nobody uses.
-            let _ = engine.delete(&format!("/images/{}", self.image), &[]);
+        let image = format!("/images/{}", self.image);
+        // Its last container is taken away by Docker, which may still be at that. Left
+        // behind, it is only a small image nobody uses.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while self.fetched
+            && engine.delete(&image, &[]).is_err()
+            && engine
+                .find(&format!("{image}/json"))
+                .is_ok_and(|image| image.is_some())
+            && Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(100));
         }
     }
 }
 
 /// What a container writes a volume's files out with.
-pub fn reading(gzip: bool) -> String {
+fn reading(gzip: bool) -> String {
     let gzip = if gzip { " --gzip" } else { "" };
     // `*` is for tar, not for the shell.
     format!(
@@ -115,31 +123,20 @@ pub fn reading(gzip: bool) -> String {
     )
 }
 
-/// What a container fills a volume with, which has to be empty unless what an earlier run
-/// left there goes first.
-pub fn writing(gzip: bool, over: bool) -> String {
-    let gzip = if gzip { " --gzip" } else { "" };
-    let prepare = if over {
-        "find /volume -mindepth 1 -delete || exit".to_owned()
-    } else {
-        format!("[ -z \"$(find /volume -mindepth 1 -print -quit)\" ] || exit {NOT_EMPTY}")
-    };
-    format!(
-        "set -f; {prepare}; exec tar --extract{gzip} --preserve-permissions --same-owner \
-         --delay-directory-restore {TAR_FLAGS}"
-    )
+/// The labels of a volume as Docker tells them.
+pub fn labels(labels: &Value) -> HashMap<String, String> {
+    let labels = labels.as_object().into_iter().flatten();
+    labels
+        .map(|(label, value)| (label.clone(), text(value)))
+        .collect()
 }
 
-/// A container that holds `volume` at `/volume` and runs `script` once
-/// started. Made with the volume's definition, it creates a missing volume.
-/// `marks` are its labels; `name` is empty for one that Docker names.
+/// A container that writes out what is in `volume` once started. `marks` are its labels.
 pub fn create_container(
     engine: &Engine,
     helper: &Helper,
     volume: &Definition,
-    writes: bool,
-    script: &str,
-    name: &str,
+    gzip: bool,
     marks: &[(&str, &str)],
 ) -> io::Result<String> {
     let marks = marks.iter();
@@ -148,19 +145,14 @@ pub fn create_container(
         .collect();
     let body = json!({
         "Image": helper.image,
-        "Entrypoint": ["/bin/sh", "-c", script],
+        "Entrypoint": ["/bin/sh", "-c", reading(gzip)],
         "Cmd": [],
         "User": "0:0",
         "Labels": marks,
-        "AttachStdin": writes,
-        "OpenStdin": writes,
-        "StdinOnce": writes,
         "AttachStdout": true,
         "AttachStderr": true,
         "HostConfig": {
-            // A reader is not needed once it ends; a writer marks its volume
-            // until that is whole.
-            "AutoRemove": !writes,
+            "AutoRemove": true,
             "NetworkMode": "none",
             // The output is the volume: it must not land in a log.
             "LogConfig": { "Type": "none" },
@@ -171,7 +163,7 @@ pub fn create_container(
                 "Type": "volume",
                 "Source": volume.name,
                 "Target": "/volume",
-                "ReadOnly": !writes,
+                "ReadOnly": true,
                 "VolumeOptions": {
                     "NoCopy": true,
                     "Labels": volume.labels,
@@ -180,9 +172,7 @@ pub fn create_container(
             }],
         },
     });
-    let query = [("name", name)];
-    let query = if name.is_empty() { &[] } else { &query[..] };
-    let created = engine.post("/containers/create", query, Payload::Json(&body))?;
+    let created = engine.post("/containers/create", &[], Payload::Json(&body))?;
     Ok(text(&created["Id"]))
 }
 
@@ -200,7 +190,7 @@ pub fn drain(
     reader: &str,
     mut sink: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<(i64, Tail)> {
-    let (output, _) = engine.attach(reader, false)?;
+    let output = engine.attach(reader)?;
     // Waiting starts before it does, or a quick end would be missed.
     let end = wait(engine, reader)?;
     start(engine, reader)?;
@@ -213,83 +203,6 @@ pub fn drain(
         sink(bytes)
     })?;
     Ok((exit_code(end)?, errors))
-}
-
-/// The input of a writer.
-struct Input<'a> {
-    socket: &'a Socket,
-    /// Why it took no more, if it did not.
-    refused: Option<String>,
-}
-
-impl Write for Input<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.socket.write(bytes).inspect_err(|error| {
-            if error.kind() != io::ErrorKind::Interrupted {
-                self.refused = Some(error.to_string());
-            }
-        })
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.socket.flush()
-    }
-}
-
-/// Runs a container that writes a volume, with a tar that `feed` sends it. Only after an
-/// `Ok` is the writer told that this was all, and any other error of `feed` is that of the
-/// whole. Returns the writer's exit code and what it complained about, also when it ended
-/// before it had everything.
-pub fn fill(
-    engine: &Engine,
-    writer: &str,
-    feed: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<(i64, Tail)> {
-    let (messages, socket) = engine.attach(writer, true)?;
-    let end = wait(engine, writer)?;
-    start(engine, writer)?;
-    let mut input = Input {
-        socket: &socket,
-        refused: None,
-    };
-    let (fed, code, errors) = thread::scope(|scope| {
-        // Its messages are read all along, or a long list of them would
-        // block it.
-        let says = scope.spawn(move || {
-            let mut errors = Tail::default();
-            let _ = messages.read(|_, bytes| {
-                errors.push(bytes);
-                Ok(())
-            });
-            errors
-        });
-        // Docker keeps the connection of a container that ended, and what is
-        // sent there waits forever: the input ends with the writer.
-        let ends = scope.spawn(|| {
-            let code = exit_code(end);
-            let _ = end_input(&socket);
-            code
-        });
-        let fed = feed(&mut input);
-        let _ = if fed.is_ok() || input.refused.is_some() {
-            end_input(&socket)
-        } else {
-            remove_container(engine, writer)
-        };
-        (
-            fed,
-            ends.join().expect("only waits"),
-            says.join().expect("only reads"),
-        )
-    });
-    match (input.refused, code) {
-        (None, code) => fed.and(code),
-        // It ended as if it had everything.
-        (Some(refused), Ok(0)) => Err(io::Error::other(refused)),
-        // The writer says why.
-        (Some(_), code) => code,
-    }
-    .map(|code| (code, errors))
 }
 
 fn start(engine: &Engine, container: &str) -> io::Result<()> {

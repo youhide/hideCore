@@ -900,7 +900,9 @@ pub(crate) mod tests {
             }
             decoder.push(&buffer[..read]);
             match decoder.next_message() {
-                Ok(Some(StreamTarget::Docker | StreamTarget::Files { .. })) => break,
+                Ok(Some(
+                    StreamTarget::Docker | StreamTarget::Files { .. } | StreamTarget::Volume { .. },
+                )) => break,
                 Ok(Some(StreamTarget::Session { .. })) => {
                     let _ = stream.write_all(&encode(&AgentMessage::Done).expect("encodes"));
                     break;

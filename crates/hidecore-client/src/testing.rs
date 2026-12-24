@@ -17,7 +17,7 @@ use hidecore_core::files::{FileReply, Place, write_message};
 use hidecore_core::machine::Machine;
 use hidecore_core::model::{EngineState, Status, VmUsage};
 use hidecore_core::protocol::{FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode};
-use hidecore_guest::places;
+use hidecore_guest::{places, volumes};
 use serde_json::Value;
 
 use crate::docker::Engine;
@@ -30,6 +30,9 @@ fn engine_at(docker: &Path) -> places::Engine {
         containerd: folder.join("exec/containerd/containerd.sock"),
         root: fs::File::open("/").expect("a root").into(),
         here: Path::to_path_buf,
+        system: "/".into(),
+        // Docker mounts its folder on itself, and nothing moves from one mount to another.
+        filling: folder.join("data/filling"),
     }
 }
 
@@ -119,6 +122,11 @@ impl Daemon {
             .join("data/volumes")
             .join(volume)
             .join("_data")
+    }
+
+    /// Where a volume's files are until it is whole.
+    pub fn filling(&self, volume: &str) -> PathBuf {
+        self.places().filling.join(volume).join("files")
     }
 
     /// An image with one file, made without a registry.
@@ -450,6 +458,17 @@ impl Fake {
                         send(&ServerMessage::Done)?;
                         let place = serde_json::from_value(message["place"].clone())?;
                         return self.files(&place, client);
+                    }
+                    "volume" => {
+                        self.uses.fetch_add(1, Ordering::SeqCst);
+                        self.set(EngineState::Running);
+                        send(&ServerMessage::Done)?;
+                        let job = serde_json::from_value(message["job"].clone())?;
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()?;
+                        let engine = engine_at(&self.docker);
+                        return runtime.block_on(volumes::serve(&engine, job, client));
                     }
                     "files" => send(&ServerMessage::Error {
                         message: "hideCore is asleep".into(),

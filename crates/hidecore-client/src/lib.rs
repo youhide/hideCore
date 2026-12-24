@@ -49,6 +49,7 @@ pub mod new_build;
 pub mod shell;
 pub mod show;
 pub mod ssh;
+mod tape;
 pub mod terminal;
 #[cfg(all(target_os = "linux", feature = "testing"))]
 pub mod testing;

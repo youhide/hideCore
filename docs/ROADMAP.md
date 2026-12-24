@@ -332,9 +332,8 @@ behind its **+**, and in the middle of the page while it is empty.
       disconnect containers.
 - [x] **Builds.** + builds a folder: Dockerfile, tag, processors, arguments. Menu: build
       again, the image it made, its folder, its output; the cache's size, and clearing it.
-- [ ] **Volumes, without the network.** The copy, the export and the import of a volume pull a
-      small image for it each time: so none of them works offline, and a small volume takes
-      seconds. The engine's own agent does it instead.
+- [x] **Volumes, without the network.** The engine's own agent copies, exports and imports a
+      volume (ADR 0044). No image is pulled for it, so it works offline.
 - [ ] **Machines.** Menu: the `ssh` command, its files and the host's folders that it sees are
       there. Clone and snapshots come once ADR 0037 is there.
 

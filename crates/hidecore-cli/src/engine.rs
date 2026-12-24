@@ -55,7 +55,13 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
             }
             let source = Side::connect(&name, &socket)?;
             let target = Side::connect("hideCore", &paths.docker_socket)?;
-            migrate::run(&source, &target, dry_run, anonymous_volumes)
+            migrate::run(
+                &source,
+                &target,
+                &paths.control_socket,
+                dry_run,
+                anonymous_volumes,
+            )
         }
         Command::Machine(_)
         | Command::Shell { .. }

@@ -19,7 +19,8 @@ use hidecore_core::guest::{
 };
 use hidecore_core::machine::{NewMachine, Progress, Session};
 use hidecore_core::protocol::{FrameDecoder, encode};
-use hidecore_guest::{containers, files};
+use hidecore_core::volumes::{VolumeJob, VolumeReply};
+use hidecore_guest::{containers, files, volumes};
 use rustix::process::getpid;
 use rustix::system::uname;
 use rustix::time::{ClockId, Timespec, clock_settime};
@@ -94,6 +95,7 @@ fn start_system(agent: &Agent) {
         if let Err(error) = hold::start() {
             log!("holding folders: {error}");
         }
+        environment::recover_volumes();
         services.push(supervise("docker environment", || {
             let mut command = Command::new(init::AGENT);
             command.args(["environment", "docker"]);
@@ -318,6 +320,12 @@ async fn forward(mut stream: Stream, machines: Arc<Machines>) -> std::io::Result
             hidecore_stream::relay(ours, early_first(early, stream)).await?;
             reading.await.map_err(std::io::Error::other)??;
         }
+        StreamTarget::Volume { job } => {
+            let (ours, theirs) = tokio::net::UnixStream::pair()?;
+            let copying = tokio::spawn(copy_volume(job, theirs));
+            hidecore_stream::relay(ours, early_first(early, stream)).await?;
+            copying.await.map_err(std::io::Error::other)??;
+        }
         StreamTarget::NewMachine { machine } => make_machine(stream, machine, machines).await?,
         StreamTarget::Session { session } => begin(stream, early, session, machines).await?,
         StreamTarget::Asked { id } => answer_ask(stream, early, id, machines).await?,
@@ -531,6 +539,19 @@ async fn read_files(place: Place, stream: tokio::net::UnixStream) -> std::io::Re
         // The app left in the middle of an answer.
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         result => result,
+    }
+}
+
+/// Copies a volume for the app (ADR 0044), which may have woken the VM for it.
+async fn copy_volume(job: VolumeJob, stream: tokio::net::UnixStream) -> std::io::Result<()> {
+    let stream = stream.into_std()?;
+    stream.set_nonblocking(false)?;
+    match engine().await {
+        Ok(engine) => volumes::serve(&engine, job, stream).await,
+        Err(error) => {
+            let message = error.to_string();
+            write_message(&mut &stream, &VolumeReply::Error { message })
+        }
     }
 }
 

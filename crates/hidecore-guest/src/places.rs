@@ -30,6 +30,10 @@ pub struct Engine {
     pub root: OwnedFd,
     /// Where a path of the engine's is for this process.
     pub here: fn(&Path) -> PathBuf,
+    /// A system with a `tar`, in this process's sight: the base image.
+    pub system: PathBuf,
+    /// Where volumes are filled before Docker has them: on the disk of Docker's.
+    pub filling: PathBuf,
 }
 
 /// A place that is open. [`Self::close`] gives back what holds it.
@@ -40,12 +44,7 @@ pub struct Opened {
 
 impl Engine {
     pub async fn open(&self, place: &Place) -> io::Result<Opened> {
-        let docker = Docker::connect_with_unix(
-            &self.docker.to_string_lossy(),
-            60,
-            bollard::API_DEFAULT_VERSION,
-        )
-        .map_err(io::Error::other)?;
+        let docker = self.docker()?;
         match place {
             Place::Volume { name } => {
                 let tree = self.volume(&docker, name).await?;
@@ -59,6 +58,15 @@ impl Engine {
             // `machine` opens those: they are none of Docker's.
             Place::Machine { .. } => Err(io::ErrorKind::Unsupported.into()),
         }
+    }
+
+    pub(crate) fn docker(&self) -> io::Result<Docker> {
+        Docker::connect_with_unix(
+            &self.docker.to_string_lossy(),
+            60,
+            bollard::API_DEFAULT_VERSION,
+        )
+        .map_err(io::Error::other)
     }
 
     /// Whether nothing is at this path for the engine. What cannot be told is there.
@@ -214,7 +222,7 @@ fn running(container: &ContainerInspectResponse) -> Option<i64> {
 }
 
 /// What Docker said, without what bollard says around it.
-fn refused(error: bollard::errors::Error) -> io::Error {
+pub(crate) fn refused(error: bollard::errors::Error) -> io::Error {
     match error {
         bollard::errors::Error::DockerResponseServerError { message, .. } => {
             io::Error::other(message)
