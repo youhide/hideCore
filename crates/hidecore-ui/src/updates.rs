@@ -502,6 +502,9 @@ impl Updates {
                         .on_click(move |_, _, cx| cx.reveal_path(&log));
                     actions.push(show.into_any_element());
                 }
+                // What fails each time can still be done by hand.
+                let get = button("get-update", "Releases", colors);
+                actions.push(open(get, RELEASES_PAGE));
                 let update = unfinished.clone();
                 let again = accent_button("update-again", "Try Again", colors).on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
