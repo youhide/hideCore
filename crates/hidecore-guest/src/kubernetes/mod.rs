@@ -65,6 +65,11 @@ const BROUGHT: &str = "kubernetes-images";
 /// How long it has to answer. Seconds are usual.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
 
+/// How often k3s is started before it counts as one that does not start. Kubernetes ends itself
+/// if it is not ready for its own work within 30 s, which a busy computer can take, and goes by
+/// whoever runs it to start it again.
+const STARTS: u32 = 3;
+
 /// How long k3s has to end when it is told to.
 const GRACE: Duration = Duration::from_secs(10);
 
@@ -275,8 +280,7 @@ impl Kubernetes {
 
     /// Keeps k3s running until it is told to stop, or does not start.
     async fn keep(self: Arc<Self>, places: Vec<String>, mut stop: watch::Receiver<bool>) {
-        // One that started once has more turns: the engine may have started again under it.
-        let mut turns = 1;
+        let mut turns = STARTS;
         loop {
             let run = async {
                 let engine = agent::engine().await?;
@@ -285,10 +289,15 @@ impl Kubernetes {
                     ready = ready() => ready,
                     why = &mut k3s.ended => return Err(io::Error::other(why.unwrap_or_default())),
                 };
+                if ready.is_err() {
+                    // It had all the time that there is, and would only take as much again.
+                    turns = 1;
+                }
                 ready?;
                 blocking(|| made_whole(&here(KEPT))).await?;
                 self.look();
                 self.says(State::On);
+                // One that started has more turns: the engine may have started again under it.
                 turns = 5;
                 let why = (&mut k3s.ended).await.unwrap_or_default();
                 Err::<(), _>(io::Error::other(why))
@@ -598,15 +607,31 @@ fn write_down(from: ChildStderr, home: &Path, last: &Mutex<Last>) -> io::Result<
         let text = String::from_utf8_lossy(&line);
         let mut last = last.lock().expect("never poisoned");
         match fatal(&text) {
-            Some(said) => last.fatal = Some(said),
+            // It says the same again with where it was, and others may fail for the same reason.
+            Some(said) => {
+                last.fatal.get_or_insert(said);
+            }
             None if !text.trim().is_empty() => last.line = Some(text.trim().to_owned()),
             None => {}
         }
     }
 }
 
-/// What a line of k3s's log says, if it is its last.
+/// What a line of k3s's log says, if it is why it ends. k3s and the Kubernetes in it each have
+/// their own way to write that.
 fn fatal(line: &str) -> Option<String> {
+    let panic = line.strip_prefix("panic: ");
+    let entry = panic.unwrap_or(line);
+    let is_kubernetes = entry
+        .strip_prefix('F')
+        .and_then(|entry| entry.split_once(' '))
+        .is_some_and(|(day, _)| day.len() == 4 && day.bytes().all(|byte| byte.is_ascii_digit()));
+    if is_kubernetes {
+        return entry.split_once("] ").map(|(_, said)| said.trim().into());
+    }
+    if let Some(said) = panic {
+        return Some(said.trim().into());
+    }
     let (_, said) = line.split_once("level=fatal msg=")?;
     let said = said.trim();
     // Quoted where it has spaces, as Go does.
@@ -871,5 +896,23 @@ mod tests {
         assert_eq!(fatal(line).unwrap(), "failed to find \"cpuset\"");
         assert_eq!(fatal("level=fatal msg=oops\n").unwrap(), "oops");
         assert_eq!(fatal("level=info msg=\"fatal\""), None);
+        // As the Kubernetes in it says it, twice, and then where it was.
+        let hook =
+            r#"F1224 18:54:17.965433    6018 hooks.go:203] PostStartHook "some" failed: not yet"#;
+        let said = "PostStartHook \"some\" failed: not yet";
+        assert_eq!(fatal(hook).unwrap(), said);
+        assert_eq!(fatal(&format!("panic: {hook}\n")).unwrap(), said);
+        assert_eq!(
+            fatal("panic: runtime error: oops").unwrap(),
+            "runtime error: oops"
+        );
+        for other in [
+            "goroutine 4794 [running]:",
+            "Failed [to] do it",
+            "E1224 18:53:47.1 6018 options.go:205] The manifest file is empty",
+            "\t/go/pkg/hooks.go:167 +0x10e",
+        ] {
+            assert_eq!(fatal(other), None, "{other}");
+        }
     }
 }
