@@ -1,6 +1,6 @@
 # 0041. Virtual machines run in containers and machines where the processor allows it
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-24
 
 ## Context
