@@ -4,6 +4,7 @@
 use gpui::{AnyElement, App, ClickEvent, Entity, SharedString, div, prelude::*, px};
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::show::{HOST, Mood};
+use hidecore_core::disk::COMPACTING;
 use hidecore_core::model::EngineState;
 
 use crate::daemon::{self, Start};
@@ -17,6 +18,7 @@ pub fn state(snapshot: &Snapshot, start: &Start) -> (&'static str, Mood) {
         None if *start == Start::Going => ("Starting", Mood::Going),
         None if matches!(start, Start::Failed(_)) => ("Could not start", Mood::Bad),
         None => ("Not running", Mood::Quiet),
+        Some(EngineState::Stopped) if snapshot.compacting => ("Giving space back", Mood::Going),
         Some(EngineState::Stopped) => ("Asleep", Mood::Quiet),
         Some(EngineState::Starting) => ("Waking up", Mood::Going),
         Some(EngineState::Running) if snapshot.problem.is_some() => ("Trouble", Mood::Bad),
@@ -45,7 +47,7 @@ pub fn footer(store: &Entity<Store>, cx: &App) -> impl IntoElement + use<> {
     let colors = Colors::get(cx);
     let snapshot = store.read(cx).snapshot();
     let (text, mood) = state(snapshot, store.read(cx).start());
-    let asleep = snapshot.engine == Some(EngineState::Stopped);
+    let asleep = snapshot.engine == Some(EngineState::Stopped) && !snapshot.compacting;
     div()
         .id("engine")
         .role(gpui::Role::Status)
@@ -83,6 +85,10 @@ pub fn instead_of_list(store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
     let (title, text, asleep) = match snapshot.engine {
         // The lists stay as last seen.
         _ if snapshot.loaded => return None,
+        Some(EngineState::Stopped) if snapshot.compacting => {
+            let text = format!("{COMPACTING}.");
+            return Some(waiting("Giving space back", text, colors));
+        }
         None | Some(EngineState::Stopped | EngineState::Stopping) => (
             "hideCore is asleep",
             "It wakes up by itself when something uses Docker.".to_owned(),

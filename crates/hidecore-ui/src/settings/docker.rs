@@ -149,7 +149,12 @@ impl Settings {
         let colors = Colors::get(cx);
         let store = self.store.read(cx);
         let state = store.snapshot().engine?;
+        let is_away = store.snapshot().compacting;
         let (title, text, control) = match state {
+            EngineState::Stopped if is_away => {
+                let (state, _) = crate::engine::state(store.snapshot(), store.start());
+                ("Sleep now", "In a moment.", word(state, colors))
+            }
             EngineState::Running | EngineState::Frozen => (
                 "Sleep now",
                 "Gives its memory back at once. The next use of Docker starts it.",

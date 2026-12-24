@@ -294,12 +294,12 @@ Not tried: Windows 10, a computer that slept, and Windows on ARM.*
       not with a computer that slept.*
 - [x] `hidecore delete` on Windows, for all that hideCore keeps there. *Tried with a container, a
       machine and the app in use: nothing of it was left, and nothing else had changed.*
-- [ ] Space goes back to Windows when the user asks for it: the file of hideCore's disk grows and
-      does not shrink. `hidecore compact` does it, with a copy first where a drive has the room. It needs
-      WSL 3.0.1, which can compact one distribution alone, and holds up new terminals of the others
-      meanwhile. *Tried on disks of 7 and 64 GB, and on the small one ended in the middle of the copy, of the
-      compaction and of the look afterwards: 3,401 files, the containers and a machine were the same.
-      The app does not offer it yet.*
+- [x] Space goes back to Windows when the user asks for it: the file of hideCore's disk grows and
+      does not shrink. `hidecore compact` and the app's settings do it, with a copy first where a drive
+      has the room. It needs WSL 3.0.1, which can compact one distribution alone, and holds up new
+      terminals of the others meanwhile. *Tried on disks of 7 and 64 GB, and on the small one ended in
+      the middle of the copy, of the compaction and of the look afterwards: 3,401 files, the containers
+      and a machine were the same. In the app on one of 4 GB, also with the window closed meanwhile.*
 - [x] An installer, `hideCore-<version>-windows-x86_64-setup.exe`, as
       hideTerm's: Inno Setup, for the current user, with no administrator
       prompt of its own, in the Start menu, with a stable download name. A newer

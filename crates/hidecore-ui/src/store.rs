@@ -11,6 +11,7 @@ use futures::channel::{mpsc, oneshot};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task};
 use hidecore_client::docker::Engine;
 use hidecore_client::live::{Action, Live, Snapshot, Sockets};
+use hidecore_core::disk::DiskUse;
 use hidecore_core::paths::Paths;
 
 use crate::daemon::{self, Problem, Start};
@@ -61,6 +62,8 @@ pub struct Store {
     /// Work under way, or that failed and was not dismissed, by the kind whose page
     /// shows it.
     works: Vec<(&'static str, Entity<Work>)>,
+    /// Space is being given back to Windows, and that would end with the app.
+    gives_space_back: bool,
     _news: Task<()>,
 }
 
@@ -117,6 +120,7 @@ impl Store {
             unfinished: None,
             doing: HashMap::new(),
             works: Vec::new(),
+            gives_space_back: false,
             _news: news,
         }
     }
@@ -131,6 +135,7 @@ impl Store {
             unfinished: None,
             doing: HashMap::new(),
             works: Vec::new(),
+            gives_space_back: false,
             _news: Task::ready(()),
         }
     }
@@ -245,14 +250,28 @@ impl Store {
     /// Whether anything is being done: to an item, or as work that takes time.
     pub fn is_busy(&self, cx: &App) -> bool {
         let mut works = self.works.iter();
-        !self.doing.is_empty() || works.any(|(_, work)| !work.read(cx).is_over())
+        !self.doing.is_empty()
+            || self.gives_space_back
+            || works.any(|(_, work)| !work.read(cx).is_over())
     }
 
     /// The work that is not over, as the user knows it.
     pub fn under_way(&self, cx: &App) -> Vec<String> {
         let works = self.works.iter().map(|(_, work)| work.read(cx));
         let going = works.filter(|work| !work.is_over());
-        going.map(|work| work.doing().to_string()).collect()
+        let mut going: Vec<_> = going.map(|work| work.doing().to_string()).collect();
+        if self.gives_space_back {
+            going.push("Giving space back to Windows".to_owned());
+        }
+        going
+    }
+
+    /// Says whether that is under way, and would end with the app. Later it goes on without.
+    pub fn gives_space_back(&mut self, ends_with_the_app: bool, cx: &mut Context<Self>) {
+        if self.gives_space_back != ends_with_the_app {
+            self.gives_space_back = ends_with_the_app;
+            cx.notify();
+        }
     }
 
     /// Begins work that takes time. It goes on while something else shows, and the page of
@@ -321,6 +340,15 @@ impl Store {
             (Some(live), Deed::Action(action)) => live.act(action, tell),
             (Some(live), Deed::Docker(ask)) => live.docker(ask, tell),
             (None, _) => drop(tell),
+        }
+        done
+    }
+
+    /// What the engine's disk takes and holds. This wakes the engine.
+    pub fn disk_use(&self) -> impl Future<Output = io::Result<DiskUse>> + 'static {
+        let (tell, done) = answer();
+        if let Some(live) = &self.live {
+            live.disk_use(tell);
         }
         done
     }

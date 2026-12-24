@@ -51,6 +51,7 @@ mod settings;
 mod shown;
 mod sidebar;
 mod snapshots;
+mod steps;
 mod store;
 mod table;
 mod text_field;

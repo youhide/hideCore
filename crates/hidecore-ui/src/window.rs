@@ -340,6 +340,8 @@ impl MainWindow {
                     this.keep_place(cx);
                     Remembered::saved(cx)
                 }),
+                // Its line shows how giving space back goes.
+                cx.observe(&settings, |_, _, cx| cx.notify()),
                 // Its line shows how a copy goes while it is closed.
                 cx.observe(&welcome, |_, _, cx| cx.notify()),
                 // The lines at the foot tell how work goes that is out of sight.
@@ -614,6 +616,17 @@ impl MainWindow {
                 strips.push(strip(("away", strips.len()), text, tone, actions, colors));
             }
         }
+        let settings = self.section == Section::Settings && !self.welcoming;
+        if let Some((text, tone)) = self.settings.read(cx).away(settings, cx) {
+            let show = cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.select(Section::Settings, cx);
+                this.settings
+                    .update(cx, |settings, cx| settings.show_away(window, cx));
+            });
+            let show = button("show-away", "Show", colors).on_click(show);
+            let actions = vec![show.into_any_element()];
+            strips.push(strip(("away", strips.len()), text, tone, actions, colors));
+        }
         strips
     }
 
@@ -789,7 +802,7 @@ impl MainWindow {
             return Some(self.welcome.read(cx).scroll().clone());
         }
         match self.section {
-            Section::Settings => self.settings.read(cx).scroll().cloned(),
+            Section::Settings => self.settings.read(cx).scroll(cx),
             _ => None,
         }
     }
