@@ -23,7 +23,10 @@ use rustix::mount::{
     MountFlags, MountPropagationFlags, UnmountFlags, mount_bind, mount_bind_recursive,
     mount_change, unmount,
 };
-use rustix::process::{chroot, getgid, getuid, pivot_root};
+use rustix::process::{
+    Pid, Signal, WaitOptions, chroot, getgid, getpid, getuid, kill_process, pivot_root,
+    set_child_subreaper, waitpid,
+};
 use rustix::thread::UnshareFlags;
 
 use crate::init::{self, AGENT, BASE, DATA, NETWORK, mount_fs, shared};
@@ -92,6 +95,8 @@ pub fn launch(spec: &Spec) -> io::Result<ExitCode> {
 /// has to say then comes through a pipe, and nothing that root has open is left to it.
 pub fn start(spec: &Spec, given: Both, owner: Option<u32>) -> io::Result<Started> {
     let ids = Ids::of(given, owner);
+    // `pasta` leaves the process that starts it, and is this one's from then on.
+    set_child_subreaper(Some(getpid()))?;
     let mut command = this_program("box-inside", spec)?;
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     if let Some(owner) = owner {
@@ -150,9 +155,13 @@ impl Started {
         Self { child, says }
     }
 
-    /// Waits for its end, and until all is passed on that it said.
+    /// Waits for its end, and until all is passed on that it said. Its network ends with it.
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
         let ended = self.child.wait()?;
+        if let Err(error) = disconnect() {
+            // It sees by itself that nobody is there, within a second or so.
+            log!("box: pasta: {error}");
+        }
         if let Some(says) = self.says.take() {
             let _ = says.join();
         }
@@ -236,8 +245,7 @@ impl Ids {
     }
 }
 
-/// Has `pasta` carry the network of the process `pid`. It leaves by itself with
-/// that process.
+/// Has `pasta` carry the network of the process `pid`, until [`disconnect`].
 fn connect(spec: &Spec, pid: u32, owner: Option<u32>) -> io::Result<()> {
     let mut pasta = Command::new(&spec.pasta);
     pasta.args(network(pid));
@@ -252,6 +260,26 @@ fn connect(spec: &Spec, pid: u32, owner: Option<u32>) -> io::Result<()> {
     }
     let said = String::from_utf8_lossy(&output.stderr);
     Err(failed("pasta", said.trim()))
+}
+
+/// Ends what [`connect`] started. Nobody uses it any more.
+fn disconnect() -> io::Result<()> {
+    for thread in fs::read_dir("/proc/self/task")? {
+        let children = fs::read_to_string(thread?.path().join("children"))?;
+        for child in children.split_whitespace() {
+            let name = fs::read_to_string(format!("/proc/{child}/comm"))?;
+            // Its other name is that of the build for newer processors, `pasta.avx2`.
+            if !name.starts_with("pasta") {
+                continue;
+            }
+            // Nobody else gets the number of a child that was not waited for.
+            let child = child.parse().ok().and_then(Pid::from_raw);
+            let child = child.ok_or_else(|| io::Error::other("no number"))?;
+            kill_process(child, Signal::KILL)?;
+            waitpid(Some(child), WaitOptions::empty())?;
+        }
+    }
+    Ok(())
 }
 
 /// What `pasta` is told.
