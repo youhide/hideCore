@@ -301,7 +301,8 @@ They are those of Linux ([ADR 0023](0023-linux-machines.md)), in the same box. W
     nothing if that fails, so only the file's size tells what came back.
     **[seen]** with WSL 3.0.5, on a distribution made for it: a file of 6.3 GB, all but 0.5 GB of it deleted,
     was 0.5 GB after 7 s. One of 12.1 GB with every second file deleted was 6.7 GB after 16 s, and the files
-    left were the same.
+    left were the same. An engine's disk of 70.0 GB, after volumes were deleted, was 51.3 GB in 57 s, and
+    came up with the same images, containers, volumes and machines, and the same data where that was compared.
   - A **sparse** disk gives space back as files are deleted **[seen]**. WSL calls it experimental [R22], and
     there are open reports of disks that then refused writes or no longer attached [R27]. We do not turn
     it on.
@@ -309,9 +310,10 @@ They are those of Linux ([ADR 0023](0023-linux-machines.md)), in the same box. W
   So giving space back is an action, for when the user asks, and never happens by itself:
   - Compacting ends what runs in the distribution without a word **[seen]**, so our engine is stopped
     before, as it is for an update, and nothing starts it meanwhile.
-  - It holds up the other distributions. While it ran, for 18 s on a busy computer, a new command in another
-    one waited 18 s, and so did `wsl -l`. What ran already went on, `docker exec` too **[seen]**. The question
-    names the distributions that run.
+  - It holds up the other distributions for some seconds. A new command in another one waited 12 s while the
+    disk of 70 GB was compacted, which took 57 s, and 18 s in a shorter run on a busy computer. So
+    did `wsl -l`. What ran already went on, `docker exec` too **[seen]**. By the source it is the discard, at the
+    beginning, that they wait for [R26]. The question names the distributions that run.
   - Ending `wsl.exe` does not end it: WSL goes on, and refuses to start the distribution until it is
     done **[seen]**. A power cut in the middle is not tried.
   - There is a report, open and without a known cause, of a disk that no longer attached after
