@@ -198,6 +198,11 @@ hand, by a firewall rule, by `systemd-modules-load` and by a rule in a new netwo
 computer's settings were off, and those of the new namespace on. On Fedora 45 with SELinux the same by
 hand, by systemd, and by a rule in hideCore's box. Without the file they were on.
 
+The whole of it on Debian 13, which was started anew before: `hidecore kubernetes on` had root write both
+files by `pkexec`, or showed what to run as root where there is no `pkexec`. With a policy the module was
+loaded, the computer's settings were off, one pod was let in and the other refused.
+`hidecore kubernetes off --delete` took both files away again.
+
 ## A first start that is cut short
 
 k3s killed (`cgroup.kill`) 0.5, 2, 5, 9, 14, 20 and 30 s after its very first start: seven times out of
@@ -246,6 +251,16 @@ its other options as they are by default:
 | 5 | 254 | 0 |
 
 k3s then makes no folder for the database: `server/db` has to be there before.
+
+What it costs, on the cloud VM, whose disk takes 0.16 ms for an `fsync` of 4 KB. 300 config maps of 3 KB, one after
+the other through the API, and a minute with nothing of the user's in the cluster:
+
+| | A write, median | 95 of 100 below | `fsync` in the idle minute | Written in it | k3s's processor time |
+|---|---:|---:|---:|---:|---:|
+| `NORMAL`, three times | 3.3, 3.6 and 3.7 ms | 4.3, 7.1 and 8.4 ms | none (looked at once) | 1.7 MB | 4.1 to 4.2% |
+| `FULL`, once | 4.2 ms | 5.1 ms | 32 | 1.9 MB | 4.2% |
+
+So it is one `fsync` for each write, and what that takes is the disk's. No Mac and no hard disk was measured.
 
 The same writes, and the computer asleep in the middle of them: QEMU stopped for five minutes, and the
 clock set right after it. 152 had been accepted before, the writing went on by itself, and all 400

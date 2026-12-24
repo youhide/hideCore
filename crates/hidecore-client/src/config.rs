@@ -231,7 +231,17 @@ pub fn change(paths: &Paths, change: &Change) -> Result<Config, String> {
     let text = edit(&text, change, &before).map_err(|error| wrong(&error))?;
     // The file is right, so what is wrong is the new value.
     let config = Config::parse_for(paths, &text).map_err(|error| error.message().to_owned())?;
-    save(file, &text).map_err(|error| problem("writing", error))?;
+    // One that holds nothing but how hideCore begins it is as good as none, and Kubernetes
+    // that was only tried leaves none. A link is the user's.
+    let is_nothing = text.trim_end() == TEMPLATE.trim_end() && !file.is_symlink();
+    let written = match is_nothing {
+        true => match std::fs::remove_file(file) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        },
+        false => save(file, &text),
+    };
+    written.map_err(|error| problem("writing", error))?;
     Ok(config)
 }
 
@@ -279,7 +289,7 @@ fn edit(text: &str, change: &Change, before: &Config) -> Result<String, toml_edi
     if matches!(new, New::Default)
         && let Some(lines) = own_lines(text, &path)?
     {
-        return Ok([&text[..lines.start], &text[lines.end..]].concat());
+        return Ok(without_empty(&text[..lines.start], &text[lines.end..]));
     }
     let mut document: DocumentMut = text.parse()?;
     // A new section goes to the end, below whatever comments are there.
@@ -369,6 +379,28 @@ fn own_lines(text: &str, path: &[&str]) -> Result<Option<Range<usize>>, toml_edi
         && (after.is_empty() || after.starts_with('#'))
         && !table.is_dotted();
     Ok(alone.then_some(start..end))
+}
+
+/// The text without what was between, and without the section that this was in if nothing is
+/// left of it. One with a comment, or right below one, stays.
+fn without_empty(before: &str, after: &str) -> String {
+    let begins = before.trim_end().rfind('\n').map_or(0, |at| at + 1);
+    let is_section = |text: &str| text.trim_start().starts_with('[');
+    let head = before[begins..].trim();
+    let above = before[..begins].lines().next_back().unwrap_or_default();
+    let is_empty = is_section(head)
+        && !head.contains('#')
+        && !above.trim_start().starts_with('#')
+        && (after.trim().is_empty() || is_section(after));
+    if !is_empty {
+        return [before, after].concat();
+    }
+    let (before, after) = (before[..begins].trim_end(), after.trim_start());
+    match (before, after) {
+        ("", after) => after.to_owned(),
+        (before, "") => format!("{before}\n"),
+        (before, after) => format!("{before}\n\n{after}"),
+    }
 }
 
 /// The table at `path`, if it is there.
@@ -481,8 +513,23 @@ paths = [
         assert_eq!(edited(MINE, Change::Rosetta(None)), MINE);
         assert_eq!(
             edited(MINE, Change::Shares(None)),
-            MINE[..MINE.find("paths").unwrap()]
+            MINE[..MINE.find("\n[shares]").unwrap()]
         );
+        // A section goes with the last that it had, unless the user has said something there.
+        let alone = "[app]\ntheme = \"dark\"\n\n[vm]\ncpus = 4\n\n[idle]\nafter = \"1m\"\n";
+        assert_eq!(
+            edited(alone, Change::Cpus(None)),
+            alone.replace("[vm]\ncpus = 4\n\n", "")
+        );
+        assert_eq!(edited("[vm]\ncpus = 4\n", Change::Cpus(None)), "");
+        for (said, left) in [
+            ("# Mine.\n[vm]\ncpus = 4\n", "# Mine.\n[vm]\n"),
+            ("[vm] # mine\ncpus = 4\n", "[vm] # mine\n"),
+            ("[vm]\n# mine\ncpus = 4\n", "[vm]\n# mine\n"),
+            ("[vm]\ncpus = 4\n# mine\n", "[vm]\n# mine\n"),
+        ] {
+            assert_eq!(edited(said, Change::Cpus(None)), left);
+        }
         // On one line with others.
         assert_eq!(
             Config::parse(&edited(
@@ -639,6 +686,17 @@ paths = [
         let text = std::fs::read_to_string(file).unwrap();
         assert!(text.starts_with("# hideCore's configuration."), "{text}");
         assert!(text.ends_with("[vm]\nrosetta = false\n"), "{text}");
+        // Nor is it, once it says nothing.
+        let config = change(&paths, &Change::Rosetta(None)).unwrap();
+        assert_eq!(config, Config::default());
+        assert!(!file.exists());
+        change(&paths, &Change::Rosetta(None)).unwrap();
+        assert!(!file.exists());
+        // One with a word of the user's stays.
+        std::fs::write(file, format!("{TEMPLATE}# Mine.\n\n[vm]\ncpus = 4\n")).unwrap();
+        change(&paths, &Change::Cpus(None)).unwrap();
+        let text = std::fs::read_to_string(file).unwrap();
+        assert_eq!(text, format!("{TEMPLATE}# Mine.\n"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
