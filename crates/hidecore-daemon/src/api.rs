@@ -144,6 +144,17 @@ pub async fn carry(
     Ok(())
 }
 
+/// What to say where the engine did not answer, or not to the end.
+fn gone(error: hyper::Error) -> (StatusCode, String) {
+    let why = if error.is_parse() {
+        error.to_string()
+    } else {
+        // In whatever way: `hidecore stop`, for one, ends the engine at once.
+        "the engine stopped before it had answered".to_owned()
+    };
+    (StatusCode::BAD_GATEWAY, why)
+}
+
 struct Through {
     reads: Reads,
     end: Arc<End>,
@@ -173,7 +184,6 @@ impl Through {
         mut request: Request<Incoming>,
     ) -> Result<Response<Body>, (StatusCode, String)> {
         let asking = Asking::new(&self.end);
-        let gone = |error: hyper::Error| (StatusCode::BAD_GATEWAY, error.to_string());
         let (method, path) = (request.method().as_str(), request.uri().path());
         let asks = drives::asks(method, path);
         let asks = asks.filter(|holds| self.reads.translate || *holds == Holds::Container);
@@ -480,7 +490,8 @@ mod tests {
         drop(engine);
         let answer = hears(&mut client, "}").await;
         assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
-        assert!(answer.contains(r#"{"message":"hideCore: "#), "{answer}");
+        let why = r#"{"message":"hideCore: the engine stopped before it had answered"}"#;
+        assert!(answer.contains(why), "{answer}");
     }
 
     #[tokio::test]
