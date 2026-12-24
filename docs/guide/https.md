@@ -40,7 +40,7 @@ key = "~/hidecore-key.pem"
 Then start hideCore again, which stops what runs in it:
 
 ```bash
-hidecore stop && hidecore start
+hidecore restart
 ```
 
 `https://shop.hidecore.localhost` answers now. HTTP goes on working beside it.

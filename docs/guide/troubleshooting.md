@@ -80,7 +80,7 @@ certificate that not everybody knows.
   registry's name.
 
 ```bash
-hidecore stop && hidecore start
+hidecore restart
 ```
 
 `hidecore status` names the certificates that count.
@@ -102,7 +102,8 @@ On a Mac hideCore's disk is full. Delete [what nothing uses](images-volumes.md#d
 
 - **On a Mac it asks to be allowed.** In System Settings, General, Login Items, allow hideCore. Then start it
   again.
-- **A mistake in the settings.** `hidecore config` opens the file and says what is wrong with it.
+- **A mistake in the settings.** The app and `hidecore status` name the line and what is wrong with it.
+  `hidecore config` opens the file.
 - **On Windows, WSL is missing or too old.** hideCore says which. `wsl --install --no-distribution`, in a terminal as
   administrator, installs it, and the computer has to restart. `wsl --update` brings a newer one.
 - **On Linux, a problem with namespaces or IDs.** See [what Linux needs](install.md#what-linux-needs). On
@@ -155,6 +156,10 @@ Its image is for another processor, and your Linux is older than 6.7. One packag
 - `hidecore status` says if another program has it, or if Linux keeps it from you.
 - Does the server in the container listen on `127.0.0.1`? Then nothing outside the container reaches it. Tell
   it to listen on `0.0.0.0`.
+
+**On Linux, if it answered before and stopped when many connected at once:** see `hidecore status`. It says
+so when your system lets a program open too few files for that. Start the container again, and raise the
+limit in your system's settings.
 
 ## A name does not open
 

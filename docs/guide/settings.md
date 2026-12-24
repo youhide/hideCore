@@ -10,7 +10,7 @@ the page: hideCore restarts, and asks first if that stops something. After a cha
 terminal is:
 
 ```bash
-hidecore stop && hidecore start
+hidecore restart
 ```
 
 ## Processors, memory and disk

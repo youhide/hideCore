@@ -11,6 +11,7 @@ It is there in every terminal opened after hideCore's first start. If yours does
 | --- | --- |
 | `hidecore start` | Starts hideCore, now and [at every login](settings.md#the-app) |
 | `hidecore stop` | Stops it and everything in it, until the next `start` |
+| `hidecore restart` | Stops it and starts it again, with what `config.toml` holds now. If something is wrong in that file, it says so and stops nothing |
 | `hidecore status` | Whether it runs, what runs in it, and which engine Docker commands use |
 | `hidecore status --memory` | The same, and where the memory goes |
 | `hidecore logs` | What hideCore wrote down. `--follow` goes on printing |

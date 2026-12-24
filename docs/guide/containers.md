@@ -145,7 +145,7 @@ If Docker says that there is no such device:
   sudo setfacl -m u:$USER:rw /dev/kvm
   ```
 
-  Then run `hidecore stop` and `hidecore start`.
+  Then run `hidecore restart`.
 - **On Windows** WSL has no virtualization to pass on. It needs Windows 11, and a processor that allows it.
 
 On a Mac there is no `/dev/kvm` yet.
