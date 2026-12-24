@@ -269,8 +269,13 @@ fn mounted_below(table: &str) -> Vec<String> {
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         })
     };
+    places(table).filter(|place| ours(place)).collect()
+}
+
+/// Where a table such as `/proc/self/mountinfo` has something mounted.
+pub fn places(table: &str) -> impl Iterator<Item = String> {
     let places = table.lines().filter_map(|line| line.split(' ').nth(4));
-    places.map(plain).filter(|place| ours(place)).collect()
+    places.map(plain)
 }
 
 /// The kernel writes what would break its table as `\040`.

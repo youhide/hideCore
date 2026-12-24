@@ -338,7 +338,28 @@ fn remove_file(file: &Path) -> io::Result<()> {
     }
 }
 
+/// Refuses a folder with anything mounted in it: a pod's volume may be a folder of the user's.
+/// Pods have theirs mounted where the agent does not see it, so there should be none.
+fn nothing_mounted_in(folder: &Path) -> io::Result<()> {
+    // The table has the places as they are, without links.
+    let folder = match folder.canonicalize() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        folder => folder?,
+    };
+    match mounted_in(&fs::read_to_string("/proc/self/mountinfo")?, &folder) {
+        Some(place) => Err(io::Error::other(format!(
+            "something is still mounted on {place}, so nothing was deleted there"
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn mounted_in(table: &str, folder: &Path) -> Option<String> {
+    launch::places(table).find(|place| Path::new(place).starts_with(folder))
+}
+
 fn remove_tree(folder: &Path) -> io::Result<()> {
+    nothing_mounted_in(folder)?;
     match fs::remove_dir_all(folder) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             Err(io::Error::other(format!("{}: {error}", folder.display())))
@@ -449,6 +470,7 @@ async fn leave_nothing_half() {
 
 /// Takes the cluster from the disk, with all that came for it.
 async fn remove() -> io::Result<()> {
+    nothing_mounted_in(&here(KEPT))?;
     // Docker keeps those that a container of the user's was made of.
     for image in brought() {
         let options = RemoveImageOptions::default();
@@ -784,6 +806,29 @@ async fn remove_containers() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_mounted_in_a_folder_keeps_it() {
+        let table = "\
+100 1 0:1 / / rw - overlay overlay rw
+101 100 8:1 / /data rw - ext4 /dev/vdb rw
+102 101 0:9 / /data/kubernetes2 rw - tmpfs tmpfs rw
+103 101 0:9 / /data/a\\040b/kubelet/pods/1 rw shared:2 - virtiofs home rw
+";
+        let found = |folder| mounted_in(table, Path::new(folder));
+        assert_eq!(found("/data/kubernetes"), None);
+        assert_eq!(found("/data/kubernetes2").unwrap(), "/data/kubernetes2");
+        assert_eq!(found("/data/a b").unwrap(), "/data/a b/kubelet/pods/1");
+
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("x"), "x").unwrap();
+        remove_tree(folder.path()).unwrap();
+        assert!(!folder.path().exists());
+        remove_tree(folder.path()).unwrap();
+        // One of the kernel's own, in every system that has the table.
+        let why = nothing_mounted_in(Path::new("/proc")).unwrap_err();
+        assert!(why.to_string().contains("/proc"), "{why}");
+    }
 
     #[test]
     fn a_cluster_is_emptied_only_while_it_is_nobody_s() {
