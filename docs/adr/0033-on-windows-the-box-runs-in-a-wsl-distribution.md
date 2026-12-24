@@ -311,7 +311,10 @@ What this design adds:
   the user says so ([ADR 0022](0022-the-app-replaces-itself-whole.md), 12 to 15).
 - Removing hideCore runs `hidecore leave`: it stops, and takes back the entry at login, its
   folders in the `PATH`, the context and what Docker was told of Compose and buildx. The data
-  stays: the distribution, `~/.hidecore` and `config.toml`.
+  stays: the distribution, `~/.hidecore` and `config.toml`. The question before it says so, and
+  names `hidecore delete`, which goes with the program.
+- Over an installed one, a page before it begins says what stops meanwhile. An update from the
+  app has asked already, and shows no page.
 - It is not for Windows on Arm. The programs would run there, but WSL's Linux is for that
   processor, and the guest in the package is not.
 - `scripts/package-windows.ps1` builds it, and the sources that go with it (ADR 0025), from the

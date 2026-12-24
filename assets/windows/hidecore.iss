@@ -26,12 +26,15 @@ AppComments=Docker and Linux machines, native and fast
 VersionInfoVersion={#Version}
 DefaultDirName={autopf}\hideCore
 DisableProgramGroupPage=yes
-DisableReadyPage=yes
 PrivilegesRequired=lowest
 ; Not on Arm, which would run the programs, but not the engine: WSL's Linux there is
 ; for that processor.
 ArchitecturesAllowed=x64os
-ArchitecturesInstallIn64BitMode=x64os
+; Its own programs too: one of 32 bits does not find Windows' wsl.exe.
+SetupArchitecture=x64
+; The app it opens would inherit it, and could follow no junction that the user has made.
+; It is for installers with more rights than their user.
+RedirectionGuard=no
 ; The oldest that has WSL 2.
 MinVersion=10.0.19041
 SetupIconFile=..\icons\hidecore.ico
@@ -64,8 +67,13 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "chinesetraditional"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
 
+[Messages]
+; For all languages, as below. Afterwards it would be too late to say it.
+ConfirmUninstall=Remove %1? What runs in it stops.%n%nYour containers, images, volumes and machines stay on this computer, and a hideCore that you install later finds them again. If you do not want them any more, choose No, and first run this in a terminal:%n%nhidecore delete
+
 [CustomMessages]
 NeedsWsl=hideCore needs WSL 2, which this computer does not have yet. In a terminal with the rights of an administrator, run%n%nwsl --install --no-distribution%n%nand then restart the computer.
+StopsMeanwhile=hideCore is installed already, and this takes its place.%n%nhideCore and what runs in it stop meanwhile. Docker then starts the containers that have a restart policy. Images, volumes, machines and settings stay as they are.
 StillRuns=The hideCore that is installed did not stop. Quit it, and try again.
 
 [Tasks]
@@ -89,6 +97,10 @@ Filename: "{app}\bin\hidecore-ui.exe"; Description: "{cm:LaunchProgram,hideCore}
 ; Nobody is there to ask: it runs again if it ran.
 Filename: "{app}\bin\hidecore-ui.exe"; Flags: nowait skipifnotsilent; Check: ItRan
 
+[UninstallDelete]
+; A newer version that the app has downloaded, and that never took its place (hidecore-update).
+Type: files; Name: "{app}\..\hideCore-update.exe"
+
 [UninstallRun]
 ; It stops, and takes back its entry at login, its folders in the PATH and what it told Docker.
 Filename: "{app}\bin\hidecore.exe"; Parameters: "leave"; Flags: runhidden waituntilterminated; RunOnceId: "leave"
@@ -102,15 +114,39 @@ begin
   Result := Ran;
 end;
 
+function IsInstalled: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\bin\hidecore.exe'));
+end;
+
+procedure InitializeWizard;
+begin
+  WizardForm.ReadyMemo.WordWrap := True;
+  WizardForm.ReadyMemo.ScrollBars := ssVertical;
+end;
+
+{ The last page before it begins says what an update stops. The first time there is nothing
+  to say. }
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = wpReady) and not IsInstalled;
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := CustomMessage('StopsMeanwhile');
+end;
+
 { The installed one stops as it should, containers and all, before Windows would close it. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Command: String;
   Code: Integer;
 begin
-  Command := ExpandConstant('{app}\bin\hidecore.exe');
-  if not FileExists(Command) then
+  if not IsInstalled then
     Exit;
+  Command := ExpandConstant('{app}\bin\hidecore.exe');
   if not Exec(Command, 'stop --for-update', '', SW_HIDE, ewWaitUntilTerminated, Code) then
     Code := 1;
   { 3: neither the engine nor the app ran. }
@@ -146,6 +182,9 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  { No page comes after this one, which Setup does not know. }
+  if (CurPageID = wpSelectTasks) and not IsInstalled then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
   if (CurPageID = wpFinished) and not HasWsl then
   begin
     WizardForm.FinishedLabel.Caption :=
