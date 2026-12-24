@@ -197,10 +197,18 @@ either.
 1. **Wakes the VM** when it is paused or stopped.
 2. **Counts as activity**, which decides when the VM may freeze.
 
-What passes through is never read: hijacked connections (`attach`, `exec`) and
-HTTP upgrades work because the daemon does not know about them. The daemon
-never implements Docker API endpoints of its own. Only on Windows it reads requests, to translate
-the paths in them ([below](#windows-host)).
+Of what passes through, the daemon reads the heads of the requests, and one body: that of a
+container to be made. If it is to have a folder of this computer that is not shared, Docker
+would make an empty one in its place inside of the engine, so the daemon refuses it, and says
+which folder and where to share it (`api.rs`, `unshared.rs`). Where anything about that cannot be
+told, Docker is asked as if this were not there. All else goes through piece by piece, and
+hijacked connections (`attach`, `exec`) and HTTP upgrades are their two sides' own from then on.
+The daemon never implements Docker API endpoints of its own.
+
+On Windows it also translates the paths in requests and answers ([below](#windows-host)).
+
+It costs 0.06 ms a request and 0.7 s of one processor for each GB of `docker save` or `docker load`,
+with the same time on the clock (measured on Linux, against the same engine without it).
 
 ## The VM (macOS)
 
@@ -419,7 +427,7 @@ rest is the same code everywhere:
 | Sockets and pipes, between hideCore's programs, Docker's and the engine | `hidecore_platform::ipc` | Named pipes, the user's alone, in message mode |
 | Who may open a file, and what a file is like | `hidecore_platform::files` | The rights of the user's own folder, and for keys the user alone; Windows' attributes and times |
 | The sockets' names, and how Docker writes them | `hidecore_core::paths` | `\\.\pipe\hidecore-docker-ana`, `npipe:////./pipe/hidecore-docker-ana` |
-| Paths in Docker's requests and answers | `hidecore_core::drives`; `hidecore-daemon`, `drives.rs` | Translated. Elsewhere nothing is read |
+| Paths in Docker's requests and answers | `hidecore_core::drives`; `hidecore-daemon`, `api.rs` | Translated |
 | Signals, the log, holding a port, the browser, the shared folders' paths, a machine's commands | `hidecore-daemon`, `os.rs` | `os/windows.rs` and what is beside it |
 | Where the engine runs | `hidecore-daemon`, `macos.rs`, `linux.rs`, `windows.rs` | `hidecore-wsl`, and `hidecore_platform::windows::vsock` |
 | What starts at login | `hidecore_core::autostart`; `hidecore-daemon`, `login.rs` | A value in the user's `Run` key |

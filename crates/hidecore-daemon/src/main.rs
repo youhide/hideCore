@@ -13,12 +13,10 @@ macro_rules! log {
 }
 
 mod agent;
+mod api;
 mod commands;
 mod control;
 mod docker;
-// Tested everywhere, and of use where the engine has other paths.
-#[cfg(any(windows, test))]
-mod drives;
 mod engine;
 mod files;
 // Where the engine runs: the one thing that each system has of its own.
@@ -35,6 +33,7 @@ mod ports;
 mod returns;
 mod ssh;
 mod trust;
+mod unshared;
 mod web;
 
 use std::path::PathBuf;
@@ -93,6 +92,7 @@ mod run {
     use crate::host::Host;
     use crate::machines::ForMachines;
     use crate::ssh::Ssh;
+    use crate::unshared::{self, Rule};
     use crate::{
         Args, commands, control, docker, files, https, machines, os, ports, returns, ssh, trust,
         web,
@@ -141,7 +141,8 @@ mod run {
             paths.docker_socket.display(),
             paths.control_socket.display()
         );
-        tokio::spawn(docker::serve(docker_socket, engine.clone()));
+        let refuse = unshared::refuse(&engine, Rule::new(config.clone(), paths.clone()));
+        tokio::spawn(docker::serve(docker_socket, engine.clone(), Some(refuse)));
         tokio::spawn(docker::watch(docker_watch_socket, engine.clone()));
         let quit = Arc::new(Notify::new());
         let folders = os::Folders::new(&config, &paths);

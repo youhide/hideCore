@@ -61,6 +61,18 @@ impl Engine {
         }
     }
 
+    /// Whether nothing is at this path for the engine. What cannot be told is there.
+    pub fn is_missing(&self, path: &str) -> bool {
+        let found = openat2(
+            &self.root,
+            path,
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS,
+        );
+        matches!(found, Err(Errno::NOENT))
+    }
+
     async fn volume(&self, docker: &Docker, name: &str) -> io::Result<Tree> {
         let volume = docker.inspect_volume(name).await.map_err(refused)?;
         let path = volume.mountpoint.trim_start_matches('/');
