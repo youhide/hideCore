@@ -35,7 +35,8 @@ The published image `ghcr.io/youhide/hideos:minimal-edge` on 2026-12-24
 ### What hideOS answered
 
 hideOS's own side answered questions about this. All of it is from reading its source and oxinit's, but
-for what is marked as tested. **A light machine was not tried by anybody yet.**
+for what is marked as tested. Since then trials 1 to 3 below were run on Linux, and what they
+showed is in the decision and in [the spike](../spikes/m10-hideos.md).
 
 - **`/etc` is not empty on a computer.** `hide install` fills it from the image's own `/etc`.
 - **`hide setup` is the first unit of every start**: machine ID, system users, what packages need in
@@ -60,11 +61,25 @@ for what is marked as tested. **A light machine was not tried by anybody yet.**
 - **No light image is planned.** One from the same recipes is possible, and both making and publishing it
   need the owner's yes.
 
+### Tried since, on Linux
+
+The published Minimal image without firmware and modules, in hideCore's own box, with a changed copy of
+its agent ([the spike](../spikes/m10-hideos.md)):
+
+- **oxinit works as a machine's PID 1**, with shifted user IDs. SIGTERM ends it in 0.9 s with exit code 0,
+  and a `reboot` inside does come out as 133.
+- **`console` gets in the way**: it has no terminal, and is started again and again. `swap`, `tpm-enroll`
+  and `boot-ok` do nothing and harm nothing. iwd ends for want of `rfkill`.
+- **`setup` and `dbus` are enough.** With them alone the machine has 4 processes and threads and is
+  charged 1 MB, against 12 and 7 MB with the image's own target.
+- **The read-only system works**, and so does the rule for `/etc`, with a script of ours in place of
+  `merge_etc` and a changed copy in place of a second version.
+
 ### Not known
 
-- Whether oxinit works as a machine's PID 1 in our namespaces, with shifted user IDs, and whether 133
-  comes back from a real restart (trial 1 below).
-- Which of the units above get in the way in a machine, and what else `setup` needs (trials 1 and 2).
+- All of this in hideCore's VM, with its kernel, on a Mac and on Windows.
+- An update between two versions that hideOS published: there is only one so far.
+- Containers inside such a machine, its name and its ports.
 
 ## Decision
 
@@ -92,9 +107,11 @@ for what is marked as tested. **A light machine was not tried by anybody yet.**
 ### 2. Light: the system is one folder, and what is the user's another
 
 A machine's folder gets two parts: `system/`, the image's files, one folder for each digest, and `own/`
-with `etc`, `var` and `home`. The launcher mounts the system read-only as the root and the three over it,
-with `/tmp` and `/run` in memory as in every machine. So nobody writes to `/usr` by accident, and an
-update is another `system/`.
+with `etc`, `var` and `home`. The root itself is in memory and empty at each start. The launcher mounts
+`system/usr` into it, read-only, and the three of `own/`, and makes the links `bin`, `sbin`, `lib` and
+`lib64`, with `/tmp` and `/run` in memory as in every machine. So nobody writes to `/usr` by accident, and
+an update is another `system/`. The whole image as a read-only root was tried first: then a shared folder
+that the image does not have, such as `/Users` or `/media`, has no place, and the machine does not start.
 
 - **When a machine is made**, `own/etc` is a copy of the image's own `/etc`, with its owners and modes, as
   `hide install` does it. `own/var` and `own/home` begin as the image has them. Then the user is written.
@@ -104,9 +121,12 @@ update is another `system/`.
   changed it or not. A file that is not there is added, so one that the user deleted comes back. Only
   `/etc/os-release` is replaced. `own/etc` is therefore not quite untouched by an update, and *Go Back*
   leaves there what was added. `own/var` and `own/home` are not touched.
-- **At most two `system/` folders for each machine**: the one that runs and the one before. Machines with
-  the same digest share a folder. One that no machine has any more is what *Delete Unused* counts and
-  deletes, and it goes by itself when a third would come.
+- **At most two `system/` folders for each machine**: the one that runs and the one before. In hideCore's
+  VM, machines with the same digest share a folder: the mount says whose the files are. On Linux each
+  machine has its own copy, 329 MB, because there a machine's files belong on the disk to its own IDs ([ADR
+  0031](0031-on-linux-a-machine-has-ids-of-its-own.md)). Tried with one folder for two, the second machine
+  started, but its system was `nobody`'s and no setuid bit counted. One that no machine has any more is what
+  *Delete Unused* counts and deletes, and it goes by itself when a third would come.
 
 It is not a seal. The files are checked against the image's digest when they come, and not each time they
 are read, and the machine's root is kept out by a mount and not by a signature. The app does not say
@@ -125,18 +145,26 @@ kernel's owner, hideCore, could lift anyway.
 |---|---|
 | Start | runs `/usr/bin/oxinit` in the place of `/sbin/init`, with `container=hidecore`, as now |
 | Ready | a unit of ours, after the `default` target, writes to the file that Alpine writes to. Once oxinit says `READY=1` to the `NOTIFY_SOCKET` that it was started with, as systemd does, that takes its place |
-| Units | a `default` target of ours in `own/etc/oxinit/units`, for as long as the image has none for a light machine: `multi-user` without `console`, `swap`, `tpm-enroll`, `hideupd` and `boot-ok` |
+| Units | a `default` target of ours in `own/etc/oxinit/units`, for as long as the image has none for a light machine: only `setup`, `dbus` and the unit that says that the machine is up. NetworkManager, ntpd-rs, udevd and iwd are not missed: hideCore sets up the network, and the clock is the kernel's |
 | Stop | SIGTERM, then waits until PID 1 has ended |
 | `reboot` inside | exit code 133 starts the machine again, as the kernel's word does now for the others |
 | Sleep | unchanged: the machine's cgroup |
 | A session | hideCore enters the machine as now, and becomes the user by itself: groups, home, shell and `PATH` from the machine's own files, in a cgroup of ours. Minimal has nothing that could do it (`su`, `sudo`) |
 | The user | written to `/etc/passwd` and `/etc/group` as in the others, with zsh as the shell and no failure where `/etc/shadow` is missing |
 | Root | as long as there is no `sudo`: `hidecore shell` gets a way to be root in a machine, which every system can use |
+| Commands of ours | the image has no `/usr/local`, where `xdg-open` and the others are put in other machines: they go to a folder in `/run`, which the session puts at the end of the `PATH` |
+| IDs for containers | `hide setup` gives the user those from 100000 on. On Linux a machine has 65,536 in all, so `own/etc/subuid` and `subgid` are written with a range that is there, which `setup` leaves alone |
 | `hidecore ssh` | not offered until hideOS has a server. It needs one that takes a connection as its input and output, and no port |
 
 A session of ours is not one of hidelogin's. We make what a login would: `/run/user/ID`, for that user
 alone, and a cgroup that is theirs. `oxinit --user` is started with the first session of a user and ended
-with the last, by SIGTERM, if trial 3 shows that it works so.
+with the last, by SIGTERM: tried, all it had started was gone within 0.1 s. Its cgroup has to be new each
+time and have nobody else in it. With one more process there, or one that an earlier `oxinit --user` left
+divided, it runs without cgroups and refuses services that have limits. So hideCore's own process that
+waits for a session stays outside of it.
+
+What a session leaves is as in the other machines: closing the window ends what ran in the background, and
+what was started with `nohup` or `setsid` stays.
 
 ### 4. Light: where the image comes from, and updates
 
@@ -216,6 +244,8 @@ Each can end it or change it, and none needs code in the app:
    is the desktop, what does an idle one cost? The answer decides on Whole.
 5. **The firmware's limits**: is a changed kernel image refused, is there a TPM?
 6. **The same on Apple silicon**, once there are images for it.
+
+1 to 3 were run on Linux and work, with what they changed above. In the VM they are still to do.
 
 1 to 3 lead to light machines, which are accepted after them, and 4 and 5 to whole ones, likewise. They do
 not wait for each other. What was run and seen is written in [spikes](../spikes/).
