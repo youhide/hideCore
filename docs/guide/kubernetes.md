@@ -24,7 +24,7 @@ cluster too: `~/.hidecore/kubeconfig`.
 ### The first time on Linux
 
 Kubernetes has to tell its containers which processors they may use, and most Linux systems do not let your
-services do that. hideCore says what it would change, one file, and asks for your password, once. Then it starts
+services do that. hideCore says what it would change, two small files, and asks for your password, once. Then it starts
 again, **which stops the containers that run**. Where it cannot ask, as over `ssh` to a server, it shows
 the commands to run as root. After them, turn it on again.
 
@@ -73,7 +73,7 @@ with its volumes, and so do k3s, the images that it brought, and the `kubectl` t
 images, containers and volumes in Docker stay.
 
 `hidecore kubernetes delete` does the same for a cluster that is off already. On Linux it offers to take back the
-file that the first time asked your password for. The kernel modules that Kubernetes loaded stay until the
+files that the first time asked your password for. The kernel modules that Kubernetes loaded stay until the
 computer starts again.
 
 ## Good to know
@@ -88,9 +88,10 @@ computer starts again.
 
 - The cluster uses the addresses `10.41.0.1`, `10.42.0.0/16` and `10.43.0.0/16`. If your network or VPN has
   some of these, pods do not reach those there.
-- On Linux, the first network policy (`NetworkPolicy`) makes the computer's kernel load `br_netfilter`.
-  From then on, what goes over network bridges on the computer, such as those of virtual machines, goes through its
-  firewall too, until it starts again.
+- On Linux, the first network policy (`NetworkPolicy`) makes the computer's kernel load `br_netfilter`. One of the
+  files that the first time writes has the computer's own network bridges, such as those of virtual machines, stay
+  as they were. If hideCore did not ask for your password, there is no such file: what goes over those bridges then
+  goes through the computer's firewall too, until it starts again.
 - There is no Ingress controller and no metrics server. Install what you need.
 - What a cluster runs comes from k3s's makers, on Docker Hub, and `kubectl` from the Kubernetes project. Each is
   under its own open-source licenses.
