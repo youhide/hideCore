@@ -413,10 +413,12 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
   - Builds come first: they run on the other computer, and the image comes back. An x86-64 and an ARM
     computer make images for both without emulation. Machines over there come after.
   - While another computer is shown, its name is on every page and in every question.
-  - To decide in its ADR: a paired computer can run anything on the other and see the folders that
-    it shares, so the connection is encrypted and either side can end it. `-v ./src:/app` means a
-    folder over there. Ports open there unless they are brought here. A build whose computer is
-    asleep may run here instead, and says so.
+  - **Security comes first**
+    ([ADR 0045](adr/0045-the-user-s-other-computers.md)): as installed nothing listens, both users
+    confirm a pair, a paired computer may only build unless it is given more, and removing it counts at
+    once.
+  - To decide: `-v ./src:/app` means a folder over there. Ports open there unless they are brought here.
+    A build whose computer is asleep runs here instead, and says so.
 
 ## Backlog
 
