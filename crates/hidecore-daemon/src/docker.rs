@@ -1,6 +1,6 @@
 //! The Docker socket: each client connection becomes a stream to the engine
-//! in the guest's docker environment, byte for byte, hijacked connections
-//! (`attach`, `exec`) and upgrades included.
+//! in the guest's docker environment, hijacked connections (`attach`, `exec`)
+//! and upgrades included. What is read of it on its way is in [`crate::api`].
 //!
 //! A connection wakes the VM when it is stopped, and counts as activity while
 //! it is open. Those of the second socket ([`watch`]) do neither.
@@ -13,17 +13,22 @@ use hidecore_core::guest::{STREAM_PORT, StreamTarget};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::encode;
 use hidecore_platform::ipc::{Listener, Stream};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
 
+use crate::api::{self, Reads, Refuse};
 use crate::engine::{Backend, Engine};
 
-pub async fn serve<B: Backend>(mut listener: Listener, engine: Arc<Engine<B>>) {
+pub async fn serve<B: Backend>(
+    mut listener: Listener,
+    engine: Arc<Engine<B>>,
+    unshared: Option<Refuse>,
+) {
     loop {
         match listener.accept().await {
             Ok(client) => {
-                let engine = engine.clone();
+                let (engine, unshared) = (engine.clone(), unshared.clone());
                 tokio::spawn(async move {
-                    if let Err(error) = forward(client, &engine).await {
+                    if let Err(error) = forward(client, &engine, unshared).await {
                         log!("docker connection: {error}");
                     }
                 });
@@ -57,10 +62,14 @@ pub async fn watch<B: Backend>(mut listener: Listener, engine: Arc<Engine<B>>) {
     }
 }
 
-async fn forward<B: Backend>(client: Stream, engine: &Arc<Engine<B>>) -> io::Result<()> {
+async fn forward<B: Backend>(
+    client: Stream,
+    engine: &Arc<Engine<B>>,
+    unshared: Option<Refuse>,
+) -> io::Result<()> {
     let _activity = engine.activity();
     match engine.connect(STREAM_PORT).await {
-        Ok(guest) => carry(client, guest).await,
+        Ok(guest) => carry(client, guest, unshared).await,
         Err(error) => {
             // One that only looked whether somebody listens needs no answer.
             let _ = refuse(client, &error).await;
@@ -141,7 +150,7 @@ async fn observe<B: Backend>(client: Stream, engine: &Arc<Engine<B>>) -> io::Res
         return Ok(());
     };
     tokio::select! {
-        result = carry(client, guest) => match result {
+        result = carry(client, guest, None) => match result {
             // The guest went away while it powered off.
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(()),
             result => result,
@@ -150,12 +159,21 @@ async fn observe<B: Backend>(client: Stream, engine: &Arc<Engine<B>>) -> io::Res
     }
 }
 
-async fn carry(client: Stream, mut guest: Stream) -> io::Result<()> {
+async fn carry(client: Stream, mut guest: Stream, unshared: Option<Refuse>) -> io::Result<()> {
     guest
         .write_all(&encode(&StreamTarget::Docker).map_err(io::Error::other)?)
         .await?;
-    #[cfg(windows)]
-    let client = translated(client);
+    let reads = Reads {
+        translate: cfg!(windows),
+        refuse: unshared,
+    };
+    if reads.translate || reads.refuse.is_some() {
+        return relay(read(client, reads), guest).await;
+    }
+    relay(client, guest).await
+}
+
+async fn relay(client: impl AsyncRead + AsyncWrite + Unpin, guest: Stream) -> io::Result<()> {
     match hidecore_stream::relay(client, guest).await {
         Ok(()) => Ok(()),
         // A client that goes away mid-answer is not the daemon's problem.
@@ -171,14 +189,13 @@ async fn carry(client: Stream, mut guest: Stream) -> io::Result<()> {
     }
 }
 
-/// The client's connection as the engine is to see it: with its own paths.
-#[cfg(windows)]
-fn translated(client: Stream) -> tokio::io::DuplexStream {
+/// The client's connection as the engine is to see it.
+fn read(client: Stream, reads: Reads) -> DuplexStream {
     /// On its way between the two.
     const BUFFER: usize = 64 * 1024;
     let (ours, engine) = tokio::io::duplex(BUFFER);
     tokio::spawn(async move {
-        if let Err(error) = crate::drives::carry(client, engine).await {
+        if let Err(error) = api::carry(client, engine, reads).await {
             log!("docker connection: {error}");
         }
     });
@@ -207,6 +224,7 @@ mod tests {
         tokio::spawn(serve(
             Listener::bind(&socket).expect("binds"),
             engine.clone(),
+            None,
         ));
 
         let mut client = ipc::connect(&socket).await.expect("connects");
@@ -250,7 +268,7 @@ mod tests {
         let connect = || {
             let (client, server) = ipc::pair().expect("a pair");
             let engine = engine.clone();
-            tokio::spawn(async move { forward(server, &engine).await });
+            tokio::spawn(async move { forward(server, &engine, None).await });
             client
         };
         let why = r#"{"message":"hideCore could not start its engine: no \"mount\" here"}"#;

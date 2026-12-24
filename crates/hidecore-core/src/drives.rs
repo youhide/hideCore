@@ -100,6 +100,22 @@ fn parts(path: &str) -> Vec<&str> {
     parts
 }
 
+/// The folders and files that a container to be made is to have, by their paths for the
+/// engine. Of one that it does not find it makes an empty folder, or says that there is
+/// none, by how it was asked for.
+pub fn bound(body: &Value) -> Vec<&str> {
+    let list = |name: &str| body["HostConfig"][name].as_array().into_iter().flatten();
+    let binds = list("Binds").filter_map(Value::as_str);
+    let binds = binds.filter_map(|bind| bind.split(':').next());
+    let mounts = list("Mounts").filter(|mount| mount["Type"] == "bind");
+    let mounts = mounts.filter_map(|mount| mount["Source"].as_str());
+    // The others are names of volumes.
+    binds
+        .chain(mounts)
+        .filter(|path| path.starts_with('/'))
+        .collect()
+}
+
 /// Translates the body of a request. `false` if nothing in it had to be.
 pub fn translate_request(body: &mut Value, holds: Holds) -> bool {
     each(body, holds, &into_box, &|bind| {
@@ -252,6 +268,25 @@ mod tests {
         assert_eq!(answers("GET", "/volumes/data"), Some(Holds::Volume));
         assert_eq!(answers("DELETE", "/volumes/data"), None);
         assert_eq!(answers("GET", ""), None);
+    }
+
+    #[test]
+    fn the_folders_that_a_container_is_to_have() {
+        let body = json!({ "HostConfig": {
+            "Binds": ["/srv/code:/app:ro", "data:/data", "/one"],
+            "Mounts": [
+                { "Type": "bind", "Source": "/srv/more", "Target": "/x" },
+                { "Type": "volume", "Source": "/odd", "Target": "/y" },
+            ],
+        }});
+        assert_eq!(bound(&body), ["/srv/code", "/one", "/srv/more"]);
+        for odd in [
+            json!({}),
+            json!([]),
+            json!({ "HostConfig": { "Binds": null } }),
+        ] {
+            assert!(bound(&odd).is_empty());
+        }
     }
 
     #[test]

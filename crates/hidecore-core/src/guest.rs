@@ -33,7 +33,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 17;
+pub const GUEST_PROTOCOL_VERSION: u32 = 18;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -117,6 +117,11 @@ pub enum HostMessage {
         certificates: Vec<String>,
         /// What the user has for single registries.
         registries: Vec<RegistryFile>,
+    },
+    /// Asks which of these are not there for the Docker engine, which would make an empty
+    /// folder of one that a container is to have. Answered with [`AgentMessage::Missing`].
+    AreThere {
+        paths: Vec<String>,
     },
     /// Drops the page cache, so the memory it held is free.
     DropCaches,
@@ -228,6 +233,10 @@ pub enum AgentMessage {
         folders: Vec<String>,
         /// Every machine, whether it runs or not.
         machines: Vec<Machine>,
+    },
+    /// Those of [`HostMessage::AreThere`] that are not.
+    Missing {
+        paths: Vec<String>,
     },
     /// The request was carried out.
     Done,

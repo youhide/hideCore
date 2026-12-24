@@ -877,6 +877,10 @@ pub(crate) mod tests {
                         total: 4 << 30,
                         ..Inside::default()
                     }),
+                    HostMessage::AreThere { mut paths } => {
+                        paths.retain(|path| path != "/");
+                        AgentMessage::Missing { paths }
+                    }
                     _ => AgentMessage::Pong,
                 };
                 let _ = stream.write_all(&encode(&reply).expect("encodes"));

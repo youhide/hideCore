@@ -840,6 +840,13 @@ fn handle(
             rustix::fs::sync();
             AgentMessage::Done
         }
+        HostMessage::AreThere { paths } => {
+            let engine = environment::engine()?;
+            let paths = paths.into_iter();
+            AgentMessage::Missing {
+                paths: paths.filter(|path| engine.is_missing(path)).collect(),
+            }
+        }
         HostMessage::KernelLog => AgentMessage::KernelLog {
             records: kernel_log()?,
         },

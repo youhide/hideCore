@@ -62,15 +62,37 @@ impl Shared {
         if let Some(name) = self.now.name(&here) {
             return Ok(name);
         }
-        if self.will_have(&here) {
-            return Err(format!(
+        match self.refusal(&here, folder) {
+            Some(why) => Err(why),
+            None => Ok(here),
+        }
+    }
+
+    /// What is wrong with giving a container what Docker is asked for by the path `there`,
+    /// which is one for the engine: that it is the user's on this computer, and not shared.
+    /// One that is not there is not wrong, as Docker makes those. It looks at the disk.
+    pub fn refuses(&self, there: &str) -> Option<String> {
+        #[cfg(not(windows))]
+        let here = there.to_owned();
+        #[cfg(windows)]
+        let here = crate::drives::out_of_box(there)?;
+        if is_missing(&here) || self.now.has(&here) {
+            return None;
+        }
+        self.refusal(&here, &here)
+    }
+
+    /// Of one that is there and that the engine does not have, by what the user calls it.
+    fn refusal(&self, here: &str, folder: &str) -> Option<String> {
+        if self.will_have(here) {
+            return Some(format!(
                 "The engine does not have {folder} yet. It is shared once hideCore starts again"
             ));
         }
-        if Folders::is_free(&here) {
-            return Ok(here);
+        if Folders::is_free(here) {
+            return None;
         }
-        Err(format!(
+        Some(format!(
             "{folder} is on this computer, but not shared with containers. Add it, or a folder \
              it is in, in Settings, Shared folders, and start hideCore again"
         ))
@@ -160,6 +182,17 @@ mod tests {
             assert!(why.contains("Settings, Shared folders"), "{why}");
         }
         assert!(find("later").unwrap_err().contains("starts again"));
+        // What Docker is asked for: it makes what is not there.
+        let refuses = |folder: &str| shared.refuses(home.join(folder).to_str().unwrap());
+        for folder in ["shared", "shared/app", "shared/not/yet", "nowhere", "/etc"] {
+            assert_eq!(refuses(folder), None, "{folder}");
+        }
+        assert!(
+            refuses("other")
+                .unwrap()
+                .contains("Settings, Shared folders")
+        );
+        assert!(refuses("later").unwrap().contains("starts again"));
         for folder in ["shared/not/yet", "later/not"] {
             assert!(find(folder).unwrap_err().ends_with(" is not there"));
         }
