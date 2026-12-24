@@ -15,6 +15,8 @@ use gpui::App;
 use crate::menu_bar;
 
 pub use system::find;
+#[cfg(target_os = "linux")]
+pub use system::leave;
 
 /// How long one may take that does not answer.
 const PATIENCE: Duration = Duration::from_secs(10);

@@ -204,6 +204,7 @@ mod tests {
             https: None,
             lost_ports: Vec::new(),
             certificates: None,
+            lacking: Vec::new(),
             config: None,
             vm: None,
         })

@@ -3026,6 +3026,7 @@ dependencies = [
 name = "hidecore-core"
 version = "0.4.1"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

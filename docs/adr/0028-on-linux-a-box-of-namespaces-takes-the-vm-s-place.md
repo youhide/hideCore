@@ -157,8 +157,8 @@ those only from version 258 on, by asking the system's. So hideCore sees to it i
   only the box's in it, and only if no process is in there. Two that start at once wait for each other.
 
 *Considered:* the app as the parent (containers would end with a window), and a
-system service (section 2). Without systemd there is nobody to give the box its
-cgroups, and hideCore does not start.
+system service (section 2). Without systemd there was nobody to give the box its
+cgroups; [ADR 0043](0043-who-starts-hidecored-on-linux.md) has who else can.
 
 ### 5. Asleep means gone
 

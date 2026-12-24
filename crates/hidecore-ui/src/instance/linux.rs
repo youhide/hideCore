@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc;
-use zbus::blocking::Connection;
+use zbus::blocking::{Connection, connection};
 use zbus::fdo::RequestNameFlags;
 
 use super::{Asked, Found, Instance, PATIENCE};
@@ -67,4 +67,15 @@ pub fn find(at_login: bool) -> zbus::Result<Found> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Has the one that runs quit, as its program is about to go. It does so for one of
+/// another version that opens, and this is none.
+pub fn leave() -> zbus::Result<()> {
+    let connection = connection::Builder::session()?
+        .method_timeout(PATIENCE)
+        .build()?;
+    let interface = Some(INTERFACE);
+    connection.call_method(Some(crate::APP_ID), PATH, interface, "Open", &"none")?;
+    Ok(())
 }

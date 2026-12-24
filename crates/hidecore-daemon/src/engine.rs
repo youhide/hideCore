@@ -35,6 +35,16 @@ pub trait Backend: Send + Sync + 'static {
 
     /// Creates and starts a machine; returns once it runs. Blocking.
     fn boot(&self) -> io::Result<Self::Machine>;
+
+    /// Leaves its place as it was. Nothing runs in it any more, nor will.
+    fn leave(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// The controllers of cgroups that it has to do without.
+    fn lacking(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A running machine. Every call blocks.
@@ -136,6 +146,13 @@ impl<B: Backend> Engine<B> {
         })
     }
 
+    /// For the end of the daemon, once the engine has stopped.
+    pub fn leave(&self) {
+        if let Err(error) = self.backend.leave() {
+            log!("leaving: {error}");
+        }
+    }
+
     pub fn status(&self) -> Status {
         let state = *self.state.borrow();
         Status {
@@ -159,6 +176,7 @@ impl<B: Backend> Engine<B> {
             https: self.https.get().cloned(),
             lost_ports: self.lost_ports.borrow().clone(),
             certificates: None,
+            lacking: self.backend.lacking(),
             config: self.config.get().cloned(),
             vm: None,
         }

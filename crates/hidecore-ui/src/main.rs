@@ -151,6 +151,12 @@ fn has_a_screen() -> bool {
 fn main() {
     env_logger::init();
     #[cfg(target_os = "linux")]
+    if std::env::args().any(|arg| arg == hidecore_core::autostart::LEAVE) {
+        // An error is that there is none.
+        let _ = instance::leave();
+        return;
+    }
+    #[cfg(target_os = "linux")]
     if !has_a_screen() {
         let command = daemon::command().unwrap_or_else(|| "hidecore".into());
         eprintln!(

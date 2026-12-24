@@ -1,0 +1,503 @@
+//! Who starts `hidecored` on Linux, keeps it running and ends it (ADR 0043): the user's
+//! systemd, their oxinit, or somebody that hideCore knows nothing of. The command line, the
+//! daemon and the app all go by [`Manager::current`].
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use rustix::net::sockopt::socket_peercred;
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
+
+use crate::{boxed, cgroups};
+
+/// Where a package puts hideCore, with a service and a profile of its own.
+pub const PACKAGED: &str = "/usr/lib/hidecore";
+
+/// Its name for systemd, and the name of its cgroup for both.
+const SERVICE: &str = "hidecore.service";
+/// Its name for oxinit.
+const UNIT: &str = "hidecore";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Manager {
+    Systemd,
+    Oxinit,
+    /// Another one, or the user themselves. A daemon that runs is used as it is.
+    Other,
+}
+
+impl Manager {
+    /// The one that has this user's services.
+    pub fn current() -> Self {
+        let user = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        Self::of(Path::new("/run"), user.as_deref())
+    }
+
+    fn of(run: &Path, user: Option<&Path>) -> Self {
+        // As `sd_booted` tells it.
+        if run.join("systemd/system").is_dir() {
+            Self::Systemd
+        } else if user.is_some_and(|user| user.join("oxinit/control.sock").exists()) {
+            Self::Oxinit
+        } else {
+            Self::Other
+        }
+    }
+
+    /// Whether the user can say that hideCore starts at login. oxinit starts what the
+    /// system's own units ask for.
+    pub fn asks_about_login(self) -> bool {
+        self == Self::Systemd
+    }
+
+    /// Whether it keeps the daemon running, or is to.
+    pub fn is_on(self) -> bool {
+        match self {
+            Self::Systemd => {
+                let asked = Command::new("systemctl")
+                    .args(["--user", "--quiet", "is-active", SERVICE])
+                    .status();
+                asked.is_ok_and(|status| status.success())
+            }
+            Self::Oxinit => oxctl(&["status", UNIT]).is_ok_and(|said| is_up(&said)),
+            Self::Other => false,
+        }
+    }
+
+    /// Whether this process is what it started.
+    pub fn has_started_this(self) -> bool {
+        let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        let in_service = cgroup
+            .lines()
+            .any(|line| line.split('/').any(|part| part == SERVICE));
+        self != Self::Other && in_service
+    }
+
+    /// Starts the daemon of the app at `app`, in the place of one that it runs.
+    pub fn start(self, app: &Path) -> io::Result<()> {
+        let daemon = app.join("bin/hidecored");
+        match self {
+            Self::Systemd => {
+                put(&unit_file()?, app, || unit(&daemon))?;
+                systemctl(&["daemon-reload"])?;
+                // Whether it starts at login too, it sees to itself (ADR 0035).
+                systemctl(&["restart", SERVICE])
+            }
+            Self::Oxinit => {
+                put(&oxinit_file()?, app, || oxinit_unit(&daemon))?;
+                oxctl(&["reload"])?;
+                let verb = if self.is_on() { "restart" } else { "start" };
+                oxctl(&[verb, UNIT]).map(drop)
+            }
+            Self::Other => Err(io::Error::other(format!(
+                "nobody here is known to start hideCore: this computer has neither systemd nor \
+                 oxinit for your services. Have your session start {}, in a cgroup that is yours, \
+                 or run it in a terminal that stays open",
+                daemon.display()
+            ))),
+        }
+    }
+
+    /// Has `clear` take away what a daemon that was killed left in the service's cgroup: its
+    /// box's. Nothing can start there while it hands controllers on to others. A systemd
+    /// before 258 cannot remove those that a machine's system made, which belong to its
+    /// users, and neither can oxinit.
+    pub fn free(self, clear: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+        // Where that cannot be told, the manager may start it all the same.
+        let services = self.cgroups().ok().flatten();
+        let Some(service) = services.and_then(|top| find(&top, SERVICE)) else {
+            return Ok(());
+        };
+        let left = service.join(boxed::CGROUP);
+        // Whatever runs there is the manager's to end first.
+        if !left.exists() || !cgroups::is_empty(&service)? {
+            return Ok(());
+        }
+        match self {
+            Self::Systemd => {
+                // It may be about to try once more.
+                systemctl(&["stop", SERVICE])?;
+                clear(&left)?;
+                // It gave up after a few tries, and would count this one too.
+                let _ = systemctl(&["reset-failed", SERVICE]);
+            }
+            Self::Oxinit => {
+                // An error is that it does not run.
+                let _ = oxctl(&["stop", UNIT]);
+                clear(&left)?;
+                // Before 0.2.2 it leaves the service's own as it is.
+                cgroups::take_back(&service)?;
+            }
+            Self::Other => {}
+        }
+        Ok(())
+    }
+
+    /// The cgroup that it keeps all of this user's services in.
+    fn cgroups(self) -> io::Result<Option<PathBuf>> {
+        let path = match self {
+            Self::Systemd => {
+                let asked = Command::new("systemctl")
+                    .args(["--user", "show", "--property=ControlGroup", "--value"])
+                    .output()?;
+                let said = String::from_utf8_lossy(&asked.stdout).into_owned();
+                asked.status.success().then_some(said)
+            }
+            Self::Oxinit => {
+                // Who listens there is oxinit, in a cgroup beside its services'.
+                let run = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
+                let pid = listener(&Path::new(&run).join("oxinit/control.sock"))?;
+                let its = fs::read_to_string(format!("/proc/{pid}/cgroup"))?;
+                beside(&its)
+            }
+            Self::Other => None,
+        };
+        let path = path.map(|path| path.trim().trim_start_matches('/').to_owned());
+        Ok(path
+            .filter(|path| !path.is_empty())
+            .map(|path| Path::new("/sys/fs/cgroup").join(path)))
+    }
+
+    /// Whether it has a service for the daemon, which then is its to stop.
+    pub fn has_service(self) -> io::Result<bool> {
+        Ok(match self {
+            Self::Systemd => {
+                let packaged = Path::new("/usr/lib/systemd/user").join(SERVICE);
+                unit_file()?.exists() || packaged.exists()
+            }
+            Self::Oxinit => oxctl(&["status", UNIT]).is_ok(),
+            Self::Other => false,
+        })
+    }
+
+    /// Stops the daemon, and takes away the service that [`Self::start`] wrote. It may
+    /// return before the daemon is gone.
+    pub fn stop(self) -> io::Result<()> {
+        let taken = |file: PathBuf| match fs::remove_file(file) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        };
+        match self {
+            Self::Systemd => {
+                systemctl(&["disable", "--quiet", "--now", SERVICE])?;
+                taken(unit_file()?)?;
+                systemctl(&["daemon-reload"])
+            }
+            Self::Oxinit => {
+                if self.is_on() {
+                    oxctl(&["stop", UNIT])?;
+                }
+                if taken(oxinit_file()?)? {
+                    oxctl(&["reload"])?;
+                }
+                Ok(())
+            }
+            Self::Other => Ok(()),
+        }
+    }
+
+    /// Has it start the service at login, or not. One that runs does so on.
+    pub fn enable(self, on: bool) -> io::Result<()> {
+        if !self.asks_about_login() {
+            return Ok(());
+        }
+        let asked = Command::new("systemctl")
+            .args(["--user", "--quiet", "is-enabled", SERVICE])
+            .output()?;
+        if asked.status.success() == on {
+            return Ok(());
+        }
+        systemctl(&["--quiet", if on { "enable" } else { "disable" }, SERVICE])
+    }
+
+    /// How a daemon gets a cgroup of its own, for one that has none.
+    pub fn gives_cgroups(self) -> &'static str {
+        match self {
+            Self::Systemd => {
+                "start it with `hidecore start`, or in a service: systemd-run --user -p \
+                 Delegate=yes hidecored"
+            }
+            Self::Oxinit => {
+                "start it with `hidecore start`. If that does not help, the cgroup of your \
+                 `oxinit --user` is not yours: what starts your session has to hand it to you"
+            }
+            Self::Other => "who starts it has to give it one that belongs to you",
+        }
+    }
+}
+
+/// Writes the service of an app that no package installed, where it is not so already. One
+/// from before the package would take the place of the package's own.
+fn put(file: &Path, app: &Path, unit: impl FnOnce() -> io::Result<String>) -> io::Result<()> {
+    if app == Path::new(PACKAGED) {
+        return match fs::remove_file(file) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
+    }
+    let unit = unit()?;
+    fs::create_dir_all(file.parent().expect("the manager's folder"))?;
+    fs::write(file, unit)
+}
+
+/// Whether the user's service is that of the app at `app`, and not one of another hideCore
+/// on this computer.
+pub fn is_of(app: &Path) -> bool {
+    let daemon = app.join("bin/hidecored");
+    let (file, ours) = match Manager::current() {
+        Manager::Oxinit => (oxinit_file(), oxinit_unit(&daemon)),
+        Manager::Systemd | Manager::Other => (unit_file(), unit(&daemon)),
+    };
+    match file.and_then(fs::read_to_string) {
+        Ok(unit) => ours.is_ok_and(|ours| ours == unit),
+        Err(_) => app == Path::new(PACKAGED),
+    }
+}
+
+/// The process that listens on oxinit's socket, which keeps messages apart.
+fn listener(socket: &Path) -> io::Result<rustix::process::Pid> {
+    let kind = SocketType::SEQPACKET;
+    let asks = socket_with(AddressFamily::UNIX, kind, SocketFlags::CLOEXEC, None)?;
+    connect(&asks, &SocketAddrUnix::new(socket)?)?;
+    Ok(socket_peercred(&asks)?.pid)
+}
+
+/// The cgroup around the one that `text` names, which is what `/proc/PID/cgroup` has.
+fn beside(text: &str) -> Option<String> {
+    let path = text.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let (around, _) = path.rsplit_once('/')?;
+    Some(around.to_owned())
+}
+
+/// The cgroup of the service `name`, in one of the slices below `top`. No service's own are
+/// looked through.
+fn find(top: &Path, name: &str) -> Option<PathBuf> {
+    let folder = top.join(name);
+    if folder.is_dir() {
+        return Some(folder);
+    }
+    let folders = fs::read_dir(top).ok()?.flatten();
+    let mut slices = folders.filter(|entry| {
+        entry.file_name().to_string_lossy().ends_with(".slice")
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+    });
+    slices.find_map(|entry| find(&entry.path(), name))
+}
+
+fn config() -> io::Result<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|config| config.is_absolute())
+        .or_else(|| Some(std::env::home_dir()?.join(".config")))
+        .ok_or_else(|| io::Error::other("no home folder"))
+}
+
+fn unit_file() -> io::Result<PathBuf> {
+    Ok(config()?.join("systemd/user").join(SERVICE))
+}
+
+fn oxinit_file() -> io::Result<PathBuf> {
+    Ok(config()?.join("oxinit/user-units/hidecore.toml"))
+}
+
+/// The service that runs `daemon`. It has the cgroups of the engine to itself
+/// (`Delegate`), and stops the engine itself before the rest is killed. It starts below
+/// them, where one can also start after another that was killed (systemd 254).
+pub fn unit(daemon: &Path) -> io::Result<String> {
+    let daemon = daemon
+        .to_str()
+        .filter(|path| !path.contains(['"', '\\', '\n']))
+        .ok_or_else(|| io::Error::other("systemd cannot run a program from this folder"))?
+        // systemd's own expansions.
+        .replace('%', "%%")
+        .replace('$', "$$");
+    Ok(format!(
+        "[Unit]\n\
+         Description=hideCore, containers without root\n\
+         \n\
+         [Service]\n\
+         ExecStart=\"{daemon}\"\n\
+         Delegate=yes\n\
+         DelegateSubgroup=daemon\n\
+         KillMode=mixed\n\
+         TimeoutStopSec=30\n\
+         Restart=on-failure\n\
+         \n\
+         [Install]\n\
+         WantedBy=default.target\n"
+    ))
+}
+
+/// The same for oxinit, whose services have their cgroups to themselves wherever it has its
+/// own.
+pub fn oxinit_unit(daemon: &Path) -> io::Result<String> {
+    let daemon = daemon
+        .to_str()
+        // Neither of its strings nor of TOML's, which is around it, can one of these be a
+        // part as it is.
+        .filter(|path| {
+            !path.contains(|letter: char| "\"'\\".contains(letter) || letter.is_control())
+        })
+        .ok_or_else(|| io::Error::other("oxinit cannot run a program from this folder"))?
+        .replace('%', "%%");
+    Ok(format!(
+        "[unit]\n\
+         description = \"hideCore, containers without root\"\n\
+         \n\
+         [service]\n\
+         exec     = '\"{daemon}\"'\n\
+         restart  = \"on-failure\"\n\
+         stop-sec = \"30s\"\n"
+    ))
+}
+
+/// Whether `oxctl status` says that a unit runs, or is about to.
+fn is_up(said: &str) -> bool {
+    let state = said
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("state "));
+    state.is_some_and(|state| matches!(state.trim(), "active" | "activating" | "restarting"))
+}
+
+fn systemctl(args: &[&str]) -> io::Result<()> {
+    ask("systemctl", args).map(drop)
+}
+
+fn oxctl(args: &[&str]) -> io::Result<String> {
+    ask("oxctl", args)
+}
+
+fn ask(program: &str, args: &[&str]) -> io::Result<String> {
+    let output = Command::new(program)
+        .arg("--user")
+        .args(args)
+        .output()
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => io::Error::other(format!(
+                "hideCore is started by {program}, which is not on your PATH"
+            )),
+            _ => error,
+        })?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    let said = said.trim().trim_start_matches("oxctl: ");
+    Err(io::Error::other(format!("{program}: {said}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_has_the_services() {
+        let run = tempfile::tempdir().unwrap();
+        let user = run.path().join("user/1000");
+        fs::create_dir_all(&user).unwrap();
+        let current = || Manager::of(run.path(), Some(&user));
+        assert_eq!(current(), Manager::Other);
+        // elogind has this one too.
+        fs::create_dir_all(run.path().join("systemd/users")).unwrap();
+        assert_eq!(current(), Manager::Other);
+        fs::create_dir(user.join("oxinit")).unwrap();
+        fs::write(user.join("oxinit/control.sock"), "").unwrap();
+        assert_eq!(current(), Manager::Oxinit);
+        assert_eq!(Manager::of(run.path(), None), Manager::Other);
+        fs::create_dir(run.path().join("systemd/system")).unwrap();
+        assert_eq!(current(), Manager::Systemd);
+        assert!(Manager::Systemd.asks_about_login() && !Manager::Oxinit.asks_about_login());
+    }
+
+    #[test]
+    fn where_nobody_is_known_the_user_hears_what_to_start() {
+        let error = Manager::Other
+            .start(Path::new("/opt/hidecore"))
+            .unwrap_err();
+        assert!(error.to_string().contains("/opt/hidecore/bin/hidecored"));
+        assert!(!Manager::Other.is_on() && !Manager::Other.has_service().unwrap());
+        Manager::Other.stop().unwrap();
+        Manager::Other.enable(true).unwrap();
+    }
+
+    #[test]
+    fn a_service_is_found_in_its_slice() {
+        let top = tempfile::tempdir().unwrap();
+        let service = top.path().join("app.slice/app-mine.slice").join(SERVICE);
+        let other = top.path().join("app.slice/other.service/x.slice");
+        fs::create_dir_all(other.join(SERVICE)).unwrap();
+        assert_eq!(find(top.path(), SERVICE), None, "another service's");
+        fs::create_dir_all(&service).unwrap();
+        assert_eq!(find(top.path(), SERVICE), Some(service));
+    }
+
+    #[test]
+    fn who_listens_where_oxinit_does() {
+        use rustix::net::{bind, listen};
+        let run = tempfile::tempdir().unwrap();
+        let path = run.path().join("control.sock");
+        assert!(listener(&path).is_err());
+        let kind = SocketType::SEQPACKET;
+        let its = socket_with(AddressFamily::UNIX, kind, SocketFlags::CLOEXEC, None).unwrap();
+        bind(&its, &SocketAddrUnix::new(&path).unwrap()).unwrap();
+        listen(&its, 1).unwrap();
+        assert_eq!(listener(&path).unwrap(), rustix::process::getpid());
+    }
+
+    #[test]
+    fn the_services_are_beside_oxinit() {
+        let its = "0::/user.slice/user-1000/session-1/init.scope\n";
+        let around = beside(its).unwrap();
+        assert_eq!(around, "/user.slice/user-1000/session-1");
+        assert_eq!(beside("0::/\n").as_deref(), Some(""));
+        assert_eq!(beside("1:cpu:/x\n"), None);
+    }
+
+    #[test]
+    fn what_oxctl_says() {
+        let said = |state| {
+            format!(
+                "hidecore (service)\n  description  hideCore\n  state        {state}\n  pid 7\n"
+            )
+        };
+        assert!(is_up(&said("active")) && is_up(&said("restarting")));
+        assert!(!is_up(&said("inactive")) && !is_up(&said("failed")) && !is_up(""));
+        assert!(!is_up(&said("deactivating")));
+    }
+
+    #[test]
+    fn the_service() {
+        let unit = unit(Path::new("/opt/100% mine/bin/hidecored")).unwrap();
+        assert!(unit.contains("\nExecStart=\"/opt/100%% mine/bin/hidecored\"\n"));
+        assert!(unit.contains("\nDelegate=yes\n"));
+        assert!(super::unit(Path::new("/a\nb")).is_err());
+    }
+
+    /// Whoever changes one changes the other.
+    #[test]
+    fn the_package_has_the_same_service() {
+        let packaged = include_str!("../../../packaging/linux/hidecore.service");
+        let daemon = Path::new(PACKAGED).join("bin/hidecored");
+        assert_eq!(packaged, unit(&daemon).unwrap());
+    }
+
+    #[test]
+    fn the_unit_of_oxinit() {
+        let unit = oxinit_unit(Path::new("/opt/100% mine/bin/hidecored")).unwrap();
+        assert!(unit.contains("\nexec     = '\"/opt/100%% mine/bin/hidecored\"'\n"));
+        for odd in ["/a\nb", "/a'b", "/a\"b", "/a\\b"] {
+            assert!(oxinit_unit(Path::new(odd)).is_err(), "{odd}");
+        }
+    }
+
+    /// Whoever changes one changes the other.
+    #[test]
+    fn the_package_has_the_same_unit() {
+        let packaged = include_str!("../../../packaging/linux/hidecore.toml");
+        let daemon = Path::new(PACKAGED).join("bin/hidecored");
+        assert_eq!(packaged, oxinit_unit(&daemon).unwrap());
+    }
+}

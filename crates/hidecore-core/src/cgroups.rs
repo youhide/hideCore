@@ -23,6 +23,65 @@ pub fn hand_on(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Takes back what [`hand_on`] gave. Until then nothing can run in the cgroup at `dir`
+/// itself, which is where whoever gave it starts the next one.
+pub fn take_back(dir: &Path) -> io::Result<()> {
+    let handed = fs::read_to_string(dir.join("cgroup.subtree_control"))?;
+    for controller in handed.split_whitespace() {
+        fs::write(dir.join("cgroup.subtree_control"), format!("-{controller}"))?;
+    }
+    Ok(())
+}
+
+/// What the engine does with a controller: without it, that does not work.
+const USES: [(&str, &str); 5] = [
+    ("memory", "limits on memory, and telling how much is used"),
+    ("cpu", "limits on processor time"),
+    ("pids", "limits on the number of processes"),
+    ("cpuset", "containers for some of the processors only"),
+    ("io", "limits on what disks read and write"),
+];
+
+/// Those that no cgroup of a user has on most systems, and few containers ask for.
+const RARE: [&str; 2] = ["cpuset", "io"];
+
+/// The controllers that the cgroup at `dir` does not have.
+pub fn lacking(dir: &Path) -> io::Result<Vec<String>> {
+    let has = fs::read_to_string(dir.join("cgroup.controllers"))?;
+    let lacks = USES.into_iter().map(|(name, _)| name);
+    let lacks = lacks.filter(|name| has.split_whitespace().all(|one| one != *name));
+    Ok(lacks.map(str::to_owned).collect())
+}
+
+/// What does not work without these controllers, for the log.
+pub fn without(lacking: &[String]) -> Option<String> {
+    say(lacking.iter().map(String::as_str).collect())
+}
+
+/// The same for the user, who hears nothing of those that nearly nobody has.
+pub fn missed(lacking: &[String]) -> Option<String> {
+    let mut lacking: Vec<_> = lacking.iter().map(String::as_str).collect();
+    lacking.retain(|name| !RARE.contains(name));
+    say(lacking)
+}
+
+fn say(lacking: Vec<&str>) -> Option<String> {
+    let uses = USES.into_iter().filter(|(name, _)| lacking.contains(name));
+    let uses: Vec<_> = uses.map(|(_, use_)| use_).collect();
+    if uses.is_empty() {
+        return None;
+    }
+    let them = match &lacking[..] {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => lacking.concat(),
+    };
+    Some(format!(
+        "Your services get no cgroup controller for {them} on this computer. What does not work \
+         without: {}.",
+        uses.join("; ")
+    ))
+}
+
 /// Keeps what is in the cgroup at `dir` to so many bytes of memory and processors.
 pub fn limit(dir: &Path, memory: Option<u64>, cpus: Option<u32>) -> io::Result<()> {
     let set = |file, value: String| {
@@ -130,5 +189,26 @@ mod tests {
             fs::write(dir.path().join("cgroup.events"), events).unwrap();
             assert_eq!(is_empty(dir.path()).unwrap(), empty);
         }
+    }
+
+    #[test]
+    fn what_a_computer_does_not_give() {
+        let dir = tempfile::tempdir().unwrap();
+        let lacks = |has: &str| {
+            fs::write(dir.path().join("cgroup.controllers"), has).unwrap();
+            lacking(dir.path()).unwrap()
+        };
+        assert!(lacks("cpuset cpu io memory hugetlb pids\n").is_empty());
+        // As with systemd: worth a word in the log, and none to the user.
+        let usual = lacks("cpu memory pids\n");
+        assert_eq!(usual, ["cpuset", "io"]);
+        assert_eq!(missed(&usual), None);
+        assert!(without(&usual).unwrap().contains(" for cpuset and io on "));
+        let some = missed(&lacks("memory pids\n")).unwrap();
+        assert!(some.contains(" for cpu on ") && some.contains("processor time"));
+        assert!(!some.contains("disks"), "{some}");
+        assert_eq!(lacks("\n").len(), USES.len());
+        assert_eq!(without(&[]), None);
+        assert!(lacking(&dir.path().join("none")).is_err());
     }
 }

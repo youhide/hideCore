@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use hidecore_client::control::Client;
+use hidecore_core::cgroups;
 use hidecore_core::config::Config;
 use hidecore_core::data;
 use hidecore_core::model::{EngineState, EnvironmentKind, Https};
@@ -213,6 +214,9 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
             let (size, about) = (Size(bytes).to_string(), part.about());
             println!("  {:16}{size:>8}  {about}", part.name());
         }
+    }
+    if let Some(missed) = cgroups::missed(&status.lacking) {
+        println!("{missed}");
     }
     match &status.https {
         Some(Https::On { port }) => {

@@ -69,6 +69,7 @@ share=$root/usr/share
 install -d "$root/usr/bin"
 ln -s ../lib/hidecore/bin/hidecore "$root/usr/bin/hidecore"
 install -Dm644 "$here/hidecore.service" "$root/usr/lib/systemd/user/hidecore.service"
+install -Dm644 "$here/hidecore.toml" "$root/usr/lib/oxinit/user-units/hidecore.toml"
 install -Dm644 "$here/$id.desktop" "$share/applications/$id.desktop"
 install -Dm644 assets/icons/hidecore.png "$share/icons/hicolor/256x256/apps/$id.png"
 install -Dm644 assets/icons/hidecore.svg "$share/icons/hicolor/scalable/apps/$id.svg"

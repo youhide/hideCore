@@ -27,6 +27,8 @@ pub mod machine;
 pub mod model;
 pub mod paths;
 pub mod protocol;
+#[cfg(target_os = "linux")]
+pub mod service;
 pub mod shared;
 pub mod subids;
 pub mod wsl;

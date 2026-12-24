@@ -1,0 +1,7 @@
+[unit]
+description = "hideCore, containers without root"
+
+[service]
+exec     = '"/usr/lib/hidecore/bin/hidecored"'
+restart  = "on-failure"
+stop-sec = "30s"
