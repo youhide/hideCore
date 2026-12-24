@@ -101,8 +101,9 @@ The numbers and how they were taken are in [the spike](../spikes/m9-volumes.md).
   nothing left after the next start. Whole files with an empty volume beside them: the volume is whole after
   the next start.
 - In the box on Linux without root, on Debian 13, with no image for it in Docker.
+- In the VM on an Intel Mac, also with the VM killed in the middle.
 
-Not yet: in the VM on a Mac, on Apple silicon, and in WSL.
+Not yet: on Apple silicon, and in WSL.
 
 ## Consequences
 

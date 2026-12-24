@@ -46,7 +46,22 @@ Debian 13 in a VM, hideCore as a user without root, its own daemon and agent, an
 - A folder with whole files and their mark, and an empty volume made after it, as a crash between the
   last two steps leaves them: after the next start the volume had the files.
 
+## In the VM on a Mac
+
+An Intel Mac with macOS 15.8, a hideCore of its own beside the installed one, on 2026-12-24. Other
+builds had the Mac very busy, so no times are given:
+
+- A volume with a file of 600 MB, a sparse one of 2 GB, several owners, the setgid and sticky bits,
+  ACLs, `user` and `trusted` attributes, a file capability, hard and symbolic links, a fifo, a device
+  file, names with spaces and accents, and 3,000 small files. The duplicate, and new volumes from its
+  `.tar` and its `.tar.gz`, had the same contents, owners, modes and attributes. The holes stayed holes.
+- No image was downloaded, and no container was left.
+- Stopped halfway, no volume and no file was there. A name that is taken and a tar that is cut short
+  each gave an error that says so.
+- The VM's process killed with SIGKILL during a copy: the app said "hideCore stopped before the end of
+  it", the next `docker` command started the VM, the source was whole, and nothing was left.
+
 ## Not tried
 
-- The VM on a Mac, Apple silicon, and WSL.
+- Apple silicon, and WSL.
 - `trusted.*` attributes in the box, where nobody is root of the machine itself.
