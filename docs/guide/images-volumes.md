@@ -87,7 +87,8 @@ file stays under the name you chose. Only you can read the file: what is in a vo
 There, press **+** in **Volumes** and **Choose File…**. It takes any `.tar` or `.tar.gz`, not only those of
 hideCore, and always makes a new volume: one that is there is never written over.
 
-The first copy downloads a small image that does the copying. It is deleted again afterward.
+A copy, an export and an import need no network. Only a volume whose files are on another computer, on NFS for
+example, needs a small image to be read: hideCore downloads it for that, and deletes it again afterward.
 
 ## Delete them
 
