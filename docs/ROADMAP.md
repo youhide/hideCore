@@ -415,9 +415,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       on Linux, and not on Windows. Tried on Fedora 45: a container with `--device /dev/kvm` ran a small VM, one
       without it had no device and could make none, and with the device closed to the user
       hideCore started without it.*
-- [ ] A full disk loses nothing. Below 3 GB hideCore says so. When there is next to no room, the VM is to
-      stand still until there is some again: seen on an Intel Mac, a write that the disk had no room for
-      fails inside Linux, and what was being written is lost.
+- [ ] A full disk loses nothing. Below 3 GB hideCore says so, and on a Mac the VM stands still while there is
+      next to no room, and goes on by itself. *Tried on an Intel Mac: a disk got full while a container wrote
+      4.5 GB, and all of it was there in the end. Missing: the same on Windows, which so far only tells.*
 - [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in
       the app's Devices section.
 - [ ] The user's other computers. hideCores on the same network find each other, once that is

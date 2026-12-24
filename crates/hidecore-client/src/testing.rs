@@ -335,7 +335,7 @@ impl Fake {
             config: Some(String::new()),
             vm: None,
             kubernetes: Default::default(),
-            little_room: false,
+            room: Default::default(),
         }
     }
 

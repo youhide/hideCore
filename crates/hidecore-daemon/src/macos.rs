@@ -179,6 +179,12 @@ fn default_memory(host: u64) -> u64 {
 impl Backend for Host {
     type Machine = VzMachine;
 
+    /// The VM's disk is a file that grows. Where it cannot, Linux gets an error for what a
+    /// program had written long before.
+    fn waits_for_room(&self) -> bool {
+        true
+    }
+
     fn lacks_kvm(&self) -> Option<Lacks> {
         Some(if cfg!(target_arch = "aarch64") {
             Lacks::Mac

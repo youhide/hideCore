@@ -16,7 +16,7 @@ use gpui::{
     SharedString, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations,
     WindowOptions, div, point, prelude::*, px, size,
 };
-use hidecore_core::room;
+use hidecore_core::room::RoomLeft;
 
 use self::computers::{Docker, Elsewhere};
 use crate::activity::Activity;
@@ -181,8 +181,8 @@ pub struct MainWindow {
     moved: Option<Placement>,
     settling: Option<Task<()>>,
     menu_bar: Entity<MenuBar>,
-    /// The user has read that this computer's disk is nearly full.
-    knows_of_room: bool,
+    /// What the user has read of the room on this computer's disk.
+    read_room: RoomLeft,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -342,7 +342,9 @@ impl MainWindow {
                 }),
                 cx.observe(&here.store, |this, store, cx| {
                     // Said again when it happens again.
-                    this.knows_of_room &= store.read(cx).snapshot().little_room;
+                    if store.read(cx).snapshot().room == RoomLeft::Enough {
+                        this.read_room = RoomLeft::Enough;
+                    }
                     cx.notify();
                 }),
                 // Its line shows how giving space back goes.
@@ -382,7 +384,7 @@ impl MainWindow {
             moved: None,
             settling: None,
             menu_bar,
-            knows_of_room: false,
+            read_room: RoomLeft::Enough,
         };
         this._subscriptions.extend(of_machines);
         // Where the user was the last time.
@@ -626,20 +628,32 @@ impl MainWindow {
     fn render_away(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement + use<>> {
         let colors = Colors::get(cx);
         let mut strips = Vec::new();
-        if self.here.store.read(cx).snapshot().little_room && !self.knows_of_room {
+        let room = self.here.store.read(cx).snapshot().room;
+        if let Some(text) = room.text()
+            && room != self.read_room
+        {
             let images = cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.choose_computer(None, cx);
                 this.select(Section::Images, cx);
             });
             let images = button("room-images", "Show Images", colors).on_click(images);
             let dismiss = cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.knows_of_room = true;
+                this.read_room = RoomLeft::Little;
                 cx.notify();
             });
             let dismiss = button("dismiss-room", "Dismiss", colors).on_click(dismiss);
-            let actions = vec![dismiss.into_any_element(), images.into_any_element()];
-            let text = room::TEXT.to_owned();
-            strips.push(strip("little-room", text, Tone::Failed, actions, colors));
+            let mut actions = vec![dismiss.into_any_element(), images.into_any_element()];
+            if room == RoomLeft::None {
+                // No image can be deleted now, and it is so until there is room.
+                actions.clear();
+            }
+            strips.push(strip(
+                "room",
+                text.to_owned(),
+                Tone::Failed,
+                actions,
+                colors,
+            ));
         }
         for (docker, computer) in self.all_dockers() {
             for (_, section) in Section::numbered() {

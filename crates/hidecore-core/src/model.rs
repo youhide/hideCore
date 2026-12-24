@@ -9,6 +9,7 @@ use crate::desktop::NoWindows;
 use crate::guest::Protocol;
 use crate::kubernetes::Kubernetes;
 use crate::machine::Machine;
+use crate::room::RoomLeft;
 
 /// Where the engine host (the VM on macOS) is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,7 +18,8 @@ pub enum EngineState {
     Stopped,
     Starting,
     Running,
-    /// Paused because nothing used it; the next connection resumes it.
+    /// Paused because nothing used it, and the next connection resumes it; or because this
+    /// computer's disk is full ([`RoomLeft::None`]).
     Frozen,
     Stopping,
 }
@@ -91,9 +93,9 @@ pub struct Status {
     /// The engine does not run because its disk is giving space back ([`crate::disk`]).
     #[serde(default)]
     pub compacting: bool,
-    /// This computer's disk is nearly full ([`crate::room`]).
+    /// What is left on this computer's disk, where the engine's is.
     #[serde(default)]
-    pub little_room: bool,
+    pub room: RoomLeft,
     /// What a start that takes long waits for.
     #[serde(default)]
     pub waits: Option<String>,

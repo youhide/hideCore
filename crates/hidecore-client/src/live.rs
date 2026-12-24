@@ -30,6 +30,7 @@ use hidecore_core::machine::{Choices, Machine, NewMachine, Progress as MachinePr
 use hidecore_core::model::{EngineState, Https, LostPort};
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::ClientMessage;
+use hidecore_core::room::RoomLeft;
 use serde_json::{Value, json};
 
 use crate::activity::{self, Looker, Looking, Sample, Stop};
@@ -152,8 +153,8 @@ pub struct Snapshot {
     pub lost_ports: Vec<LostPort>,
     /// Why Linux programs cannot open windows here, if they cannot.
     pub no_windows: Option<NoWindows>,
-    /// This computer's disk is nearly full.
-    pub little_room: bool,
+    /// What is left on this computer's disk.
+    pub room: RoomLeft,
     /// The text of `config.toml` that the daemon started with.
     pub config: Option<String>,
     /// The engine is away because its disk gives space back, whoever asked for that.
@@ -886,7 +887,7 @@ impl Shared {
                             || snapshot.https != status.https
                             || snapshot.lost_ports != status.lost_ports
                             || snapshot.no_windows != status.no_windows
-                            || snapshot.little_room != status.little_room
+                            || snapshot.room != status.room
                             || snapshot.config != status.config
                             || snapshot.compacting != status.compacting
                             || *snapshot.machines != status.machines;
@@ -895,7 +896,7 @@ impl Shared {
                         snapshot.https = status.https;
                         snapshot.lost_ports = status.lost_ports;
                         snapshot.no_windows = status.no_windows;
-                        snapshot.little_room = status.little_room;
+                        snapshot.room = status.room;
                         snapshot.config = status.config;
                         snapshot.compacting = status.compacting;
                         changed

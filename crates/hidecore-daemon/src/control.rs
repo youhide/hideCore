@@ -191,7 +191,7 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
     let mut machines = engine.machines();
     let mut lost_ports = engine.lost_ports();
     let mut no_windows = engine.no_windows();
-    let mut little_room = engine.little_room();
+    let mut room = engine.room();
     let mut kubernetes = engine.kubernetes();
     let mut aside = engine.aside();
     let mut waits = engine.waits();
@@ -201,7 +201,7 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
         machines.borrow_and_update();
         lost_ports.borrow_and_update();
         no_windows.borrow_and_update();
-        little_room.borrow_and_update();
+        room.borrow_and_update();
         kubernetes.borrow_and_update();
         aside.borrow_and_update();
         waits.borrow_and_update();
@@ -227,7 +227,7 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
                     return Ok(());
                 }
             }
-            changed = little_room.changed() => {
+            changed = room.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }

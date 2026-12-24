@@ -23,7 +23,7 @@ use hidecore_core::machine;
 use hidecore_core::model::{
     Certificates, EngineState, Environment, EnvironmentKind, Https, LostPort, Status, VmUsage,
 };
-use hidecore_core::room;
+use hidecore_core::room::RoomLeft;
 use hidecore_platform::ipc::{self, BlockingStream, Stream};
 use tokio::sync::{Mutex, RwLock, watch};
 
@@ -64,6 +64,12 @@ pub trait Backend: Send + Sync + 'static {
     /// The most files that its programs may have open, where this computer says it.
     fn most_files(&self) -> Option<u64> {
         None
+    }
+
+    /// Whether it stands still while this computer's disk is full: what is written in it would
+    /// be lost otherwise. Not where who writes hears of it, as any program here does.
+    fn waits_for_room(&self) -> bool {
+        false
     }
 
     /// Whether this computer has a `/dev/kvm` that refuses containers now.
@@ -142,7 +148,9 @@ pub struct Engine<B: Backend> {
     /// The containers' ports that could not be opened here.
     lost_ports: watch::Sender<Vec<LostPort>>,
     no_windows: watch::Sender<Option<NoWindows>>,
-    little_room: watch::Sender<bool>,
+    room: watch::Sender<RoomLeft>,
+    /// It is frozen for want of room, and not because nothing used it.
+    held: AtomicBool,
     /// The containers that run, for the names they have.
     sites: std::sync::Mutex<Vec<Site>>,
     /// Held to write while a machine is put to sleep, and to read while a
@@ -184,7 +192,8 @@ impl<B: Backend> Engine<B> {
             machines: watch::Sender::new(Vec::new()),
             lost_ports: watch::Sender::new(Vec::new()),
             no_windows: watch::Sender::default(),
-            little_room: watch::Sender::default(),
+            room: watch::Sender::default(),
+            held: AtomicBool::new(false),
             sites: Default::default(),
             sleep: RwLock::default(),
             domains: OnceLock::new(),
@@ -235,7 +244,7 @@ impl<B: Backend> Engine<B> {
             compacting: self.aside.borrow().is_some(),
             waits: self.waits.borrow().clone(),
             no_windows: self.no_windows.borrow().clone(),
-            little_room: *self.little_room.borrow(),
+            room: *self.room.borrow(),
             config: self.config.lock().expect("never poisoned").clone(),
             vm: None,
             kubernetes: self.kubernetes.borrow().clone(),
@@ -658,28 +667,65 @@ impl<B: Backend> Engine<B> {
         self.no_windows.subscribe()
     }
 
-    /// Follows whether this computer's disk is nearly full.
-    pub fn little_room(&self) -> watch::Receiver<bool> {
-        self.little_room.subscribe()
+    /// Follows what is left on this computer's disk.
+    pub fn room(&self) -> watch::Receiver<RoomLeft> {
+        self.room.subscribe()
     }
 
     /// Looks at the room that is left where the engine's disk is, for as long as the daemon
-    /// runs. `free` says how much that is, where the system does.
-    pub async fn watch_room(self: Arc<Self>, every: Duration, free: impl Fn() -> Option<u64>) {
+    /// runs, and holds the machine while there is none. `free` says how much there is, where
+    /// the system does, and `again` when to look again after that much.
+    pub async fn watch_room(
+        self: Arc<Self>,
+        free: impl Fn() -> Option<u64>,
+        again: impl Fn(u64) -> Duration,
+    ) {
+        let mut state = self.state();
         loop {
-            if self.state.borrow().is_up()
-                && let Some(free) = free()
-            {
-                self.little_room.send_if_modified(|little| {
-                    let before = std::mem::replace(little, room::is_little(free, *little));
-                    if *little && !before {
-                        log!("{}", room::TEXT);
-                    }
-                    *little != before
-                });
+            state.borrow_and_update();
+            let left = free();
+            let is_up = self.state.borrow().is_up();
+            self.room.send_if_modified(|room| {
+                let before = *room;
+                // Of no interest to who runs nothing, and a start is no reason to wait.
+                *room = match left {
+                    Some(left) if is_up => before.next(left, self.backend.waits_for_room()),
+                    _ => RoomLeft::Enough,
+                };
+                if let Some(text) = room.text().filter(|_| *room != before) {
+                    log!("{text}");
+                }
+                *room != before
+            });
+            if is_up && let Err(error) = self.hold_for_room().await {
+                log!("no room: {error}");
             }
-            tokio::time::sleep(every).await;
+            let again = again(left.unwrap_or(u64::MAX));
+            // At once after a start.
+            let _ = tokio::time::timeout(again, state.changed()).await;
         }
+    }
+
+    /// Freezes the machine while there is no room, and has it go on once there is.
+    async fn hold_for_room(&self) -> io::Result<()> {
+        let is_none = *self.room.borrow() == RoomLeft::None;
+        if !is_none && !self.held.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let mut slot = self.machine.lock().await;
+        let Some(machine) = self.live(&mut slot).await? else {
+            return Ok(());
+        };
+        let state = *self.state.borrow();
+        if is_none && state == EngineState::Running {
+            blocking(move || machine.pause()).await?;
+            self.held.store(true, Ordering::SeqCst);
+            self.state.send_replace(EngineState::Frozen);
+            log!("the {HOST} is frozen until there is room");
+        } else if !is_none && state == EngineState::Frozen {
+            self.resume(&machine).await?;
+        }
+        Ok(())
     }
 
     /// Nothing runs in a VM that is not there. The machines still are.
@@ -813,12 +859,17 @@ impl<B: Backend> Engine<B> {
 
     /// Resumes a frozen machine and sets its clock, which stood still.
     async fn resume(&self, machine: &Arc<B::Machine>) -> io::Result<()> {
+        let room = *self.room.borrow();
+        if let (RoomLeft::None, Some(why)) = (room, room.text()) {
+            return Err(io::Error::other(why));
+        }
         let begin = Instant::now();
         blocking({
             let machine = machine.clone();
             move || machine.resume()
         })
         .await?;
+        self.held.store(false, Ordering::SeqCst);
         self.state.send_replace(EngineState::Running);
         self.touch();
         if let Err(error) = set_clock(machine).await {
@@ -936,7 +987,8 @@ impl<B: Backend> Engine<B> {
             return Ok(());
         };
         *slot = None;
-        // A frozen guest cannot take the power off.
+        self.held.store(false, Ordering::SeqCst);
+        // A frozen guest cannot take the power off. Without room, what is kept back is for this.
         if *self.state.borrow() == EngineState::Frozen {
             let machine = machine.clone();
             blocking(move || machine.resume()).await?;
@@ -1043,6 +1095,7 @@ pub(crate) mod tests {
         /// The Linux machines that its agent has.
         pub machines: Arc<std::sync::Mutex<Vec<machine::Machine>>>,
         pub lacks_kvm: std::sync::Mutex<Option<Lacks>>,
+        pub waits_for_room: AtomicBool,
     }
 
     pub struct FakeMachine {
@@ -1061,6 +1114,10 @@ pub(crate) mod tests {
                 running: Arc::new(AtomicBool::new(true)),
                 paused: AtomicBool::new(false),
             })
+        }
+
+        fn waits_for_room(&self) -> bool {
+            self.waits_for_room.load(Ordering::SeqCst)
         }
 
         fn lacks_kvm(&self) -> Option<Lacks> {
@@ -1530,29 +1587,68 @@ pub(crate) mod tests {
         assert_eq!(backend.boots.load(Ordering::SeqCst), boots);
     }
 
-    #[tokio::test]
-    async fn little_room_is_told_once_and_only_of_an_engine_that_runs() {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn without_room_it_stands_still_until_there_is_some() {
         use std::sync::atomic::AtomicU64;
 
-        let engine = Engine::new(Arc::new(FakeBackend::default()));
-        let free = Arc::new(AtomicU64::new(room::LITTLE - 1));
+        use hidecore_core::room::{LITTLE, NONE};
+
+        let backend = Arc::new(FakeBackend::default());
+        backend.waits_for_room.store(true, Ordering::SeqCst);
+        let engine = Engine::new(backend.clone());
+        let free = Arc::new(AtomicU64::new(LITTLE - 1));
         let left = free.clone();
         let every = Duration::from_millis(5);
         let looks = move || Some(left.load(Ordering::SeqCst));
-        tokio::spawn(engine.clone().watch_room(every, looks));
-        let mut told = engine.little_room();
+        tokio::spawn(engine.clone().watch_room(looks, move |_| every));
+        let mut room = engine.room();
         tokio::time::sleep(every * 10).await;
-        assert!(!engine.status().little_room);
-        engine.state.send_replace(EngineState::Running);
-        told.changed().await.unwrap();
-        assert!(engine.status().little_room);
+        assert_eq!(engine.status().room, RoomLeft::Enough);
+        let machine = engine.machine().await.expect("boots");
+        room.wait_for(|room| *room == RoomLeft::Little)
+            .await
+            .unwrap();
         // Nothing new while it stays about so.
-        told.borrow_and_update();
-        free.store(room::LITTLE + 1, Ordering::SeqCst);
+        free.store(LITTLE + 1, Ordering::SeqCst);
         tokio::time::sleep(every * 10).await;
-        assert!(!told.has_changed().unwrap());
-        free.store(room::LITTLE * 2, Ordering::SeqCst);
-        told.changed().await.unwrap();
-        assert!(!engine.status().little_room);
+        assert!(!room.has_changed().unwrap());
+
+        let mut state = engine.state();
+        free.store(NONE - 1, Ordering::SeqCst);
+        let is = |wanted| move |state: &EngineState| *state == wanted;
+        state.wait_for(is(EngineState::Frozen)).await.unwrap();
+        assert!(machine.paused.load(Ordering::SeqCst));
+        let Err(why) = engine.machine().await else {
+            panic!("it was resumed")
+        };
+        assert_eq!(why.to_string(), RoomLeft::None.text().unwrap());
+        assert!(machine.paused.load(Ordering::SeqCst));
+        free.store(LITTLE * 2, Ordering::SeqCst);
+        state.wait_for(is(EngineState::Running)).await.unwrap();
+        assert!(!machine.paused.load(Ordering::SeqCst));
+        engine.machine().await.expect("runs");
+
+        // The user can always stop it, and what was full then is no matter for a start.
+        free.store(NONE - 1, Ordering::SeqCst);
+        state.wait_for(is(EngineState::Frozen)).await.unwrap();
+        engine.stop().await.expect("stops");
+        room.wait_for(|room| *room == RoomLeft::Enough)
+            .await
+            .unwrap();
+        engine.machine().await.expect("boots again");
+        state.wait_for(is(EngineState::Frozen)).await.unwrap();
+
+        // One that has nothing to lose is only told.
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        let left = free.clone();
+        let looks = move || Some(left.load(Ordering::SeqCst));
+        tokio::spawn(engine.clone().watch_room(looks, move |_| every));
+        engine.machine().await.expect("boots");
+        let mut room = engine.room();
+        room.wait_for(|room| *room == RoomLeft::Little)
+            .await
+            .unwrap();
+        tokio::time::sleep(every * 10).await;
+        assert_eq!(engine.status().state, EngineState::Running);
     }
 }
