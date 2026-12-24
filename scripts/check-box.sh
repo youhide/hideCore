@@ -2,6 +2,7 @@
 # Tries on a Linux computer what docs/SECURITY.md says of the box that hideCore's
 # Docker runs in there (ADR 0028). hideCore has to run; nothing needs root, and
 # what the check makes it removes.
+# Needs docker, and python3 on the computer.
 # Usage: scripts/check-box.sh [CONNECTIONS]
 set -eu
 connections=${1:-3000}
@@ -11,6 +12,8 @@ server=$registry/caddy:2-alpine
 export DOCKER_CONTEXT=hidecore
 unset DOCKER_HOST
 [ "$(id -u)" != 0 ] || { echo "run it as the user hideCore runs as" >&2; exit 2; }
+# Without it some of the answers would be wrong, and one would never come.
+command -v python3 >/dev/null || { echo "it needs python3 on this computer" >&2; exit 2; }
 
 failed=0
 passed() { echo "ok      $1"; }
