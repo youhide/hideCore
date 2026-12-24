@@ -562,7 +562,7 @@ impl Held {
 
 async fn carry(listener: VsockListener, socket: PathBuf) {
     loop {
-        let (mut stream, peer) = match listener.accept().await {
+        let (stream, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
             Err(error) => {
                 log!("vsock: {error}");
@@ -578,10 +578,7 @@ async fn carry(listener: VsockListener, socket: PathBuf) {
         let socket = socket.clone();
         tokio::spawn(async move {
             match UnixStream::connect(&socket).await {
-                Ok(mut agent) => {
-                    // Either side has heard of an error as the end of what it reads.
-                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut agent).await;
-                }
+                Ok(agent) => hidecore_stream::join(stream, agent).await,
                 Err(error) => log!("{}: {error}", socket.display()),
             }
         });

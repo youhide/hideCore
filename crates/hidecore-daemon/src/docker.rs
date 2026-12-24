@@ -165,10 +165,14 @@ async fn carry(client: Stream, mut guest: Stream, reads: Reads) -> io::Result<()
     relay(client, guest).await
 }
 
-async fn relay(client: impl AsyncRead + AsyncWrite + Unpin, guest: Stream) -> io::Result<()> {
+async fn relay<C>(client: C, guest: Stream) -> io::Result<()>
+where
+    C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     match hidecore_stream::relay(client, guest).await {
         Ok(()) => Ok(()),
-        // A client that goes away mid-answer is not the daemon's problem.
+        // A client that goes away mid-answer is not the daemon's problem. A tunnel that does
+        // is, and has an error of another kind.
         Err(error)
             if matches!(
                 error.kind(),

@@ -14,7 +14,8 @@ use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, WriteHalf};
-use tokio::sync::{Mutex, Notify, Semaphore, mpsc};
+use tokio::sync::{Mutex, Semaphore, mpsc, oneshot};
+use tokio::task::JoinHandle;
 
 /// Bytes of the connection: the number says how many follow.
 pub const DATA: u8 = 0;
@@ -51,54 +52,158 @@ enum Arrived {
 /// Carries bytes between `plain`, the connection itself, and `tunnel`, whose
 /// other end runs this too, until both ways ended or one side is gone.
 /// Closing one way of `plain` closes that way on the other end only.
+///
+/// `plain` is let go as soon as both its ways ended, and this returns. The tunnel then
+/// stays, without anybody who waits for it, until the other end is done too: it may still
+/// pass on what came, and give credit for it. A tunnel that is gone by then can take the
+/// last bytes with it, and nobody would know.
+///
+/// An error of the kind [`io::ErrorKind::UnexpectedEof`] is the tunnel's: it broke before
+/// all had come. The other end hears of an error, and of this being dropped, at once.
 pub async fn relay<P, T>(plain: P, tunnel: T) -> io::Result<()>
+where
+    P: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (done, is_done) = oneshot::channel();
+    let mut carrying = Carrying(Some(tokio::spawn(carry(plain, tunnel, done))));
+    let result = is_done.await;
+    if matches!(result, Ok(Ok(()))) {
+        carrying.0 = None;
+    }
+    result.unwrap_or_else(|_| Err(io::Error::other("the relay ended in the middle")))
+}
+
+/// Ends the task with whoever waited for it.
+struct Carrying(Option<JoinHandle<()>>);
+
+impl Drop for Carrying {
+    fn drop(&mut self) {
+        if let Some(task) = self.0.take() {
+            task.abort();
+        }
+    }
+}
+
+async fn carry<P, T>(plain: P, tunnel: T, done: oneshot::Sender<io::Result<()>>)
 where
     P: AsyncRead + AsyncWrite + Unpin,
     T: AsyncRead + AsyncWrite + Unpin,
 {
     let (mut plain_reader, mut plain_writer) = tokio::io::split(plain);
     let (tunnel_reader, tunnel_writer) = tokio::io::split(tunnel);
-    let tunnel_writer = Mutex::new(tunnel_writer);
-    let credit = Semaphore::new(WINDOW);
-    let waiting = AtomicUsize::new(0);
-    let gone = Notify::new();
+    let tunnel_writer = &Mutex::new(tunnel_writer);
+    let credit = &Semaphore::new(WINDOW);
+    let waiting = &AtomicUsize::new(0);
+    // Closed once nothing more comes through the tunnel.
+    let gone = &Semaphore::new(0);
     // Never holds more than `WINDOW` bytes: `receive` sees to it.
     let (arrived, mut arrivals) = mpsc::unbounded_channel();
 
-    let send = async {
+    // Each has its half of the connection, and lets go of it when it is done.
+    let send = async move {
         tokio::select! {
-            result = send(&mut plain_reader, &tunnel_writer, &credit) => result,
+            result = send(&mut plain_reader, tunnel_writer, credit) => result,
             // What already arrived is still passed on.
-            () = gone.notified() => Ok(()),
+            _ = gone.acquire() => Ok(()),
         }
     };
-    let pass_on = async {
+    let pass_on = async move {
         let mut owed = 0;
         while let Some(next) = arrivals.recv().await {
             let bytes = match next {
                 Arrived::Bytes(bytes) => bytes,
                 Arrived::End => break,
-                Arrived::Cut(error) => return Err(error),
+                Arrived::Cut(error) => return Err(cut(error)),
             };
             plain_writer.write_all(&bytes).await?;
             waiting.fetch_sub(bytes.len(), Ordering::Relaxed);
             owed += bytes.len();
             if owed >= CREDIT_STEP {
                 // If the tunnel is gone, `receive` is the one to say so.
-                let _ = write_frame(&tunnel_writer, &header(CREDIT, owed as u32)).await;
+                let _ = write_frame(tunnel_writer, &header(CREDIT, owed as u32)).await;
                 owed = 0;
             }
         }
         plain_writer.shutdown().await
     };
     let receive = async {
-        receive(tunnel_reader, &arrived, &credit, &waiting).await;
-        gone.notify_one();
+        receive(tunnel_reader, &arrived, credit, waiting).await;
+        gone.close();
         std::future::pending::<()>().await;
     };
+    let carry = async {
+        let result = tokio::try_join!(send, pass_on).map(drop);
+        let whole = result.is_ok();
+        // Who waited may be gone: then this task is over anyway.
+        let _ = done.send(result);
+        if whole && tunnel_writer.lock().await.shutdown().await.is_ok() {
+            // Until the other end has said the same, or is gone.
+            let _ = gone.acquire().await;
+        }
+    };
     tokio::select! {
-        result = async { tokio::try_join!(send, pass_on) } => result.map(drop),
+        () = carry => {}
         () = receive => unreachable!("waits forever once the tunnel ended"),
+    }
+}
+
+/// What broke the tunnel, told from what a client does that leaves.
+fn cut(error: io::Error) -> io::Error {
+    match error.kind() {
+        io::ErrorKind::InvalidData => error,
+        _ => io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            format!("cut off before its end: {error}"),
+        ),
+    }
+}
+
+/// Carries what a tunnel holds between two connections, each way for itself: what still comes
+/// one way arrives although the other failed. `tokio`'s own copying ends both at once, with
+/// what it still had.
+pub async fn join<A, B>(one: A, other: B)
+where
+    A: AsyncRead + AsyncWrite + Unpin,
+    B: AsyncRead + AsyncWrite + Unpin,
+{
+    let (one_reader, one_writer) = tokio::io::split(one);
+    let (other_reader, other_writer) = tokio::io::split(other);
+    let (there, back) = (Semaphore::new(0), Semaphore::new(0));
+    tokio::join!(
+        way(one_reader, other_writer, &there, &back),
+        way(other_reader, one_writer, &back, &there),
+    );
+}
+
+/// One way, whose end `mine` tells.
+async fn way<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    mut reader: R,
+    mut writer: W,
+    mine: &Semaphore,
+    others: &Semaphore,
+) {
+    let mut buffer = vec![0; CHUNK];
+    let taken = loop {
+        match reader.read(&mut buffer).await {
+            // Either way it was all that came.
+            Ok(0) | Err(_) => {
+                let _ = writer.shutdown().await;
+                break true;
+            }
+            Ok(read) if writer.write_all(&buffer[..read]).await.is_err() => break false,
+            Ok(_) => {}
+        }
+    };
+    mine.close();
+    if !taken {
+        // Nobody takes this any more. But a connection that is closed with bytes unread may
+        // lose those that go the other way.
+        let mut nowhere = tokio::io::sink();
+        tokio::select! {
+            _ = tokio::io::copy(&mut reader, &mut nowhere) => {}
+            _ = others.acquire() => {}
+        }
     }
 }
 
@@ -284,6 +389,85 @@ mod tests {
             .await
             .expect("the connection closes with its tunnel")
             .expect("no panic");
+    }
+
+    /// Credit for the last bytes comes after them. If nobody takes it, what carries the
+    /// tunnel may drop those bytes with it.
+    #[tokio::test]
+    async fn the_tunnel_stays_until_the_other_end_has_passed_all_on() {
+        let (mut server, far) = duplex(1000);
+        let (one, mut tunnel) = duplex(4 * WINDOW);
+        let relay = tokio::spawn(relay(far, one));
+        tunnel.write_all(&header(END, 0)).await.expect("ends");
+        server.write_all(b"the last").await.expect("writes");
+        server.shutdown().await.expect("ends");
+        let mut came = [0; HEADER + 8 + HEADER];
+        tunnel.read_exact(&mut came).await.expect("all of it");
+        assert_eq!(came[HEADER + 8], END);
+
+        // Whoever waits for the connection goes on, and the connection is let go.
+        let ended = timeout(Duration::from_secs(5), relay).await;
+        ended.expect("in time").expect("no panic").expect("whole");
+        let left = timeout(Duration::from_secs(5), server.write_all(&[0; 2000])).await;
+        assert!(left.expect("in time").is_err());
+
+        // It has said that this was all, and still takes what comes.
+        let end = timeout(Duration::from_secs(5), tunnel.read(&mut came)).await;
+        assert_eq!(end.expect("an end").expect("no error"), 0);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let credit = header(CREDIT, 8);
+        tunnel.write_all(&credit).await.expect("taken");
+        // Not for ever.
+        tunnel.shutdown().await.expect("ends");
+        let gone = async {
+            while tunnel.write_all(&credit).await.is_ok() {
+                tokio::task::yield_now().await;
+            }
+        };
+        let gone = timeout(Duration::from_secs(5), gone).await;
+        gone.expect("lets go of the tunnel");
+    }
+
+    #[tokio::test]
+    async fn who_leaves_in_the_middle_is_heard_of_at_once() {
+        for drops_relay in [false, true] {
+            let (client, near) = duplex(1000);
+            let (one, mut tunnel) = duplex(4 * WINDOW);
+            let relay = tokio::spawn(relay(near, one));
+            tunnel.write_all(&header(DATA, 3)).await.expect("writes");
+            if drops_relay {
+                relay.abort();
+            } else {
+                drop(client);
+            }
+            tunnel.write_all(b"abc").await.expect("writes");
+            let mut rest = Vec::new();
+            let end = timeout(Duration::from_secs(5), tunnel.read_to_end(&mut rest)).await;
+            end.expect("no goodbye is waited for").expect("reads");
+        }
+    }
+
+    /// As on Windows, where the launcher carries the tunnel between two kinds of sockets.
+    #[tokio::test]
+    async fn the_way_that_works_is_finished_after_the_other_failed() {
+        let (mut far, one) = duplex(100);
+        let (other, mut near) = duplex(100_000);
+        let joined = tokio::spawn(join(one, other));
+        let sent = pattern(50_000);
+        near.write_all(b"for nobody").await.expect("writes");
+        // More than fits, so the most of it is still to come when its reader begins.
+        let writing = async {
+            far.write_all(&sent).await.expect("writes");
+            drop(far);
+        };
+        writing.await;
+        near.write_all(&[0; 1000]).await.expect("is taken");
+        let mut came = Vec::new();
+        near.read_to_end(&mut came).await.expect("reads");
+        assert!(came == sent);
+        drop(near);
+        let ended = timeout(Duration::from_secs(5), joined).await;
+        ended.expect("in time").expect("no panic");
     }
 
     #[tokio::test]
