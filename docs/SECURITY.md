@@ -212,9 +212,9 @@ Off until the user adds a server ([ADR 0039](adr/0039-remote-engines-through-the
 - Contexts over `tcp://` are listed and never followed.
 
 Tried against a real `sshd`, on Linux: an unknown key, a changed one, a jump host with an unknown key and settings that
-accept all of them, a wrong and a right passphrase, a stranger who calls the helper, a user who is not let in, an answer without an end, a server that goes while it does something,
-and an app that was killed. The questions were
-not tried on a Mac.
+accept all of them, a wrong and a right passphrase, a stranger who calls the helper, a user who is not let in, an
+answer without an end, a server that goes while it does something, and an app that was killed. On a Mac: an unknown
+key, and a wrong and a right passphrase.
 
 ## Files that the agent reads
 

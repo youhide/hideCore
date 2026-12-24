@@ -204,10 +204,13 @@ And by hand in the app, under X11:
 - Escape closed a question. "Connect in a Terminal" closed it too, and the terminal asked the same.
 - A changed key: only "Try Now" was offered.
 
-Not tried of the questions: macOS, a password followed by a one-time code, a hardware key's touch, the AppImage as
+On macOS 15, with OpenSSH 9.9 and a server in a container: an unknown key, a wrong passphrase, the right one, then the
+lists, with the app itself as the program that `ssh` calls. Both pages were looked at.
+
+Not tried of the questions: the signed app opened by Finder, VoiceOver, a password followed by a one-time code, a hardware key's touch, the AppImage as
 the program that `ssh` calls, and other versions of OpenSSH.
 
-Not tried of the rest: macOS, two computers with a network between them, sleep, Podman and rootless Docker in the app, a registry
+Not tried of the rest: two computers with a network between them, sleep, Podman and rootless Docker in the app, a registry
 with a login, Fish or another unusual shell on the server for the terminal's command.
 
 ## To repeat it
