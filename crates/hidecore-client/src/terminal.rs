@@ -123,9 +123,12 @@ pub fn offer_kubectl(data_dir: &Path, home: &Path) -> io::Result<Found> {
 
 /// Takes that one away, and the line if it was there for nothing else.
 pub fn withdraw_kubectl(data_dir: &Path) -> io::Result<()> {
-    match fs::remove_file(folder(data_dir).join("kubectl")) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
+    // The second one is of a download that was cut short.
+    for file in ["kubectl", "kubectl.new"] {
+        match fs::remove_file(folder(data_dir).join(file)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
     }
     if done(data_dir).is_some_and(|done| done.for_kubectl) {
         withdraw(data_dir)?;
