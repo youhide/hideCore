@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
+use crate::answer::{MOST_ITEMS, marked, shown};
 use crate::buildkit::call;
 use crate::buildkit::messages::{
     BuildHistoryEvent, BuildHistoryRecord, BuildHistoryRequest, EventType, StatusRequest,
@@ -76,7 +77,7 @@ impl Build {
     fn read(record: &BuildHistoryRecord, local: Local) -> Option<Self> {
         let attribute = |name: &str| {
             let value = record.attributes.get(name)?;
-            (!value.is_empty()).then(|| value.clone())
+            (!value.is_empty()).then(|| shown(value))
         };
         let named = |prefix: &str| -> BTreeMap<_, _> {
             let all = record.attributes.iter();
@@ -92,7 +93,7 @@ impl Build {
             (Some(error), _) if error.code == 1 => BuildState::Cancelled,
             (Some(error), _) => {
                 let hidden = Hidden::all(&arguments);
-                BuildState::Failed(hidden.hide(&error.message).into_owned())
+                BuildState::Failed(shown(&hidden.hide(&error.message)))
             }
             (None, Some(_)) => BuildState::Done,
             (None, None) => BuildState::Running,
@@ -103,7 +104,7 @@ impl Build {
             .filter_map(|exporter| exporter.attributes.get("name"))
             .flat_map(|names| names.split(','))
             .filter(|name| !name.is_empty())
-            .map(short_image)
+            .map(|name| shown(&short_image(name)))
             .collect();
         images.dedup();
         // Docker's older store has an image under the digest of its configuration.
@@ -111,14 +112,14 @@ impl Build {
         let result = record.result.iter();
         let results = result.flat_map(|result| result.first.iter().chain(result.all.values()));
         let mut made: Vec<_> = results
-            .map(|one| one.digest.clone())
+            .map(|one| shown(&one.digest))
             .chain(config.cloned())
             .collect();
         made.sort();
         made.dedup();
         let remote = attribute("context").filter(|context| context.contains("://"));
         Some(Self {
-            id: record.reference.clone(),
+            id: shown(&record.reference),
             state,
             images,
             folder: local.folder,
@@ -294,6 +295,8 @@ impl History {
             (None, None) => Local::default(),
         };
         match Build::read(record, local) {
+            // The engine keeps some fifty, by itself.
+            Some(_) if known.is_none() && self.builds.len() >= MOST_ITEMS => false,
             Some(build) if known != Some(&build) => {
                 self.builds.insert(build.id.clone(), build);
                 true
@@ -361,8 +364,10 @@ impl Progress {
 
     pub(crate) fn take(&mut self, news: StatusResponse) {
         for vertex in news.steps {
+            let is_full = self.steps.len() >= MOST_ITEMS;
             let step = match self.steps.iter_mut().find(|step| step.id == vertex.digest) {
                 Some(step) => step,
+                None if is_full => continue,
                 None => {
                     self.steps.push(Step {
                         id: vertex.digest,
@@ -371,14 +376,14 @@ impl Progress {
                     self.steps.last_mut().expect("just pushed")
                 }
             };
-            step.name = vertex.name;
+            step.name = marked(&vertex.name);
             step.cached |= vertex.cached;
             // Some start more than once: from the first start to the last end.
             if step.started.is_none() {
                 step.started = vertex.started.as_ref().map(time);
             }
             step.ended = vertex.completed.as_ref().map(time);
-            step.error = Some(vertex.error).filter(|error| !error.is_empty());
+            step.error = Some(marked(&vertex.error)).filter(|error| !error.is_empty());
         }
         self.steps.sort_by(|one, other| {
             let started = |step: &Step| (step.started.is_none(), step.started);

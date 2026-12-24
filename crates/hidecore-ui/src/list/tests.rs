@@ -52,6 +52,22 @@ fn snapshot(networks: &[&str]) -> Snapshot {
     }
 }
 
+#[gpui::test]
+fn it_says_that_there_are_more(cx: &mut TestAppContext) {
+    let mut now = snapshot(&["one", "two"]);
+    let mut said = |now: &Snapshot| {
+        let store = cx.new(|cx| Store::for_a_test(now.clone(), cx));
+        let list = cx.new(|cx| List::<Networks>::new(store, cx));
+        list.read_with(cx, |list, cx| list.counted(cx))
+    };
+    assert_eq!(said(&now), "2 networks");
+    now.all.networks = Some(25_310);
+    assert_eq!(
+        said(&now),
+        "2 networks. Only the first 10000 of 25310 are listed"
+    );
+}
+
 /// The window of an app that came at login opens long after the first news.
 #[gpui::test]
 fn it_begins_with_what_is_known_already(cx: &mut TestAppContext) {

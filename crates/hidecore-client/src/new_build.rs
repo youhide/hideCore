@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
+use crate::answer::{self, COUNT};
 use crate::builds::Build;
 use crate::command_line::{self, Plugin};
 use crate::docker::{Engine, Payload};
@@ -277,7 +278,7 @@ pub struct Cache {
 }
 
 pub fn cache(engine: &Engine) -> io::Result<Cache> {
-    let answer = engine.get("/system/df", &[("type", "build-cache")])?;
+    let answer = engine.get_within("/system/df", &[("type", "build-cache")], COUNT)?;
     let mut cache = Cache::default();
     for part in array(&answer["BuildCache"]) {
         let size = part["Size"].as_u64().unwrap_or(0);
@@ -292,17 +293,13 @@ pub fn cache(engine: &Engine) -> io::Result<Cache> {
 
 /// Deletes all of the cache that no build uses now.
 pub fn clear_cache(engine: &Engine, worker: &Worker) -> io::Result<()> {
-    use std::io::Read;
-
-    let mut answer = engine.send(
+    let answer = engine.send(
         "/build/prune",
         &[("all", "1")],
         Payload::Nothing,
         |stopper| worker.hold(stopper),
     )?;
-    let mut text = String::new();
-    answer.read_to_string(&mut text)?;
-    let answer: serde_json::Value = serde_json::from_str(&text)?;
+    let answer = answer::json(answer)?;
     let freed = answer["SpaceReclaimed"].as_u64().unwrap_or(0);
     worker.say(format!("Cleared {}", Size(freed)));
     Ok(())

@@ -213,6 +213,10 @@ pub trait Kind: Sized + 'static {
     fn is_known(snapshot: &Snapshot) -> bool {
         snapshot.loaded
     }
+    /// How many there are, when that is more than the list has.
+    fn all(_: &Snapshot) -> Option<usize> {
+        None
+    }
 
     /// The user turned to the section.
     fn opened(_: &Store) {}

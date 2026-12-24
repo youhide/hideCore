@@ -7,7 +7,7 @@ use hidecore_core::costs::held;
 use hidecore_core::domains::{PORT_LABEL, PROJECT_LABEL as PROJECT, Site, is_in_project};
 use serde_json::Value;
 
-use crate::docker::text;
+use crate::answer::{marked, shown};
 
 /// Compose writes these on everything it makes.
 const SERVICE: &str = "com.docker.compose.service";
@@ -114,7 +114,7 @@ impl Container {
                 .collect(),
             networks: value["NetworkSettings"]["Networks"]
                 .as_object()
-                .map(|networks| networks.keys().cloned().collect())
+                .map(|networks| networks.keys().map(|name| shown(name)).collect())
                 .unwrap_or_default(),
             labels: labels(&value["Labels"]),
         }
@@ -437,8 +437,8 @@ pub struct MountPoint {
 impl Details {
     pub(crate) fn read(value: &Value) -> Self {
         let config = &value["Config"];
-        let words = std::iter::once(text(&value["Path"]))
-            .chain(array(&value["Args"]).iter().map(text))
+        let words = std::iter::once(whole(&value["Path"]))
+            .chain(array(&value["Args"]).iter().map(whole))
             .filter(|word| !word.is_empty());
         Self {
             command: words.collect::<Vec<_>>().join(" "),
@@ -465,7 +465,7 @@ impl Details {
             environment: array(&config["Env"])
                 .iter()
                 .map(|variable| {
-                    let variable = text(variable);
+                    let variable = whole(variable);
                     match variable.split_once('=') {
                         Some((name, value)) => (name.to_owned(), value.to_owned()),
                         None => (variable, String::new()),
@@ -476,11 +476,11 @@ impl Details {
                 .as_object()
                 .into_iter()
                 .flatten()
-                .map(|(name, network)| (name.clone(), text(&network["IPAddress"])))
+                .map(|(network, its)| (shown(network), text(&its["IPAddress"])))
                 .filter(|(_, address)| !address.is_empty())
                 .collect(),
             terminal: config["Tty"].as_bool().unwrap_or(false),
-            inspect: serde_json::to_string_pretty(value).unwrap_or_default(),
+            inspect: marked(&serde_json::to_string_pretty(value).unwrap_or_default()),
         }
     }
 }
@@ -516,6 +516,16 @@ impl Usage {
     }
 }
 
+/// A string field as it may be shown, empty when it is missing.
+fn text(value: &Value) -> String {
+    shown(value.as_str().unwrap_or_default())
+}
+
+/// [`text`], for what may be long and is no use without its end.
+fn whole(value: &Value) -> String {
+    marked(value.as_str().unwrap_or_default())
+}
+
 pub(crate) fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
@@ -525,7 +535,7 @@ fn labels(value: &Value) -> Labels {
         .as_object()
         .into_iter()
         .flatten()
-        .map(|(name, value)| (name.clone(), text(value)))
+        .map(|(name, value)| (marked(name), whole(value)))
         .collect()
 }
 
@@ -541,6 +551,26 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn what_an_engine_says_is_shown_as_it_is() {
+        let turned = "a\u{202e}b";
+        let long = "x".repeat(10_000);
+        let container = Container::read(&json!({
+            "Names": [format!("/{turned}")],
+            "Labels": { "long": long, turned: "\u{1b}[2J" },
+            "NetworkSettings": { "Networks": { turned: {} } },
+        }));
+        assert_eq!(container.name, "a<U+202E>b");
+        assert_eq!(container.labels["long"], long);
+        assert_eq!(container.labels["a<U+202E>b"], "<U+001B>[2J");
+        // The same as the network's own, or it would seem that nothing uses that.
+        let network = Network::read(&json!({ "Name": turned }));
+        assert_eq!(container.networks, [network.name]);
+        let details = Details::read(&json!({ "Name": turned, "Config": { "Env": ["A=\u{7}"] } }));
+        assert_eq!(details.environment, [("A".into(), "<U+0007>".into())]);
+        assert!(details.inspect.contains("a<U+202E>b"));
+    }
 
     #[test]
     fn an_image_does_not_join_a_project() {

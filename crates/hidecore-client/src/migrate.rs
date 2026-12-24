@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use hidecore_core::paths::{docker_socket, is_pipe};
 use serde_json::{Value, json};
 
+use crate::answer::{COUNT, shown};
 use crate::carry::{self, CHANGED, Definition, Helper, NOT_EMPTY, remove_container};
 use crate::context;
 use crate::docker::{Engine, Payload, text};
@@ -272,7 +273,7 @@ impl fmt::Display for Item {
             Kind::Image => "image",
             Kind::Volume => "volume",
         };
-        write!(f, "{kind} {}", self.name)
+        write!(f, "{kind} {}", shown(&self.name))
     }
 }
 
@@ -659,7 +660,7 @@ fn plan_images(
 }
 
 fn images(engine: &Engine) -> io::Result<Vec<Image>> {
-    let list = engine.get("/images/json", &[("manifests", "1")])?;
+    let list = engine.get_within("/images/json", &[("manifests", "1")], COUNT)?;
     let mut images: Vec<_> = array(&list).iter().map(image).collect();
     images.sort_by(|one, other| one.tags.cmp(&other.tags));
     Ok(images)
@@ -789,7 +790,7 @@ fn plan_volumes(
 /// The source's volumes, each with whether Docker named it itself.
 fn volumes(source: &Side) -> io::Result<Vec<(Volume, bool)>> {
     let engine = &source.engine;
-    let usage = engine.get("/system/df", &[("type", "volume")])?;
+    let usage = engine.get_within("/system/df", &[("type", "volume")], COUNT)?;
     let sizes: BTreeMap<String, u64> = array(&usage["Volumes"])
         .iter()
         .filter_map(|volume| {

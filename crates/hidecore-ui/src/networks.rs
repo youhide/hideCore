@@ -54,6 +54,10 @@ impl Kind for Networks {
         show::networks(snapshot, filter, column, descending)
     }
 
+    fn all(snapshot: &Snapshot) -> Option<usize> {
+        snapshot.all.networks
+    }
+
     fn id(used: &Used<Network>) -> &str {
         &used.item.id
     }

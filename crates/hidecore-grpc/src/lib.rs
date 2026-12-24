@@ -8,6 +8,9 @@ use prost::Message;
 use prost::bytes::{Buf, Bytes, BytesMut};
 use tokio::io::{AsyncRead, AsyncWrite};
 
+/// The largest message that is taken.
+const MOST: usize = 64 << 20;
+
 /// A message with the five bytes gRPC puts before each.
 fn frame(message: &impl Message) -> Bytes {
     let mut frame = vec![0];
@@ -26,6 +29,9 @@ fn next_message<Answer: Message + Default>(came: &mut BytesMut) -> io::Result<Op
     let length = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
     if head[0] != 0 {
         return Err(io::Error::other("a compressed answer nobody asked for"));
+    }
+    if length > MOST {
+        return Err(io::Error::other("a larger message than hideCore takes"));
     }
     if came.len() < 5 + length {
         return Ok(None);
@@ -158,8 +164,11 @@ mod tests {
         }
         assert_eq!(read, ["first", "", "third"]);
         assert!(came.is_empty());
-        came.extend_from_slice(&[1, 0, 0, 0, 0]);
-        assert!(next_message::<Reference>(&mut came).is_err());
+        // One that is compressed, and one that would never end.
+        for head in [[1, 0, 0, 0, 0], [0, 255, 0, 0, 0]] {
+            let mut came = BytesMut::from(&head[..]);
+            assert!(next_message::<Reference>(&mut came).is_err());
+        }
     }
 
     #[test]

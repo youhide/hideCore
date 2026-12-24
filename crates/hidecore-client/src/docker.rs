@@ -13,6 +13,8 @@ use std::time::Duration;
 use hidecore_platform::ipc::BlockingStream as Socket;
 use serde_json::Value;
 
+use crate::answer::{self, DO, TELL, Timed, shown};
+
 /// The newest API used: Docker 28's. From 1.52 on, `/system/df` answers in
 /// another shape.
 const API: (u32, u32) = (1, 51);
@@ -42,8 +44,12 @@ impl Engine {
             socket: socket.to_path_buf(),
             api: API,
         };
-        let version =
-            parse(engine.exchange("GET", "/version", Payload::Nothing, Some(FIRST_ANSWER))?)?;
+        let version = answer::json(engine.exchange(
+            "GET",
+            "/version",
+            Payload::Nothing,
+            Some(FIRST_ANSWER),
+        )?)?;
         let newest = api_version(&version["ApiVersion"]).unwrap_or(API);
         let oldest = api_version(&version["MinAPIVersion"]).unwrap_or(newest);
         engine.api = API.min(newest).max(oldest);
@@ -56,18 +62,18 @@ impl Engine {
     }
 
     pub fn get(&self, path: &str, query: &[(&str, &str)]) -> io::Result<Value> {
-        parse(self.stream("GET", path, query, Payload::Nothing)?)
+        self.get_within(path, query, TELL)
     }
 
-    /// [`Self::get`], given up when the engine is silent for `timeout`.
+    /// [`Self::get`], given up when the answer is not all here within `limit`.
     pub fn get_within(
         &self,
         path: &str,
         query: &[(&str, &str)],
-        timeout: Duration,
+        limit: Duration,
     ) -> io::Result<Value> {
         let target = self.target(path, query);
-        parse(self.exchange("GET", &target, Payload::Nothing, Some(timeout))?)
+        answer::json(self.exchange("GET", &target, Payload::Nothing, Some(limit))?)
     }
 
     /// [`Self::get`], with `None` for what does not exist.
@@ -80,11 +86,23 @@ impl Engine {
     }
 
     pub fn post(&self, path: &str, query: &[(&str, &str)], body: Payload) -> io::Result<Value> {
-        parse(self.stream("POST", path, query, body)?)
+        self.act("POST", path, query, body)
     }
 
     pub fn delete(&self, path: &str, query: &[(&str, &str)]) -> io::Result<()> {
-        parse(self.stream("DELETE", path, query, Payload::Nothing)?).map(drop)
+        self.act("DELETE", path, query, Payload::Nothing).map(drop)
+    }
+
+    fn act(
+        &self,
+        method: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Payload,
+    ) -> io::Result<Value> {
+        self.exchange(method, &self.target(path, query), body, Some(DO))
+            .and_then(answer::json)
+            .map_err(answer::unknown)
     }
 
     /// Runs a request whose answer is a log of JSON lines, to its end: such
@@ -101,22 +119,22 @@ impl Engine {
         body: Payload,
         mut on: impl FnMut() -> bool,
     ) -> io::Result<()> {
-        for line in BufReader::new(self.stream("POST", path, query, body)?).lines() {
+        for line in answer::lines(BufReader::new(self.stream("POST", path, query, body)?)) {
             let line = line?;
             if !on() {
                 return Err(io::Error::other("stopped"));
             }
-            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            let Ok(message) = serde_json::from_slice::<Value>(&line) else {
                 continue;
             };
             if let Some(error) = message["error"].as_str() {
-                return Err(io::Error::other(error.to_owned()));
+                return Err(io::Error::other(shown(error)));
             }
         }
         Ok(())
     }
 
-    /// The answer's body, once the engine accepted the request.
+    /// The answer's body, once the engine accepted the request. It may go on for ever.
     pub fn stream(
         &self,
         method: &str,
@@ -125,6 +143,21 @@ impl Engine {
         body: Payload,
     ) -> io::Result<Body> {
         self.exchange(method, &self.target(path, query), body, None)
+    }
+
+    /// [`Self::stream`], for one that is to end within `limit`.
+    pub fn stream_within(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        limit: Duration,
+    ) -> io::Result<Body> {
+        self.exchange(
+            "GET",
+            &self.target(path, query),
+            Payload::Nothing,
+            Some(limit),
+        )
     }
 
     /// Posts what may take long, to be sent or for the engine before it answers. `open` gets
@@ -138,7 +171,7 @@ impl Engine {
     ) -> io::Result<Body> {
         let stream = self.open()?;
         open(Stopper(stream.try_clone()?))?;
-        self.exchange_on(stream, "POST", &self.target(path, query), body)
+        self.exchange_on(stream, "POST", &self.target(path, query), body, None)
     }
 
     /// Attaches to a container: its framed output, and its input.
@@ -155,7 +188,7 @@ impl Engine {
              Upgrade: tcp\r\nContent-Length: 0\r\n\r\n"
         )?;
         let input = stream.try_clone()?;
-        let mut reader = BufReader::new(stream);
+        let mut reader = BufReader::new(Timed::new(stream, None));
         let head = Head::read(&mut reader)?;
         // 101, or 200 from engines that skip the upgrade's ceremony.
         if head.status != 101 && head.status != 200 {
@@ -168,20 +201,19 @@ impl Engine {
     /// with the answer, and the socket.
     pub(crate) fn upgrade(&self, path: &str, protocol: &str) -> io::Result<(Vec<u8>, Socket)> {
         let mut stream = self.open()?;
-        stream.set_read_timeout(Some(FIRST_ANSWER))?;
         write!(
             stream,
             "POST {} HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\n\
              Upgrade: {protocol}\r\nContent-Length: 0\r\n\r\n",
             self.target(path, &[])
         )?;
-        let mut reader = BufReader::new(stream);
+        let mut reader = BufReader::new(Timed::new(stream, Some(FIRST_ANSWER)));
         let head = Head::read(&mut reader)?;
         if head.status != 101 {
             return Err(refusal(head.status, head.body(reader)));
         }
         let early = reader.buffer().to_vec();
-        let stream = reader.into_inner();
+        let stream = reader.into_inner().socket;
         stream.set_read_timeout(None)?;
         Ok((early, stream))
     }
@@ -206,20 +238,20 @@ impl Engine {
         method: &str,
         target: &str,
         body: Payload,
-        timeout: Option<Duration>,
+        limit: Option<Duration>,
     ) -> io::Result<Body> {
-        let stream = self.open()?;
-        stream.set_read_timeout(timeout)?;
-        self.exchange_on(stream, method, target, body)
+        self.exchange_on(self.open()?, method, target, body, limit)
     }
 
     fn exchange_on(
         &self,
-        mut stream: Socket,
+        stream: Socket,
         method: &str,
         target: &str,
         body: Payload,
+        limit: Option<Duration>,
     ) -> io::Result<Body> {
+        let mut stream = Timed::new(stream, limit);
         write!(
             stream,
             "{method} {target} HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n"
@@ -261,7 +293,7 @@ impl Engine {
 /// Sends `tar` in chunks. Failing to read it is the outer error, and leaves
 /// the request unfinished, so the engine takes nothing for complete. Failing
 /// to send it is the inner one: the engine may have answered why.
-fn send_chunks(tar: &mut dyn Read, stream: &mut Socket) -> io::Result<io::Result<()>> {
+fn send_chunks(tar: &mut dyn Read, stream: &mut Timed) -> io::Result<io::Result<()>> {
     let mut buffer = vec![0; 256 * 1024];
     loop {
         let read = match tar.read(&mut buffer) {
@@ -297,7 +329,9 @@ impl Head {
             length: None,
             chunked: false,
         };
-        loop {
+        // Docker sends some ten.
+        const MOST_LINES: usize = 100;
+        for _ in 0..MOST_LINES {
             let line = line(reader)?;
             if line.is_empty() {
                 return Ok(head);
@@ -309,9 +343,10 @@ impl Head {
                 head.chunked = value.trim().eq_ignore_ascii_case("chunked");
             }
         }
+        Err(malformed())
     }
 
-    fn body(self, reader: BufReader<Socket>) -> Body {
+    fn body(self, reader: BufReader<Timed>) -> Body {
         let left = if matches!(self.status, 204 | 304) {
             Left::Bytes(0)
         } else if self.chunked {
@@ -336,7 +371,7 @@ fn line(reader: &mut impl BufRead) -> io::Result<String> {
 
 /// An answer's body. An answer cut short is an error, never an early end.
 pub struct Body {
-    reader: BufReader<Socket>,
+    reader: BufReader<Timed>,
     left: Left,
 }
 
@@ -344,7 +379,7 @@ impl Body {
     /// Ends the answer from another thread, however long the engine means to
     /// go on: the next read, or one that waits now, finds its end.
     pub fn stopper(&self) -> io::Result<Stopper> {
-        self.reader.get_ref().try_clone().map(Stopper)
+        self.reader.get_ref().socket.try_clone().map(Stopper)
     }
 }
 
@@ -405,7 +440,7 @@ impl Read for Body {
 
 /// A container's output, in Docker's frames: a byte for the stream, three
 /// of padding, the length in four, and the payload.
-pub struct Frames<R = BufReader<Socket>> {
+pub struct Frames<R = BufReader<Timed>> {
     reader: R,
 }
 
@@ -454,20 +489,11 @@ fn refusal(status: u16, body: Body) -> io::Error {
         .ok()
         .and_then(|value| value["message"].as_str().map(str::to_owned))
         .unwrap_or_else(|| format!("the engine answered {status}: {}", answer.trim()));
+    let message = shown(&message);
     match status {
         404 => io::Error::new(io::ErrorKind::NotFound, message),
         _ => io::Error::other(message),
     }
-}
-
-/// The whole body as JSON; an empty one is null.
-fn parse(mut body: Body) -> io::Result<Value> {
-    let mut answer = Vec::new();
-    body.read_to_end(&mut answer)?;
-    if answer.is_empty() {
-        return Ok(Value::Null);
-    }
-    serde_json::from_slice(&answer).map_err(io::Error::other)
 }
 
 fn api_version(value: &Value) -> Option<(u32, u32)> {
@@ -502,7 +528,7 @@ mod tests {
         let (mut engine, client) = Socket::pair()?;
         engine.write_all(bytes)?;
         drop(engine);
-        let mut reader = BufReader::new(client);
+        let mut reader = BufReader::new(Timed::new(client, None));
         let head = Head::read(&mut reader)?;
         Ok((head.status, head.body(reader)))
     }
@@ -549,6 +575,79 @@ mod tests {
         .unwrap();
         let error = refusal(status, body);
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// An engine that says its version, and then lets `answers` have each connection, whose
+    /// request it has read.
+    #[cfg(unix)]
+    fn engine(answers: fn(std::os::unix::net::UnixStream)) -> (tempfile::TempDir, Engine) {
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("docker.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move || {
+            for (index, client) in listener.incoming().enumerate() {
+                let mut client = client.unwrap();
+                let mut request = BufReader::new(client.try_clone().unwrap());
+                while !line(&mut request).unwrap().is_empty() {}
+                if index > 0 {
+                    std::thread::spawn(move || answers(client));
+                    continue;
+                }
+                let version = r#"{"ApiVersion":"1.51"}"#;
+                write!(client, "HTTP/1.1 200 OK\r\n\r\n{version}").unwrap();
+            }
+        });
+        let engine = Engine::connect(&socket).unwrap();
+        (folder, engine)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_engine_that_goes_on_for_ever_is_left() {
+        let (_folder, engine) = engine(|mut client| {
+            let _ = write!(client, "HTTP/1.1 200 OK\r\n\r\n[0");
+            while client.write_all(&[b' '; 64 * 1024]).is_ok() {}
+        });
+        let error = engine.get("/images/json", &[]).unwrap_err();
+        assert!(error.to_string().contains("more than hideCore takes"));
+        let error = engine.follow("/images/create", &[], Payload::Nothing);
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("longer line than hideCore takes"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_engine_that_says_nothing_is_left() {
+        let (_folder, engine) = engine(|client| {
+            std::thread::sleep(Duration::from_secs(20));
+            drop(client);
+        });
+        let limit = Duration::from_millis(200);
+        let error = engine.get_within("/info", &[], limit).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        // Nor does it take what is sent.
+        let many = Value::from("x".repeat(8 << 20));
+        let error = engine.exchange("POST", "/x", Payload::Json(&many), Some(limit));
+        assert_eq!(error.err().unwrap().kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_was_asked_may_have_been_done() {
+        let (_folder, engine) = engine(drop);
+        let error = engine.delete("/volumes/data", &[]).unwrap_err();
+        let said = "the engine hung up without an answer, and may have done it all the same";
+        assert_eq!(error.to_string(), said);
+        // Looking does nothing.
+        let error = engine.get("/volumes/data", &[]).unwrap_err();
+        assert!(!error.to_string().contains("may have"));
+    }
+
+    #[test]
+    fn a_head_has_an_end() {
+        let head = format!("HTTP/1.1 200 OK\r\n{}", "A: b\r\n".repeat(200));
+        let error = read(head.as_bytes()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
     #[test]
