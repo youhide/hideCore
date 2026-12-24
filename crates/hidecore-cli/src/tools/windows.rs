@@ -15,10 +15,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hidecore_client::context;
+use hidecore_client::{context, logins};
 use serde_json::Value;
-
-use crate::logins;
 
 pub use path::{folder, offer_to_terminals};
 
@@ -27,9 +25,6 @@ const PLUGINS: [(&str, &str); 2] = [("docker-compose", "compose"), ("docker-buil
 
 /// Docker's name for more folders to look for plugins in.
 const EXTRA: &str = "cliPluginsExtraDirs";
-
-/// Keeps the passwords of registries, beside `docker.exe`. Docker looks for it by itself.
-const KEEPER: &str = "docker-credential-wincred";
 
 /// Tells Docker of the plugins it has nowhere else. Returns those it did not have before.
 pub fn offer(bundled: &Path, docker_config: &Path, _: &Path) -> io::Result<Vec<&'static str>> {
@@ -80,16 +75,27 @@ pub fn withdraw(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
     path::withdraw(data_dir).and(docker).and(keeper)
 }
 
+/// Keeps the passwords of registries, beside `docker.exe`.
 fn keeper(bundled: &Path) -> PathBuf {
-    bundled.join("bin").join(format!("{KEEPER}.exe"))
+    bundled
+        .join("bin")
+        .join(format!("{}.exe", logins::DETECTED))
 }
 
 /// Terminals find ours no more.
 fn forget_keeper(docker_config: &Path, bundled: &Path) -> io::Result<()> {
-    if keeper(bundled).exists() && logins::keeper_in_use(docker_config).as_deref() == Some(KEEPER) {
-        return logins::leave_no_keeper(docker_config, &bundled.join("bin"));
+    let in_use = logins::keeper_in_use(docker_config);
+    if !keeper(bundled).exists() || in_use.as_deref() != Some(logins::DETECTED) {
+        return Ok(());
     }
-    Ok(())
+    // What the computer has is not the tests'.
+    let path = std::env::var_os("PATH").filter(|_| !cfg!(test));
+    let path = path.unwrap_or_default();
+    let ours = bundled.join("bin");
+    let folders: Vec<_> = std::env::split_paths(&path)
+        .filter(|folder| *folder != ours)
+        .collect();
+    logins::leave_none_but_in(docker_config, &folders)
 }
 
 fn forget(docker_config: &Path) -> io::Result<()> {

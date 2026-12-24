@@ -16,6 +16,7 @@
 //! - [`hidden`]: what a build was given, left out of what it says;
 //! - [`images`]: naming, pulling, pushing, saving and loading images;
 //! - [`machines`]: Linux machines, and a program in one;
+//! - [`logins`]: who keeps the passwords of registries;
 //! - [`networks`]: making a network, and who is in it;
 //! - [`new_build`]: building a folder, and the cache of all builds;
 //! - [`work`]: what takes time, with its progress and its output, until it is stopped;
@@ -40,6 +41,7 @@ pub mod files;
 pub mod hidden;
 pub mod images;
 pub mod live;
+pub mod logins;
 pub mod logs;
 pub mod machines;
 pub mod migrate;

@@ -77,6 +77,7 @@ mod run {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
+    use hidecore_client::{context, logins};
     use hidecore_core::config::Config;
     use hidecore_core::data;
     use hidecore_core::login;
@@ -142,6 +143,10 @@ mod run {
             paths.docker_socket.display(),
             paths.control_socket.display()
         );
+        // `hidecore start` did so already. A thread of its own: the folder may be on a disk that
+        // does not answer.
+        let data_dir = paths.data_dir.clone();
+        std::thread::spawn(move || keep_logins_right(&data_dir));
         let refuse = unshared::refuse(&engine, Rule::new(config.clone(), paths.clone()));
         let folders = os::Folders::new(&config, &paths);
         let reads = Reads {
@@ -257,6 +262,17 @@ mod run {
                 io::Error::other("not in the app: say where the guest is with --guest")
             })?;
         Ok(guest)
+    }
+
+    /// Docker works without, so what goes wrong is only told. A `DOCKER_CONFIG` of the user's
+    /// shell is not known here: that folder waits for the next `hidecore start`.
+    fn keep_logins_right(data_dir: &Path) {
+        let Some(home) = std::env::home_dir() else {
+            return;
+        };
+        if let Err(error) = logins::after_login(&context::docker_config(&home), data_dir) {
+            log!("Docker's logins: {error}");
+        }
     }
 
     /// Whether launchd started this, as the app's agent.

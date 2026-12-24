@@ -50,6 +50,23 @@ pub fn folder(data_dir: &Path) -> PathBuf {
     data_dir.join("bin")
 }
 
+/// A link into a hideCore.app or, on Linux, a folder of hideCore's, even one
+/// that moved away.
+pub fn is_ours(link: &Path) -> bool {
+    fs::read_link(link).is_ok_and(|target| {
+        target.components().any(|part| {
+            let part = part.as_os_str();
+            // Elsewhere such a folder may be anybody's, like a clone of the sources.
+            part == "hideCore.app"
+                // An AppImage's is in the data folder, `.hidecore`.
+                || cfg!(target_os = "linux")
+                    && part.to_str().is_some_and(|part| {
+                        part.trim_start_matches('.').eq_ignore_ascii_case("hidecore")
+                    })
+        })
+    })
+}
+
 /// How the user's terminals find `docker`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {

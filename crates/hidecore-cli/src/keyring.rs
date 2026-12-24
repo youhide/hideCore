@@ -13,12 +13,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use futures_lite::future::or;
+use hidecore_client::logins::DETECTED;
 use oo7::XDG_SCHEMA_ATTRIBUTE;
 use oo7::dbus::{Collection, Error, Item, Service};
 use serde_json::{Value, json};
-
-/// The name that Docker looks for by itself where its configuration has none.
-pub const DETECTED: &str = "docker-credential-secretservice";
 
 /// The names that Docker may call it by. The second is what Docker Desktop leaves in
 /// Docker's configuration.
