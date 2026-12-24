@@ -10,7 +10,6 @@ use std::rc::Rc;
 
 use gpui::{App, Entity, PromptButton, PromptLevel, Window};
 use hidecore_client::containers;
-use hidecore_client::docker::Engine;
 use hidecore_client::files::Place;
 use hidecore_client::images::{self, Name};
 use hidecore_client::live::{Action, Snapshot};
@@ -49,7 +48,7 @@ fn pull(name: &Name, platform: Option<&'static str>) -> Job {
         format!("Pulling {name}"),
         format!("pull {name}"),
         move |sockets, worker| {
-            let engine = Engine::connect(&sockets.docker)?;
+            let engine = sockets.engine()?;
             containers::pull(&engine, &sockets.docker, &name, platform, worker)
         },
     )
@@ -92,7 +91,7 @@ fn pull_again(label: &str, id: &str, name: &str) -> Offer {
                 format!("Pulling {name}"),
                 format!("pull {name}"),
                 move |sockets, worker| {
-                    let engine = Engine::connect(&sockets.docker)?;
+                    let engine = sockets.engine()?;
                     images::pull_again(&engine, &sockets.docker, &id, &name, worker)
                 },
             );

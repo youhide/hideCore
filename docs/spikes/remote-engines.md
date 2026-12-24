@@ -207,6 +207,39 @@ And by hand in the app, under X11:
 Not tried of the questions: macOS, a password followed by a one-time code, a hardware key's touch, the AppImage as
 the program that `ssh` calls, and other versions of OpenSSH.
 
+### Over a slow link
+
+`examples/far.rs` looks as the app does. The link had 50 ms each way and 20 Mbit/s, between two programs on one
+computer. The engine had 13 containers, 11 of them running. "Before" is the code of steps 1 to 6. Each number is the
+range of three runs, in ms:
+
+| | Before | Now | Now, without the delay |
+|---|---|---|---|
+| Connected | 1,355 | 1,349–1,376 | 215 |
+| The containers, from then on | 1,668–1,752 | 1,010–1,048 | 385 |
+| The history of builds, from then on | 1,120–1,208 (81) | 602–605 (60) | 18 (60) |
+| Activity's first numbers | 5,550 | 1,565–1,570 | 538 |
+| One look at 11 containers | 2,300 | 420–430 | 10–14 |
+| 5,000 lines of a build | 957 | 428–436 | 23 |
+
+"Without the delay" is one run. The engine had let go of 21 old builds between the two. Three things made the difference:
+
+- Lists and numbers are asked for at once, the numbers eight at a time.
+- Docker's version is asked for once for each connection. It was asked before every request.
+- BuildKit may send 1 MB before we say that it came, and not 64 KB.
+
+Between two looks are five seconds, so 11 containers cost a request each in that time.
+
+By hand in the app, under X11, over the same link:
+
+- Activity showed the 11 containers of the server, and "of 16.9 GB on nas". The page stayed when this computer was
+  chosen, and when the server was again.
+- With the link frozen, the numbers stayed, dimmed, under "Connecting again". Once it moved, and the server was chosen
+  again, they were new, with new curves.
+
+In the tests: with `sshd` ended no look came, and the first one afterwards said that it begins anew. An engine that answers
+"not found" where BuildKit would be, as Podman is said to, is known not to tell of builds.
+
 Not tried of the rest: macOS, two computers with a network between them, sleep, Podman and rootless Docker in the app, a registry
 with a login, Fish or another unusual shell on the server for the terminal's command.
 
@@ -218,6 +251,8 @@ As root, on a Linux computer that is thrown away, with `dockerd`, `openssh-serve
 cd docs/spikes/remote-engines
 ./lab.sh up /tmp/lab 50 20      # 50 ms each way, 20 Mbit/s
 su near -c "python3 $PWD/ways.py slow"
+cargo build -p hidecore-client --example far
+su near -c "$PWD/../../../target/debug/examples/far ssh://slow"
 cargo build --manifest-path prototype/Cargo.toml --target-dir ../../../target/prototype
 ./life.sh /tmp/lab ../../../target/prototype/debug/remote-engine-prototype
 ./lab.sh down /tmp/lab

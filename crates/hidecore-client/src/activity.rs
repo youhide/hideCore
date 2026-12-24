@@ -3,12 +3,15 @@
 //!
 //! Docker can push a sample a second for each container, over a connection
 //! each. Here one thread asks for all of them in turn, less often, and works
-//! out the rates between two looks.
+//! out the rates between two looks. Of another computer, which may be far, several
+//! are asked for at once, and less often still.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use hidecore_core::costs::{Cost, Costs, Inside};
@@ -21,12 +24,15 @@ use crate::docker::Engine;
 use crate::model::{array, memory_held};
 use crate::time::Time;
 
-/// Between two looks.
-pub const EVERY: Duration = Duration::from_secs(2);
+/// Between two looks, here and at another computer.
+pub(crate) const EVERY: Duration = Duration::from_secs(2);
+pub(crate) const FAR_EVERY: Duration = Duration::from_secs(5);
 /// Between the first two, so that the numbers do not take long to come.
 pub(crate) const FIRST: Duration = Duration::from_millis(500);
 /// An answer takes milliseconds, unless the VM froze meanwhile.
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// How many containers of another computer are asked for at once.
+const AT_ONCE: usize = 8;
 
 /// What a container used between two looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -59,6 +65,11 @@ pub struct Sample {
     pub engine: Option<Taken>,
     /// What the VM's memory goes to.
     pub inside: Option<Inside>,
+    /// The first since it was looked away: what came before it is not just before it.
+    pub begins: bool,
+    /// The engine counts what containers read and write. Of another computer that is known
+    /// once one of them did.
+    pub has_disk: bool,
 }
 
 /// What a part of it used between two looks.
@@ -188,6 +199,7 @@ struct Counters {
     sent: u64,
     read: u64,
     written: u64,
+    has_disk: bool,
 }
 
 impl Counters {
@@ -217,6 +229,7 @@ impl Counters {
             sent: networks("tx_bytes"),
             read: disk("read"),
             written: disk("write"),
+            has_disk: !array(&value["blkio_stats"]["io_service_bytes_recursive"]).is_empty(),
         })
     }
 
@@ -249,10 +262,13 @@ pub(crate) struct Looker {
     memory: u64,
     before: BTreeMap<String, Counters>,
     costs_before: Option<(Instant, Costs)>,
+    at_once: usize,
+    has_disk: bool,
 }
 
 impl Looker {
-    pub fn connect(engine: Engine, control: PathBuf) -> io::Result<Self> {
+    /// `is_far` for the engine of another computer.
+    pub fn connect(engine: Engine, control: PathBuf, is_far: bool) -> io::Result<Self> {
         let info = engine.get_within("/info", &[], TIMEOUT)?;
         Ok(Self {
             engine,
@@ -261,38 +277,72 @@ impl Looker {
             memory: info["MemTotal"].as_u64().unwrap_or(0),
             before: BTreeMap::new(),
             costs_before: None,
+            at_once: if is_far { AT_ONCE } else { 1 },
+            has_disk: !is_far && counts_the_disk(),
         })
     }
 
     /// What these containers used since the last look.
-    pub fn look(&mut self, containers: &[String]) -> io::Result<Sample> {
+    pub fn look(&mut self, containers: &[String], stop: &Stop) -> io::Result<Sample> {
         let mut sample = Sample {
             loads: BTreeMap::new(),
             processors: self.processors,
             memory: self.memory,
             ..self.look_at_vm().unwrap_or_default()
         };
-        let mut counters = BTreeMap::new();
-        for id in containers {
-            let path = format!("/containers/{id}/stats");
-            let query = [("stream", "0"), ("one-shot", "1")];
-            let value = match self.engine.get_within(&path, &query, TIMEOUT) {
-                Ok(value) => value,
-                // Gone since the list was read.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
-            };
-            let Some(now) = Counters::read(&value) else {
-                continue;
-            };
+        let counters = self.count(containers, stop)?;
+        for (id, now) in &counters {
             let before = self.before.get(id);
             if let Some(load) = before.and_then(|before| now.since(before)) {
                 sample.loads.insert(id.clone(), load);
             }
-            counters.insert(id.clone(), now);
+            self.has_disk |= now.has_disk;
         }
+        sample.has_disk = self.has_disk;
         self.before = counters;
         Ok(sample)
+    }
+
+    /// What Docker counted of each, as many at once as it may be.
+    fn count(&self, containers: &[String], stop: &Stop) -> io::Result<BTreeMap<String, Counters>> {
+        let (next, failed) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let ask = || -> io::Result<Vec<(String, Counters)>> {
+            let mut counted = Vec::new();
+            while let Some(id) = containers.get(next.fetch_add(1, Ordering::Relaxed)) {
+                // Nobody wants the rest.
+                if failed.load(Ordering::Relaxed) || stop.wait(Duration::ZERO) {
+                    break;
+                }
+                match self.ask(id) {
+                    Ok(counters) => counted.extend(counters.map(|now| (id.clone(), now))),
+                    Err(error) => {
+                        failed.store(true, Ordering::Relaxed);
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(counted)
+        };
+        thread::scope(|scope| {
+            let others = 1..self.at_once.min(containers.len());
+            let others: Vec<_> = others.map(|_| scope.spawn(ask)).collect();
+            let mut all: BTreeMap<_, _> = ask()?.into_iter().collect();
+            for other in others {
+                all.extend(other.join().expect("only asks Docker")?);
+            }
+            Ok(all)
+        })
+    }
+
+    /// `None` for one that does not run, or is gone since the list was read.
+    fn ask(&self, id: &str) -> io::Result<Option<Counters>> {
+        let path = format!("/containers/{id}/stats");
+        let query = [("stream", "0"), ("one-shot", "1")];
+        match self.engine.get_within(&path, &query, TIMEOUT) {
+            Ok(value) => Ok(Counters::read(&value)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// What the daemon knows. Without it, the containers' numbers still show.
@@ -483,6 +533,120 @@ mod tests {
         assert!(sample.machines.is_empty());
         // Without the agent's answer nothing is said of it.
         assert!(Sample::default().parts().is_empty());
+    }
+
+    /// An engine with containers that only have a name, which takes a moment for each. It
+    /// knows how many were asked for at once, and how many in all.
+    #[cfg(unix)]
+    struct Slow {
+        _folder: tempfile::TempDir,
+        looker: Looker,
+        most: Arc<AtomicUsize>,
+        asked: Arc<AtomicUsize>,
+    }
+
+    #[cfg(unix)]
+    impl Slow {
+        fn start(is_far: bool, disk: &'static str) -> Self {
+            use std::io::{BufRead, BufReader, Write};
+
+            let folder = tempfile::tempdir().unwrap();
+            let socket = folder.path().join("docker.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let (now, most, asked) =
+                <(Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<AtomicUsize>)>::default();
+            let counts = (most.clone(), asked.clone());
+            thread::spawn(move || {
+                for client in listener.incoming() {
+                    let (now, (most, asked)) = (now.clone(), counts.clone());
+                    thread::spawn(move || {
+                        let mut client = client.unwrap();
+                        let mut lines = BufReader::new(client.try_clone().unwrap()).lines();
+                        let request = lines.next().unwrap().unwrap();
+                        while !lines.next().unwrap().unwrap().is_empty() {}
+                        let mut status = "200 OK";
+                        let answer = if request.contains("/version") {
+                            r#"{"ApiVersion":"1.51"}"#.to_owned()
+                        } else if request.contains("/info") {
+                            r#"{"NCPU":4,"MemTotal":1000}"#.to_owned()
+                        } else {
+                            let count = asked.fetch_add(1, Ordering::SeqCst);
+                            most.fetch_max(
+                                now.fetch_add(1, Ordering::SeqCst) + 1,
+                                Ordering::SeqCst,
+                            );
+                            thread::sleep(Duration::from_millis(20));
+                            now.fetch_sub(1, Ordering::SeqCst);
+                            if request.contains("/gone/") {
+                                status = "404 Not Found";
+                            } else if request.contains("/broken/") {
+                                status = "500 Internal Server Error";
+                            }
+                            format!(
+                                r#"{{"read":"2026-12-21T10:00:{:02}Z","cpu_stats":{{"cpu_usage":{{"total_usage":1}}}},"memory_stats":{{"usage":7}},"blkio_stats":{{"io_service_bytes_recursive":{disk}}}}}"#,
+                                count % 60
+                            )
+                        };
+                        let _ = write!(client, "HTTP/1.1 {status}\r\n\r\n{answer}");
+                    });
+                }
+            });
+            let engine = Engine::connect(&socket).unwrap();
+            let looker = Looker::connect(engine, folder.path().join("none"), is_far).unwrap();
+            Self {
+                _folder: folder,
+                looker,
+                most,
+                asked,
+            }
+        }
+
+        fn look(&mut self, containers: &[&str], stop: &Stop) -> io::Result<Sample> {
+            let containers: Vec<_> = containers.iter().map(|one| (*one).to_owned()).collect();
+            self.looker.look(&containers, stop)
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn several_of_another_computer_are_asked_for_at_once() {
+        let names: Vec<_> = (0..20).map(|number| number.to_string()).collect();
+        let mut names: Vec<_> = names.iter().map(String::as_str).collect();
+        names.push("gone");
+        let mut far = Slow::start(true, r#"[{"op":"read","value":1}]"#);
+        let first = far.look(&names, &Stop::default()).unwrap();
+        assert!(first.loads.is_empty());
+        // Whether it counts the disk was not known before, wherever that is asked.
+        assert!(first.has_disk && first.vm.is_none());
+        let most = far.most.load(Ordering::SeqCst);
+        assert!((2..=AT_ONCE).contains(&most), "{most} at once");
+        assert_eq!(far.asked.load(Ordering::SeqCst), 21);
+        assert_eq!(far.looker.before.len(), 20);
+
+        let mut here = Slow::start(false, "null");
+        here.look(&names, &Stop::default()).unwrap();
+        assert_eq!(here.most.load(Ordering::SeqCst), 1);
+        assert!(
+            !Slow::start(true, "null")
+                .look(&names, &Stop::default())
+                .unwrap()
+                .has_disk
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_look_that_fails_or_that_nobody_wants_asks_for_no_more() {
+        let mut names = vec!["broken"];
+        names.extend(["one"; 100]);
+        let mut far = Slow::start(true, "null");
+        assert!(far.look(&names, &Stop::default()).is_err());
+        assert!(far.asked.load(Ordering::SeqCst) <= 2 * AT_ONCE);
+        let mut far = Slow::start(true, "null");
+        let stop = Stop::default();
+        *stop.stopped.lock().unwrap() = true;
+        far.look(&names, &stop).unwrap();
+        assert_eq!(far.asked.load(Ordering::SeqCst), 0);
     }
 
     #[test]

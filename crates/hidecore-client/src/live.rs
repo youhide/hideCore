@@ -84,6 +84,38 @@ impl fmt::Debug for Held {
     }
 }
 
+/// The Docker of another computer, once it was asked how it wants to be spoken to. Each question
+/// would else begin with that one, which is another way there and back. Nothing for this
+/// computer, whose Docker may be another one after a while.
+#[derive(Clone, Debug, Default)]
+pub struct Known(Option<Arc<Mutex<Option<Engine>>>>);
+
+impl Known {
+    #[cfg(unix)]
+    fn new() -> Self {
+        Self(Some(Arc::default()))
+    }
+
+    fn get(&self, socket: &Path) -> io::Result<Engine> {
+        let Some(known) = &self.0 else {
+            return Engine::connect(socket);
+        };
+        let of = || known.lock().expect("never poisoned");
+        if let Some(engine) = of().clone() {
+            return Ok(engine);
+        }
+        let engine = Engine::connect(socket)?;
+        *of() = Some(engine.clone());
+        Ok(engine)
+    }
+
+    fn forget(&self) {
+        if let Some(known) = &self.0 {
+            *known.lock().expect("never poisoned") = None;
+        }
+    }
+}
+
 /// The daemon's sockets.
 #[derive(Clone, Debug)]
 pub struct Sockets {
@@ -93,15 +125,27 @@ pub struct Sockets {
     /// The Docker API, for doing: a connection wakes the VM.
     pub docker: PathBuf,
     pub held: Held,
+    pub known: Known,
 }
 
 impl Sockets {
+    /// Docker, to do something. This wakes the VM.
+    pub fn engine(&self) -> io::Result<Engine> {
+        self.known.get(&self.docker)
+    }
+
+    /// Docker, to look.
+    fn watched(&self) -> io::Result<Engine> {
+        self.known.get(&self.watch)
+    }
+
     pub fn of(paths: &Paths) -> Self {
         Self {
             control: paths.control_socket.clone(),
             watch: paths.docker_watch_socket.clone(),
             docker: paths.docker_socket.clone(),
             held: Held::default(),
+            known: Known::default(),
         }
     }
 }
@@ -141,6 +185,8 @@ pub struct Snapshot {
     /// The newest first. Those of the engine's own BuildKit, which `docker
     /// build` uses.
     pub builds: Arc<Vec<Build>>,
+    /// The engine does not tell of its builds, as Podman.
+    pub no_builds: bool,
     /// The Linux machines, by name. The daemon knows them also while the VM is
     /// stopped.
     pub machines: Arc<Vec<Machine>>,
@@ -310,6 +356,7 @@ impl Live {
             watch: place.docker(),
             docker: place.docker(),
             held: Held::default(),
+            known: Known::new(),
         };
         let snapshot = Snapshot {
             far: Some(Far {
@@ -466,7 +513,7 @@ impl Live {
         spawn("ask", move || {
             // All of it, and not only the path: it holds the connection.
             let sockets = sockets;
-            let engine = is_there.and_then(|()| Engine::connect(&sockets.docker));
+            let engine = is_there.and_then(|()| sockets.engine());
             let result = engine.and_then(|engine| ask(&engine));
             done(result.map_err(|error| lost(far.as_deref(), error)));
         });
@@ -486,9 +533,9 @@ impl Live {
 
     /// Looks closer at a container, on a thread of its own.
     pub fn details(&self, id: &str, done: impl FnOnce(io::Result<Details>) + Send + 'static) {
-        let (watch, id) = (self.shared.sockets.watch.clone(), id.to_owned());
+        let (sockets, id) = (self.shared.sockets.clone(), id.to_owned());
         spawn("details", move || {
-            done(Engine::connect(&watch).and_then(|engine| details(&engine, &id)));
+            done((sockets.watched()).and_then(|engine| details(&engine, &id)));
         });
     }
 
@@ -654,8 +701,7 @@ impl Live {
     pub fn read_volume_sizes(&self) {
         let shared = self.shared.clone();
         spawn("sizes", move || {
-            let sizes =
-                Engine::connect(&shared.sockets.watch).and_then(|engine| volume_sizes(&engine));
+            let sizes = (shared.sockets.watched()).and_then(|engine| volume_sizes(&engine));
             // Without them, the lists do as before.
             if let Ok(sizes) = sizes {
                 shared.update(|snapshot| {
@@ -671,14 +717,14 @@ impl Live {
     /// [`Watching`] is dropped or the container stops.
     pub fn usage(&self, id: &str, mut on: impl FnMut(Usage) + Send + 'static) -> Watching {
         let watching = Arc::new(Mutex::new(None));
-        let (watch, weak, id) = (
-            self.shared.sockets.watch.clone(),
+        let (sockets, weak, id) = (
+            self.shared.sockets.clone(),
             Arc::downgrade(&watching),
             id.to_owned(),
         );
         spawn("usage", move || {
             let mut follow = || -> io::Result<()> {
-                let engine = Engine::connect(&watch)?;
+                let engine = sockets.watched()?;
                 let samples = engine.stream(
                     "GET",
                     &format!("/containers/{id}/stats"),
@@ -705,14 +751,21 @@ impl Live {
         Watching { _stop: watching }
     }
 
-    /// Looks at what all the running containers use, every
-    /// [`EVERY`](activity::EVERY), until the [`Looking`] is dropped. It looks
-    /// away while the VM does not run, and `on` hears nothing then.
+    /// Looks at what all the running containers use, every two seconds and on another
+    /// computer every five, until the [`Looking`] is dropped. It looks away while the VM
+    /// does not run or the computer is out of reach, and `on` hears nothing then.
     pub fn activity(&self, mut on: impl FnMut(Sample) + Send + 'static) -> Looking {
         let stop = Arc::new(Stop::default());
         let (shared, told) = (self.shared.clone(), stop.clone());
         spawn("activity", move || {
+            let is_far = shared.is(|snapshot| snapshot.far.is_some());
+            let every = if is_far {
+                activity::FAR_EVERY
+            } else {
+                activity::EVERY
+            };
             let mut looker: Option<Looker> = None;
+            let mut begins = true;
             loop {
                 let running: Option<Vec<_>> = {
                     let state = shared.state();
@@ -725,29 +778,35 @@ impl Live {
                         up.map(|container| container.id.clone()).collect()
                     })
                 };
-                let mut pause = activity::EVERY;
+                let mut pause = every;
                 match running {
-                    None => looker = None,
+                    None => {
+                        looker = None;
+                        // The connection is there in a moment, which costs nothing to see.
+                        pause = if is_far { activity::FIRST } else { every };
+                    }
                     Some(running) => {
                         let mut look = || -> io::Result<()> {
                             let looker = match &mut looker {
                                 Some(looker) => looker,
                                 // The first look only has what to compare to.
                                 None => {
-                                    pause = activity::FIRST;
-                                    let engine = Engine::connect(&shared.sockets.watch)?;
+                                    (pause, begins) = (activity::FIRST, true);
+                                    let engine = shared.sockets.watched()?;
                                     let control = shared.sockets.control.clone();
-                                    let new = looker.insert(Looker::connect(engine, control)?);
-                                    return new.look(&running).map(drop);
+                                    let new = Looker::connect(engine, control, is_far)?;
+                                    return looker.insert(new).look(&running, &told).map(drop);
                                 }
                             };
-                            on(looker.look(&running)?);
+                            let mut sample = looker.look(&running, &told)?;
+                            sample.begins = std::mem::take(&mut begins);
+                            on(sample);
                             Ok(())
                         };
                         // The VM froze or stopped, which its state says.
                         if look().is_err() {
                             looker = None;
-                            pause = activity::EVERY;
+                            pause = every;
                         }
                     }
                 }
@@ -931,6 +990,9 @@ impl Shared {
             let mut state = self.state();
             state.events = None;
             state.builds = None;
+            drop(state);
+            // It may be a newer one when it is back.
+            self.sockets.known.forget();
         }
         self.update(|snapshot| {
             let was_there = snapshot.engine.is_some();
@@ -1004,6 +1066,7 @@ impl Shared {
             let ended = self.builds_session();
             self.state().builds = None;
             let unknown = ended.is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+            self.update(|snapshot| std::mem::replace(&mut snapshot.no_builds, unknown) != unknown);
             let pause = (!unknown).then_some(RETRY.1);
             if !self.wait(pause, |snapshot| !running(snapshot)) {
                 return;
@@ -1012,7 +1075,7 @@ impl Shared {
     }
 
     fn builds_session(&self) -> io::Result<()> {
-        let engine = Engine::connect(&self.sockets.watch)?;
+        let engine = self.sockets.watched()?;
         let open = |stopper| {
             let mut state = self.state();
             // Dropped here, it ends the call at once.
@@ -1040,7 +1103,7 @@ impl Shared {
                 *open = Some(stopper);
             }
         };
-        let result = Engine::connect(&self.sockets.watch).and_then(|engine| {
+        let result = self.sockets.watched().and_then(|engine| {
             Progress::follow(&engine, id, open, |news| {
                 building.progress().take(news);
                 (self.changed)();
@@ -1059,6 +1122,7 @@ impl Shared {
             let begun = Instant::now();
             let ended = self.docker_session();
             self.state().events = None;
+            self.sockets.known.forget();
             if begun.elapsed() > RETRY.1 {
                 retry = RETRY.0;
             }
@@ -1086,7 +1150,7 @@ impl Shared {
     /// One stream of Docker's events, to its end, with the lists read again
     /// for what they touch.
     fn docker_session(&self) -> io::Result<()> {
-        let engine = Engine::connect(&self.sockets.watch)?;
+        let engine = self.sockets.watched()?;
         let kinds = json!({ "type": Kind::ALL.iter().map(|kind| kind.name()).collect::<Vec<_>>() })
             .to_string();
         // Before the lists, or a change in between would be missed.
@@ -1141,27 +1205,37 @@ impl Shared {
     }
 
     fn read_lists(&self, engine: &Engine, kinds: &BTreeSet<Kind>) -> io::Result<()> {
+        // At once: each is a way there and back, which may be long.
+        let answers: io::Result<Vec<_>> = thread::scope(|scope| {
+            let ask = |kind: Kind| {
+                let (path, query) = kind.path();
+                Ok((kind, engine.get(path, query)?))
+            };
+            let mut kinds = kinds.iter().copied();
+            let first = kinds.next();
+            let others: Vec<_> = kinds.map(|kind| scope.spawn(move || ask(kind))).collect();
+            let others = others
+                .into_iter()
+                .map(|one| one.join().expect("only asks Docker"));
+            first.map(ask).into_iter().chain(others).collect()
+        });
         let mut lists = Lists::default();
-        for kind in kinds {
+        for (kind, list) in answers? {
             match kind {
                 Kind::Container => {
-                    let list = engine.get("/containers/json", &[("all", "1")])?;
                     lists.containers = Some(read(&list, Container::read, |one| one.name.clone()));
                 }
                 Kind::Image => {
-                    let list = engine.get("/images/json", &[])?;
                     lists.images = Some(read(&list, Image::read, |one| {
                         // Those without a name come last.
                         (one.tags.is_empty(), one.tags.clone())
                     }));
                 }
                 Kind::Volume => {
-                    let list = engine.get("/volumes", &[])?;
                     lists.volumes =
                         Some(read(&list["Volumes"], Volume::read, |one| one.name.clone()));
                 }
                 Kind::Network => {
-                    let list = engine.get("/networks", &[])?;
                     lists.networks = Some(read(&list, Network::read, |one| one.name.clone()));
                 }
             }
@@ -1354,6 +1428,16 @@ enum Kind {
 impl Kind {
     const ALL: &[Self] = &[Self::Container, Self::Image, Self::Volume, Self::Network];
 
+    /// Where its list is, and what to ask for there.
+    fn path(self) -> (&'static str, &'static [(&'static str, &'static str)]) {
+        match self {
+            Self::Container => ("/containers/json", &[("all", "1")]),
+            Self::Image => ("/images/json", &[]),
+            Self::Volume => ("/volumes", &[]),
+            Self::Network => ("/networks", &[]),
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Container => "container",
@@ -1392,7 +1476,7 @@ fn details(engine: &Engine, id: &str) -> io::Result<Details> {
 fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
     if let Action::OpenShell(mut place) = action {
         if let shell::Place::There(there) = &mut place {
-            there.find_shell(&Engine::connect(&sockets.docker)?);
+            there.find_shell(&sockets.engine()?);
         }
         let paths = Paths::current().ok_or_else(|| io::Error::other("there is no home folder"))?;
         // Without a file it can read, the system's own terminal still does.
@@ -1436,7 +1520,7 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         }
         _ => {}
     }
-    let engine = Engine::connect(&sockets.docker)?;
+    let engine = sockets.engine()?;
     let container = |id: &str, what: &str| {
         engine
             .post(&format!("/containers/{id}/{what}"), &[], Payload::Nothing)

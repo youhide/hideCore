@@ -1,11 +1,13 @@
 //! The Activity section: what the running containers and machines use, together
-//! and one by one, and where the VM's memory goes, while somebody looks.
+//! and one by one, and where the VM's memory goes, while somebody looks. Of another
+//! computer it is what its Docker tells: its containers.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -14,7 +16,7 @@ use gpui::{
     KeyDownEvent, MouseMoveEvent, PathBuilder, Pixels, Render, Role, Subscription, Task,
     UniformListScrollHandle, Window, canvas, div, point, prelude::*, px, uniform_list,
 };
-use hidecore_client::activity::{self, EVERY, Load, Looking, Part, Sample, Taken};
+use hidecore_client::activity::{self, Load, Looking, Part, Sample, Taken};
 use hidecore_client::show::{self, Size};
 use hidecore_core::model::EngineState;
 
@@ -28,7 +30,7 @@ use crate::table::{self, Width};
 use crate::theme::Colors;
 use crate::widgets::pressable;
 
-/// How many looks the curves hold: two minutes of them.
+/// How many looks the curves hold: two minutes of them, and five of another computer.
 const KEPT: usize = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,12 +50,11 @@ const COLUMNS: [(Column, &str, Width); 5] = [
     (Column::Disk, "Disk", Width::Fixed(190.)),
 ];
 
-/// Those that can say something here.
-fn columns() -> impl Iterator<Item = (Column, &'static str, Width)> {
-    static DISK: LazyLock<bool> = LazyLock::new(activity::counts_the_disk);
+/// Those that can say something, on an engine that counts the disk or does not.
+fn columns(has_disk: bool) -> impl Iterator<Item = (Column, &'static str, Width)> {
     COLUMNS
         .into_iter()
-        .filter(|(column, ..)| *column != Column::Disk || *DISK)
+        .filter(move |(column, ..)| *column != Column::Disk || has_disk)
 }
 
 /// The two curves.
@@ -169,8 +170,8 @@ pub struct Activity {
     shown: Vec<Row>,
     selected: Option<What>,
     sample: Sample,
-    /// What all of them used together, the last look at the end.
-    history: VecDeque<Load>,
+    /// What all of them used together and when, the last look at the end.
+    history: VecDeque<(Instant, Load)>,
     /// The moment under the pointer, as the looks since.
     pointed: Option<(Measure, usize)>,
     /// Whether it shows where the memory goes.
@@ -210,6 +211,26 @@ impl Activity {
             following: None,
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
+        }
+    }
+
+    /// Whose containers it shows.
+    pub fn set_store(&mut self, store: &Entity<Store>, cx: &mut Context<Self>) {
+        if self.store == *store {
+            return;
+        }
+        self.store = store.clone();
+        self._subscriptions[0] = cx.observe(store, |this: &mut Self, _, cx| this.refresh(cx));
+        (self.following, self.selected, self.pointed) = (None, None, None);
+        self.shown.clear();
+        self.follow(cx);
+    }
+
+    fn has_disk(&self, cx: &Context<Self>) -> bool {
+        static HERE: LazyLock<bool> = LazyLock::new(activity::counts_the_disk);
+        match self.store.read(cx).elsewhere() {
+            Some(_) => self.sample.has_disk,
+            None => *HERE,
         }
     }
 
@@ -253,10 +274,12 @@ impl Activity {
             _news: cx.spawn(async move |this, cx| {
                 while let Some(sample) = told.next().await {
                     let heard = this.update(cx, |this, cx| {
-                        if this.history.len() == KEPT {
+                        if sample.begins {
+                            this.history.clear();
+                        } else if this.history.len() == KEPT {
                             this.history.pop_front();
                         }
-                        this.history.push_back(sample.total());
+                        this.history.push_back((Instant::now(), sample.total()));
                         this.sample = sample;
                         this.refresh(cx);
                     });
@@ -365,15 +388,19 @@ impl Activity {
             (pointed == measure).then(|| (looks, &self.history[at]))
         });
         let value = match (pointed, last) {
-            (Some((_, load)), _) | (None, Some(load)) => measure.write(load),
+            (Some((_, (_, load))), _) | (None, Some((_, load))) => measure.write(load),
             (None, None) => "–".to_owned(),
         };
-        let about = match pointed {
-            Some((0, _)) => "Now".to_owned(),
-            Some((looks, _)) => format!("{} seconds ago", looks as u64 * EVERY.as_secs()),
-            None => about,
+        let about = match (pointed, last) {
+            (Some((0, _)), _) => "Now".to_owned(),
+            (Some((_, (then, _))), Some((now, _))) => {
+                let ago = now.duration_since(*then).as_secs_f64().round();
+                format!("{ago} seconds ago")
+            }
+            _ => about,
         };
-        let points: Vec<_> = self.history.iter().map(|load| measure.of(load)).collect();
+        let points = self.history.iter().map(|(_, load)| measure.of(load));
+        let points: Vec<_> = points.collect();
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let label = format!("{title}: {value}. {about}");
         div()
@@ -527,7 +554,7 @@ impl Activity {
             What::Machine(_) => (Icon::Machine, "machine"),
         };
         let mut label = Vec::new();
-        let cells: Vec<_> = columns()
+        let cells: Vec<_> = columns(self.has_disk(cx))
             .map(|(column, title, width)| {
                 let text = row.cell(column);
                 if column == Column::Name {
@@ -556,7 +583,7 @@ impl Activity {
 
     fn render_table(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = Colors::get(cx);
-        let headers: Vec<_> = columns()
+        let headers: Vec<_> = columns(self.has_disk(cx))
             .map(|(column, title, width)| {
                 let sorted = (self.sort.0 == column).then_some(self.sort.1);
                 let press =
@@ -579,13 +606,24 @@ impl Activity {
         .track_scroll(&self.scroll)
         .size_full();
         let rows = scroll_bar::list("rows", "Rows", &self.scroll, rows).without_keys();
+        let far = self.store.read(cx).elsewhere().map(|far| far.name.clone());
+        let what = match far {
+            Some(_) => "containers",
+            None => "containers and machines",
+        };
         let empty = (count == 0).then(|| {
             if self.filter.trim().is_empty() {
-                engine::message(
-                    "Nothing runs",
-                    "Containers and machines show here while they run.",
-                    colors,
-                )
+                let (title, text) = match far {
+                    Some(name) => (
+                        format!("Nothing runs on {name}"),
+                        "Containers show here while they run.",
+                    ),
+                    None => (
+                        "Nothing runs".to_owned(),
+                        "Containers and machines show here while they run.",
+                    ),
+                };
+                engine::message(title, text, colors)
             } else {
                 engine::message("Nothing found", "Nothing here matches the search.", colors)
             }
@@ -599,18 +637,12 @@ impl Activity {
             .border_color(colors.border)
             .child(table::header_row(colors).children(headers))
             .child(
-                table::body(
-                    "activity",
-                    "containers and machines",
-                    count,
-                    &self.focus,
-                    colors,
-                )
-                .on_key_down(cx.listener(Self::on_key))
-                .map(|body| match empty {
-                    Some(empty) => body.child(empty),
-                    None => body.child(rows),
-                }),
+                table::body("activity", what, count, &self.focus, colors)
+                    .on_key_down(cx.listener(Self::on_key))
+                    .map(|body| match empty {
+                        Some(empty) => body.child(empty),
+                        None => body.child(rows),
+                    }),
             )
     }
 }
@@ -755,17 +787,22 @@ impl Render for Activity {
             0 | 1 => "100% is one processor".to_owned(),
             _ => format!("100% is one of {processors} processors"),
         };
+        let far = self.store.read(cx).elsewhere().map(|far| far.name.clone());
         let of = match memory {
             0 => String::new(),
+            _ if let Some(name) = far => format!("of {} on {name}", Size(memory)),
             _ if cfg!(target_os = "linux") => format!("of {} on this computer", Size(memory)),
             // Of which other distributions have their part.
             _ if cfg!(windows) => format!("of {} in WSL", Size(memory)),
             _ => format!("of {} in the VM", Size(memory)),
         };
-        div()
+        let lost = engine::lost(&self.store, cx);
+        let numbers = div()
             .size_full()
             .flex()
             .flex_col()
+            // What was seen last is no longer what is.
+            .when(lost.is_some(), |numbers| numbers.opacity(0.55))
             .child(
                 div()
                     .flex()
@@ -776,16 +813,106 @@ impl Render for Activity {
                     .child(self.tile(Measure::Memory, "Memory of all containers", of, cx)),
             )
             .children(self.sample.vm.map(|vm| self.render_vm(vm, cx)))
-            .child(self.render_table(cx))
+            .child(self.render_table(cx));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(lost)
+            .child(div().flex_1().min_h_0().child(numbers))
             .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::size;
+    use std::sync::Arc;
+
+    use gpui::{TestAppContext, WindowAppearance, size};
+    use hidecore_client::live::{Far, Snapshot};
+    use hidecore_client::model::{Container, ContainerState, Labels};
+    use hidecore_client::remote::State;
 
     use super::*;
+
+    #[gpui::test]
+    fn another_computer_has_numbers_of_its_own(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Colors::of(WindowAppearance::Dark)));
+        let container = |name: &str| {
+            Arc::new(vec![Container {
+                id: name.into(),
+                name: name.into(),
+                image: String::new(),
+                image_id: String::new(),
+                state: ContainerState::Running,
+                exit_code: None,
+                health: None,
+                created: 0,
+                ports: Vec::new(),
+                volumes: Vec::new(),
+                networks: Vec::new(),
+                labels: Labels::new(),
+            }])
+        };
+        let here = cx.new(|cx| {
+            let snapshot = Snapshot {
+                engine: Some(EngineState::Running),
+                loaded: true,
+                containers: container("web"),
+                ..Snapshot::default()
+            };
+            Store::for_a_test(snapshot, cx)
+        });
+        let far = |connection, seen| Snapshot {
+            far: Some(Far {
+                name: "nas".into(),
+                connection,
+                seen,
+            }),
+            loaded: true,
+            containers: container("db"),
+            ..Snapshot::default()
+        };
+        let nas = cx.new(|cx| Store::for_a_test(far(State::Connected, None), cx));
+        let (activity, cx) = cx.add_window_view(|window, cx| {
+            shown::set(window, cx);
+            Activity::new(here.clone(), window, cx)
+        });
+        let names = |activity: &Activity| {
+            let names = activity.shown.iter().map(|row| row.name.clone());
+            names.collect::<Vec<_>>()
+        };
+        activity.update(cx, |activity, cx| {
+            activity.set_window_shows(true, cx);
+            activity.set_open(true, cx);
+            assert_eq!(names(activity), ["web"]);
+            activity.selected = Some(What::Container("web".into()));
+            activity
+                .history
+                .push_back((Instant::now(), Load::default()));
+            activity.sample.memory = 7;
+            activity.set_store(&nas, cx);
+            assert_eq!(names(activity), ["db"]);
+            assert!(activity.selected.is_none() && activity.history.is_empty());
+            assert_eq!(activity.sample.memory, 0);
+            // Whether that engine counts the disk, and not this computer's.
+            assert!(!activity.has_disk(cx));
+            activity.sample.has_disk = true;
+            assert!(activity.has_disk(cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("lost").is_none());
+        // They stay as last seen, under a line that says so.
+        nas.update(cx, |store, cx| {
+            store.hear_for_a_test(far(State::Away("gone".into()), Some(1)), cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("lost").is_some());
+        assert_eq!(
+            activity.read_with(cx, |activity, _| names(activity)),
+            ["db"]
+        );
+    }
 
     #[test]
     fn what_moves_is_said_and_what_does_not_is_not() {

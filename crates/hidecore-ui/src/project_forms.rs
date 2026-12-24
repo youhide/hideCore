@@ -6,7 +6,6 @@ use gpui::{
     PromptButton, PromptLevel, Render, SharedString, Window, div, prelude::*,
 };
 use hidecore_client::compose::{self, Compose};
-use hidecore_client::docker::Engine;
 use hidecore_client::model::Project;
 use hidecore_client::show::Size;
 
@@ -186,7 +185,7 @@ impl DeleteAll {
             format!("Deleting {name}"),
             format!("delete {name}"),
             move |sockets, worker| {
-                let engine = Engine::connect(&sockets.docker)?;
+                let engine = sockets.engine()?;
                 compose::delete(&engine, &sockets.docker, &name, &volumes, worker)
             },
         );

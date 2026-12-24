@@ -102,9 +102,9 @@ impl Section {
             .enumerate()
     }
 
-    /// Whether it is about what Docker holds, and so is there for every computer's.
+    /// Whether it is about Docker, and so is there for every computer's.
     fn is_docker(self) -> bool {
-        Self::GROUPS[0].1.contains(&self)
+        self == Self::Activity || Self::GROUPS[0].1.contains(&self)
     }
 
     pub fn title(self) -> &'static str {
@@ -571,7 +571,9 @@ impl MainWindow {
             self.sidebar_changed(cx);
         }
         // It measures only while it shows.
+        let store = self.docker().store.clone();
         self.activity.update(cx, |activity, cx| {
+            activity.set_store(&store, cx);
             activity.set_open(section == Section::Activity, cx);
         });
         if section == Section::Settings {
