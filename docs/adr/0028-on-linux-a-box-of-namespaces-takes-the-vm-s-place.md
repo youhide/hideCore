@@ -126,6 +126,11 @@ is split off in the agent is only how its world is made:
 | Other processors' programs | The agent's emulator | The same from Linux 6.7 on, which has `binfmt_misc` for each user namespace. Before, the computer's, if it has one |
 | End | Power off | The process ends |
 
+The box has `/dev/kvm` where the user may open it by the device's mode or an ACL, so that a
+container with `--device /dev/kvm` runs virtual machines at full speed; hideCore never changes the
+computer's device. The group `kvm` alone is not enough: a container's processes do not keep the
+user's groups, and the device would be there and refuse.
+
 *Considered:* a `dockerd` started straight on the computer by Docker's own
 rootless script. Less of ours. It uses the distribution's `iptables` and
 whatever else it finds, and has no agent, so all the rest would be written a

@@ -383,8 +383,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] Remote engines over SSH, in the app and through a context of their own. hideOS's
       computers (M10) need them.
 - [ ] Windows of graphical Linux programs, shown on the host.
-- [ ] `/dev/kvm` in containers and machines, on Macs with an M3 or newer: Android's emulator
-      and virtual machines at full speed.
+- [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full
+      speed. Containers have it on Windows and Linux. Missing: machines there, and Macs with an M3
+      or newer.
 - [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in
       the app's Devices section.
 

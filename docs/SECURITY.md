@@ -87,6 +87,9 @@ holds there with the box in the VM's place, but for this:
   the kernel up to date, and run what you believe to be hostile in a VM. Ubuntu closes these
   parts to programs that it does not know. Letting hideCore in opens them to hideCore, not to
   other programs.
+- **`/dev/kvm` is in the box** where the user may open it, and in a container with `--device /dev/kvm` or
+  `--privileged`. It is one more part of the kernel within reach. Any other container has no such device and cannot
+  make one.
 - **Who gets out of a container into the box is the user**, with the user's folders that the box
   has: the home, `/tmp` and where other disks are mounted.
 - **Sockets in a shared folder answer.** On a Mac they are of another kernel. A container that is
@@ -107,7 +110,7 @@ holds there with the box in the VM's place, but for this:
   only the VM's, it is the same.
 - **Ports below 1024** are not a user's to listen on, so nothing of hideCore's is there.
 
-`scripts/check-box.sh` tries the first, the third in part, and the fifth of these on a running
+`scripts/check-box.sh` tries the first, the third, the fourth in part, and the sixth of these on a running
 hideCore, and `scripts/check-machine.sh` the two about machines.
 
 ## On Windows

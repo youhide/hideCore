@@ -65,6 +65,38 @@ else
   broke "a privileged container: $could"
 fi
 
+# The computer's KVM is for a container that asks for it.
+# Without the first, the shell would make a file of that name, and open it.
+open='[ -c /dev/kvm ] && (exec 3<>/dev/kvm) 2>/dev/null'
+if docker run --rm "$shell" sh -c "mknod /dev/kvm c 10 232 2>/dev/null; $open"; then
+  broke "an ordinary container opened /dev/kvm"
+else
+  passed "an ordinary container has no /dev/kvm"
+fi
+# By its mode or an ACL: a container does not keep the user's groups.
+if python3 - <<'PY'
+import os, sys
+try:
+    device = os.stat("/dev/kvm")
+except OSError:
+    sys.exit(1)
+by_group = device.st_gid in os.getgroups() and not device.st_mode & 0o006 == 0o006
+by_acl = "system.posix_acl_access" in os.listxattr("/dev/kvm")
+sys.exit(not os.access("/dev/kvm", os.R_OK | os.W_OK) or (by_group and not by_acl))
+PY
+then
+  if docker run --rm --device /dev/kvm "$shell" sh -c "$open" &&
+    docker run --rm --privileged "$shell" sh -c "$open"; then
+    passed "a container that asks for /dev/kvm opens it"
+  else
+    broke "a container that asks for /dev/kvm cannot open it"
+  fi
+elif docker run --rm --device /dev/kvm "$shell" true 2>/dev/null; then
+  broke "a container got a /dev/kvm that the user may not open"
+else
+  passed "no container gets the /dev/kvm that the user may not open"
+fi
+
 # 2. What containers write in the user's folders is the user's.
 docker run --rm -v "$work:/work" "$shell" touch /work/made
 if [ "$(stat -c %u "$work/made")" = "$(id -u)" ]; then
