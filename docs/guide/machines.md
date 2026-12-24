@@ -57,6 +57,12 @@ hidecore shell ubuntu make test
 You have the same user name as on your computer, a home of your own in the machine, and `sudo` without a
 password. On Linux that home is `/home/NAME.machine`, since your computer's `/home/NAME` may be there too.
 
+For a shell as the machine's `root`, also where there is no `sudo`:
+
+```bash
+hidecore shell --root ubuntu
+```
+
 ## Look at its files
 
 Open a machine in the app and press **Files**, which the menu under the right button has too. It

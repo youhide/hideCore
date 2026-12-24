@@ -127,6 +127,24 @@ with its time and its output. One that failed says why.
 Only builds of Docker's own builder are there, and not those of one you made with
 `docker buildx create`.
 
+## Run virtual machines in a container
+
+On Linux a container can have the processor's own virtualization, which Android's emulator and QEMU need to be
+fast. Ask for it by name:
+
+```bash
+docker run --rm --device /dev/kvm alpine ls -l /dev/kvm
+```
+
+If Docker says that there is no such device, your user may not open `/dev/kvm`. Being in the group `kvm` is not
+enough: containers do not get your groups. This gives it to you alone, until the computer restarts:
+
+```bash
+sudo setfacl -m u:$USER:rw /dev/kvm
+```
+
+Then run `hidecore stop` and `hidecore start`. On a Mac there is no `/dev/kvm` yet.
+
 ## From the menu bar or the tray
 
 hideCore's icon stays there with the window closed. Its menu opens pages in the browser and shells in
