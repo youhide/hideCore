@@ -38,6 +38,9 @@ const NO_KEYRING: &str = "no keyring is open here to keep the password in. Log i
 
 /// How long the user may take to unlock the keyring.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How long Docker waits for that without a word. The keyring's question may be where the user
+/// does not see it: KDE's opens behind the terminal.
+const SILENCE: Duration = Duration::from_secs(3);
 /// How long the keyring may take to say how it is.
 const GLANCE: Duration = Duration::from_secs(5);
 
@@ -168,9 +171,17 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// Whatever it says to that, such as that it has no window to ask in: it is locked.
-fn stays_locked(_: Error) -> Failure {
-    Failure::Locked
+/// Waits for the user to unlock the keyring, and tells them that Docker does.
+async fn unlocked(unlock: impl Future<Output = Result<(), Error>>) -> Result<(), Failure> {
+    let tell = async {
+        async_io::Timer::after(SILENCE).await;
+        eprintln!(
+            "Docker waits for you to unlock the keyring. The question may be behind another window."
+        );
+        std::future::pending().await
+    };
+    // Whatever it says to that, such as that it has no window to ask in: it is locked.
+    or(unlock, tell).await.map_err(|_| Failure::Locked)
 }
 
 impl From<Error> for Failure {
@@ -228,7 +239,7 @@ async fn kept(service: &Service, server: Option<&str>) -> Result<Vec<Item>, Fail
     for keyring in keyrings(service).await? {
         for item in keyring.search_items(&wanted).await? {
             if item.is_locked().await? {
-                item.unlock(None).await.map_err(stays_locked)?;
+                unlocked(item.unlock(None)).await?;
             }
             kept.push(item);
         }
@@ -258,7 +269,7 @@ async fn store(login: &Login) -> Result<(), Failure> {
     let keyring = service.with_alias(Service::DEFAULT_COLLECTION).await?;
     let keyring = keyring.ok_or(Failure::NoKeyring)?;
     if keyring.is_locked().await? {
-        keyring.unlock(None).await.map_err(stays_locked)?;
+        unlocked(keyring.unlock(None)).await?;
     }
     let label = format!("Registry credentials for {}", login.server);
     let attributes = [
