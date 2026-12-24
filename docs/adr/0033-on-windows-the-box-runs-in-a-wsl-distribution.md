@@ -355,8 +355,14 @@ administrator. Docker answered some seconds after the app opened for the first t
 update a container's site was away for 8.7 s and came back by itself. After the removal only the data was
 there, Docker's `config.json` was what it had been to the letter, and installing again brought the
 container back. Without a signature Windows says of a downloaded one that its publisher
-could not be verified. What SmartScreen shows in Explorer and in browsers was not seen, nor a
-computer without WSL: only the page that tells of it.
+could not be verified. A computer without WSL was not seen: only the page that tells of it.
+
+*Tried, 2026-12-24*, with the file of the 0.6.0 release. Edge 159 holds the download back as one that "isn't
+commonly downloaded", and has it under another name until the user keeps it. Chrome 159 says nothing. Opened in
+Explorer, SmartScreen stops it as an unrecognized app of an unknown publisher, and has **Run anyway** under **More
+info**. The guide goes by that. A first installation where hideCore had never been was ready for `docker run` in a new
+terminal, and 0.5.1 became 0.6.0 by the app's button. What comes after **Keep anyway** and **Run anyway** was not
+seen, nor what Firefox says.
 
 ## What nobody has seen yet
 
@@ -368,7 +374,7 @@ computer without WSL: only the page that tells of it.
 5. Files: `npm install` in a Windows folder, with and without a hybrid folder; names that differ only in case; long
    paths; links.
 6. WSL's setting for virtio-fs, over which it mounts by itself.
-7. What antivirus and SmartScreen make of the installer and of a program that starts `wsl.exe` at login.
+7. What antivirus makes of the installer, and it and SmartScreen of a program that starts `wsl.exe` at login.
 
 ## Consequences
 
