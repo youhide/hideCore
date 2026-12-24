@@ -1,7 +1,7 @@
 //! `hidecore` as the program that keeps Docker's passwords, where there is no keyring.
 #![cfg(target_os = "linux")]
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::process::{Command, Output, Stdio};
 
 /// Called by the name that Docker calls it by, in a session that has nobody to ask.
@@ -18,7 +18,11 @@ fn ask(action: &str, input: &str) -> Output {
         .spawn()
         .unwrap();
     let mut stdin = asked.stdin.take().unwrap();
-    stdin.write_all(input.as_bytes()).unwrap();
+    // `list` has no use for it, and may have ended by now.
+    match stdin.write_all(input.as_bytes()) {
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => {}
+        written => written.unwrap(),
+    }
     drop(stdin);
     asked.wait_with_output().unwrap()
 }
