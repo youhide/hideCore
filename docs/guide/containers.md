@@ -136,16 +136,17 @@ QEMU need to be fast. Ask for it by name:
 docker run --rm --device /dev/kvm alpine ls -l /dev/kvm
 ```
 
-If Docker says that there is no such device:
+**On Linux, if a program in the container says that it may not open `/dev/kvm`:** your user may not either, and
+`hidecore status` says so. Being in the group `kvm` is not enough: containers do not get your groups. This gives
+it to you alone, until the computer restarts, and to the containers that run already:
 
-- **On Linux** your user may not open `/dev/kvm`. Being in the group `kvm` is not enough: containers do not
-  get your groups. This gives it to you alone, until the computer restarts:
+```bash
+sudo setfacl -m u:$USER:rw /dev/kvm
+```
 
-  ```bash
-  sudo setfacl -m u:$USER:rw /dev/kvm
-  ```
+**If Docker says that there is no such device:**
 
-  Then run `hidecore restart`.
+- **On Linux** this computer has none, or got it after hideCore started. Then `hidecore restart` helps.
 - **On Windows** WSL has no virtualization to pass on. It needs Windows 11, and a processor that allows it.
 
 On a Mac there is no `/dev/kvm` yet.
