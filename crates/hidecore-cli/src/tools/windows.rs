@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use hidecore_client::context;
 use serde_json::Value;
 
+use crate::logins;
+
 pub use path::{folder, offer_to_terminals};
 
 /// What `docker` calls them, and their folders here.
@@ -26,8 +28,15 @@ const PLUGINS: [(&str, &str); 2] = [("docker-compose", "compose"), ("docker-buil
 /// Docker's name for more folders to look for plugins in.
 const EXTRA: &str = "cliPluginsExtraDirs";
 
+/// Keeps the passwords of registries, beside `docker.exe`. Docker looks for it by itself.
+const KEEPER: &str = "docker-credential-wincred";
+
 /// Tells Docker of the plugins it has nowhere else. Returns those it did not have before.
 pub fn offer(bundled: &Path, docker_config: &Path, _: &Path) -> io::Result<Vec<&'static str>> {
+    if keeper(bundled).exists() {
+        // Docker works without, and a file that cannot be written is told of with the context.
+        let _ = logins::have_docker_look(docker_config);
+    }
     offer_beside(bundled, docker_config, &everyones())
 }
 
@@ -64,7 +73,23 @@ fn offer_beside(
 /// Takes back what was told to Docker and to the terminals.
 pub fn withdraw(docker_config: &Path, data_dir: &Path) -> io::Result<()> {
     let docker = forget(docker_config);
-    path::withdraw(data_dir).and(docker)
+    let keeper = match own_folder() {
+        Some(own) => forget_keeper(docker_config, &own),
+        None => Ok(()),
+    };
+    path::withdraw(data_dir).and(docker).and(keeper)
+}
+
+fn keeper(bundled: &Path) -> PathBuf {
+    bundled.join("bin").join(format!("{KEEPER}.exe"))
+}
+
+/// Terminals find ours no more.
+fn forget_keeper(docker_config: &Path, bundled: &Path) -> io::Result<()> {
+    if keeper(bundled).exists() && logins::keeper_in_use(docker_config).as_deref() == Some(KEEPER) {
+        return logins::leave_no_keeper(docker_config, &bundled.join("bin"));
+    }
+    Ok(())
 }
 
 fn forget(docker_config: &Path) -> io::Result<()> {
@@ -96,11 +121,15 @@ fn tell(docker_config: &Path, folders: Vec<String>) -> io::Result<()> {
     })
 }
 
+/// `docker` in the folder of this hideCore.
+fn own_folder() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.ancestors().nth(2).map(|app| app.join("docker"))
+}
+
 /// One in this hideCore, or in another, even one that is gone.
 fn is_ours(folder: &str) -> bool {
-    let exe = std::env::current_exe().unwrap_or_default();
-    let here = exe.ancestors().nth(2).map(|app| app.join("docker"));
-    if here.is_some_and(|here| Path::new(folder).starts_with(here)) {
+    if own_folder().is_some_and(|here| Path::new(folder).starts_with(here)) {
         return true;
     }
     let folder = folder.to_lowercase();
@@ -181,6 +210,22 @@ mod tests {
         assert_eq!(computer.config(), before);
         forget(&computer.docker).unwrap();
         assert_eq!(computer.config(), before);
+    }
+
+    #[test]
+    fn docker_asks_no_more_for_a_keeper_that_went() {
+        let computer = computer();
+        fs::create_dir_all(&computer.docker).unwrap();
+        let config = computer.docker.join("config.json");
+        let kept = r#"{"auths":{"example.org":{}},"credsStore":"wincred"}"#;
+        fs::write(&config, kept).unwrap();
+        // Another's: this hideCore has none.
+        forget_keeper(&computer.docker, &computer.bundled).unwrap();
+        assert_eq!(computer.config(), kept);
+        fs::create_dir_all(computer.bundled.join("bin")).unwrap();
+        fs::write(keeper(&computer.bundled), "").unwrap();
+        forget_keeper(&computer.docker, &computer.bundled).unwrap();
+        assert_eq!(computer.config().trim(), "{}");
     }
 
     #[test]
