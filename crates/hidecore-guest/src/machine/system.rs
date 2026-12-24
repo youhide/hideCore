@@ -50,6 +50,15 @@ impl Init {
             _ => Self::Systemd,
         }
     }
+
+    /// Whether a PID 1 that ended with this exit code, and did not ask the kernel for
+    /// anything, wants the machine to start again. In a container an init may have no other
+    /// way to say so. systemd does ask the kernel, and with `systemctl exit` its code is
+    /// whatever someone chose.
+    pub fn starts_again(self, code: u8) -> bool {
+        const START_AGAIN: u8 = 133;
+        self != Self::Systemd && code == START_AGAIN
+    }
 }
 
 /// The script that installs an init and what else a container image leaves out
@@ -155,6 +164,13 @@ mod tests {
     use hidecore_core::machine::DISTROS;
 
     use super::*;
+
+    #[test]
+    fn who_starts_again_by_its_exit_code() {
+        assert!(Init::OpenRc.starts_again(133));
+        assert!(!Init::OpenRc.starts_again(0) && !Init::OpenRc.starts_again(1));
+        assert!(!Init::Systemd.starts_again(133));
+    }
 
     #[test]
     fn every_distribution_has_a_script() {

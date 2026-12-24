@@ -616,7 +616,9 @@ impl Machines {
             if stopping.load(Ordering::SeqCst) {
                 return;
             }
-            let again = exit.is_ok_and(|exit| exit.code == Some(i32::from(AGAIN)));
+            let code = exit.ok().and_then(|exit| u8::try_from(exit.code?).ok());
+            let init = Init::of(&machine.settings.distro);
+            let again = code.is_some_and(|code| code == AGAIN || init.starts_again(code));
             this.ended_by_itself(&machine, &stopping, again.then_some(given));
         });
 
