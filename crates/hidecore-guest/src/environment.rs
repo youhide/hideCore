@@ -60,6 +60,10 @@ const DOCKER: Spec = Spec {
         // runc, with the hybrid folders added (ADR 0017).
         "--add-runtime=hidecore=/usr/local/bin/hidecore-runtime",
         "--default-runtime=hidecore",
+        // What a container prints is kept, by default without end: one that prints a large file
+        // would fill the disk with a second one. A container with options of its own keeps them.
+        "--log-opt=max-size=100m",
+        "--log-opt=max-file=3",
     ],
     kept: &[
         "/var/lib/docker",
