@@ -321,7 +321,7 @@ impl Welcome {
                 }
                 .to_owned(),
             ),
-            (None, Start::Failed(problem)) => ("hideCore could not start", problem.clone()),
+            (None, Start::Failed(problem)) => ("hideCore could not start", problem.text.clone()),
             (None, Start::NotAsked) => (
                 "hideCore is not running",
                 snapshot.problem.clone().unwrap_or_default(),

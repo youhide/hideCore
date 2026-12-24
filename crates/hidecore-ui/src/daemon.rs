@@ -6,7 +6,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use hidecore_client::config;
 use hidecore_client::control::Client;
+use hidecore_core::config::Wrong;
 use hidecore_core::model::Status;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
@@ -17,7 +19,45 @@ pub enum Start {
     #[default]
     NotAsked,
     Going,
-    Failed(String),
+    Failed(Problem),
+}
+
+/// Why it could not start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    /// All of it, for the window.
+    pub text: String,
+    /// What is wrong in `config.toml`, if that is it.
+    pub settings: Option<Wrong>,
+}
+
+impl Problem {
+    /// Of what a failed `hidecore` said. It read the file first, and so does this: nothing
+    /// starts with one that is wrong. Not for the window's thread.
+    pub fn of(error: &io::Error) -> Self {
+        let checked = Paths::current().and_then(|paths| config::check(&paths).err());
+        Self {
+            text: error.to_string(),
+            settings: checked.as_ref().and_then(config::wrong).cloned(),
+        }
+    }
+
+    /// In as many words as a menu has room for.
+    pub fn in_short(&self) -> String {
+        const ROOM: usize = 60;
+        if let Some(wrong) = &self.settings {
+            return wrong.place();
+        }
+        let line = self.text.lines().next().unwrap_or_default().trim();
+        if line.chars().count() <= ROOM {
+            return line.to_owned();
+        }
+        let cut: String = line.chars().take(ROOM).collect();
+        // Not in the middle of a word, unless it is a long one, as a path.
+        let end = cut.rfind(' ').filter(|end| *end > ROOM / 2);
+        let cut = cut[..end.unwrap_or(cut.len())].trim_end_matches([' ', ',', ':', ';', '.']);
+        format!("{cut}…")
+    }
 }
 
 /// The `hidecore` this app came with. `None` for an app by itself, as
@@ -170,6 +210,34 @@ mod tests {
         assert_eq!(beside(&app), None);
         fs::write(programs.join(exe("hidecore")), "").unwrap();
         assert_eq!(beside(&app), Some(programs.join(exe("hidecore"))));
+    }
+
+    #[test]
+    fn a_menu_has_room_for_little() {
+        let problem = |text: &str| Problem {
+            text: text.to_owned(),
+            settings: None,
+        };
+        let short = problem("The daemon is still stopping\nand more");
+        assert_eq!(short.in_short(), "The daemon is still stopping");
+        let long = problem(
+            "Windows could not start the Linux that hideCore runs in: the disk is attached elsewhere",
+        );
+        assert_eq!(
+            long.in_short(),
+            "Windows could not start the Linux that hideCore runs in…"
+        );
+        let path = problem(&"ü".repeat(100)).in_short();
+        assert_eq!(path.chars().count(), 61, "{path}");
+        let wrong = Problem {
+            settings: Some(Wrong {
+                path: Path::new("home").join("config.toml").display().to_string(),
+                line: Some((5, "fast = true".into())),
+                problem: "unknown field".into(),
+            }),
+            ..long
+        };
+        assert_eq!(wrong.in_short(), "config.toml, line 5");
     }
 
     #[test]

@@ -97,6 +97,8 @@ pub struct Settings {
     applied: Option<Config>,
     /// How starting hideCore again goes, once that was asked for here.
     applying: Option<Start>,
+    /// See [`Self::menu_bar`].
+    menu_bar: Option<bool>,
     /// How the names over HTTPS do, for who asked for them.
     https: Option<Https>,
     /// Those of this computer that the engine trusts, as it last said.
@@ -150,6 +152,7 @@ impl Settings {
             config: None,
             applied: None,
             applying: None,
+            menu_bar: None,
             https: None,
             certificates: None,
             lacking: Vec::new(),
@@ -203,10 +206,9 @@ impl Settings {
         this
     }
 
-    /// Whether the app has an item in the menu bar. `None` until the file is
-    /// read, and while it makes no sense.
+    /// Whether the app has an item in the menu bar. `None` until the file is read.
     pub fn menu_bar(&self) -> Option<bool> {
-        Some(self.config.as_ref()?.as_ref().ok()?.app.menu_bar)
+        self.menu_bar
     }
 
     /// `None` while another page is over the settings.
@@ -237,33 +239,44 @@ impl Settings {
             let of_engine = status.map(|status| (status.certificates, status.lacking));
             let (certificates, lacking) = of_engine.unwrap_or_default();
             (
-                config::read(paths),
+                (config::read(paths), config::check(paths).is_ok()),
                 (shell::terminals(), certificates, lacking),
             )
         };
-        self.work(cx, look, |this, (result, looked), cx| {
+        self.work(cx, look, |this, ((result, right), looked), cx| {
             let known = (&this.terminals, &this.certificates, &this.lacking);
             if known != (&looked.0, &looked.1, &looked.2) {
                 (this.terminals, this.certificates, this.lacking) = looked;
                 cx.notify();
             }
             this.show(result, cx);
+            this.are_right(right, cx);
         });
         self.look(None, cx);
     }
 
     fn change(&mut self, change: Change, cx: &mut Context<Self>) {
         self.problem = None;
-        let change = move |paths: &Paths| config::change(paths, &change);
-        self.work(cx, change, |this, result, cx| match result {
-            Ok(config) => this.show(Ok(config), cx),
-            // The file is as it was: so is what shows, besides the problem.
-            Err(problem) => {
-                this.problem = Some(problem.into());
-                this.projects.clear();
-                cx.notify();
-            }
-        });
+        let change = move |paths: &Paths| {
+            let config = config::change(paths, &change)?;
+            Ok((config, config::check(paths).is_ok()))
+        };
+        self.work(
+            cx,
+            change,
+            |this, result: Result<_, String>, cx| match result {
+                Ok((config, right)) => {
+                    this.show(Ok(config), cx);
+                    this.are_right(right, cx);
+                }
+                // The file is as it was: so is what shows, besides the problem.
+                Err(problem) => {
+                    this.problem = Some(problem.into());
+                    this.projects.clear();
+                    cx.notify();
+                }
+            },
+        );
     }
 
     /// Does `what` with the file away from the window, after what was asked
@@ -291,6 +304,7 @@ impl Settings {
         if self.config.as_ref() == Some(&config) {
             return;
         }
+        self.menu_bar = Some(has_an_item(&config, self.menu_bar));
         if let Ok(config) = &config {
             theme::choose(config.app.theme, cx);
             // The next frame makes them again, with what they hold now.
@@ -305,6 +319,14 @@ impl Settings {
         self.config = Some(config);
         self.problem = None;
         cx.notify();
+    }
+
+    /// Whether the engine would start with what the file holds. One that could not for it is
+    /// told of until then, and no longer.
+    fn are_right(&mut self, right: bool, cx: &mut Context<Self>) {
+        if right {
+            self.store.update(cx, Store::settings_are_right);
+        }
     }
 
     /// The field with a project's folders.
@@ -1190,7 +1212,7 @@ impl Settings {
                 None,
             ),
             Some(Start::Failed(problem)) => (
-                format!("hideCore could not restart: {problem}"),
+                format!("hideCore could not restart: {}", problem.text),
                 Tone::Failed,
                 Some("Try Again"),
             ),
@@ -1236,6 +1258,15 @@ impl Settings {
             )
         })
     }
+}
+
+/// While the file makes no sense, what it said `before` holds. An app that opened with such a
+/// file has the item too, which says why nothing starts.
+fn has_an_item(config: &Result<Config, String>, before: Option<bool>) -> bool {
+    let of_file = config.as_ref().ok().map(|config| config.app.menu_bar);
+    of_file
+        .or(before)
+        .unwrap_or_else(|| Config::default().app.menu_bar)
 }
 
 /// `5 min`, or `90 s` where the file has something finer.
@@ -1414,6 +1445,21 @@ impl Render for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_item_stays_while_the_file_makes_no_sense() {
+        let of = |menu_bar| {
+            let mut config = Config::default();
+            config.app.menu_bar = menu_bar;
+            Ok(config)
+        };
+        let wrong = Err("line 5".to_owned());
+        assert!(has_an_item(&wrong, None));
+        for wanted in [true, false] {
+            assert_eq!(has_an_item(&of(wanted), Some(!wanted)), wanted);
+            assert_eq!(has_an_item(&wrong, Some(wanted)), wanted);
+        }
+    }
 
     #[test]
     fn steps_go_to_the_next_one_from_anywhere() {

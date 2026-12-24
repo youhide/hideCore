@@ -368,6 +368,16 @@ impl Wrong {
             problem: problem.trim().replace('\n', ", "),
         }
     }
+
+    /// Only where, for a place with little room: `config.toml, line 5`.
+    pub fn place(&self) -> String {
+        let name = Path::new(&self.path).file_name().unwrap_or_default();
+        let name = name.to_string_lossy();
+        match &self.line {
+            Some((number, _)) => format!("{name}, line {number}"),
+            None => name.into_owned(),
+        }
+    }
 }
 
 impl fmt::Display for Wrong {
@@ -448,18 +458,31 @@ impl Config {
 
     /// The same, and the file's own text: empty for a missing one.
     pub fn load_with_text(paths: &Paths) -> Result<(Self, String), ConfigError> {
-        let path = &paths.config_file;
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        let text = Self::text(&paths.config_file)?.unwrap_or_default();
+        Ok((Self::parse_file(paths, &text)?, text))
+    }
+
+    /// What is in the file. `None` for a missing one.
+    pub fn text(file: &Path) -> Result<Option<String>, ConfigError> {
+        let bytes = match std::fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(source) => {
                 return Err(ConfigError::Read {
-                    path: path.display().to_string(),
+                    path: file.display().to_string(),
                     source,
                 });
             }
         };
-        Ok((Self::parse_file(paths, &text)?, text))
+        String::from_utf8(bytes).map(Some).map_err(|error| {
+            let bytes = error.as_bytes();
+            // As UTF-16 begins. No line in it can be read.
+            let utf16 = bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]);
+            let at = (!utf16).then(|| error.utf8_error().valid_up_to());
+            let text = String::from_utf8_lossy(bytes);
+            let problem = "the file is not UTF-8: open it in your editor and save it as UTF-8";
+            ConfigError::Wrong(Wrong::new(file, &text, at, problem))
+        })
     }
 }
 
@@ -782,6 +805,42 @@ mod tests {
         let error = Config::parse("[vm]\ncpu = 4\n").unwrap_err().to_string();
         assert!(error.contains("cpu"), "{error}");
         assert!(Config::parse("[network]\n").is_err());
+    }
+
+    /// As Notepad saves it when asked to, and older editors by themselves.
+    #[test]
+    fn a_file_that_is_not_utf8_says_what_to_do() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("config.toml");
+        assert_eq!(Config::text(&file).unwrap(), None);
+        let read = |bytes: &[u8]| {
+            std::fs::write(&file, bytes).unwrap();
+            Config::text(&file).map_err(|error| match error {
+                ConfigError::Wrong(wrong) => wrong,
+                ConfigError::Read { .. } => panic!("{error}"),
+            })
+        };
+        let marked = "\u{feff}[app]\r\nlogin = false\r\n";
+        assert_eq!(read(marked.as_bytes()).unwrap().as_deref(), Some(marked));
+
+        let latin = read(b"[app]\r\n# caf\xe9\r\nlogin = false\r\n").unwrap_err();
+        assert_eq!(latin.place(), "config.toml, line 2");
+        assert_eq!(latin.line, Some((2, "# caf\u{fffd}".into())));
+        assert!(latin.to_string().ends_with("save it as UTF-8"), "{latin}");
+
+        for (mark, bytes) in [
+            ([0xff, 0xfe], u16::to_le_bytes as fn(u16) -> [u8; 2]),
+            ([0xfe, 0xff], u16::to_be_bytes),
+        ] {
+            let text = "[app]\r\n".encode_utf16().flat_map(bytes);
+            let wide: Vec<u8> = mark.into_iter().chain(text).collect();
+            let wide = read(&wide).unwrap_err();
+            assert_eq!((wide.place().as_str(), &wide.line), ("config.toml", &None));
+            assert!(
+                wide.to_string()
+                    .contains("config.toml: the file is not UTF-8")
+            );
+        }
     }
 
     #[test]

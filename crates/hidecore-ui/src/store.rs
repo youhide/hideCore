@@ -13,7 +13,7 @@ use hidecore_client::docker::Engine;
 use hidecore_client::live::{Action, Live, Snapshot, Sockets};
 use hidecore_core::paths::Paths;
 
-use crate::daemon::{self, Start};
+use crate::daemon::{self, Problem, Start};
 use crate::quit;
 use crate::work::{Job, Work};
 
@@ -188,6 +188,21 @@ impl Store {
         self.run_daemon(daemon::restart, cx);
     }
 
+    /// The settings make sense now: what could not start for them is no news any more.
+    pub fn settings_are_right(&mut self, cx: &mut Context<Self>) {
+        if matches!(&self.start, Start::Failed(problem) if problem.settings.is_some()) {
+            self.start = Start::NotAsked;
+            cx.notify();
+        }
+    }
+
+    /// As if it could not start.
+    #[cfg(test)]
+    pub fn fail_for_a_test(&mut self, problem: Problem, cx: &mut Context<Self>) {
+        self.start = Start::Failed(problem);
+        cx.notify();
+    }
+
     fn run_daemon(&mut self, how: fn(&Path) -> io::Result<()>, cx: &mut Context<Self>) {
         let Some(command) = daemon::command().filter(|_| self.start != Start::Going) else {
             return;
@@ -195,14 +210,17 @@ impl Store {
         self.start = Start::Going;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let ended = cx.background_spawn(async move { how(&command) }).await;
+            let ended = cx.background_spawn(async move {
+                how(&command).map_err(|error| {
+                    log::error!("could not start hideCore: {error}");
+                    Problem::of(&error)
+                })
+            });
+            let ended = ended.await;
             let _ = this.update(cx, |this, cx| {
                 this.start = match ended {
                     Ok(()) => Start::NotAsked,
-                    Err(error) => {
-                        log::error!("could not start hideCore: {error}");
-                        Start::Failed(error.to_string())
-                    }
+                    Err(problem) => Start::Failed(problem),
                 };
                 cx.notify();
             });
@@ -334,4 +352,34 @@ fn answer<T: Send + 'static>() -> (
             .unwrap_or_else(|_| Err(io::Error::other("hideCore has no place on this system")))
     };
     (tell, done)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hidecore_core::config::Wrong;
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_file_that_is_right_again_ends_the_reason(cx: &mut TestAppContext) {
+        let store = cx.new(|cx| Store::for_a_test(Snapshot::default(), cx));
+        let mut problem = Problem {
+            text: "WSL does not answer".into(),
+            settings: None,
+        };
+        for by_the_file in [false, true] {
+            problem.settings = by_the_file.then(|| Wrong {
+                path: "config.toml".into(),
+                line: None,
+                problem: "unknown field".into(),
+            });
+            store.update(cx, |store, cx| {
+                store.fail_for_a_test(problem.clone(), cx);
+                store.settings_are_right(cx);
+                // Any other is as true as before.
+                assert_eq!(*store.start() == Start::NotAsked, by_the_file);
+            });
+        }
+    }
 }
