@@ -211,7 +211,7 @@ is now becomes one more snapshot. In the app, both are in the machine's pane, un
 - **What is in it:** all of the machine's own files. Your computer's folders that it sees are not: going back
   leaves them as they are.
 - **How long it takes** depends on the disk that hideCore's data is on. On Linux with Btrfs or XFS the files
-  are cloned: a machine that runs stands still for a moment, and a snapshot takes little space. On a Mac, on
+  are cloned: a machine that runs stands still for that, some seconds if it has very many files, and a snapshot takes little space. On a Mac, on
   Windows, and on Linux with ext4 they are copied. That takes the space of the machine once more, and it has to be off
   meanwhile: hideCore says how much it is, and asks before it shuts the machine down. It starts it again after.
 - **A machine that ran while it was cloned** is, in the snapshot, as if the power had gone at that moment. Databases
