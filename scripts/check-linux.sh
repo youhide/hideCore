@@ -16,6 +16,8 @@ docker run --rm --cap-add SYS_ADMIN -v hidecore-guest-build:/build -v "$PWD:/src
   # On a disk as machines have it: on the overlayfs of a container, nobody can make the files that
   # say in an overlayfs that one is gone.
   TMPDIR=$(mktemp -d -p /build)
+  # Tests that become another user go through it.
+  chmod 755 $TMPDIR
   export TMPDIR
   trap "rm -rf $TMPDIR" EXIT
   cargo clippy --locked --workspace --exclude hidecore-ui --all-targets -- -D warnings
