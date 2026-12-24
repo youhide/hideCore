@@ -13,6 +13,7 @@ use gpui::{
 use hidecore_client::show::Mood;
 
 use crate::icons::{Icon, icon};
+use crate::scroll_bar;
 use crate::theme::Colors;
 
 /// A heading over a group, in small capitals' place.
@@ -31,9 +32,7 @@ pub fn pressable(
     label: impl Into<SharedString>,
     colors: Colors,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
-        .focusable()
+    scroll_bar::shown_with_keyboard(div().id(id).focusable())
         .tab_stop(true)
         .role(Role::Button)
         .aria_label(label)
@@ -131,8 +130,12 @@ fn accented(button: Stateful<Div>, colors: Colors) -> Stateful<Div> {
         .text_color(colors.on_accent)
         .font_weight(FontWeight::MEDIUM)
         .hover(move |button| button.bg(colors.accent.opacity(0.88)))
-        // The accent does not show around itself.
-        .focus_visible(move |style| style.border_color(colors.text))
+        .map(|button| ringed(button, colors))
+}
+
+/// For what has the accent behind it, where a ring of the accent would not show.
+fn ringed(on_accent: Stateful<Div>, colors: Colors) -> Stateful<Div> {
+    on_accent.focus_visible(move |style| style.border_color(colors.text))
 }
 
 fn worded(
@@ -292,7 +295,9 @@ pub fn toggle(id: &'static str, label: &'static str, on: bool, colors: Colors) -
         .p(px(1.))
         .flex()
         .rounded_full()
-        .when(on, |track| track.bg(colors.accent).justify_end())
+        .when(on, |track| {
+            ringed(track.bg(colors.accent).justify_end(), colors)
+        })
         .when(!on, |track| track.bg(colors.muted.opacity(0.5)))
         .child(
             div()
@@ -390,7 +395,8 @@ pub fn segmented<T: Clone + PartialEq + 'static, S: Clone + Into<SharedString>>(
                 .rounded_md()
                 .text_xs()
                 .when(selected, |segment| {
-                    segment.bg(colors.accent).text_color(colors.on_accent)
+                    let segment = segment.bg(colors.accent).text_color(colors.on_accent);
+                    ringed(segment, colors)
                 })
                 .when(!selected, |segment| {
                     segment
