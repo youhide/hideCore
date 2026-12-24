@@ -523,9 +523,13 @@ pub(crate) mod tests {
                     headers.insert(header::CONNECTION, "Upgrade".parse().unwrap());
                     headers.insert(header::UPGRADE, "echo".parse().unwrap());
                     *response.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
+                    let much = request.uri().path() == "/much";
                     tokio::spawn(async move {
                         let mut both = TokioIo::new(upgrade::on(&mut request).await.unwrap());
                         both.write_all(b"welcome ").await.unwrap();
+                        if much {
+                            both.write_all(&vec![b'#'; MUCH]).await.unwrap();
+                        }
                         let (mut reader, mut writer) = tokio::io::split(both);
                         let _ = tokio::io::copy(&mut reader, &mut writer).await;
                     });
@@ -546,6 +550,9 @@ pub(crate) mod tests {
             .with_upgrades()
             .await;
     }
+
+    /// More than the sockets on the way hold.
+    const MUCH: usize = 5_000_000;
 
     struct Secure {
         world: World,
@@ -721,6 +728,30 @@ pub(crate) mod tests {
         let mut echo = [0; 5];
         client.read_exact(&mut echo).await.unwrap();
         assert_eq!(&echo, b"hello");
+    }
+
+    /// TLS keeps what does not go out at once, until somebody flushes it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn all_of_it_arrives_while_the_connection_stays_open() {
+        let secure = Secure::new();
+        let request = "GET /much HTTP/1.1\r\nHost: web.hidecore.localhost\r\n\
+                       Connection: keep-alive, Upgrade\r\nUpgrade: echo\r\n\r\n";
+        for _ in 0..10 {
+            let mut client = secure.connect("web.hidecore.localhost", "http/1.1").await;
+            client.write_all(request.as_bytes()).await.unwrap();
+            // All on the way is full by then.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let mut came = 0;
+            let mut buffer = vec![0; 100_000];
+            while came < MUCH {
+                let read = timeout(PATIENCE, client.read(&mut buffer)).await;
+                let read = read.unwrap_or_else(|_| panic!("the last {} stay behind", MUCH - came));
+                let read = read.unwrap();
+                assert_ne!(read, 0);
+                came += buffer[..read].iter().filter(|&&byte| byte == b'#').count();
+            }
+            assert_eq!(came, MUCH);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

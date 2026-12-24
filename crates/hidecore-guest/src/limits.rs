@@ -14,7 +14,7 @@ const MOST: u64 = 524_288;
 /// one by one, and `select` knows no higher number.
 const USUAL: u64 = 1024;
 
-/// For the agent: as many as there can be.
+/// For the agent, and for what passes connections on to it: as many as there can be.
 pub fn of_the_agent() {
     set(MOST);
 }
