@@ -2,7 +2,7 @@
 //! else.
 
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::{OsStr, OsString, c_void};
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -10,18 +10,18 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 use windows_sys::Win32::System::Console::{
     COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, PSEUDOCONSOLE_INHERIT_CURSOR,
     ResizePseudoConsole,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
     PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
 };
 
+use super::apart::Child;
 use super::handle::{wide, worked};
 use super::job::Job;
 
@@ -75,23 +75,6 @@ pub struct Started {
     pub job: Job,
 }
 
-pub struct Child(OwnedHandle);
-
-impl Child {
-    /// Waits for its end, and returns its exit code.
-    pub fn wait(&self) -> io::Result<u32> {
-        let mut code = 0;
-        // SAFETY: the handle is open as long as `self`.
-        unsafe {
-            if WaitForSingleObject(self.0.as_raw_handle(), INFINITE) != WAIT_OBJECT_0 {
-                return Err(io::Error::last_os_error());
-            }
-            worked(GetExitCodeProcess(self.0.as_raw_handle(), &mut code))?;
-        }
-        Ok(code)
-    }
-}
-
 /// What a terminal answers that is asked where its cursor is, and has it at the top.
 pub const AT_THE_TOP: &[u8] = b"\x1b[1;1R";
 
@@ -132,7 +115,11 @@ pub fn start(
     let mut line = command_line(program, args);
     let environment = environment(more);
     let (program, folder) = (wide(program), wide(folder));
-    let attributes = Attributes::new(&console)?;
+    let attributes = Attributes::new(
+        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+        console.0 as *const _,
+        size_of::<HPCON>(),
+    )?;
     let mut startup = STARTUPINFOEXW::default();
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     // No handles, or it would have copies of ours where ours lead elsewhere, and not the
@@ -177,19 +164,20 @@ pub fn start(
         console,
         input: OwnedHandle::from(input).into(),
         output: OwnedHandle::from(output).into(),
-        child: Child(child),
+        child: Child::new(child),
         job,
     })
 }
 
-/// What says that a new process is to be in the console.
-struct Attributes(Vec<usize>);
+/// What a new process is told of beyond the usual: one thing.
+pub(super) struct Attributes(Vec<usize>);
 
 impl Attributes {
-    fn new(console: &Console) -> io::Result<Self> {
+    /// `value` is there for as long as this is.
+    pub(super) fn new(which: u32, value: *const c_void, length: usize) -> io::Result<Self> {
         let mut size = 0;
         // SAFETY: without a list it only says how many bytes one takes, and the one that is made
-        // has as many. The console goes in as the number that it is, and outlives the list.
+        // has as many. The caller keeps the value.
         unsafe {
             InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
             let mut list = vec![0usize; size.div_ceil(size_of::<usize>())];
@@ -203,9 +191,9 @@ impl Attributes {
             worked(UpdateProcThreadAttribute(
                 attributes.list(),
                 0,
-                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
-                console.0 as *const _,
-                size_of::<HPCON>(),
+                which as usize,
+                value,
+                length,
                 null_mut(),
                 null(),
             ))?;
@@ -213,7 +201,7 @@ impl Attributes {
         }
     }
 
-    fn list(&self) -> *mut core::ffi::c_void {
+    pub(super) fn list(&self) -> *mut c_void {
         self.0.as_ptr().cast_mut().cast()
     }
 }
