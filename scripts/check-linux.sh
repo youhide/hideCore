@@ -13,6 +13,11 @@ docker run --rm --cap-add SYS_ADMIN -v hidecore-guest-build:/build -v "$PWD:/src
   cd /src
   export CARGO_TARGET_DIR=/build/target-linux
   export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+  # On a disk as machines have it: on the overlayfs of a container, nobody can make the files that
+  # say in an overlayfs that one is gone.
+  TMPDIR=$(mktemp -d -p /build)
+  export TMPDIR
+  trap "rm -rf $TMPDIR" EXIT
   cargo clippy --locked --workspace --exclude hidecore-ui --all-targets -- -D warnings
   cargo test --locked --workspace --exclude hidecore-ui -q
 '

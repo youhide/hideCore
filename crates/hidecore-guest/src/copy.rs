@@ -442,7 +442,8 @@ mod tests {
         fs::write(from.join("empty"), "").unwrap();
         // Nobody needs a right to make one of these.
         let whiteout = from.join("gone");
-        mknodat(CWD, &whiteout, FileType::CharacterDevice, Mode::empty(), 0).unwrap();
+        mknodat(CWD, &whiteout, FileType::CharacterDevice, Mode::empty(), 0)
+            .expect("any disk but an overlayfs: elsewhere, set TMPDIR");
         rustix::fs::sync();
 
         let to = place.path().join("to");
