@@ -316,6 +316,29 @@ impl Fake {
         self.docker.with_file_name("machines")
     }
 
+    fn status(&self, state: EngineState) -> Status {
+        Status {
+            machines: self.machines(),
+            state,
+            environments: Vec::new(),
+            domains: Some(80),
+            https: None,
+            lost_ports: Vec::new(),
+            certificates: None,
+            lacking: Vec::new(),
+            most_files: None,
+            kvm_refuses: false,
+            lacks_kvm: None,
+            compacting: false,
+            waits: None,
+            no_windows: None,
+            config: Some(String::new()),
+            vm: None,
+            kubernetes: Default::default(),
+            little_room: false,
+        }
+    }
+
     /// They are off, all of them.
     fn machines(&self) -> Vec<Machine> {
         let folders = fs::read_dir(self.machines_folder()).into_iter().flatten();
@@ -405,51 +428,11 @@ impl Fake {
                             last = Some(*state);
                             drop(state);
                             send(&ServerMessage::Status(
-                                Status {
-                                    machines: self.machines(),
-                                    state: last.expect("just set"),
-                                    environments: Vec::new(),
-                                    domains: Some(80),
-                                    https: None,
-                                    lost_ports: Vec::new(),
-                                    certificates: None,
-                                    lacking: Vec::new(),
-                                    most_files: None,
-                                    kvm_refuses: false,
-                                    lacks_kvm: None,
-                                    compacting: false,
-                                    waits: None,
-                                    no_windows: None,
-                                    config: Some(String::new()),
-                                    vm: None,
-                                    kubernetes: Default::default(),
-                                }
-                                .into(),
+                                self.status(last.expect("just set")).into(),
                             ))?;
                         }
                     }
-                    "status" => send(&ServerMessage::Status(
-                        Status {
-                            machines: self.machines(),
-                            state: self.state(),
-                            environments: Vec::new(),
-                            domains: Some(80),
-                            https: None,
-                            lost_ports: Vec::new(),
-                            certificates: None,
-                            lacking: Vec::new(),
-                            most_files: None,
-                            kvm_refuses: false,
-                            lacks_kvm: None,
-                            compacting: false,
-                            waits: None,
-                            no_windows: None,
-                            config: Some(String::new()),
-                            vm: None,
-                            kubernetes: Default::default(),
-                        }
-                        .into(),
-                    ))?,
+                    "status" => send(&ServerMessage::Status(self.status(self.state()).into()))?,
                     // A VM that uses half a processor, with a machine that uses a quarter.
                     "costs" => {
                         let nanos = u64::try_from(self.begun.elapsed().as_nanos()).expect("small");
