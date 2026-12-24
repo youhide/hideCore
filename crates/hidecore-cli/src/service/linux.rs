@@ -276,15 +276,22 @@ pub fn set_ids_aside(paths: &Paths) -> io::Result<()> {
     }
     let range = subids::wanted(&etc("subuid"), &etc("subgid"))
         .ok_or_else(|| io::Error::other("this computer has no user IDs left to set aside"))?;
+    let in_the_files = |why: &str, name: &str| {
+        io::Error::other(format!(
+            "{why}, so this is for root to do. Add this line to both /etc/subuid and \
+             /etc/subgid, then try again:\n\n{name}:{}:{}",
+            range.first, range.count
+        ))
+    };
     let Some(name) = subids::name_of(&etc("passwd"), user) else {
         // `usermod` knows only those in the file.
         let name = std::env::var("USER").unwrap_or_else(|_| user.to_string());
-        return Err(io::Error::other(format!(
-            "your account is not in /etc/passwd, so this is for root to do. Add this line to both \
-             /etc/subuid and /etc/subgid, then try again:\n\n{name}:{}:{}",
-            range.first, range.count
-        )));
+        return Err(in_the_files("your account is not in /etc/passwd", &name));
     };
+    // A system made of one image has no program that changes accounts.
+    if !Path::new(USERMOD).exists() {
+        return Err(in_the_files(&format!("there is no {USERMOD} here"), &name));
+    }
     let command = usermod(&name, range);
     let by_hand = format!("sudo {}", command.join(" "));
     let asked = Command::new("pkexec")
@@ -322,11 +329,13 @@ fn why_not(code: Option<i32>, stderr: &[u8]) -> String {
     }
 }
 
+const USERMOD: &str = "/usr/sbin/usermod";
+
 /// What root is asked to run.
 fn usermod(name: &str, range: subids::Range) -> Vec<String> {
     let ids = format!("{}-{}", range.first, range.first + range.count - 1);
     let words = [
-        "/usr/sbin/usermod",
+        USERMOD,
         "--add-subuids",
         &ids,
         "--add-subgids",

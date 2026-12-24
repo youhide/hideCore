@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn names_that_linux_takes() {
         for (host, machine) in [
-            ("youri", "youri"),
+            ("ana", "ana"),
             ("Ana.Lima", "Ana.Lima"),
             ("josé silva", "jossilva"),
             ("-x:0", "x0"),

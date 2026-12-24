@@ -274,7 +274,7 @@ How they work is decided in
       and with a broken one. In Plasma 6.8 on Fedora 45, in a virtual machine, with KDE's
       keyring (the `.rpm` and the AppImage) and with GNOME's (the `.rpm`): login, push and pull,
       unlocking on the screen, and the package removed. With GNOME's also a question that is
-      refused. hideOS's has not been tried.*
+      refused. In hideOS, with its own keyring: login, push and pull, also after a restart.*
 
 ## M8: Windows host
 
@@ -301,8 +301,9 @@ items here.*
       says so where WSL2 is missing: turning that on does need an administrator.
       Removing it stops hideCore and keeps its data, as on macOS.
 - [ ] The app updates itself in place, with the installer, which the Release workflow builds. It
-      needs a signature, or SmartScreen warns. *Neither the workflow's build nor an update has
-      been tried.*
+      needs a signature, or SmartScreen warns. *Tried on a
+      Windows computer with the workflow's own scripts: the installer is made. Not tried: the
+      workflow itself, and an update.*
 
 ## M9: The app does, and not only shows
 
