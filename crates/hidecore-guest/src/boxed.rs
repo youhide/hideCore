@@ -265,9 +265,14 @@ fn connect(spec: &Spec, pid: u32, owner: Option<u32>) -> io::Result<()> {
 /// Ends what [`connect`] started. Nobody uses it any more.
 fn disconnect() -> io::Result<()> {
     for thread in fs::read_dir("/proc/self/task")? {
-        let children = fs::read_to_string(thread?.path().join("children"))?;
+        // Threads and other children may end meanwhile.
+        let Ok(children) = fs::read_to_string(thread?.path().join("children")) else {
+            continue;
+        };
         for child in children.split_whitespace() {
-            let name = fs::read_to_string(format!("/proc/{child}/comm"))?;
+            let Ok(name) = fs::read_to_string(format!("/proc/{child}/comm")) else {
+                continue;
+            };
             // Its other name is that of the build for newer processors, `pasta.avx2`.
             if !name.starts_with("pasta") {
                 continue;
