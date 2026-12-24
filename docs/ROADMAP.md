@@ -404,21 +404,23 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       hideCore started without it.*
 - [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in
       the app's Devices section.
+- [ ] The user's other computers. hideCores on the same network find each other, once that is
+      turned on, and two are paired by a number that both show. Each is a Docker context, so
+      `docker --context pc build .` works from any terminal.
+  - **All of it is set up in Settings,** and off at first: turning it on, pairing, removing, and
+    where builds run. The sidebar and the pages show other computers only while one is connected,
+    so the app stays as it is for who has one computer. Remote engines over SSH go by the same rule.
+  - Builds come first: they run on the other computer, and the image comes back. An x86-64 and an ARM
+    computer make images for both without emulation. Machines over there come after.
+  - While another computer is shown, its name is on every page and in every question.
+  - To decide in its ADR: a paired computer can run anything on the other and see the folders that
+    it shares, so the connection is encrypted and either side can end it. `-v ./src:/app` means a
+    folder over there. Ports open there unless they are brought here. A build whose computer is
+    asleep may run here instead, and says so.
 
 ## Backlog
 
 - MicroVM isolation for untrusted workloads.
-- **The user's other computers.** hideCores on the same network find each other, once that is
-  turned on. Two are paired by a number that both show, over a connection that is encrypted, and
-  either can end it. After remote engines, whose place in the app it shares.
-  - Each is a Docker context, so `docker --context pc build .` works from any terminal.
-  - First of all builds: "Builds run on" another computer, and the image comes back. An x86-64 and
-    an ARM computer make images for both without emulation. Then machines over there.
-  - The app names the computer on every page and in every question, and shows none of this to who has
-    not paired one.
-  - To decide: a paired computer can run anything on the other and see the folders that it shares.
-    `-v ./src:/app` means a folder over there. Ports open there unless they are brought here. A
-    computer asleep is not there: a build may run here instead, and says so.
 
 ## Not planned
 
