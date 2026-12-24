@@ -81,7 +81,7 @@ fn answer_to(action: Option<&OsStr>, mut input: impl Read) -> Result<String, Str
         Some("store") => {
             let login = Login::from_docker(&read()?)?;
             within(PATIENCE, store(&login)).map_err(|error| match error {
-                Failure::NoKeyring => NO_KEYRING.to_owned(),
+                Failure::NoKeyring | Failure::Locked => NO_KEYRING.to_owned(),
                 error => error.to_string(),
             })?;
             Ok(String::new())
@@ -153,7 +153,7 @@ impl Login {
 enum Failure {
     /// There is none, or nobody who could be asked for one.
     NoKeyring,
-    /// The user did not unlock it.
+    /// The user did not unlock it, or nothing is there that could ask them.
     Locked,
     Other(Error),
 }
@@ -166,6 +166,11 @@ impl std::fmt::Display for Failure {
             Self::Other(error) => write!(f, "the keyring says: {error}"),
         }
     }
+}
+
+/// Whatever it says to that, such as that it has no window to ask in: it is locked.
+fn stays_locked(_: Error) -> Failure {
+    Failure::Locked
 }
 
 impl From<Error> for Failure {
@@ -223,7 +228,7 @@ async fn kept(service: &Service, server: Option<&str>) -> Result<Vec<Item>, Fail
     for keyring in keyrings(service).await? {
         for item in keyring.search_items(&wanted).await? {
             if item.is_locked().await? {
-                item.unlock(None).await?;
+                item.unlock(None).await.map_err(stays_locked)?;
             }
             kept.push(item);
         }
@@ -253,7 +258,7 @@ async fn store(login: &Login) -> Result<(), Failure> {
     let keyring = service.with_alias(Service::DEFAULT_COLLECTION).await?;
     let keyring = keyring.ok_or(Failure::NoKeyring)?;
     if keyring.is_locked().await? {
-        keyring.unlock(None).await?;
+        keyring.unlock(None).await.map_err(stays_locked)?;
     }
     let label = format!("Registry credentials for {}", login.server);
     let attributes = [
