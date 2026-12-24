@@ -598,20 +598,27 @@ fn write_down(from: ChildStderr, home: &Path, last: &Mutex<Last>) -> io::Result<
         let text = String::from_utf8_lossy(&line);
         let mut last = last.lock().expect("never poisoned");
         match fatal(&text) {
-            Some(said) => last.fatal = Some(said),
+            // What comes after the first is what that led to.
+            Some(said) => {
+                last.fatal.get_or_insert(said);
+            }
             None if !text.trim().is_empty() => last.line = Some(text.trim().to_owned()),
             None => {}
         }
     }
 }
 
-/// What a line of k3s's log says, if it is its last.
+/// What a line of k3s's log says, if it is why k3s ends: by itself, or because a part of it
+/// did.
 fn fatal(line: &str) -> Option<String> {
-    let (_, said) = line.split_once("level=fatal msg=")?;
-    let said = said.trim();
+    const A_PART: &str = "Shutdown request received: ";
     // Quoted where it has spaces, as Go does.
-    let text = serde_json::from_str(said).unwrap_or_else(|_| said.to_owned());
-    Some(text)
+    let plain = |said: &str| serde_json::from_str(said).unwrap_or_else(|_| said.to_owned());
+    if let Some((_, said)) = line.split_once("level=fatal msg=") {
+        return Some(plain(said.trim()));
+    }
+    let (_, said) = line.split_once("level=error msg=")?;
+    plain(said.trim()).strip_prefix(A_PART).map(plain)
 }
 
 /// Waits until the cluster takes work: its API answers, its node is there, and what every pod
@@ -871,5 +878,9 @@ mod tests {
         assert_eq!(fatal(line).unwrap(), "failed to find \"cpuset\"");
         assert_eq!(fatal("level=fatal msg=oops\n").unwrap(), "oops");
         assert_eq!(fatal("level=info msg=\"fatal\""), None);
+        let part =
+            r#"level=error msg="Shutdown request received: \"kubelet exited: no \\\"x\\\"\"""#;
+        assert_eq!(fatal(part).unwrap(), "kubelet exited: no \"x\"");
+        assert_eq!(fatal(r#"level=error msg="not ready""#), None);
     }
 }

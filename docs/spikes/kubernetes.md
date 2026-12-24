@@ -198,6 +198,11 @@ hand, by a firewall rule, by `systemd-modules-load` and by a rule in a new netwo
 computer's settings were off, and those of the new namespace on. On Fedora 45 with SELinux the same by
 hand, by systemd, and by a rule in hideCore's box. Without the file they were on.
 
+The whole of it on Debian 13, which was started anew before: `hidecore kubernetes on` had root write both
+files by `pkexec`, or showed what to run as root where there is no `pkexec`. With a policy the module was
+loaded, the computer's settings were off, one pod was let in and the other refused.
+`hidecore kubernetes off --delete` took both files away again.
+
 ## A first start that is cut short
 
 k3s killed (`cgroup.kill`) 0.5, 2, 5, 9, 14, 20 and 30 s after its very first start: seven times out of
