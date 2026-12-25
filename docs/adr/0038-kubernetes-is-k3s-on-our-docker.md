@@ -360,12 +360,18 @@ containers of before, and none of the cluster's. Not tried: Windows, and the pas
   the engine's own loopback. One that has another address already, or a `loadBalancerClass`, is somebody else's, and its
   status is left alone.
 - **The daemon follows the services for as long as the cluster is on,** also while no window is open. That is one
-  request that stays open, and tells when something changes.
+  request that stays open, and tells when something changes. When clusters freeze (7), it may not count as one that
+  wakes them.
 
 Tried on Fedora 45 in the box, in a VM: load balancers and a node port answered on `localhost` over IPv4
 and IPv6, and not on the computer's address in its network. One whose port another program had, or a container then
 published, went back to `<pending>` and said why, and had it again within ten seconds of the port being free. The same
-for port 80, which Linux keeps from its users. Not tried: macOS, Windows and UDP.
+for port 80, which Linux keeps from its users.
+
+On the Intel Mac, on 2026-12-25: a load balancer over IPv4 and IPv6 and not on the Mac's address in its network,
+a node port, UDP both ways, and all of `scripts/check-kubernetes.sh`, also with `/Users` not shared. macOS lets
+two programs have one port, one of them on the loopback only: a service does not take it from a program that has it
+on every address, and had it four seconds after that one ended. Not tried: Windows, and port 80 on a Mac.
 
 ## What is proposed, and was not tried
 

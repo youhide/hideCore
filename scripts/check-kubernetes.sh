@@ -147,6 +147,12 @@ case $(uname) in
   Linux) in_engine=$HOME not_shared=/home/$name ;;
   *) in_engine=/mnt$HOME not_shared=/mnt/$name ;; # Git's shell on Windows.
 esac
+# A Mac shares all of /Users, unless it is told otherwise.
+refuses=1
+if [ "$(uname)" = Darwin ] &&
+  inside 'nsenter -t $(pidof dockerd) -m -- test -d /Users/Shared'; then
+  refuses=
+fi
 with_folder() {
   in_ours apply -f - >/dev/null <<IN
 apiVersion: v1
@@ -161,24 +167,30 @@ IN
 }
 with_folder plain "$in_engine/$name/plain" ''
 with_folder create "$in_engine/$name/create" ', type: DirectoryOrCreate'
-with_folder refused "$not_shared" ', type: DirectoryOrCreate'
+[ -z "$refuses" ] || with_folder refused "$not_shared" ', type: DirectoryOrCreate'
 for pod in plain create; do
   in_ours wait pod "$pod" --for condition=Ready --timeout 60s >/dev/null 2>&1 || true
   for try in $(seq 10); do [ -s "$HOME/$name/$pod/file" ] && break; sleep 1; done
   is "a folder that is not there yet is made ($pod)" \
     "$(cat "$HOME/$name/$pod/file" 2>&1)" hello
 done
-reason='{.status.containerStatuses[0].state.waiting.message}'
-for try in $(seq 30); do
-  why=$(in_ours get pod refused -o jsonpath="$reason")
-  case $why in *'Shared folders'*) break ;; esac
-  sleep 1
-done
-case $why in
-  *'Shared folders'*) passed "one that is not shared is refused, with the reason" ;;
-  *) broke "one that is not shared: $why" ;;
-esac
-in_ours delete pod plain create refused --now >/dev/null
+if [ -n "$refuses" ]; then
+  reason='{.status.containerStatuses[0].state.waiting.message}'
+  for try in $(seq 30); do
+    why=$(in_ours get pod refused -o jsonpath="$reason")
+    case $why in *'Shared folders'*) break ;; esac
+    sleep 1
+  done
+  case $why in
+    *'Shared folders'*) passed "one that is not shared is refused, with the reason" ;;
+    *) broke "one that is not shared: $why" ;;
+  esac
+  is "and it is not made in the engine" \
+    "$(inside "nsenter -t \$(pidof dockerd) -m -- ls -d $not_shared" 2>/dev/null)" ""
+else
+  echo "skipped one that is not shared: all of /Users is"
+fi
+in_ours delete pod plain create refused --now --ignore-not-found >/dev/null
 
 # 6. Off, nothing of it is left, and what else runs goes on.
 docker run -d --name "$name" --restart no "$small" sleep 1000 >/dev/null
