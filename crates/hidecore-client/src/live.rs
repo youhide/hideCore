@@ -23,7 +23,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hidecore_core::computer::{self, Computer, Order};
+use hidecore_core::computer::{self, Computer, NewComputer, Order};
 use hidecore_core::config::Config;
 use hidecore_core::desktop::NoWindows;
 use hidecore_core::disk::{Compacted, DiskUse};
@@ -619,21 +619,49 @@ impl Live {
     pub fn make_machine(
         &self,
         machine: NewMachine,
+        on: impl FnMut(Make) + Send + 'static,
+    ) -> Making {
+        let name = machine.name.clone();
+        self.make(
+            |client, tell| machines::create(client, machine, tell),
+            move |client| machines::start(client, &name),
+            on,
+        )
+    }
+
+    /// Makes a whole computer and opens its window, and tells how it goes. Dropping the
+    /// [`Making`] gives it up.
+    pub fn make_computer(
+        &self,
+        computer: NewComputer,
+        on: impl FnMut(Make) + Send + 'static,
+    ) -> Making {
+        let name = computer.name.clone();
+        self.make(
+            |client, tell| computers::create(client, computer, tell),
+            move |client| computers::order(client, &name, Order::Show),
+            on,
+        )
+    }
+
+    fn make(
+        &self,
+        create: impl FnOnce(&mut Client, &mut dyn FnMut(MachineProgress)) -> io::Result<()>
+        + Send
+        + 'static,
+        start: impl FnOnce(&mut Client) -> io::Result<()> + Send + 'static,
         mut on: impl FnMut(Make) + Send + 'static,
     ) -> Making {
         let following = Arc::new(Mutex::new(Following::default()));
         let control = self.shared.sockets.control.clone();
         let making = following.clone();
         spawn("machine", move || {
-            let mut make = || {
+            let make = || {
                 let mut client = connect_until(&control, &making)?;
-                let name = machine.name.clone();
-                machines::create(&mut client, machine.clone(), |progress| {
-                    on(Make::Going(progress));
-                })?;
+                create(&mut client, &mut |progress| on(Make::Going(progress)))?;
                 on(Make::Starting);
                 // The first connection was for the making alone.
-                machines::start(&mut connect(&control)?, &name)
+                start(&mut connect(&control)?)
             };
             let result = make();
             on(Make::Ended(result));

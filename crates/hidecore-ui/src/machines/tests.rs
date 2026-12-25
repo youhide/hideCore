@@ -261,6 +261,7 @@ const ON: Now = Now {
     shown: false,
     leaving: false,
     stays_on: false,
+    installing: None,
 };
 
 #[gpui::test]

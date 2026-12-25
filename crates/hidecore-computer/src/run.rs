@@ -1,17 +1,22 @@
 use std::io;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use clap::Parser;
-use hidecore_core::computer::{self, DISK, ENDED, Ended, Now, Order};
+use hidecore_core::computer::{self, DISK, DISK_SIZE, ENDED, Ended, INSTALLER, Now, Order};
 use hidecore_core::machine::check_name;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{FrameDecoder, encode};
 use hidecore_platform::ipc::{Listener, Stream, forget};
-use hidecore_platform::macos::computer::{Computer, Event, Remote, run};
+use hidecore_platform::macos::computer::{Computer, Event, Port, Remote, run};
 use hidecore_platform::macos::{Disk, DiskSync};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
+
+use crate::install::{self, News};
 
 /// Its screen at first, in points: the size at which hideOS is quick without 3D.
 const SCREEN: (u32, u32) = (1440, 900);
@@ -65,23 +70,45 @@ fn note_end(folder: &Path, error: Option<String>) {
 /// Only returns if it cannot be started.
 fn start(name: &str, paths: &Paths, folder: &Path) -> io::Result<()> {
     let kept = computer::read(folder)?;
+    let mut disks = vec![Disk {
+        path: folder.join(DISK),
+        read_only: false,
+        // As the engine's own (ADR 0012).
+        sync: DiskSync::Fsync,
+    }];
+    let now = watch::Sender::new(Now::default());
+    let installer = folder.join(INSTALLER);
+    let mut ports = Vec::new();
+    let mut installs = None;
+    if installer.exists() {
+        // One that was cut short begins anew: nobody has used it yet.
+        let _ = std::fs::remove_file(folder.join("firmware"));
+        std::fs::File::create(&disks[0].path)?.set_len(DISK_SIZE)?;
+        disks.push(Disk {
+            path: installer,
+            read_only: true,
+            sync: DiskSync::Fsync,
+        });
+        let (theirs, ours) = UnixStream::pair()?;
+        ports.push(Port {
+            name: install::PORT.to_owned(),
+            stream: Arc::new(theirs),
+        });
+        now.send_modify(|now| now.installing = Some(0));
+        installs = Some(follow_install(ours, now.clone()));
+    }
     let computer = Computer {
         name: name.to_owned(),
         cpus: kept.choices.cpus as usize,
         memory: kept.choices.memory,
-        disks: vec![Disk {
-            path: folder.join(DISK),
-            read_only: false,
-            // As the engine's own (ADR 0012).
-            sync: DiskSync::Fsync,
-        }],
+        disks,
         shares: Vec::new(),
+        ports,
         folder: folder.to_owned(),
         screen: SCREEN,
         is_sharp: kept.choices.sharp,
-        is_shown: true,
+        is_shown: installs.is_none(),
     };
-    let now = watch::Sender::new(Now::default());
     let told = now.subscribe();
     let socket = paths.computer_socket(name);
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -97,11 +124,51 @@ fn start(name: &str, paths: &Paths, folder: &Path) -> io::Result<()> {
         Event::Hidden => now.send_modify(|now| now.shown = false),
         Event::StaysOn => now.send_modify(|now| (now.leaving, now.stays_on) = (false, true)),
         Event::Ended(how) => {
-            note_end(&folder, how.err());
+            let error = how.err().or_else(|| installed(&folder, installs.as_ref()?));
+            note_end(&folder, error);
             let _ = forget(&socket);
         }
     })
     .map_err(io::Error::other)
+}
+
+/// How an installation went, once that is known.
+type Outcome = Arc<Mutex<Option<io::Result<()>>>>;
+
+/// Has the system installed, on a thread of its own.
+fn follow_install(stream: UnixStream, now: watch::Sender<Now>) -> Outcome {
+    let outcome = Outcome::default();
+    let known = outcome.clone();
+    std::thread::spawn(move || {
+        let ended = install::install(stream, |news| {
+            let News::Part(part) = news else {
+                return Remote.show();
+            };
+            now.send_if_modified(|now| {
+                let part = Some((part.clamp(0., 1.) * 100.) as u8);
+                std::mem::replace(&mut now.installing, part) != part
+            });
+        });
+        let went = ended.is_ok();
+        *known.lock().expect("never poisoned") = Some(ended);
+        if went {
+            // It turns itself off, and this program ends with it.
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        Remote.cut();
+    });
+    outcome
+}
+
+/// Takes the installer away if it did its work, or says why it did not.
+fn installed(folder: &Path, outcome: &Outcome) -> Option<String> {
+    let outcome = outcome.lock().expect("never poisoned").take();
+    let error = match outcome {
+        Some(Ok(())) => std::fs::remove_file(folder.join(INSTALLER)).err(),
+        Some(Err(error)) => Some(error),
+        None => Some(io::Error::other("it ended before its system was installed")),
+    };
+    error.map(|error| error.to_string())
 }
 
 async fn serve(mut listener: Listener, now: watch::Receiver<Now>) {
@@ -113,7 +180,7 @@ async fn serve(mut listener: Listener, now: watch::Receiver<Now>) {
             }
             Err(error) => {
                 eprintln!("hidecore-computer: {error}");
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
     }

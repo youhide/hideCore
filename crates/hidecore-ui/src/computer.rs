@@ -9,6 +9,7 @@ use gpui::{
 use hidecore_client::live::Action;
 use hidecore_client::{computers, show};
 use hidecore_core::computer::{Choices, Computer, Order};
+use hidecore_platform::Host;
 
 use crate::icons::Icon;
 use crate::list::{Kind, Verb};
@@ -140,6 +141,89 @@ impl Render for AnyPane {
     }
 }
 
+/// What lets the user choose what one has.
+pub trait Chooses: 'static {
+    fn change(&mut self, change: impl FnOnce(&mut Choices), cx: &mut Context<Self>)
+    where
+        Self: Sized;
+}
+
+fn stepped<T: Chooses>(
+    title: &'static str,
+    value: String,
+    (steps, now): (impl DoubleEndedIterator<Item = u64> + Clone, u64),
+    change: fn(&mut Choices, u64),
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let press = |up| {
+        step(steps.clone(), now, up).map(|next| {
+            cx.listener(move |this: &mut T, _: &ClickEvent, _, cx| {
+                this.change(|choices| change(choices, next), cx);
+            })
+        })
+    };
+    let (less, more) = (press(false), press(true));
+    stepper(title, value, less, more, Colors::get(cx)).into_any_element()
+}
+
+/// What one has, for the user to choose.
+pub fn render_choices<T: Chooses>(choices: &Choices, host: &Host, cx: &mut Context<T>) -> Div {
+    let colors = Colors::get(cx);
+    let row = |title: &'static str, text: String, control: AnyElement| {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .py_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                    .child(div().text_xs().text_color(colors.muted).child(text)),
+            )
+            .child(div().flex_none().child(control))
+    };
+    let cpus = stepped(
+        "Processors",
+        choices.cpus.to_string(),
+        (1..=host.cpus as u64, choices.cpus.into()),
+        |choices, cpus| choices.cpus = cpus as u32,
+        cx,
+    );
+    let sizes: Vec<_> = memory(host.memory).collect();
+    let held = stepped(
+        "Memory",
+        format!("{} GB", choices.memory / GIB),
+        (sizes.into_iter(), choices.memory),
+        |choices, memory| choices.memory = memory,
+        cx,
+    );
+    let sharp = choices.sharp;
+    let sharper = toggle("sharp", "Sharper, and slower", sharp, colors)
+        .on_click(cx.listener(move |this: &mut T, _: &ClickEvent, _, cx| {
+            this.change(|choices| choices.sharp = !sharp, cx);
+        }))
+        .into_any_element();
+    group("What it has", colors)
+        .child(row(
+            "Processors",
+            "How many of this Mac's it may use.".to_owned(),
+            cpus,
+        ))
+        .child(row("Memory", computers::takes(choices.memory), held))
+        .child(row(
+            "Sharper, and slower",
+            "It draws every pixel of the Mac's screen. Without a graphics card of its own, \
+             that takes it longer."
+                .to_owned(),
+            sharper,
+        ))
+}
+
 pub struct ComputerPane {
     store: Entity<Store>,
     name: String,
@@ -150,7 +234,7 @@ pub struct ComputerPane {
     /// Whether something was changed while it was on, which counts from its next start.
     waits: bool,
     problem: Option<SharedString>,
-    host: hidecore_platform::Host,
+    host: Host,
     _store: Subscription,
 }
 
@@ -199,7 +283,9 @@ impl ComputerPane {
         self.computer = computer;
         cx.notify();
     }
+}
 
+impl Chooses for ComputerPane {
     fn change(&mut self, change: impl FnOnce(&mut Choices), cx: &mut Context<Self>) {
         let (Some(computer), Some(choices)) = (&self.computer, &mut self.choices) else {
             return;
@@ -223,83 +309,9 @@ impl ComputerPane {
         .detach();
         cx.notify();
     }
+}
 
-    fn stepped(
-        &self,
-        title: &'static str,
-        value: String,
-        (steps, now): (impl DoubleEndedIterator<Item = u64> + Clone, u64),
-        change: fn(&mut Choices, u64),
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let press = |up| {
-            step(steps.clone(), now, up).map(|next| {
-                cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
-                    this.change(|choices| change(choices, next), cx);
-                })
-            })
-        };
-        let (less, more) = (press(false), press(true));
-        stepper(title, value, less, more, Colors::get(cx)).into_any_element()
-    }
-
-    fn render_choices(&self, choices: &Choices, cx: &mut Context<Self>) -> Div {
-        let colors = Colors::get(cx);
-        let row = |title: &'static str, text: String, control: AnyElement| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .py_1()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                        .child(div().text_xs().text_color(colors.muted).child(text)),
-                )
-                .child(div().flex_none().child(control))
-        };
-        let cpus = self.stepped(
-            "Processors",
-            choices.cpus.to_string(),
-            (1..=self.host.cpus as u64, choices.cpus.into()),
-            |choices, cpus| choices.cpus = cpus as u32,
-            cx,
-        );
-        let sizes: Vec<_> = memory(self.host.memory).collect();
-        let held = self.stepped(
-            "Memory",
-            format!("{} GB", choices.memory / GIB),
-            (sizes.into_iter(), choices.memory),
-            |choices, memory| choices.memory = memory,
-            cx,
-        );
-        let sharp = choices.sharp;
-        let sharper = toggle("sharp", "Sharper, and slower", sharp, colors)
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.change(|choices| choices.sharp = !sharp, cx);
-            }))
-            .into_any_element();
-        group("What it has", colors)
-            .child(row(
-                "Processors",
-                "How many of this Mac's it may use.".to_owned(),
-                cpus,
-            ))
-            .child(row("Memory", computers::takes(choices.memory), held))
-            .child(row(
-                "Sharper, and slower",
-                "It draws every pixel of the Mac's screen. Without a graphics card of its own, \
-                 that takes it longer."
-                    .to_owned(),
-                sharper,
-            ))
-    }
-
+impl ComputerPane {
     /// Its screen, or what brings it.
     fn render_screen(&self, computer: &Computer, cx: &mut Context<Self>) -> Div {
         let colors = Colors::get(cx);
@@ -359,7 +371,8 @@ pub fn verbs(computer: &Computer) -> Vec<Verb> {
         None => vec![Verb::Start, Verb::Delete],
         // Its window comes by itself.
         Some(now) if !now.on => Vec::new(),
-        Some(now) if now.leaving => vec![Verb::Screen],
+        // It ends by itself. Who made it gives it up in the form.
+        Some(now) if now.leaving || now.installing.is_some() => vec![Verb::Screen],
         Some(_) => vec![Verb::Screen, Verb::Stop],
     }
 }
@@ -389,7 +402,7 @@ impl Render for ComputerPane {
         });
         let groups = vec![
             self.render_screen(&computer, cx),
-            self.render_choices(&choices, cx),
+            render_choices(&choices, &self.host, cx),
         ];
         let news = self.render_news(&computer, cx);
         let can = pane::Can::of(

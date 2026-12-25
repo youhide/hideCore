@@ -6,7 +6,10 @@
 //! the machine. A [`Remote`] tells it what to do, from any thread.
 
 use std::cell::{Cell, RefCell};
+use std::os::fd::IntoRawFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use block2::RcBlock;
@@ -24,18 +27,18 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
-    NSArray, NSData, NSError, NSNotification, NSPoint, NSRect, NSSize, NSString,
+    NSArray, NSData, NSError, NSFileHandle, NSNotification, NSPoint, NSRect, NSSize, NSString,
 };
 use objc2_virtualization::{
     VZEFIBootLoader, VZEFIVariableStore, VZEFIVariableStoreInitializationOptions,
-    VZFileSerialPortAttachment, VZGenericMachineIdentifier, VZGenericPlatformConfiguration,
-    VZHostAudioOutputStreamSink, VZNATNetworkDeviceAttachment, VZSpiceAgentPortAttachment,
-    VZUSBKeyboardConfiguration, VZUSBScreenCoordinatePointingDeviceConfiguration,
-    VZVirtioConsoleDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
-    VZVirtioConsolePortConfiguration, VZVirtioEntropyDeviceConfiguration,
-    VZVirtioGraphicsDeviceConfiguration, VZVirtioGraphicsScanoutConfiguration,
-    VZVirtioNetworkDeviceConfiguration, VZVirtioSoundDeviceConfiguration,
-    VZVirtioSoundDeviceOutputStreamConfiguration,
+    VZFileHandleSerialPortAttachment, VZFileSerialPortAttachment, VZGenericMachineIdentifier,
+    VZGenericPlatformConfiguration, VZHostAudioOutputStreamSink, VZNATNetworkDeviceAttachment,
+    VZSpiceAgentPortAttachment, VZUSBKeyboardConfiguration,
+    VZUSBScreenCoordinatePointingDeviceConfiguration, VZVirtioConsoleDeviceConfiguration,
+    VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioConsolePortConfiguration,
+    VZVirtioEntropyDeviceConfiguration, VZVirtioGraphicsDeviceConfiguration,
+    VZVirtioGraphicsScanoutConfiguration, VZVirtioNetworkDeviceConfiguration,
+    VZVirtioSoundDeviceConfiguration, VZVirtioSoundDeviceOutputStreamConfiguration,
     VZVirtioTraditionalMemoryBalloonDeviceConfiguration, VZVirtualMachine,
     VZVirtualMachineConfiguration, VZVirtualMachineDelegate, VZVirtualMachineView,
 };
@@ -57,6 +60,8 @@ pub struct Computer {
     /// The first is the one it starts from.
     pub disks: Vec<Disk>,
     pub shares: Vec<Share>,
+    /// Ways to talk to what is inside.
+    pub ports: Vec<Port>,
     /// What is this computer's own beside its disk is kept here: who it is, its firmware's
     /// variables and what its console says.
     pub folder: PathBuf,
@@ -66,6 +71,14 @@ pub struct Computer {
     pub is_sharp: bool,
     /// Whether its window is there from the start.
     pub is_shown: bool,
+}
+
+/// What the system inside finds as `/dev/virtio-ports/NAME`. What it writes there comes out of
+/// the other end of `stream`, and the other way around.
+#[derive(Clone, Debug)]
+pub struct Port {
+    pub name: String,
+    pub stream: Arc<UnixStream>,
 }
 
 /// What became of it.
@@ -555,6 +568,28 @@ fn configuration(computer: &Computer) -> Result<Retained<VZVirtualMachineConfigu
         channels
             .ports()
             .setObject_atIndexedSubscript(Some(&agent), 0);
+        for (index, port) in computer.ports.iter().enumerate() {
+            let ours = port.stream.try_clone();
+            let ours = ours.map_err(|error| format!("the port {}: {error}", port.name))?;
+            // It closes the descriptor, which is its own from here on.
+            let file = NSFileHandle::initWithFileDescriptor_closeOnDealloc(
+                NSFileHandle::alloc(),
+                ours.into_raw_fd(),
+                true,
+            );
+            let attachment =
+                VZFileHandleSerialPortAttachment::initWithFileHandleForReading_fileHandleForWriting(
+                    VZFileHandleSerialPortAttachment::alloc(),
+                    Some(&file),
+                    Some(&file),
+                );
+            let one = VZVirtioConsolePortConfiguration::new();
+            one.setName(Some(&NSString::from_str(&port.name)));
+            one.setAttachment(Some(&attachment));
+            channels
+                .ports()
+                .setObject_atIndexedSubscript(Some(&one), index + 1);
+        }
         config.setConsoleDevices(&NSArray::from_retained_slice(&[channels.into_super()]));
 
         config.setEntropyDevices(&NSArray::from_retained_slice(&[

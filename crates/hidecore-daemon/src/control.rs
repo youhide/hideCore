@@ -110,6 +110,9 @@ async fn session<B: Backend>(
                 ClientMessage::NewMachine { machine } => {
                     return machines::make(client, engine, machine, host).await;
                 }
+                ClientMessage::NewComputer { computer } => {
+                    return machines::make_computer(client, engine, computer, host).await;
+                }
                 ClientMessage::MachineJob { job } => {
                     return machines::work(client, engine, job, host).await;
                 }

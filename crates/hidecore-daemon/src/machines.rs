@@ -6,8 +6,10 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use hidecore_core::computer::NewComputer;
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, StreamTarget};
 use hidecore_core::machine::{
     Choices, Machine, MachineJob, Measured, NewMachine, Progress, Session, Share,
@@ -16,8 +18,10 @@ use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{FrameDecoder, ServerMessage, encode};
 use hidecore_platform::ipc::Stream;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
 
 use crate::agent::Agent;
+use crate::computers;
 use crate::control::send;
 use crate::engine::{Backend, Engine};
 use crate::host::HOST;
@@ -257,6 +261,56 @@ pub async fn make<B: Backend>(
     follow(client, engine, StreamTarget::NewMachine { machine }, new).await
 }
 
+/// Makes a whole computer, as [`make`] makes a machine.
+pub async fn make_computer<B: Backend>(
+    mut client: Stream,
+    engine: &Arc<Engine<B>>,
+    new: NewComputer,
+    host: &ForMachines,
+) -> io::Result<()> {
+    let is_machine = (engine.machines().borrow().iter()).any(|one| one.name == new.name);
+    let begun = match engine.computers.get() {
+        _ if is_machine => Err(format!("a machine called {} exists already", new.name)),
+        None => Err("whole computers are only on a Mac".to_owned()),
+        Some(computers) => match computers::installer(&host.data) {
+            Some(get) => Ok((computers.clone(), get)),
+            None => Err(format!("there is no {} for this Mac yet", new.kept.title())),
+        },
+    };
+    let (computers, get) = match begun {
+        Ok(begun) => begun,
+        Err(message) => return send(&mut client, &ServerMessage::Error { message }).await,
+    };
+    let given_up = Arc::new(AtomicBool::new(false));
+    let (tell, mut told) = mpsc::unbounded_channel();
+    let stops = given_up.clone();
+    let making = tokio::spawn(async move { computers.make(new, get, stops, tell).await });
+    let mut more = [0];
+    loop {
+        tokio::select! {
+            progress = told.recv() => match progress {
+                Some(progress) => {
+                    if send(&mut client, &ServerMessage::Progress { progress }).await.is_err() {
+                        break;
+                    }
+                }
+                None => {
+                    let progress = match making.await.map_err(io::Error::other)? {
+                        Ok(()) => Progress::Done,
+                        Err(error) => Progress::Failed { message: error.to_string() },
+                    };
+                    return send(&mut client, &ServerMessage::Progress { progress }).await;
+                }
+            },
+            // Nothing more is to be said: the client left.
+            _ = client.read(&mut more) => break,
+        }
+    }
+    // What was begun clears up after itself.
+    given_up.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
 /// Does something that takes a while with a machine that is there, as [`make`] does.
 pub async fn work<B: Backend>(
     client: Stream,
@@ -287,9 +341,8 @@ async fn follow<B: Backend>(
         );
         return send(&mut client, &ServerMessage::Error { message }).await;
     }
-    let computers = engine.computers.get().map(|computers| computers.all());
-    if let (Some(name), Some(computers)) = (&new, computers)
-        && computers.borrow().iter().any(|one| one.name == *name)
+    if let (Some(name), Some(computers)) = (&new, engine.computers.get())
+        && computers.has(name)
     {
         let message = format!("a machine called {name} exists already");
         return send(&mut client, &ServerMessage::Error { message }).await;

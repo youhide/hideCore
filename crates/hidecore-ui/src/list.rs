@@ -794,6 +794,8 @@ impl<K: Kind> List<K> {
         let rows = scroll_bar::list("rows", "Rows", &self.scroll, rows).without_keys();
         let new = self.form.as_ref();
         let new = new.and_then(|(form, _)| form.read(cx).making());
+        // Some have a row of their own before they are done.
+        let new = new.filter(|name| !self.shown.iter().any(|item| K::id(item) == name.as_ref()));
         let empty = (count == 0 && new.is_none()).then(|| {
             if self.filter.trim().is_empty() {
                 self.render_nothing(cx)

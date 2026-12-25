@@ -43,6 +43,7 @@ wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+hidecore-update.workspace = true
 nix = { workspace = true, features = ["net"] }
 
 [target.'cfg(windows)'.dependencies]

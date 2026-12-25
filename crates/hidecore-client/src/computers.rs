@@ -3,7 +3,8 @@
 use std::io::{self, ErrorKind, Read, Write};
 use std::time::{Duration, Instant};
 
-use hidecore_core::computer::{Choices, Now, Order};
+use hidecore_core::computer::{Choices, Kept, NewComputer, Now, Order};
+use hidecore_core::machine::{Progress, check_name};
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, FrameDecoder, encode};
 use hidecore_platform::ipc::BlockingStream;
@@ -18,9 +19,48 @@ pub fn takes(memory: u64) -> String {
     )
 }
 
+/// Said where one can be made.
+pub const WHOLE: &str = "A whole computer of its own, with its desktop in a window. Its system is \
+                         fetched first, some gigabytes, and its disk can take up to 64 GB.";
+
+/// What a new one gets on a computer with so many processors.
+pub fn choices(cpus: usize) -> Choices {
+    Choices {
+        cpus: (cpus / 2).max(2) as u32,
+        memory: 4 << 30,
+        sharp: false,
+    }
+}
+
+/// One to make, with hideOS and its desktop.
+pub fn new(name: &str, choices: Choices) -> io::Result<NewComputer> {
+    check_name(name).map_err(io::Error::other)?;
+    Ok(NewComputer {
+        name: name.to_owned(),
+        kept: Kept {
+            system: HIDEOS.to_owned(),
+            edition: "workstation".to_owned(),
+            choices,
+        },
+    })
+}
+
+/// What the system is called where one is asked for.
+pub const HIDEOS: &str = "hideos";
+
 /// Before the plug is pulled of one that does not turn off.
 pub const CUT: &str = "It ends at once, as a computer does without power. What its programs have \
                        not saved is lost.";
+
+/// Makes one and tells how it goes, until it can be started. Ending the connection gives it
+/// up: see [`Client::stopper`].
+pub fn create(
+    client: &mut Client,
+    computer: NewComputer,
+    tell: impl FnMut(Progress),
+) -> io::Result<()> {
+    client.follow(&ClientMessage::NewComputer { computer }, tell)
+}
 
 pub fn order(client: &mut Client, name: &str, order: Order) -> io::Result<()> {
     let name = name.to_owned();
@@ -118,6 +158,7 @@ mod tests {
         shown: false,
         leaving: false,
         stays_on: false,
+        installing: None,
     };
     const LEAVING: Now = Now {
         leaving: true,

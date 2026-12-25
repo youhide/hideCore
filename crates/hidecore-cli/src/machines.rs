@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Subcommand, ValueEnum};
+use hidecore_client::computers::HIDEOS;
 use hidecore_client::control::Client;
 use hidecore_client::live::Snapshot;
 use hidecore_client::show::{AnyMachine, MachineColumn};
@@ -25,7 +26,8 @@ pub enum MachineCommand {
         /// Its name, which is also its host name.
         name: String,
         /// ubuntu, debian, fedora, arch or alpine, or a release of one, as
-        /// ubuntu:24.04. Without it, what the name says, or Ubuntu.
+        /// ubuntu:24.04. Without it, what the name says, or Ubuntu. Or hideos: a whole
+        /// computer with a desktop, on an Intel Mac.
         #[arg(long)]
         distro: Option<String>,
         /// A folder it sees, instead of those in the settings: at the same path, on
@@ -163,6 +165,22 @@ pub enum What {
 }
 
 /// Takes one choice as the command line has it.
+/// Makes a whole computer with hideOS, and opens its window.
+fn create_computer(client: &mut Client, paths: &Paths, name: &str) -> io::Result<()> {
+    let choices = computers::choices(hidecore_platform::detect().cpus);
+    let new = computers::new(name, choices)?;
+    println!("{}", computers::takes(new.kept.choices.memory));
+    let mut line = Line::default();
+    let made = computers::create(client, new, |progress| line.show(&progress));
+    line.end();
+    made?;
+    println!("Starting {name}");
+    // The other connection was the making's.
+    computers::order(&mut connect(paths)?, name, Order::Show)?;
+    println!("{name} is on, in a window of its own: hidecore machine show {name}");
+    Ok(())
+}
+
 fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> io::Result<()> {
     let words: Vec<_> = value.iter().map(String::as_str).collect();
     let on = match &*words {
@@ -222,6 +240,16 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
         } => {
             #[cfg(not(target_os = "linux"))]
             let no_windows = false;
+            let of_that_name = distro.is_none() && name == HIDEOS;
+            if of_that_name || distro.as_deref() == Some(HIDEOS) {
+                let apart = no_share || no_ports || keep_running || virtual_machines;
+                if apart || !share.is_empty() {
+                    return Err(io::Error::other(
+                        "hideOS is a whole computer, which these options are not for",
+                    ));
+                }
+                return create_computer(&mut client, paths, &name);
+            }
             let shares = share
                 .iter()
                 .map(|share| machines::share(share, home))

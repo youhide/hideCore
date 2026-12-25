@@ -562,6 +562,7 @@ pub fn computer_state(computer: &Computer) -> (&'static str, Mood) {
     match computer.now {
         None if computer.error.is_some() => ("Failed", Mood::Bad),
         None => ("Off", Mood::Quiet),
+        Some(now) if now.installing.is_some() => ("Installing", Mood::Going),
         Some(now) if !now.on => ("Starting", Mood::Going),
         Some(now) if now.leaving => ("Turning off", Mood::Going),
         Some(now) if now.stays_on => ("Still on", Mood::Waiting),
@@ -1419,6 +1420,11 @@ mod tests {
         assert_eq!(state(None, Some("its disk is gone")), "Failed");
         assert_eq!(state(Some(Default::default()), None), "Starting");
         assert_eq!(state(Some(on), None), "Running");
+        let installing = computer::Now {
+            installing: Some(0),
+            ..on
+        };
+        assert_eq!(state(Some(installing), None), "Installing");
         let leaving = computer::Now {
             leaving: true,
             ..on

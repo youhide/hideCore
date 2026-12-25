@@ -1,4 +1,4 @@
-//! Making a Linux machine: which system, its name and what it sees of this
+//! Making a Linux machine, or a whole computer: which system, its name and what it sees of this
 //! computer, and then how the making goes. It goes on while something else
 //! shows.
 
@@ -9,14 +9,18 @@ use gpui::{
     PromptButton, PromptLevel, Render, Role, SharedString, Subscription, Task, Window, div,
     prelude::*, px,
 };
+use hidecore_client::computers::{self, HIDEOS};
 use hidecore_client::live::{Make, Making};
 use hidecore_client::machines;
 use hidecore_client::show;
-use hidecore_core::machine::{Choices, DISTROS, Distro, STEPS};
+use hidecore_core::computer;
+use hidecore_core::machine::{self, Choices, DISTROS, Distro, STEPS};
 use hidecore_core::subids;
+use hidecore_platform::Host;
 
 use crate::choices::ChoicesEditor;
 use crate::chrome;
+use crate::computer::{Chooses, render_choices};
 use crate::daemon;
 use crate::form::{Form, FormEvent};
 use crate::icons::Icon;
@@ -32,6 +36,11 @@ pub struct NewMachine {
     store: Entity<Store>,
     distro: &'static Distro,
     release: &'static str,
+    /// Whether it is to be a whole computer, with hideOS, and not one of [`DISTROS`].
+    whole: bool,
+    /// What that gets.
+    has: computer::Choices,
+    host: Host,
     name: Entity<TextField>,
     /// Whether the name is the user's: otherwise it follows the system.
     named: bool,
@@ -53,6 +62,11 @@ enum Allowed {
     Yes,
 }
 
+enum New {
+    Linux(machine::NewMachine),
+    Whole(computer::NewComputer),
+}
+
 struct Going {
     name: String,
     /// The system it gets, such as `Ubuntu 26.04`.
@@ -66,6 +80,7 @@ impl EventEmitter<FormEvent> for NewMachine {}
 impl Form for NewMachine {
     fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let distro = &DISTROS[0];
+        let host = hidecore_platform::detect();
         let snapshot = store.read(cx).snapshot();
         let config = config(snapshot);
         let free = machines::free_name(distro.id, snapshot);
@@ -75,6 +90,9 @@ impl Form for NewMachine {
             store,
             distro,
             release: distro.releases[0],
+            whole: false,
+            has: computers::choices(host.cpus),
+            host,
             name,
             named: false,
             editor: cx.new(|_| ChoicesEditor::new(Choices::of_a_new_one(), config)),
@@ -114,6 +132,13 @@ impl Form for NewMachine {
     }
 }
 
+impl Chooses for NewMachine {
+    fn change(&mut self, change: impl FnOnce(&mut computer::Choices), cx: &mut Context<Self>) {
+        change(&mut self.has);
+        cx.notify();
+    }
+}
+
 impl NewMachine {
     fn on_name(
         &mut self,
@@ -140,12 +165,15 @@ impl NewMachine {
         }
     }
 
-    fn choose_distro(&mut self, distro: &'static Distro, cx: &mut Context<Self>) {
-        self.distro = distro;
-        self.release = distro.releases[0];
+    fn choose_system(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.whole = id == HIDEOS;
+        if let Some(distro) = DISTROS.iter().find(|distro| distro.id == id) {
+            self.distro = distro;
+            self.release = distro.releases[0];
+        }
         self.problem = None;
         if !self.named {
-            let free = machines::free_name(distro.id, self.store.read(cx).snapshot());
+            let free = machines::free_name(id, self.store.read(cx).snapshot());
             self.name.update(cx, |name, cx| name.set_text(&free, cx));
         }
         cx.notify();
@@ -156,10 +184,14 @@ impl NewMachine {
             return;
         }
         let name = self.name.read(cx).text().trim().to_owned();
-        let asked = format!("{}:{}", self.distro.id, self.release);
-        let choices = self.editor.read(cx).choices().clone();
-        let home = std::env::home_dir().unwrap_or_default();
-        let new = machines::new(&name, Some(&asked), choices, &home);
+        let new = if self.whole {
+            computers::new(&name, self.has.clone()).map(New::Whole)
+        } else {
+            let asked = format!("{}:{}", self.distro.id, self.release);
+            let choices = self.editor.read(cx).choices().clone();
+            let home = std::env::home_dir().unwrap_or_default();
+            machines::new(&name, Some(&asked), choices, &home).map(New::Linux)
+        };
         let new = match new {
             Ok(new) => new,
             Err(error) => {
@@ -172,9 +204,23 @@ impl NewMachine {
             return;
         };
         let (tell, mut told) = mpsc::unbounded();
-        let making = live.make_machine(new, move |news| {
+        let tell = move |news| {
             let _ = tell.unbounded_send(news);
-        });
+        };
+        let (making, system, steps) = match new {
+            New::Linux(new) => {
+                let system = format!("{} {}", self.distro.title_here(), self.release);
+                (live.make_machine(new, tell), system, STEPS.to_vec())
+            }
+            New::Whole(new) => {
+                let system = new.kept.title();
+                (
+                    live.make_computer(new, tell),
+                    system,
+                    computer::STEPS.to_vec(),
+                )
+            }
+        };
         let follow = cx.spawn(async move |this, cx| {
             while let Some(news) = told.next().await {
                 if this.update(cx, |this, cx| this.heard(news, cx)).is_err() {
@@ -185,8 +231,8 @@ impl NewMachine {
         (self.problem, self.failed) = (None, false);
         self.going = Some(Going {
             name,
-            system: format!("{} {}", self.distro.title_here(), self.release),
-            steps: Steps::new(STEPS.to_vec()),
+            system,
+            steps: Steps::new(steps),
             _making: (making, follow),
         });
         cx.notify();
@@ -327,18 +373,17 @@ impl NewMachine {
         let distros: Vec<_> = DISTROS
             .iter()
             .map(|distro| (distro.id, distro.title_here()))
+            .chain(computer::feed().map(|_| (HIDEOS, "hideOS")))
             .collect();
         let choose = {
             let this = this.clone();
             move |id: &'static str, cx: &mut App| {
-                let distro = DISTROS.iter().find(|distro| distro.id == id);
-                if let Some(distro) = distro {
-                    let _ = this.update(cx, |this, cx| this.choose_distro(distro, cx));
-                }
+                let _ = this.update(cx, |this, cx| this.choose_system(id, cx));
             }
         };
-        let system = segmented("System", &distros, self.distro.id, choose, colors);
-        let release = (self.distro.releases.len() > 1).then(|| {
+        let chosen = if self.whole { HIDEOS } else { self.distro.id };
+        let system = segmented("System", &distros, chosen, choose, colors);
+        let release = (!self.whole && self.distro.releases.len() > 1).then(|| {
             let releases: Vec<_> = self
                 .distro
                 .releases
@@ -357,14 +402,21 @@ impl NewMachine {
         let form = [
             group("System", colors)
                 .child(div().flex().child(system))
-                .children(release.map(|release| div().flex().child(release))),
+                .children(release.map(|release| div().flex().child(release)))
+                .children(self.whole.then(|| {
+                    let text = div().text_xs().text_color(colors.muted);
+                    text.child(computers::WHOLE)
+                })),
             group("Name", colors).child(self.name.clone()).child(
                 div()
                     .text_xs()
                     .text_color(colors.muted)
                     .child("Also its host name: small letters, digits and dashes."),
             ),
-            div().child(self.editor.clone()),
+            match self.whole {
+                true => render_choices(&self.has, &self.host, cx),
+                false => div().child(self.editor.clone()),
+            },
         ];
         let groups = allow.into_iter().chain(form).collect();
         let make = (self.allowed == Allowed::Yes).then(|| {

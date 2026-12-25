@@ -72,6 +72,10 @@ pub enum ClientMessage {
     NewMachine {
         machine: NewMachine,
     },
+    /// Makes a whole computer, as [`Self::NewMachine`] makes a machine.
+    NewComputer {
+        computer: computer::NewComputer,
+    },
     StartMachine {
         name: String,
     },

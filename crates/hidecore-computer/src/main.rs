@@ -3,6 +3,8 @@
 //! ([`hidecore_core::computer`]). It outlives the daemon, which finds it again.
 
 #[cfg(target_os = "macos")]
+mod install;
+#[cfg(target_os = "macos")]
 mod run;
 
 #[cfg(target_os = "macos")]

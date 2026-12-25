@@ -9,6 +9,7 @@
 //! | [`SETTINGS`] | what it is and what was chosen for it: [`Kept`] |
 //! | [`DISK`] | its disk |
 //! | [`ENDED`] | how it ended the last time: [`Ended`] |
+//! | [`INSTALLER`] | the installer of its system, for as long as that is not installed |
 //!
 //! Its program keeps the rest there. The two talk on a socket, in the frames of
 //! [`crate::protocol`]: the daemon sends an [`Order`], and the program a [`Now`] at once and
@@ -25,6 +26,35 @@ use crate::paths::Paths;
 pub const SETTINGS: &str = "computer.json";
 pub const DISK: &str = "disk.img";
 pub const ENDED: &str = "ended.json";
+pub const INSTALLER: &str = "installer.img";
+
+/// Bytes of a new one's disk. It takes only what is on it.
+pub const DISK_SIZE: u64 = 64 << 30;
+
+/// The steps one is made in, in order, as [`crate::machine::Progress::Step`] tells them. The
+/// last is the first start, which who asked for it asks for.
+pub const STEPS: [&str; 3] = ["Getting the system", "Installing it", "Starting it"];
+
+/// Where hideOS says which installer there is: `None` for as long as it publishes none.
+const HIDEOS: Option<&str> = None;
+
+/// The address that says which installer there is, if this computer can have hideOS. Another
+/// one can be named in `HIDECORE_HIDEOS`, to try an image.
+pub fn feed() -> Option<String> {
+    if !cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        return None;
+    }
+    let named = std::env::var("HIDECORE_HIDEOS").ok();
+    named.or_else(|| HIDEOS.map(str::to_owned))
+}
+
+/// One to make.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewComputer {
+    pub name: String,
+    #[serde(flatten)]
+    pub kept: Kept,
+}
 
 /// What the user chooses for one. It counts from its next start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +77,13 @@ pub struct Kept {
     pub choices: Choices,
 }
 
+impl Kept {
+    /// What people call it: `hideOS Workstation`.
+    pub fn title(&self) -> String {
+        title(&self.system, &self.edition)
+    }
+}
+
 /// How one is, as its program says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -59,6 +96,9 @@ pub struct Now {
     pub leaving: bool,
     /// It was asked to turn off, and did not.
     pub stays_on: bool,
+    /// Its system is being installed, and so much of 100 is done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installing: Option<u8>,
 }
 
 /// One, as clients see it.

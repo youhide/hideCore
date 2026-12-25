@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use ureq::Agent;
 use ureq::http::header::{CONTENT_RANGE, RANGE};
@@ -26,7 +27,7 @@ const TRIES: u32 = 6;
 const PIECE: usize = 64 * 1024;
 
 /// One that can be fetched: a disk image, packed with Zstandard.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Image {
     pub url: String,
     /// Bytes to fetch.
@@ -36,6 +37,41 @@ pub struct Image {
     /// Bytes of the image.
     pub size: u64,
     pub sha256: String,
+}
+
+/// What is published at a feed: a system's installer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Published {
+    pub version: String,
+    /// As Rust calls it, such as `x86_64`.
+    pub architecture: String,
+    #[serde(flatten)]
+    pub image: Image,
+}
+
+/// Asks `feed` what there is.
+pub fn published(feed: &str) -> io::Result<Published> {
+    let failed = |error: &dyn std::fmt::Display| {
+        io::Error::other(format!("cannot ask which version there is: {error}"))
+    };
+    let mut answer = agent(feed)
+        .get(feed)
+        .call()
+        .map_err(|error| failed(&error))?;
+    let status = answer.status();
+    if !status.is_success() {
+        return Err(failed(&format!("the server answered {status}")));
+    }
+    let text = answer.body_mut().read_to_string();
+    let text = text.map_err(|error| failed(&error))?;
+    let mut published: Published = serde_json::from_str(&text).map_err(|error| failed(&error))?;
+    // It may be beside the feed.
+    let url = &mut published.image.url;
+    if !url.contains("://") {
+        let beside = feed.rsplit_once('/').map_or(feed, |(folder, _)| folder);
+        *url = format!("{beside}/{url}");
+    }
+    Ok(published)
 }
 
 /// Fetches `image` to `file`, and makes sure that it is what was published: nothing is left
@@ -301,6 +337,26 @@ mod tests {
         assert!(told.is_sorted());
         let on_disk = fs::metadata(&file).unwrap().blocks() * 512;
         assert!(on_disk < 2 * 1024 * 1024, "the hole takes room: {on_disk}");
+    }
+
+    #[test]
+    fn a_feed_says_what_there_is() {
+        let server = Server::start();
+        let (system, image) = publish(&server);
+        let feed = format!("{}/hideos.json", server.address);
+        let text = serde_json::json!({
+            "version": "0.5.0", "architecture": "x86_64", "edition": "workstation",
+            "url": "image", "packed": image.packed, "packed_sha256": image.packed_sha256,
+            "size": image.size, "sha256": image.sha256,
+        });
+        server.serve("/hideos.json", 200, text.to_string().into_bytes());
+        let found = published(&feed).unwrap();
+        assert_eq!((&*found.version, &found.image), ("0.5.0", &image));
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("system.img");
+        get(&found.image, &file, &mut |_| {}).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), system);
+        assert!(published(&format!("{}/none", server.address)).is_err());
     }
 
     #[test]

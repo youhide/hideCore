@@ -26,6 +26,7 @@ fn main() -> Result<(), String> {
             sync: DiskSync::Fsync,
         }],
         shares: Vec::new(),
+        ports: Vec::new(),
         folder: folder.into(),
         screen: (1440, 900),
         is_sharp,
