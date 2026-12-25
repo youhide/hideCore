@@ -199,8 +199,12 @@ With the daemon, the app and the command line, on the same Mac and with a copy o
   tried.
 - It cannot be deleted while it is on.
 
-Not tried with it: turning off from a session, an update of hideCore with a machine on, `hidecore leave` and `delete`
-with one on.
+- The daemon ended and the whole app was put in the place of another, as an update does: the machine went on in the same
+  program, and the new daemon found it.
+- `hidecore leave` asked it to turn off, waited a minute and a half and said that it is still on, which is right for that
+  image. `hidecore delete` ended it, and nothing of it was left.
+
+Not tried with it: turning off from a session.
 
 ## What it changes
 
