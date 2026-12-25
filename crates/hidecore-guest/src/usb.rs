@@ -7,7 +7,7 @@
 use std::fs;
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -83,13 +83,28 @@ impl Device {
         let looking = async {
             loop {
                 if let Some(file) = self.file(Path::new(CONTROLLER)) {
-                    break file;
+                    match for_all(&Path::new("/dev").join(&file)) {
+                        Ok(true) => break Ok(file),
+                        Ok(false) => {}
+                        // The kernel says that there is a port before it makes the port's file.
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            break Err(io::Error::new(
+                                error.kind(),
+                                format!("USB: {file}: {error}"),
+                            ));
+                        }
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        let Ok(file) = tokio::time::timeout(PATIENCE, looking).await else {
-            return io::Error::other(format!("USB: Linux made no serial port of {link}"));
+        let file = match tokio::time::timeout(PATIENCE, looking).await {
+            Ok(Ok(file)) => file,
+            Ok(Err(error)) => return error,
+            Err(_) => {
+                return io::Error::other(format!("USB: Linux made no serial port of {link}"));
+            }
         };
         match Link::new(&self.link, &file) {
             Ok(_link) => {
@@ -113,6 +128,25 @@ impl Device {
         });
         files.next()
     }
+}
+
+/// The group of serial ports on Debian, Ubuntu and Alpine.
+const DIALOUT: u32 = 20;
+
+/// Lets every user open it, also the ordinary one of a container, as Docker gives a container's
+/// file the owner and the rights of ours. The user gave the port to Linux for that, and who runs
+/// containers here could make themselves root anyway.
+///
+/// Returns whether it was so already. The kernel makes the file first and sets its rights after,
+/// so ours hold only if they are still there at the next look.
+fn for_all(file: &Path) -> io::Result<bool> {
+    let now = fs::metadata(file)?;
+    if (now.gid(), now.mode() & 0o777) == (DIALOUT, 0o666) {
+        return Ok(true);
+    }
+    std::os::unix::fs::chown(file, None, Some(DIALOUT))?;
+    fs::set_permissions(file, fs::Permissions::from_mode(0o666))?;
+    Ok(false)
 }
 
 /// A name for a file of `/dev`, until it is dropped.

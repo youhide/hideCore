@@ -78,6 +78,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serialport = { version = "4.10.1", default-features = false }
 sha2 = "0.11"
 # Only to unpack.
 zstd = { version = "0.14.6", default-features = false }

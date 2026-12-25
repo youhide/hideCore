@@ -17,6 +17,7 @@ mod computer;
 mod container;
 mod containers;
 mod daemon;
+mod devices;
 mod engine;
 mod engines;
 mod extra;
@@ -280,14 +281,14 @@ fn in_front(cx: &mut App, act: fn(&mut Window)) {
 }
 
 /// The menu bar, which names what the sidebar does next.
-fn set_menus(sidebar_shows: bool, has_cluster: bool, cx: &mut App) {
+fn set_menus(sidebar_shows: bool, there: window::Sometimes, cx: &mut App) {
     let sidebar = if sidebar_shows {
         "Hide Sidebar"
     } else {
         "Show Sidebar"
     };
     let sections = window::Section::numbered()
-        .filter(|(_, section)| has_cluster || !section.is_of_the_cluster())
+        .filter(|(_, section)| there.has(*section))
         .map(|(at, section)| MenuItem::action(section.title(), ShowSection(at)));
     cx.set_menus([
         Menu::new("hideCore").items([

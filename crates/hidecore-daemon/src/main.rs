@@ -202,7 +202,9 @@ mod run {
             data: paths.data_dir.clone(),
             disk: disk.clone(),
         });
-        let here = Arc::new(Here::new(paths.clone(), config.kubernetes.port));
+        let usb = Arc::new(usb::Ports::new(paths.clone(), config.usb.clone()));
+        tokio::spawn(usb::keep(engine.clone(), usb.clone()));
+        let here = Arc::new(Here::new(paths.clone(), config.kubernetes.port, usb));
         tokio::spawn(control::serve(
             control_socket,
             engine.clone(),
@@ -254,7 +256,6 @@ mod run {
             });
         }
         tokio::spawn(ports::forward(engine.clone(), web, for_machines, ways));
-        usb::try_made_up(&engine);
         // On Linux the containers mount the folders themselves, whose events the
         // kernel raises.
         if cfg!(not(target_os = "linux")) {

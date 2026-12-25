@@ -147,6 +147,15 @@ pub enum ClientMessage {
         /// Another one may have its name by now, and stays.
         id: String,
     },
+    /// Whether this computer's serial ports can go to Linux at all (ADR 0046).
+    WantUsb {
+        on: bool,
+    },
+    /// Gives one to Linux, now and whenever it is plugged in, or takes it back.
+    GiveDevice {
+        id: String,
+        given: bool,
+    },
     /// What the engine's disk takes of this computer, and what is in it. It wakes the engine.
     /// Answered with [`ServerMessage::Disk`].
     Disk,
@@ -300,6 +309,7 @@ mod tests {
                 config: None,
                 vm: None,
                 kubernetes: Default::default(),
+                usb: Default::default(),
             }
             .into(),
         )

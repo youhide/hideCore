@@ -46,6 +46,7 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 hidecore-update.workspace = true
 nix = { workspace = true, features = ["net"] }
+serialport = { workspace = true, features = ["usbportinfo-interface"] }
 
 [target.'cfg(windows)'.dependencies]
 hidecore-wsl.workspace = true
@@ -54,6 +55,9 @@ hidecore-wsl.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+serialport.workspace = true
 
 [lints]
 workspace = true

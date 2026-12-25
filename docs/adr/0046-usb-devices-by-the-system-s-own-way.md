@@ -229,6 +229,11 @@ Linux.
   that does not answer holds up the next.
 - **Linux says that a program has the port open by asking for the adapter's notes.** Its driver begins with that when the port is opened,
   and takes it back at the close. DTR does not tell: flashing tools lower it with the port open.
+- **A port is told apart by its serial number, and one without by where it is plugged in,** which macOS says in the name of its file. So a
+  second adapter of the same kind does not go to Linux in the place of the first, and the first has to be given again at another socket.
+  Two that say the same of themselves have two names in Linux, the second with `-2` at its end.
+- **It is opened for hideCore alone,** or two programs would each get half of what comes. What macOS has for its own ends, and ports that did
+  not come by USB, are not listed.
 - It is the first step because it asks nothing of Apple, works on Intel, and is what boards need most.
 
 ### 3. Other devices, on macOS 27 and later, by Accessory Access
@@ -244,9 +249,11 @@ Linux.
 ### 4. In Linux it has a name that stays
 
 `/dev/ttyACM0` becomes `/dev/ttyACM1` when two boards are plugged in the other way round. The agent makes the links that udev makes
-elsewhere, `/dev/serial/by-id/…`. So `--device /dev/serial/by-id/…:/dev/ttyUSB0` in a Compose file works on a Mac and on Linux alike.
+elsewhere, `/dev/serial/by-id/…`, with `-if00-port0` for the adapters that have a driver of their own there, though ours is a standard
+one. So `--device /dev/serial/by-id/…:/dev/ttyUSB0` in a Compose file works on a Mac and on Linux alike.
 
-- **A container** gets it when it asks, as with any Docker, and has to be started again after the device was unplugged.
+- **A container** gets it when it asks, as with any Docker, and has to be started again after the device was unplugged. Its ordinary user may
+  open it too: the file is open to all in the VM, since the user gave it to Linux, and who runs containers there is root anyway.
 - **A machine** gets those chosen for it on its page, and new ones while it runs. Its users may open them.
 - **While Linux has a device, the VM does not go to sleep,** and `hidecore status` names the device as the reason. A stop that the
   user asks for says which devices it takes away.
@@ -295,7 +302,8 @@ On the Intel Mac and on an M5, with a serial adapter and a board that can be spa
 2. Whether our kernel's `vhci_hcd` takes a vsock of Virtualization.framework, and does not hold up the VM's other
    connections ([ADR 0019](0019-every-stream-has-its-own-flow-control.md): a stream that nobody reads stops them all).
    *In QEMU it does, and holds up nothing. The agent now stands between the two, so what is to be tried on a Mac is the whole way:
-   `HIDECORE_TRY_USB=echo`, `endless` or `stuck` has the daemon give Linux a made-up port each time that it starts.*
+   with `HIDECORE_TRY_USB=echo`, `endless` or `stuck`, or several with commas, the daemon finds made-up ports plugged in, on any system.
+   They are given with the button or `hidecore device give`, as real ones.*
 3. Flashing and reading back a board, at 115,200 and 921,600 baud, and restarting it by DTR and RTS.
 4. The time to start with USB and without, on a Mac. *The size and the memory are measured above.*
 
@@ -320,6 +328,22 @@ dropped the device, in one of some 1,800 closings of a port with bytes on the wa
 taking back until its command is there, and held through 12,500 closings.
 
 A real port, sleep and an M5 are still to be tried.
+
+**Step 2 is built.** `[usb]` in `config.toml` has `enabled` and `given`. *Devices*, its switch in Settings and `hidecore device`
+go by it. Tried with made-up ports and with a terminal of the computer in the place of `/dev/cu.…`, never yet with an adapter:
+
+- In QEMU, on x86_64, by `guest/usb-test.sh`, through the code that opens a port, the daemon and the agent. What was written in Linux
+  arrived at 460,800 baud, and the answer came back. While Linux had the port closed, another program could open it. When another program
+  had it, or it was pulled out, Linux lost it, and the daemon knew why. A terminal has neither DTR nor RTS.
+- The pages and the command line on Fedora 45. The Linux of hideCore has no USB there, and they said so. How a port looks that Linux
+  has was seen only with an answer of the daemon's that was changed for it.
+- Two faults came up, each in one run of a few. The kernel tells of a port a moment before it makes the port's file. The agent took that
+  for an error, and gave the device up. It now waits for the file, and gives the port its name once its rights hold.
+- The other: a device goes while Linux waits for its answer, and the next one takes its place within five seconds. Linux then
+  gives up what it had asked the first, and tells the second. The adapter waited for a command that never came, and Linux for the
+  adapter, with all of its USB. The adapter now answers at once for commands from before its time. A test does this on purpose.
+
+What macOS lists, and whether the launch agent may open it, a Mac with an adapter has yet to say.
 
 ## In which order
 

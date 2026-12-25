@@ -42,7 +42,7 @@ where
         writes: VecDeque::new(),
         written: 0,
         asked: Vec::new(),
-        newest: 0,
+        numbers: None,
         early: Vec::new(),
         opening: false,
         line: None,
@@ -136,6 +136,7 @@ fn work<P: Port>(
             }
             Job::Close => {
                 is_open = false;
+                port.close();
                 continue;
             }
             Job::Set(number, new) => {
@@ -149,6 +150,11 @@ fn work<P: Port>(
             return;
         }
     }
+}
+
+/// Whether Linux gave `one` its number after `other`. The numbers begin anew at their end.
+fn is_after(one: u32, other: u32) -> bool {
+    one.wrapping_sub(other) as i32 > 0
 }
 
 struct Write {
@@ -173,8 +179,8 @@ struct Adapter<'a, L> {
     written: usize,
     /// Those that the port's thread has, with how many bytes each brought.
     asked: Vec<(u32, usize)>,
-    /// The number of the last command that was no taking back.
-    newest: u32,
+    /// The numbers of the first and the last command that was no taking back.
+    numbers: Option<(u32, u32)>,
     /// The commands that were taken back before they came, with the number of what did that.
     early: Vec<(u32, u32)>,
     /// The thread opens the port.
@@ -187,11 +193,18 @@ impl<L: AsyncRead + AsyncWrite> Adapter<'_, L> {
         let submit = match command {
             Command::Submit(submit) => submit,
             Command::Unlink { number, of } => {
+                // One that the device before this one was given, in the same place. Linux waits for
+                // this answer before it looks at a new device.
+                let is_mine = |(first, _)| !is_after(first, of);
+                if !self.numbers.is_some_and(is_mine) {
+                    wire::unlinked(&mut self.says, number, true);
+                    return Ok(());
+                }
                 // Linux numbers commands in the order in which it sends them. But it sends those that
                 // take back from a queue of their own, which may be ahead. An answer now would
                 // have it forget the command, and then the answer to that would have it drop the
                 // device: both wait until the command is there.
-                if of.wrapping_sub(self.newest) as i32 > 0 {
+                if self.numbers.is_some_and(|(_, last)| is_after(of, last)) {
                     self.early.push((of, number));
                     return self.check_waiting();
                 }
@@ -201,7 +214,7 @@ impl<L: AsyncRead + AsyncWrite> Adapter<'_, L> {
             }
         };
         let Submit { number, wants, .. } = submit;
-        self.newest = number;
+        self.numbers = Some((self.numbers.map_or(number, |(first, _)| first), number));
         if let Some(at) = self.early.iter().position(|(of, _)| *of == number) {
             let (_, by) = self.early.swap_remove(at);
             wire::unlinked(&mut self.says, by, true);

@@ -83,6 +83,9 @@ pub enum Verb {
     Resume,
     Stop,
     Restart,
+    /// A device that is plugged in goes to Linux.
+    Give,
+    TakeBack,
     Delete,
 }
 
@@ -95,6 +98,8 @@ impl Verb {
             Self::Resume => "Resume",
             Self::Stop => "Stop",
             Self::Restart => "Restart",
+            Self::Give => "Give Linux",
+            Self::TakeBack => "Take back",
             Self::Delete => "Delete",
         }
     }
@@ -104,6 +109,8 @@ impl Verb {
         match self {
             Self::Shell => "Open a Shell",
             Self::Screen => "Open Its Screen",
+            Self::Give => "Give to Linux",
+            Self::TakeBack => "Take Back",
             Self::Delete => "Delete…",
             _ => self.name(),
         }
@@ -133,6 +140,8 @@ impl Verb {
             Self::Resume => "Resuming",
             Self::Stop => "Stopping",
             Self::Restart => "Restarting",
+            Self::Give => "Giving",
+            Self::TakeBack => "Taking back",
             Self::Delete => "Deleting",
         }
     }
@@ -144,6 +153,8 @@ impl Verb {
             Self::Start | Self::Resume => Icon::Play,
             Self::Stop => Icon::Stop,
             Self::Restart => Icon::Restart,
+            Self::Give => Icon::Plus,
+            Self::TakeBack => Icon::Minus,
             Self::Delete => Icon::Trash,
         }
     }

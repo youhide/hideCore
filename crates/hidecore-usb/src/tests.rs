@@ -402,6 +402,7 @@ async fn a_command_may_be_taken_back_before_it_comes() {
 
     // Nor does it hold any number of those that never come.
     let (mut linux, served) = Linux::of(MadeUp::Stuck);
+    linux.submit(NOTES, Way::In(10), [0; 8]).await;
     for of in 0..200 {
         if linux.stream.write_all(&unlink(1, 1000 + of)).await.is_err() {
             break;
@@ -409,6 +410,18 @@ async fn a_command_may_be_taken_back_before_it_comes() {
     }
     let ended = timeout(PATIENCE, served).await.expect("it ends").unwrap();
     assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::InvalidData);
+}
+
+/// Linux gives up what it asked the device before this one, when this one has its place.
+#[tokio::test]
+async fn a_command_of_the_device_before_is_given_up_at_once() {
+    let (mut linux, _served) = Linux::of(MadeUp::Endless);
+    linux.number = 40;
+    assert!(linux.taken_back(37).await);
+    linux.submit(NOTES, Way::In(10), [0; 8]).await;
+    assert!(linux.taken_back(38).await);
+    let read = linux.submit(BYTES, Way::In(4), [0; 8]).await;
+    assert_eq!(linux.hear().await.number, read);
 }
 
 #[tokio::test]
@@ -650,6 +663,7 @@ fn it_is_named_as_linux_names_such_adapters() {
             maker: maker.to_owned(),
             name: name.to_owned(),
             serial: serial.to_owned(),
+            interface: 0,
         };
         identity.link()
     };
@@ -659,5 +673,21 @@ fn it_is_named_as_linux_names_such_adapters() {
         link(" FTDI ", "FT232R  USB UART", "A5/../0"),
         "usb-FTDI_FT232R_USB_UART_A5_.._0-if00"
     );
-    assert_eq!(link("Maker", "", ""), "usb-Maker-if00");
+    assert_eq!(link("Maker", "", ""), "usb-Maker_0002-if00");
+    // One that Linux has another driver for, and that does not say who made it.
+    let bare = Identity {
+        vendor: 0x1a86,
+        product: 0x7523,
+        maker: String::new(),
+        name: "USB Serial".to_owned(),
+        serial: String::new(),
+        interface: 0,
+    };
+    assert_eq!(bare.link(), "usb-1a86_USB_Serial-if00-port0");
+    let second = Identity {
+        vendor: 0x0403,
+        interface: 1,
+        ..bare
+    };
+    assert_eq!(second.link(), "usb-0403_USB_Serial-if01-port0");
 }

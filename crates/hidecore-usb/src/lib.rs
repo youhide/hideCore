@@ -48,6 +48,8 @@ pub struct Identity {
     pub name: String,
     /// What two of the same kind are told apart by.
     pub serial: String,
+    /// Which of the device's own functions the port is, from 0. Only its name tells.
+    pub interface: u8,
 }
 
 impl Identity {
@@ -55,7 +57,14 @@ impl Identity {
     /// Compose file does on every computer.
     pub fn link(&self) -> String {
         let mut link = String::from("usb");
-        for (before, part) in [('-', &self.maker), ('_', &self.name), ('_', &self.serial)] {
+        // As udev does, with the number of one that does not say who it is.
+        let or_number = |text: &str, number: u16| match text.trim() {
+            "" => format!("{number:04x}"),
+            text => text.to_owned(),
+        };
+        let maker = or_number(&self.maker, self.vendor);
+        let name = or_number(&self.name, self.product);
+        for (before, part) in [('-', &maker), ('_', &name), ('_', &self.serial)] {
             let part = part.trim();
             if part.is_empty() {
                 continue;
@@ -73,8 +82,23 @@ impl Identity {
                 }
             }
         }
-        link.push_str("-if00");
+        link.push_str(&format!("-if{:02}", self.interface));
+        if self.has_its_own_driver() {
+            link.push_str("-port0");
+        }
         link
+    }
+
+    /// Whether Linux has a driver for the maker's own way of being a serial port, and not only the
+    /// one for the standard way. Its ports have a number more in their names.
+    pub fn has_its_own_driver(&self) -> bool {
+        match (self.vendor, self.product) {
+            // FTDI, Silicon Labs (CP210x) and Prolific.
+            (0x0403 | 0x10c4 | 0x067b, _) => true,
+            // The CH340 and CH341. Later ones of that maker's are standard.
+            (0x1a86, 0x5523 | 0x7522 | 0x7523 | 0xe523) => true,
+            _ => false,
+        }
     }
 }
 
@@ -139,4 +163,8 @@ pub trait Port: Send + 'static {
 
     /// Holds the line down, or lets go of it.
     fn hold(&mut self, down: bool) -> io::Result<()>;
+
+    /// The program closed the port, or the opening failed, and its [`Self::Line`] is gone. It may be
+    /// opened again.
+    fn close(&mut self) {}
 }

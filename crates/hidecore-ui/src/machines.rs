@@ -258,6 +258,7 @@ impl Kind for Machines {
             Verb::Stop => Action::StopMachine(name),
             Verb::Restart => Action::RestartMachine(name),
             Verb::Delete => Action::DeleteMachine(name),
+            Verb::Give | Verb::TakeBack => unreachable!("only devices are given"),
         };
         action.into()
     }

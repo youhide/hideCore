@@ -19,6 +19,7 @@ use crate::files::{Entry, FileKind};
 use crate::live::Snapshot;
 use crate::model::{Container, ContainerState, Health, Image, Network, Port, Project, Volume};
 use crate::time::Time;
+use crate::usb;
 
 /// Bytes, as Docker writes them.
 pub struct Size(pub u64);
@@ -284,6 +285,13 @@ pub fn what_stops(snapshot: &Snapshot) -> Option<String> {
         1 => stops.push("a build".to_owned()),
         count => stops.push(format!("{count} builds")),
     }
+    // Something may be half written to it.
+    let open = snapshot
+        .usb
+        .devices
+        .iter()
+        .filter(|device| device.is_open());
+    stops.extend(open.map(|device| format!("what uses {}", usb::name(device))));
     let last = stops.pop()?;
     Some(match stops.len() {
         0 => last,

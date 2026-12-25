@@ -24,6 +24,7 @@ use hidecore_core::model::{
     Certificates, EngineState, Environment, EnvironmentKind, Https, LostPort, Status, VmUsage,
 };
 use hidecore_core::room::RoomLeft;
+use hidecore_core::usb::Usb;
 use hidecore_platform::ipc::{self, BlockingStream, Stream};
 use tokio::sync::{Mutex, RwLock, watch};
 
@@ -170,6 +171,8 @@ pub struct Engine<B: Backend> {
     pub config: std::sync::Mutex<Option<String>>,
     /// Kubernetes, on this computer and in the engine (ADR 0038).
     kubernetes: watch::Sender<Kubernetes>,
+    /// What is plugged into this computer, for Linux (ADR 0046).
+    usb: watch::Sender<Usb>,
     /// Which machines may run commands here. Without it, none.
     pub commands: OnceLock<Commands>,
     /// The whole computers (ADR 0042), where there can be any.
@@ -205,6 +208,7 @@ impl<B: Backend> Engine<B> {
             trusted: Default::default(),
             config: Default::default(),
             kubernetes: watch::Sender::default(),
+            usb: watch::Sender::default(),
             commands: OnceLock::new(),
             computers: OnceLock::new(),
         })
@@ -257,6 +261,7 @@ impl<B: Backend> Engine<B> {
             config: self.config.lock().expect("never poisoned").clone(),
             vm: None,
             kubernetes: self.kubernetes.borrow().clone(),
+            usb: self.usb.borrow().clone(),
         }
     }
 
@@ -638,6 +643,19 @@ impl<B: Backend> Engine<B> {
     /// Follows it.
     pub fn kubernetes(&self) -> watch::Receiver<Kubernetes> {
         self.kubernetes.subscribe()
+    }
+
+    pub fn note_usb(&self, change: impl FnOnce(&mut Usb)) {
+        self.usb.send_if_modified(|usb| {
+            let before = usb.clone();
+            change(usb);
+            *usb != before
+        });
+    }
+
+    /// Follows it.
+    pub fn usb(&self) -> watch::Receiver<Usb> {
+        self.usb.subscribe()
     }
 
     /// The daemon changed `config.toml` and does as it says already. If there was something
@@ -1287,6 +1305,12 @@ pub(crate) mod tests {
                 Ok(Some(
                     StreamTarget::Docker | StreamTarget::Files { .. } | StreamTarget::Volume { .. },
                 )) => break,
+                // It never looks at the adapter.
+                Ok(Some(StreamTarget::UsbSerial { .. })) => {
+                    let _ = stream.write_all(&encode(&AgentMessage::Done).expect("encodes"));
+                    let _ = std::io::copy(&mut stream, &mut std::io::sink());
+                    return;
+                }
                 Ok(Some(StreamTarget::KubernetesApi)) => {
                     return lead(stream, decoder.into_remaining(), cluster);
                 }

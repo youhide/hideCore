@@ -38,6 +38,7 @@ pub mod room;
 pub mod service;
 pub mod shared;
 pub mod subids;
+pub mod usb;
 pub mod volumes;
 pub mod wsl;
 

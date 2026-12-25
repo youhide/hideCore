@@ -336,6 +336,7 @@ impl Fake {
             config: Some(String::new()),
             vm: None,
             kubernetes: Default::default(),
+            usb: Default::default(),
             computers: Vec::new(),
             room: Default::default(),
         }

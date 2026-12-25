@@ -187,6 +187,7 @@ impl Kind for Containers {
             Verb::Stop => Action::StopContainer(id),
             Verb::Restart => Action::RestartContainer(id),
             Verb::Delete => Action::RemoveContainer(id),
+            Verb::Give | Verb::TakeBack => unreachable!("only devices are given"),
         };
         action.into()
     }

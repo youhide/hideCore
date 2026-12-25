@@ -42,6 +42,10 @@ pub enum Change {
     /// Whether they go to sleep when nobody uses them.
     MachineSleep(Option<bool>),
     Kubernetes(Option<bool>),
+    /// Whether what is plugged in can go to Linux.
+    Usb(Option<bool>),
+    /// What does, by its ID.
+    UsbGiven(Option<Vec<String>>),
     Terminal(Option<String>),
     Theme(Option<Appearance>),
     /// Whether hideCore starts when the user logs in.
@@ -108,6 +112,8 @@ impl Change {
             Self::MachineShares(paths) => (vec!["machines", "shares"], list(paths)),
             Self::MachineSleep(on) => (vec!["machines", "sleep"], value(on.map(Value::from))),
             Self::Kubernetes(on) => (vec!["kubernetes", "enabled"], value(on.map(Value::from))),
+            Self::Usb(on) => (vec!["usb", "enabled"], value(on.map(Value::from))),
+            Self::UsbGiven(ids) => (vec!["usb", "given"], list(ids)),
             Self::Terminal(name) => (
                 vec!["app", "terminal"],
                 value(name.clone().map(Value::from)),
@@ -134,6 +140,7 @@ impl Change {
         match self {
             Self::Shares(_) => config.shares.paths.clone(),
             Self::MachineShares(_) => config.machines.shares.clone(),
+            Self::UsbGiven(_) => config.usb.given.clone(),
             Self::Hybrid(project, _) => {
                 let projects = &config.hybrid.projects;
                 projects.get(project).cloned().unwrap_or_default()
