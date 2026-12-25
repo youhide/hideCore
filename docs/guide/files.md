@@ -69,6 +69,26 @@ Two things help:
 container waits for that as a program on Windows does. After a `git clone` or an install, the next command that
 reads everything takes long, and the one after it does not. Nothing is wrong, and nothing needs to be turned off.
 
+### What is different there
+
+A folder on a Windows drive keeps Windows' rules, also in a container. In a volume, and in a fast folder, all of
+this is as on Linux.
+
+- **Rights and owners do not hold.** Each file belongs to `root` and may be read, written and run by all, whatever
+  `chmod` and `chown` say. PostgreSQL refuses to start on such a folder: `could not change permissions of
+  directory`. Give it a volume. MariaDB and Redis start, but are better off in one too.
+- **Names that differ only in case are one file.** `import "./Button"` finds `button.tsx` here, and fails on a
+  Linux server. A program that writes `Readme` and then `README` has written one file twice.
+- **A link that a container makes** works in containers. Windows' programs follow it only if it leads to
+  something that is there, in the same folder or below. At one with `..` in it, Git for Windows stops with
+  `Function not implemented`: add it with Git in a container.
+- **A file that a Windows program holds open** may be `Permission denied` for a container that replaces or deletes
+  it. Close the program, or its preview of the file.
+- **There are no sockets and no named pipes** in it. Let a program put its socket in `/tmp` or `/run`.
+
+`node_modules` and `.venv` belong to the system that filled them. What a container installed does not run on
+Windows, nor the other way round: install again when you change sides, or keep one of them in a volume.
+
 ## Fast folders
 
 Generated folders such as `node_modules`, `target` or `.venv` have thousands of small files. hideCore can
