@@ -24,7 +24,7 @@ const FORM: &str = "form";
 
 /// What a picture shows: its name, the section, what is open in it, and for how long
 /// to look before.
-const PICTURES: [(&str, Section, Option<&str>, u64); 11] = [
+const PICTURES: [(&str, Section, Option<&str>, u64); 13] = [
     ("welcome", Section::Projects, Some(WELCOME), 2),
     ("projects", Section::Projects, Some("shop"), 3),
     ("containers", Section::Containers, None, 2),
@@ -33,6 +33,9 @@ const PICTURES: [(&str, Section, Option<&str>, u64); 11] = [
     ("images", Section::Images, None, 2),
     ("volumes", Section::Volumes, None, 3),
     ("builds", Section::Builds, Some("shop-api"), 3),
+    // With an example in the cluster.
+    ("pods", Section::Pods, Some("db-0"), 4),
+    ("services", Section::Services, Some("web"), 3),
     ("machines", Section::Machines, Some("ubuntu"), 3),
     // Its curves need a while.
     ("activity", Section::Activity, None, 45),
@@ -51,6 +54,11 @@ pub fn take(window: &Window, cx: &mut Context<MainWindow>) {
             ("-light", WindowAppearance::Light),
         ] {
             for (name, section, open, seconds) in PICTURES {
+                // The cluster is asked only while a page of it shows.
+                if Section::OF_THE_CLUSTER.contains(&section) {
+                    let _ = this.update(cx, |this, cx| this.select(section, cx));
+                    wait(3, cx).await;
+                }
                 let shown = this.update_in(cx, |this, window, cx| {
                     cx.set_global(Colors::of(appearance));
                     this.show(section, open, window, cx);
@@ -147,6 +155,20 @@ impl MainWindow {
                 if let Some(id) = build.map(|build| build.id.clone()) {
                     self.here
                         .builds
+                        .update(cx, |list, cx| list.select(id, window, cx));
+                }
+            }
+            Section::Pods => {
+                let mut pods = snapshot.cluster.pods.iter();
+                if let Some(id) = pods.find(|pod| pod.name == name).map(|pod| pod.id.clone()) {
+                    self.pods.update(cx, |list, cx| list.select(id, window, cx));
+                }
+            }
+            Section::Services => {
+                let mut services = snapshot.cluster.services.iter();
+                let service = services.find(|service| service.name == name);
+                if let Some(id) = service.map(|service| service.id.clone()) {
+                    self.services
                         .update(cx, |list, cx| list.select(id, window, cx));
                 }
             }

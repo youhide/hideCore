@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Draws the pictures of the app for the website: runs two example projects and two
-# machines in the running hideCore, lets the app draw itself, and takes all of it away.
+# Draws the pictures of the app for the website: runs two example projects, two
+# machines and an example in Kubernetes in the running hideCore, lets the app draw itself, and takes all of it away.
 #
 # Usage: scripts/pictures.sh FOLDER
 #   FOLDER: where the pictures go.
-# It needs a hideCore with nothing else in it: whatever is there would be in the
+# It needs kubectl, and a hideCore with nothing else in it: whatever is there would be in the
 # pictures. CARGO_TARGET_DIR moves target/, as it does for cargo.
 set -euo pipefail
 
@@ -30,6 +30,7 @@ clean() {
             down --volumes --rmi all --timeout 1 || true
     done
     for name in ubuntu fedora; do "$hidecore" machine delete "$name" --yes || true; done
+    "$hidecore" kubernetes off --delete --yes || true
     rm -r "$work"
 }
 trap clean EXIT
@@ -40,6 +41,14 @@ done
 # A folder of its own: the settings' are the home folder, with the user's name in it.
 for name in ubuntu fedora; do
     "$hidecore" machine create "$name" --share "$work/shop" --keep-running
+done
+
+"$hidecore" kubernetes on
+kubernetes() { kubectl --context hidecore --namespace shop "$@"; }
+kubernetes create namespace shop
+kubernetes apply --filename "$work/cluster/shop.yaml"
+for what in deployment/web deployment/cache statefulset/db; do
+    kubernetes rollout status "$what" --timeout 5m
 done
 
 cargo build --manifest-path "$root/Cargo.toml" -p hidecore-ui --features pictures

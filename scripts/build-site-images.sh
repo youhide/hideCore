@@ -14,7 +14,7 @@ mkdir -p site/assets
 # Without loss they are the smaller ones, too: flat colors and text.
 # Each takes a while on one processor, and so they are made side by side.
 printf '%s\n' projects projects-light containers container run images \
-    volumes builds machines activity settings |
+    volumes builds pods machines activity settings |
     xargs -P 4 -I{} cwebp -quiet -lossless -z 9 "$folder/{}.png" -o "site/assets/{}.webp"
 # Some chats take no WebP, and none a large file.
 sips --resampleWidth 1200 "$folder/projects.png" --out site/assets/projects.png >/dev/null
