@@ -165,12 +165,18 @@ pub enum What {
     VirtualMachines,
 }
 
-/// Takes one choice as the command line has it.
 /// Makes a whole computer with hideOS, and opens its window.
 fn create_computer(client: &mut Client, paths: &Paths, name: &str) -> io::Result<()> {
     let cpus = std::thread::available_parallelism().map_or(1, NonZero::get);
     let choices = computers::choices(cpus);
     let new = computers::new(name, choices)?;
+    let status = client.status()?;
+    let machines = status.machines.iter().map(|one| &one.name);
+    let mut all = machines.chain(status.computers.iter().map(|one| &one.name));
+    if all.any(|taken| taken == name) {
+        let taken = format!("a machine called {name} exists already");
+        return Err(io::Error::other(taken));
+    }
     println!("{}", computers::takes(new.kept.choices.memory));
     let mut line = Line::default();
     let made = computers::create(client, new, |progress| line.show(&progress));
@@ -183,6 +189,7 @@ fn create_computer(client: &mut Client, paths: &Paths, name: &str) -> io::Result
     Ok(())
 }
 
+/// Takes one choice as the command line has it.
 fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> io::Result<()> {
     let words: Vec<_> = value.iter().map(String::as_str).collect();
     let on = match &*words {
@@ -395,6 +402,10 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             let machine = find(&mut client, &name)?;
             let snapshot = snapshot.unwrap_or_else(|| machines::snapshot_name(&machine.snapshots));
             check_snapshot_name(&snapshot).map_err(io::Error::other)?;
+            if machine.snapshots.iter().any(|one| one.name == snapshot) {
+                let taken = format!("{name} has a snapshot called {snapshot} already");
+                return Err(io::Error::other(taken));
+            }
             let Some(stop) = may_stop(&mut client, &machine, stop)? else {
                 println!("No snapshot was taken.");
                 return Ok(());
