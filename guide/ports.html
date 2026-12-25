@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docker ports, and containers by name on localhost · hideCore</title>
+  <meta name="description" content="Publish container ports, and open containers by name under localhost without publishing one.">
+  <link rel="canonical" href="https://hidecore.app/guide/ports.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Docker ports, and containers by name on localhost · hideCore">
+  <meta property="og:description" content="Publish container ports, and open containers by name under localhost without publishing one.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/ports.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Docker ports, and containers by name on localhost", "description": "Publish container ports, and open containers by name under localhost without publishing one.", "url": "https://hidecore.app/guide/ports.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Docker ports, and containers by name on localhost", "item": "https://hidecore.app/guide/ports.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html">Builds</a></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html" aria-current=page>Ports and names</a><ul class="sections"><li><a href="#publish-a-port">Publish a port</a></li><li><a href="#when-a-port-is-taken">When a port is taken</a></li><li><a href="#names">Names</a></li><li><a href="#see-also">See also</a></li></ul></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="ports-and-names">Ports and names</h1>
+<h2 id="publish-a-port">Publish a port<a class="anchor" href="#publish-a-port" aria-label="Link to this section">#</a></h2>
+<pre tabindex="0"><code class="language-bash">docker run -d -p 8080:80 nginx
+</code></pre>
+<p>It answers at <code>http://localhost:8080</code>, only on this computer. TCP and UDP both work.</p>
+<p>The services of <a href="kubernetes.html#reach-it-on-a-port">Kubernetes</a> can have ports here too.</p>
+<p>To let the rest of your network in, say so:</p>
+<pre tabindex="0"><code class="language-bash">docker run -d -p 0.0.0.0:8080:80 nginx
+</code></pre>
+<h2 id="when-a-port-is-taken">When a port is taken<a class="anchor" href="#when-a-port-is-taken" aria-label="Link to this section">#</a></h2>
+<p>If another program has the port, the container starts, and the port shows as <em>taken</em> in the app.
+<code>hidecore status</code> says the same. As soon as the other program lets it go, it opens here.</p>
+<p>On Linux your user cannot have ports below 1024 unless the computer allows it. This allows them from 80
+until the next restart:</p>
+<pre tabindex="0"><code class="language-bash">sudo sysctl net.ipv4.ip_unprivileged_port_start=80
+</code></pre>
+<h2 id="names">Names<a class="anchor" href="#names" aria-label="Link to this section">#</a></h2>
+<p>Each container with a web page has a name, and needs no published port. Two projects can both use
+port 3000.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Leads to</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>http://hello.hidecore.localhost</code></td>
+<td>the container <code>hello</code></td>
+</tr>
+<tr>
+<td><code>http://web.shop.hidecore.localhost</code></td>
+<td>the service <code>web</code> of the project <code>shop</code></td>
+</tr>
+<tr>
+<td><code>http://shop.hidecore.localhost</code></td>
+<td>the project <code>shop</code>, if one service has pages. With several, a page to choose from</td>
+</tr>
+<tr>
+<td><code>http://ubuntu.hidecore.localhost</code></td>
+<td>the <a href="machines.html">Linux machine</a> <code>ubuntu</code></td>
+</tr>
+<tr>
+<td><code>http://web.default.k8s.hidecore.localhost</code></td>
+<td>the <a href="kubernetes.html#open-it-in-the-browser">Kubernetes</a> service <code>web</code> in the namespace <code>default</code></td>
+</tr>
+<tr>
+<td><code>http://hidecore.localhost</code></td>
+<td>the list of all that has a name now</td>
+</tr>
+</tbody>
+</table></div>
+<p>A <code>_</code> or a dot in a container's name is a <code>-</code> here.</p>
+<p>On Linux they are on port 7080, as in <code>http://shop.hidecore.localhost:7080</code>, unless the computer lets you
+have port 80. On a Mac and on Windows they are there only if another program has port 80. The app
+always shows the address that works.</p>
+<h3 id="say-which-port-has-the-pages">Say which port has the pages<a class="anchor" href="#say-which-port-has-the-pages" aria-label="Link to this section">#</a></h3>
+<p>hideCore looks at the ports that the image exposes or that you publish. It takes 80, then 8080, then the
+only one. If it cannot tell, the page at that name lists the ports, each with an address of its own, such
+as <code>http://9001.minio.hidecore.localhost</code>.</p>
+<p>You can say it yourself with a label:</p>
+<pre tabindex="0"><code class="language-yaml">services:
+  web:
+    build: .
+    labels:
+      hidecore.http.port: 3000
+</code></pre>
+<p><code>hidecore.http.port: none</code> gives a container no name.</p>
+<h3 id="where-the-names-work">Where the names work<a class="anchor" href="#where-the-names-work" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Chrome, Edge and Firefox:</strong> everywhere.</li>
+<li><strong>Safari:</strong> not before macOS 26. It asks the system, which does not know such names there.</li>
+<li><strong><code>curl</code>:</strong> everywhere, in its current versions.</li>
+<li><strong>Other programs</strong> ask the system. A Linux with systemd-resolved knows the names, and macOS does not
+  before version 26.</li>
+<li><strong>Inside a container</strong> they do not work. There, call a service by its name, as in <code>http://api:3000</code>.</li>
+</ul>
+<p>Only this computer reaches them. Databases have no names of this kind: publish their port.</p>
+<h3 id="turn-them-off">Turn them off<a class="anchor" href="#turn-them-off" aria-label="Link to this section">#</a></h3>
+<p>Settings, <strong>Network</strong>, has a switch for <strong>Domains</strong>.</p>
+<h2 id="see-also">See also<a class="anchor" href="#see-also" aria-label="Link to this section">#</a></h2>
+<p><a href="https.html">Local HTTPS</a> puts the same names on <code>https://</code>.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="files.html"><span>Previous</span>Your files in containers</a><a class="next" rel="next" href="https.html"><span>Next</span>Local HTTPS</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/ports.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

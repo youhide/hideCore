@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The hidecore command line · hideCore</title>
+  <meta name="description" content="What the hidecore command does: status, machines, shells, Kubernetes, moving from another engine, and more.">
+  <link rel="canonical" href="https://hidecore.app/guide/command-line.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="The hidecore command line · hideCore">
+  <meta property="og:description" content="What the hidecore command does: status, machines, shells, Kubernetes, moving from another engine, and more.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/command-line.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "The hidecore command line", "description": "What the hidecore command does: status, machines, shells, Kubernetes, moving from another engine, and more.", "url": "https://hidecore.app/guide/command-line.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "The hidecore command line", "item": "https://hidecore.app/guide/command-line.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html">Builds</a></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html" aria-current=page>The command line</a><ul class="sections"><li><a href="#start-stop-and-look">Start, stop and look</a></li><li><a href="#bring-images-and-volumes">Bring images and volumes</a></li><li><a href="#linux-machines">Linux machines</a></li><li><a href="#boards-and-serial-adapters">Boards and serial adapters</a></li><li><a href="#kubernetes">Kubernetes</a></li><li><a href="#remove">Remove</a></li><li><a href="#help">Help</a></li></ul></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="the-command-line">The command line</h1>
+<p>Containers are for <code>docker</code>. <code>hidecore</code> is for hideCore itself.</p>
+<p>It is there in every terminal opened after hideCore's first start. If yours does not find it, it is
+<code>~/.hidecore/bin/hidecore</code>, and on Windows <code>%LOCALAPPDATA%\Programs\hideCore\bin\hidecore.exe</code>.</p>
+<h2 id="start-stop-and-look">Start, stop and look<a class="anchor" href="#start-stop-and-look" aria-label="Link to this section">#</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hidecore start</code></td>
+<td>Starts hideCore, now and <a href="settings.html#the-app">at every login</a></td>
+</tr>
+<tr>
+<td><code>hidecore stop</code></td>
+<td>Stops it and everything in it, until the next <code>start</code></td>
+</tr>
+<tr>
+<td><code>hidecore restart</code></td>
+<td>Stops it and starts it again, with what <code>config.toml</code> holds now. If something is wrong in that file, it says so and stops nothing</td>
+</tr>
+<tr>
+<td><code>hidecore status</code></td>
+<td>Whether it runs, what runs in it, and which engine Docker commands use</td>
+</tr>
+<tr>
+<td><code>hidecore status --memory</code></td>
+<td>The same, and where the memory goes</td>
+</tr>
+<tr>
+<td><code>hidecore logs</code></td>
+<td>What hideCore wrote down. <code>--follow</code> goes on printing</td>
+</tr>
+<tr>
+<td><code>hidecore logs --vm</code></td>
+<td>What Linux and Docker wrote down. On Linux and Windows it is <code>--engine</code></td>
+</tr>
+<tr>
+<td><code>hidecore compact</code></td>
+<td>On Windows: gives back the space that hideCore's disk no longer needs, <a href="images-volumes.html#get-the-space-back">after asking</a>. hideCore stops meanwhile</td>
+</tr>
+<tr>
+<td><code>hidecore config</code></td>
+<td>Opens <a href="settings.html#the-configuration-file">config.toml</a> and checks it</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>What a stop does.</strong> <code>hidecore stop</code> ends all containers, and hideCore does not start at your next login. Closing the
+window or quitting the app stops no container. On Windows, <code>wsl --shutdown</code> ends hideCore's containers too, with
+all your distributions: the next <code>docker</code> command starts hideCore's engine again.</p>
+<p>If you stop a <code>docker compose</code> that the app runs for you, it is asked to end, and tidies up after itself. On Windows
+it ends at once, and containers that it had begun may stay. <code>docker compose down</code>, in the project's folder, removes
+them.</p>
+<h2 id="bring-images-and-volumes">Bring images and volumes<a class="anchor" href="#bring-images-and-volumes" aria-label="Link to this section">#</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hidecore migrate --from ENGINE</code></td>
+<td><a href="moving.html#copy-in-a-terminal">Copies them</a> from another engine</td>
+</tr>
+<tr>
+<td><code>… --dry-run</code></td>
+<td>Says what would be copied</td>
+</tr>
+<tr>
+<td><code>… --anonymous-volumes</code></td>
+<td>Also the volumes that Docker named by itself</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="linux-machines">Linux machines<a class="anchor" href="#linux-machines" aria-label="Link to this section">#</a></h2>
+<p><a href="machines.html">Linux machines</a> explains them.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hidecore machine create NAME</code></td>
+<td>Makes one. <code>--distro</code>, <code>--share</code>, <code>--no-share</code>, <code>--no-ports</code>, <code>--keep-running</code>, <code>--virtual-machines</code> and on Linux <code>--no-windows</code> choose</td>
+</tr>
+<tr>
+<td><code>hidecore machine allow</code></td>
+<td>On Linux, sets user IDs aside for machines, which asks for your password once</td>
+</tr>
+<tr>
+<td><code>hidecore machine list</code></td>
+<td>Those there are, their ports, and who uses them</td>
+</tr>
+<tr>
+<td><code>hidecore machine set NAME WHAT VALUE</code></td>
+<td>Changes <code>shares</code>, <code>ports</code>, <code>keep-running</code>, <code>virtual-machines</code>, <code>devices</code>, <code>commands</code> or on Linux <code>windows</code></td>
+</tr>
+<tr>
+<td><code>hidecore machine start NAME</code></td>
+<td>Starts it</td>
+</tr>
+<tr>
+<td><code>hidecore machine stop NAME</code></td>
+<td>Turns it off</td>
+</tr>
+<tr>
+<td><code>hidecore machine snapshot NAME [SNAPSHOT]</code></td>
+<td>Keeps its files as they are now. <code>--stop</code> shuts it down for that without asking, where the disk needs it</td>
+</tr>
+<tr>
+<td><code>hidecore machine snapshots NAME</code></td>
+<td>Its snapshots, when they were taken and their sizes</td>
+</tr>
+<tr>
+<td><code>hidecore machine back NAME SNAPSHOT</code></td>
+<td>Has its files be as they were then, after asking. <code>--keep</code> keeps it as it is now, too</td>
+</tr>
+<tr>
+<td><code>hidecore machine copy NAME SECOND</code></td>
+<td>Makes a second machine of it, or <code>--from</code> a snapshot</td>
+</tr>
+<tr>
+<td><code>hidecore machine forget NAME SNAPSHOT</code></td>
+<td>Deletes a snapshot, after asking</td>
+</tr>
+<tr>
+<td><code>hidecore machine delete NAME</code></td>
+<td>Deletes it and everything in it, after asking</td>
+</tr>
+<tr>
+<td><code>hidecore shell NAME</code></td>
+<td>A shell in it</td>
+</tr>
+<tr>
+<td><code>hidecore shell NAME COMMAND</code></td>
+<td>One program in it. It ends as that program does, so scripts can use it</td>
+</tr>
+<tr>
+<td><code>hidecore shell --root NAME</code></td>
+<td>The same as its <code>root</code>, with or without a command</td>
+</tr>
+<tr>
+<td><code>hidecore ssh setup</code></td>
+<td>Lets <code>ssh</code> reach machines as <code>NAME.hidecore</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="boards-and-serial-adapters">Boards and serial adapters<a class="anchor" href="#boards-and-serial-adapters" aria-label="Link to this section">#</a></h2>
+<p>On a Mac. See <a href="devices.html">Boards and serial adapters</a>.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hidecore device on</code></td>
+<td>Lets serial ports go to Linux. <code>off</code> keeps all of them here again</td>
+</tr>
+<tr>
+<td><code>hidecore device list</code></td>
+<td>What is plugged in, who has it, and its names here and in Linux</td>
+</tr>
+<tr>
+<td><code>hidecore device give DEVICE</code></td>
+<td>Gives one to Linux, now and whenever it is plugged in</td>
+</tr>
+<tr>
+<td><code>hidecore device take DEVICE</code></td>
+<td>Takes it back</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="kubernetes">Kubernetes<a class="anchor" href="#kubernetes" aria-label="Link to this section">#</a></h2>
+<p><a href="kubernetes.html">Kubernetes</a> explains it.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hidecore kubernetes on</code></td>
+<td>Turns it on. The first time downloads it</td>
+</tr>
+<tr>
+<td><code>hidecore kubernetes status</code></td>
+<td>Whether it is on, its pods, where its services answer, and how much room it takes</td>
+</tr>
+<tr>
+<td><code>hidecore kubernetes off</code></td>
+<td>Turns it off, and keeps the cluster and its volumes</td>
+</tr>
+<tr>
+<td><code>hidecore kubernetes off --delete</code></td>
+<td>Deletes them too, after asking</td>
+</tr>
+<tr>
+<td><code>hidecore kubernetes delete</code></td>
+<td>The same, for a cluster that is off</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>--yes</code> answers what they ask.</p>
+<h2 id="remove">Remove<a class="anchor" href="#remove" aria-label="Link to this section">#</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hidecore delete</code></td>
+<td>Deletes every container, image, volume and machine, and the Kubernetes cluster, after asking. The settings stay</td>
+</tr>
+<tr>
+<td><code>hidecore leave</code></td>
+<td>Before you remove the program: stops it and takes its context out of Docker</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="removing.html">Removing hideCore</a> says when to use which.</p>
+<h2 id="help">Help<a class="anchor" href="#help" aria-label="Link to this section">#</a></h2>
+<p><code>hidecore help</code>, and <code>--help</code> after any command.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="settings.html"><span>Previous</span>Settings</a><a class="next" rel="next" href="updates.html"><span>Next</span>Updates</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/command-line.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

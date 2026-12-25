@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fix Docker, container and port problems · hideCore</title>
+  <meta name="description" content="What to do when hideCore does not start, docker does not find the engine, or a container, a port or a folder does not work.">
+  <link rel="canonical" href="https://hidecore.app/guide/troubleshooting.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Fix Docker, container and port problems · hideCore">
+  <meta property="og:description" content="What to do when hideCore does not start, docker does not find the engine, or a container, a port or a folder does not work.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/troubleshooting.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Fix Docker, container and port problems", "description": "What to do when hideCore does not start, docker does not find the engine, or a container, a port or a folder does not work.", "url": "https://hidecore.app/guide/troubleshooting.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Fix Docker, container and port problems", "item": "https://hidecore.app/guide/troubleshooting.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html">Builds</a></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html" aria-current=page>When something fails</a><ul class="sections"><li><a href="#command-not-found-docker">command not found: docker</a></li><li><a href="#docker-says-it-cannot-connect">Docker says it cannot connect</a></li><li><a href="#docker-pull-says-error-getting-credentials">docker pull says "error getting credentials"</a></li><li><a href="#docker-login-says-no-keyring-is-open-here">docker login says "no keyring is open here"</a></li><li><a href="#a-registrys-password-is-in-configjson">A registry's password is in config.json</a></li><li><a href="#my-containers-or-images-are-gone">My containers or images are gone</a></li><li><a href="#certificate-signed-by-unknown-authority">Certificate signed by unknown authority</a></li><li><a href="#no-space-left-on-device">No space left on device</a></li><li><a href="#this-computers-disk-has-less-than-3-gb-left">"This computer's disk has less than 3 GB left"</a></li><li><a href="#hidecore-does-not-start">hideCore does not start</a></li><li><a href="#on-linux-hidecore-does-not-start-again-after-a-crash">On Linux hideCore does not start again after a crash</a></li><li><a href="#a-container-hangs-when-it-starts">A container hangs when it starts</a></li><li><a href="#a-container-says-exec-format-error">A container says "exec format error"</a></li><li><a href="#a-script-is-there-and-no-such-file-or-directory">A script is there, and "no such file or directory"</a></li><li><a href="#a-mounted-folder-is-empty-or-not-found">A mounted folder is empty, or not found</a></li><li><a href="#permission-denied-in-a-project-from-a-wsl-distribution">"Permission denied" in a project from a WSL distribution</a></li><li><a href="#a-port-does-not-answer">A port does not answer</a></li><li><a href="#a-name-does-not-open">A name does not open</a></li><li><a href="#the-browser-does-not-reload-when-i-save">The browser does not reload when I save</a></li><li><a href="#it-is-slow-on-windows">It is slow on Windows</a></li><li><a href="#my-containers-stopped-on-linux-when-i-logged-out">My containers stopped on Linux when I logged out</a></li><li><a href="#it-takes-too-much-memory">It takes too much memory</a></li><li><a href="#tell-us">Tell us</a></li></ul></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="when-something-fails">When something fails</h1>
+<p>Begin with this. It says whether hideCore runs, what is wrong with a port or a certificate, and which engine
+your Docker commands use:</p>
+<pre tabindex="0"><code class="language-bash">hidecore status
+</code></pre>
+<h2 id="command-not-found-docker">command not found: docker<a class="anchor" href="#command-not-found-docker" aria-label="Link to this section">#</a></h2>
+<p>Open a new terminal: those that were open before hideCore's first start do not know the command yet. In tmux
+that is a new server: <code>tmux kill-server</code> ends the old one, with all that runs in it.</p>
+<p>If a new terminal does not know it either, open hideCore's Welcome page. It says so when terminals find no
+docker command, and <strong>Add It to Terminals</strong> writes the line that is missing in your shell's startup file. hideCore
+writes it by itself only once: something may have taken it out since, as when that file comes back from a repository
+of your own. For a shell other than zsh, bash and fish, add it yourself:</p>
+<pre tabindex="0"><code class="language-bash">export PATH=&quot;$PATH:$HOME/.hidecore/bin&quot;
+</code></pre>
+<p>On Windows, a new terminal also has to come from a window that was opened after the installation. If in doubt, log out
+and in again.</p>
+<h2 id="docker-says-it-cannot-connect">Docker says it cannot connect<a class="anchor" href="#docker-says-it-cannot-connect" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>Is it hideCore that Docker asks?</strong> <strong>Settings</strong>, <strong>Docker</strong> says so, and <strong>Use hideCore</strong> changes it. In a
+  terminal, <code>docker context ls</code> marks the engine in use, and <code>docker context use hidecore</code> chooses hideCore.</li>
+<li><strong>Is <code>DOCKER_HOST</code> set?</strong> Then Docker ignores the context. <code>unset DOCKER_HOST</code>, and take it out of your
+  shell's settings.</li>
+<li><strong>Does hideCore run?</strong> Open the app, or run <code>hidecore start</code>: it starts, or says why it cannot.</li>
+</ul>
+<h2 id="docker-pull-says-error-getting-credentials">docker pull says "error getting credentials"<a class="anchor" href="#docker-pull-says-error-getting-credentials" aria-label="Link to this section">#</a></h2>
+<p>Another engine kept registry passwords with a program of its own. It took the program along when it was
+removed, and left its name in Docker's settings: even public images fail. hideCore brings what is missing,
+on a Mac since 0.4.0 and on Linux since 0.5.0, so update it and open a new terminal.</p>
+<p>If the message stays, the <code>docker</code> in your terminal is not the one that hideCore brings, or the settings name
+another program. Take the line with <code>"credsStore"</code> out of <code>~/.docker/config.json</code>, and log in again to the
+registries that you use.</p>
+<h2 id="docker-login-says-no-keyring-is-open-here">docker login says "no keyring is open here"<a class="anchor" href="#docker-login-says-no-keyring-is-open-here" aria-label="Link to this section">#</a></h2>
+<p>Docker's settings ask for the desktop's keyring, and this session has none, as over <code>ssh</code>. Log in from the
+desktop, or take the line with <code>"credsStore"</code> out of <code>~/.docker/config.json</code>: Docker then keeps the password in
+that file.</p>
+<h2 id="a-registrys-password-is-in-configjson">A registry's password is in config.json<a class="anchor" href="#a-registrys-password-is-in-configjson" aria-label="Link to this section">#</a></h2>
+<p>Look for a line with <code>"auth"</code> in <code>~/.docker/config.json</code>. Up to 0.5.0, <code>docker login</code> could write the password there
+after hideCore was turned off with <code>hidecore leave</code>, or removed, and turned on again. From 0.5.1 on it goes to the
+keychain or the keyring. One that is in the file stays there until you log out and in again:</p>
+<pre tabindex="0"><code class="language-bash">docker logout REGISTRY
+docker login REGISTRY
+</code></pre>
+<h2 id="my-containers-or-images-are-gone">My containers or images are gone<a class="anchor" href="#my-containers-or-images-are-gone" aria-label="Link to this section">#</a></h2>
+<p>You are probably looking at another engine. Each has its own. See <code>docker context ls</code>, and
+<a href="moving.html#run-both">how to run both</a>.</p>
+<h2 id="certificate-signed-by-unknown-authority">Certificate signed by unknown authority<a class="anchor" href="#certificate-signed-by-unknown-authority" aria-label="Link to this section">#</a></h2>
+<p>Your network opens encrypted connections on their way, as many companies' do, or your registry has a
+certificate that not everybody knows.</p>
+<p><strong>When Docker gets an image or builds one:</strong> add the certificate to your computer, and then restart hideCore.</p>
+<ul>
+<li>On a Mac: open it in Keychain Access, and under <strong>Trust</strong> choose <strong>Always Trust</strong>.</li>
+<li>On Debian and Ubuntu: copy it to <code>/usr/local/share/ca-certificates/</code>, with a name that ends in <code>.crt</code>, and
+  run <code>sudo update-ca-certificates</code>.</li>
+<li>On Fedora: copy it to <code>/etc/pki/ca-trust/source/anchors/</code>, and run <code>sudo update-ca-trust</code>.</li>
+<li>On Windows: open it, press <strong>Install Certificate</strong>, and put it in <strong>Trusted Root Certification Authorities</strong>.</li>
+<li>For one registry only: save it as <code>~/.docker/certs.d/registry.example.com:5000/ca.crt</code>, with your
+  registry's name.</li>
+</ul>
+<pre tabindex="0"><code class="language-bash">hidecore restart
+</code></pre>
+<p><code>hidecore status</code> names the certificates that count.</p>
+<p><strong>When a program in a container says it,</strong> or a <code>RUN</code> in a build: containers have only the certificates of
+their image. In a Dockerfile from Debian or Ubuntu:</p>
+<pre tabindex="0"><code class="language-dockerfile">COPY company.crt /usr/local/share/ca-certificates/
+RUN apt-get update &amp;&amp; apt-get install -y ca-certificates &amp;&amp; update-ca-certificates
+</code></pre>
+<h2 id="no-space-left-on-device">No space left on device<a class="anchor" href="#no-space-left-on-device" aria-label="Link to this section">#</a></h2>
+<p>On a Mac hideCore's disk is full. Delete <a href="images-volumes.html#delete-them">what nothing uses</a>, or raise
+<strong>Disk</strong> in Settings and press <strong>Apply</strong>: what is there stays.</p>
+<h2 id="this-computers-disk-has-less-than-3-gb-left">"This computer's disk has less than 3 GB left"<a class="anchor" href="#this-computers-disk-has-less-than-3-gb-left" aria-label="Link to this section">#</a></h2>
+<p>hideCore's disk grows on your computer's. Make room before that one is full: delete
+<a href="images-volumes.html#delete-them">what nothing uses</a>, or files of your own.</p>
+<p>On a Mac and on Windows, with next to no room left, containers and machines stand still, so that they lose nothing.
+They go on by themselves once there is room: 1 GB on a Mac, 2 GB on Windows. Until then <code>docker</code> answers with the
+reason, so free the space outside hideCore.</p>
+<p>If other programs fill the drive to the end, Windows takes hideCore's disk away, and hideCore then says that WSL
+cannot open it. Free some space on that drive and restart the computer. <code>wsl --shutdown</code> in a terminal does it too, and ends all that runs in WSL,
+your other distributions included.</p>
+<h2 id="hidecore-does-not-start">hideCore does not start<a class="anchor" href="#hidecore-does-not-start" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>On a Mac it asks to be allowed.</strong> In System Settings, General, Login Items, allow hideCore. Then start it
+  again.</li>
+<li><strong>A mistake in the settings.</strong> The app and <code>hidecore status</code> name the line and what is wrong with it.
+  <code>hidecore config</code> opens the file.</li>
+<li><strong>On Windows, WSL is missing or too old.</strong> hideCore says which. <code>wsl --install --no-distribution</code>, in a terminal as
+  administrator, installs it, and the computer has to restart. <code>wsl --update</code> brings a newer one.</li>
+<li><strong>On Linux, a problem with namespaces or IDs.</strong> See <a href="install.html#what-linux-needs">what Linux needs</a>. On
+  Ubuntu an AppImage needs the password it asks for once.</li>
+<li><strong>Something else.</strong> <code>hidecore logs</code> has the reason, near the end. <code>hidecore logs --vm</code> has what Linux and
+  Docker said.</li>
+</ul>
+<h2 id="on-linux-hidecore-does-not-start-again-after-a-crash">On Linux hideCore does not start again after a crash<a class="anchor" href="#on-linux-hidecore-does-not-start-again-after-a-crash" aria-label="Link to this section">#</a></h2>
+<p><code>hidecore start</code> says "Job for hidecore.service failed", and <code>systemctl --user status hidecore</code> says "Device or
+resource busy". This happened up to version 0.4.0, if a Linux machine ran at the time of the crash and your
+systemd is older than 258 (<code>systemctl --version</code>). Your containers, volumes and machines are still there.</p>
+<p><a href="updates.html">Update hideCore</a> and start it again: since 0.4.1 <code>hidecore start</code> frees itself, and the next crash
+does not hold it.</p>
+<p>If you cannot update now, this frees it too:</p>
+<pre tabindex="0"><code class="language-bash">systemctl --user stop hidecore
+sudo find /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/hidecore.service/box -depth -type d -exec rmdir {} +
+systemctl --user reset-failed hidecore
+hidecore start
+</code></pre>
+<p>The second line removes what the machine left with the system's process groups. It removes only empty ones, so it
+ends no program and deletes none of your files.</p>
+<h2 id="a-container-hangs-when-it-starts">A container hangs when it starts<a class="anchor" href="#a-container-hangs-when-it-starts" aria-label="Link to this section">#</a></h2>
+<p>On a Mac, look for a question from macOS on the screen: it asks before hideCore reads a folder on another
+disk, or in Documents, Desktop or Downloads. The container waits for the answer. macOS shows one such
+question at a time, so one from another app can be in front.</p>
+<p>If you said no, allow it in System Settings, Privacy &amp; Security, Files and Folders.</p>
+<h2 id="a-container-says-exec-format-error">A container says "exec format error"<a class="anchor" href="#a-container-says-exec-format-error" aria-label="Link to this section">#</a></h2>
+<p>Its image is for another processor. <code>docker image inspect --format '{{.Architecture}}' IMAGE</code> says for which.</p>
+<ul>
+<li><code>amd64</code> or <code>arm64</code>: both run on every computer, but on a Linux older than 6.7 that takes one package. See
+  <a href="processors.html">images for another processor</a>.</li>
+<li><code>arm</code>, <code>s390x</code>, <code>riscv64</code> and the like: hideCore does not run it. Look for an image for <code>amd64</code> or
+  <code>arm64</code>.</li>
+</ul>
+<h2 id="a-script-is-there-and-no-such-file-or-directory">A script is there, and "no such file or directory"<a class="anchor" href="#a-script-is-there-and-no-such-file-or-directory" aria-label="Link to this section">#</a></h2>
+<p><code>exec /run.sh: no such file or directory</code> for a file that is there: it has Windows' line endings, and Linux
+takes their extra character for a part of the name <code>sh</code>. Git for Windows puts them in when it checks a project
+out. For the same reason <code>git status</code> in a container may say that every file has changed. This line in the
+project's <code>.gitattributes</code> keeps Linux' endings on every computer:</p>
+<pre tabindex="0"><code class="language-text">* text=auto eol=lf
+</code></pre>
+<p>Then check the project out again, on Windows. This throws away what you have not committed, so commit first:</p>
+<pre tabindex="0"><code class="language-powershell">git rm --cached -r . -q
+git reset --hard
+</code></pre>
+<h2 id="a-mounted-folder-is-empty-or-not-found">A mounted folder is empty, or not found<a class="anchor" href="#a-mounted-folder-is-empty-or-not-found" aria-label="Link to this section">#</a></h2>
+<ul>
+<li>The folder may not be <a href="files.html#which-folders-can-be-mounted">shared</a>. Add it in Settings. On Windows only your user
+  folder is, to begin with: nothing on <code>D:</code>.</li>
+<li>It may be a <a href="files.html#fast-folders">fast folder</a>: containers have their own copy.</li>
+</ul>
+<h2 id="permission-denied-in-a-project-from-a-wsl-distribution">"Permission denied" in a project from a WSL distribution<a class="anchor" href="#permission-denied-in-a-project-from-a-wsl-distribution" aria-label="Link to this section">#</a></h2>
+<p>A container may read the project's files on a Windows drive, and not write them, not even as <code>root</code>. <code>ls -l</code> in it
+shows them as <code>nobody</code>'s.</p>
+<p>The files have a Linux owner, which another WSL distribution gave them: its <code>/etc/wsl.conf</code> has the option <code>metadata</code>,
+and what it writes into files counts for all distributions. Let everybody write them, in that distribution:</p>
+<pre tabindex="0"><code class="language-bash">chmod -R a+rwX /mnt/c/Users/you/project
+</code></pre>
+<p>Files that are made there later need it again. In a distribution without the option, <code>chmod</code> says nothing and changes
+nothing.</p>
+<h2 id="a-port-does-not-answer">A port does not answer<a class="anchor" href="#a-port-does-not-answer" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><code>hidecore status</code> says if another program has it, or if Linux keeps it from you.</li>
+<li>Does the server in the container listen on <code>127.0.0.1</code>? Then nothing outside the container reaches it. Tell
+  it to listen on <code>0.0.0.0</code>.</li>
+</ul>
+<p><strong>On Linux, if it answered before and stopped when many connected at once:</strong> see <code>hidecore status</code>. It says
+so when your system lets a program open too few files for that. Start the container again, and raise the
+limit in your system's settings.</p>
+<h2 id="a-name-does-not-open">A name does not open<a class="anchor" href="#a-name-does-not-open" aria-label="Link to this section">#</a></h2>
+<ul>
+<li>On Linux the address ends in <code>:7080</code>. The app shows the right one.</li>
+<li>Safari does not find the names before macOS 26. Use another browser there.</li>
+<li>A page of hideCore's that lists ports means that it cannot tell which one has the pages.
+  <a href="ports.html#say-which-port-has-the-pages">Say which</a>.</li>
+<li><code>http://hidecore.localhost</code> lists the names there are now.</li>
+</ul>
+<h2 id="the-browser-does-not-reload-when-i-save">The browser does not reload when I save<a class="anchor" href="#the-browser-does-not-reload-when-i-save" aria-label="Link to this section">#</a></h2>
+<p>The watcher in the container has to look at the mounted folder, and not at a copy in the image. Check with
+<code>docker inspect</code> or in the app, under <strong>Mounts</strong>, that your folder is there.</p>
+<p>On Windows, see also <a href="files.html#reload-on-save">what watchers do not hear</a>.</p>
+<h2 id="it-is-slow-on-windows">It is slow on Windows<a class="anchor" href="#it-is-slow-on-windows" aria-label="Link to this section">#</a></h2>
+<p>See <a href="files.html#projects-on-windows">projects on Windows</a>.</p>
+<h2 id="my-containers-stopped-on-linux-when-i-logged-out">My containers stopped on Linux when I logged out<a class="anchor" href="#my-containers-stopped-on-linux-when-i-logged-out" aria-label="Link to this section">#</a></h2>
+<p>hideCore ends with your session. <code>loginctl enable-linger</code> keeps it.</p>
+<h2 id="it-takes-too-much-memory">It takes too much memory<a class="anchor" href="#it-takes-too-much-memory" aria-label="Link to this section">#</a></h2>
+<p><code>hidecore status --memory</code> and <strong>Activity</strong> say who holds it. On a Mac, memory that containers have used goes
+back when hideCore sleeps: stop the containers you do not need. A <a href="settings.html#processors-memory-and-disk">limit</a>
+helps, too.</p>
+<h2 id="tell-us">Tell us<a class="anchor" href="#tell-us" aria-label="Link to this section">#</a></h2>
+<p>If none of this helps, <a href="https://github.com/youhide/hideCore/issues">open an issue</a> with what you did, what
+happened, your system's version and the last lines of <code>hidecore logs</code>. Read them first, and take out what is
+private.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="removing.html"><span>Previous</span>Remove hideCore</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/troubleshooting.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

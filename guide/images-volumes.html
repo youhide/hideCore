@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manage Docker images, volumes and networks · hideCore</title>
+  <meta name="description" content="Pull, tag and push Docker images, make, copy and move volumes, and get the disk space back.">
+  <link rel="canonical" href="https://hidecore.app/guide/images-volumes.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Manage Docker images, volumes and networks · hideCore">
+  <meta property="og:description" content="Pull, tag and push Docker images, make, copy and move volumes, and get the disk space back.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/images-volumes.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Manage Docker images, volumes and networks", "description": "Pull, tag and push Docker images, make, copy and move volumes, and get the disk space back.", "url": "https://hidecore.app/guide/images-volumes.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Manage Docker images, volumes and networks", "item": "https://hidecore.app/guide/images-volumes.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html" aria-current=page>Images, volumes and networks</a><ul class="sections"><li><a href="#see-what-there-is-and-who-uses-it">See what there is, and who uses it</a></li><li><a href="#pull-an-image">Pull an image</a></li><li><a href="#give-it-a-name-and-push-it">Give it a name, and push it</a></li><li><a href="#save-an-image-to-a-file">Save an image to a file</a></li><li><a href="#look-at-the-files">Look at the files</a></li><li><a href="#save-a-copy-on-your-computer">Save a copy on your computer</a></li><li><a href="#make-a-volume-or-a-copy-of-one">Make a volume, or a copy of one</a></li><li><a href="#take-a-volume-to-another-computer">Take a volume to another computer</a></li><li><a href="#delete-them">Delete them</a></li><li><a href="#make-a-network">Make a network</a></li><li><a href="#get-the-space-back">Get the space back</a></li></ul></li><li><a href="builds.html">Builds</a></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="images-volumes-and-networks">Images, volumes and networks</h1>
+<h2 id="see-what-there-is-and-who-uses-it">See what there is, and who uses it<a class="anchor" href="#see-what-there-is-and-who-uses-it" aria-label="Link to this section">#</a></h2>
+<p><strong>Images</strong> and <strong>Volumes</strong> have the size of each and the containers that use it. <strong>Networks</strong> has the same
+for networks. Its <strong>+</strong> makes one, and its line's menu connects containers to it.</p>
+<p><img loading="lazy" width="2160" height="1402" alt="The images, with their sizes and who uses them" src="../assets/images.webp" /></p>
+<h2 id="pull-an-image">Pull an image<a class="anchor" href="#pull-an-image" aria-label="Link to this section">#</a></h2>
+<p>The <strong>+</strong> of <strong>Images</strong> pulls one by its name, such as <code>nginx</code> or <code>ghcr.io/ana/shop:1</code>. Choose another
+processor if you need the image for <a href="processors.html">another computer</a>. How far it is shows beside the list, and
+<strong>Stop</strong> gives it up.</p>
+<p><strong>Pull Again…</strong>, in the menu under the right button, asks the registry whether it has a newer one. If it has, the
+name goes to that, and the one you had stays without a name until you delete it.</p>
+<p>The same menu has <strong>Run…</strong>, which opens the <a href="containers.html">form of the containers</a> with the image in it, and
+<strong>Show Container</strong>, with those that were made of it.</p>
+<h2 id="give-it-a-name-and-push-it">Give it a name, and push it<a class="anchor" href="#give-it-a-name-and-push-it" aria-label="Link to this section">#</a></h2>
+<p><strong>Tag…</strong> gives an image one more name. A name belongs to one image: if another has it, hideCore asks before it
+takes it.</p>
+<p><strong>Push…</strong> sends an image to a registry. The name says which: <code>ana/shop:1</code> goes to Docker Hub, and
+<code>ghcr.io/ana/shop:1</code> to <code>ghcr.io</code>. Before you press <strong>Push</strong>, the form says where it goes. Whoever may read it there
+can get it, and that is everybody if it is public.</p>
+<p>hideCore uses the logins that <code>docker</code> has, and never reads them itself. Without one, log in once in a terminal:</p>
+<pre tabindex="0"><code class="language-bash">docker login ghcr.io
+</code></pre>
+<p>Docker keeps the password in the keychain on a Mac, and in the desktop's keyring on Linux, if there is one and
+it is unlocked when hideCore starts. Without a keyring, as on a server, Docker keeps it in its own file,
+<code>~/.docker/config.json</code>, where whoever reads the file reads the password.</p>
+<h2 id="save-an-image-to-a-file">Save an image to a file<a class="anchor" href="#save-an-image-to-a-file" aria-label="Link to this section">#</a></h2>
+<p><strong>Save to File…</strong>, in the menu of an image, writes it with all its names to one <code>.tar</code> file. If you stop it, or it
+fails, no half file stays under the name you chose.</p>
+<p><strong>Load File…</strong>, under the list of images, takes such a file, also one of <code>docker save</code> on another computer. If a name in
+it belongs to another image here, hideCore says so and asks first.</p>
+<h2 id="look-at-the-files">Look at the files<a class="anchor" href="#look-at-the-files" aria-label="Link to this section">#</a></h2>
+<p>Open an image or a volume and press <strong>Files</strong>. You go through its folders and read text files without
+starting a container. It is only to look: nothing changes.</p>
+<p><img loading="lazy" width="2160" height="1402" alt="The volumes, with their sizes and who uses them" src="../assets/volumes.webp" /></p>
+<p>hideCore has to be awake for this. If it sleeps, press <strong>Wake It Now</strong>.</p>
+<h2 id="save-a-copy-on-your-computer">Save a copy on your computer<a class="anchor" href="#save-a-copy-on-your-computer" aria-label="Link to this section">#</a></h2>
+<p>In <strong>Files</strong>, go to the file or folder and press <strong>Save a Copy…</strong>. It asks where. Links are copied as
+links, while sockets and devices are left out.</p>
+<p>What comes from an image you do not trust is as good as that image: look before you open it.</p>
+<h2 id="make-a-volume-or-a-copy-of-one">Make a volume, or a copy of one<a class="anchor" href="#make-a-volume-or-a-copy-of-one" aria-label="Link to this section">#</a></h2>
+<p>The <strong>+</strong> of <strong>Volumes</strong> makes an empty one. Containers mount it by its name.</p>
+<p><strong>Duplicate…</strong>, in the menu under the right button, makes a new volume with all that is in this one. The copy
+belongs to no project, so taking the project down leaves it alone.</p>
+<h3 id="while-containers-write-to-it">While containers write to it<a class="anchor" href="#while-containers-write-to-it" aria-label="Link to this section">#</a></h3>
+<p>A copy of files that change may be of no single moment, and a database may not open it. If containers that
+have the volume are running, hideCore says which ones and asks what they do meanwhile:</p>
+<ul>
+<li><strong>Pause:</strong> they stand still until it is copied. The copy is as a power cut would leave it, which databases
+  can start from.</li>
+<li><strong>Stop and Start Again:</strong> the safest copy. A container that Docker deletes when it stops (<code>--rm</code>) can only
+  be paused.</li>
+<li><strong>Leave Running:</strong> nothing stands still.</li>
+</ul>
+<p>Keep hideCore open until the copy is done: it has them go on.</p>
+<h2 id="take-a-volume-to-another-computer">Take a volume to another computer<a class="anchor" href="#take-a-volume-to-another-computer" aria-label="Link to this section">#</a></h2>
+<p><strong>Export to a File…</strong>, in the same menu, writes all that is in a volume to one <code>.tar</code> file, with its owners
+and rights. <strong>Compress it</strong> makes a smaller <code>.tar.gz</code>, which takes longer. If you stop it, or it fails, no half
+file stays under the name you chose. Only you can read the file: what is in a volume may be secret.</p>
+<p>There, press <strong>+</strong> in <strong>Volumes</strong> and <strong>Choose File…</strong>. It takes any <code>.tar</code> or <code>.tar.gz</code>, not only those of
+hideCore, and always makes a new volume: one that is there is never written over.</p>
+<p>On Windows, a volume that you export straight to an external disk opens only for you, on this computer: to take
+it to another, export it to your own folder and copy the file to the disk.</p>
+<p>A copy, an export and an import need no network. Only a volume whose files are on another computer, on NFS for
+example, needs a small image to be read: hideCore downloads it for that, and deletes it again afterward.</p>
+<h2 id="delete-them">Delete them<a class="anchor" href="#delete-them" aria-label="Link to this section">#</a></h2>
+<p>The bin at the end of a line deletes, after asking. Docker keeps an image or a volume while a container
+uses it, and the question says which one does.</p>
+<p><strong>Delete Unused…</strong>, under the list of images, volumes, networks or containers, first shows what no container
+uses and how much space comes back. Only what is marked there goes. Volumes with a name are not, until you
+mark them: they may be the data of a project that was taken down.</p>
+<p>Work that takes time, such as deleting many, goes on while you do something else. A line at the foot of the
+window says how far it is; press it for all that it wrote, and to stop it. If it fails, the line stays until you
+have read why. Quitting asks first while something goes on.</p>
+<p>In a terminal, to delete all images that no container uses:</p>
+<pre tabindex="0"><code class="language-bash">docker image prune --all
+</code></pre>
+<p>And volumes without a name of their own that no container uses:</p>
+<pre tabindex="0"><code class="language-bash">docker volume prune
+</code></pre>
+<h2 id="make-a-network">Make a network<a class="anchor" href="#make-a-network" aria-label="Link to this section">#</a></h2>
+<p>Containers in a network of their own find each other by name. Under <strong>Networks</strong>, press <strong>+</strong>, or in a
+terminal:</p>
+<pre tabindex="0"><code class="language-bash">docker network create shared
+</code></pre>
+<p>The form also has the addresses its containers get, if you need certain ones, and <strong>Reaches outside</strong>: off,
+its containers reach only each other.</p>
+<p>A right click on a network connects a container to it or disconnects one, while the container runs.</p>
+<h2 id="get-the-space-back">Get the space back<a class="anchor" href="#get-the-space-back" aria-label="Link to this section">#</a></h2>
+<p>On a Mac and on Linux you do not need to do anything. On a Mac, what you delete in Docker also leaves the disk
+of the Mac. On Linux they are plain files.</p>
+<p>On Windows, what you delete makes room for new images and volumes, but the file of hideCore's disk stays as
+large as it once was. When you want that space for something else, press <strong>Look</strong> at <strong>Disk space</strong> in the
+app's settings, and then <strong>Give Back…</strong>. Or in a terminal:</p>
+<pre tabindex="0"><code class="language-powershell">hidecore compact
+</code></pre>
+<p>Both say how much can go back, and what happens, before they ask you to go on:</p>
+<ul>
+<li>First it tells Windows what is free in the disk. That can take some minutes, while hideCore goes on running.
+  Press <strong>Cancel</strong> there, or Ctrl+C in the terminal, and everything stays as it is.</li>
+<li>Then hideCore stops, with all that runs in it. Afterwards the containers with a restart policy and the
+  machines that are kept running come back.</li>
+<li>Before the disk is touched, it copies the disk's file to a drive with room for it, beside it if there is
+  room. If Windows damaged the disk on the way, the copy would still be there. The copy takes most of the
+  time.</li>
+<li>If all went well, it deletes the copy once hideCore runs again. Before that it looks whether every
+  container, image, volume and machine is there by its name, whether Linux can read the name, owner and size of
+  every file, and whether it found no new errors in the disk. It does not compare what is in the files.</li>
+<li>Do not shut Windows down until it is done. hideCore cannot hold that up. <code>hidecore stop</code>, an update and
+  Ctrl+C in the terminal do not stop it halfway.</li>
+<li>The copy has all that is in your volumes. On another drive only you can open it on this computer, but that
+  drive may not be encrypted as <code>C:</code> is. A drive that does not keep who may open a file, such as one with
+  exFAT, is only taken if you name it.</li>
+<li>If no drive has the room, you can go on without a copy, but only if you say so: with a switch of its own in
+  the app, and by typing more than one word in the terminal. To choose another folder, use <code>--copy-to FOLDER</code>
+  in the terminal. With <code>--yes</code> nothing is asked, so the copy only goes beside the disk, unless you name a
+  folder.</li>
+<li>New terminals of your other distributions wait for some seconds. What runs in them goes on.</li>
+</ul>
+<p>It needs WSL 3.0.1 or newer, and says so if yours is older. If you close the terminal once hideCore has
+stopped, it goes on. In the app you can go to another page or close the window at any time: it goes on, and
+the settings show how far it is, and afterwards what came back.</p>
+<p>If less than 1 GB would go back, it says so and does nothing.</p>
+<p>If something is wrong afterwards, or Windows did not say that it worked, hideCore says where the copy is and
+leaves it there. <code>hidecore status</code> says it too. Once you have seen that nothing is missing, delete that file.
+Until then hideCore does not compact the disk again. Its name is <code>hideCore-disk-</code>, a number and <code>.vhdx</code>. To go
+back to it, stop hideCore, and put the copy in the place of <code>ext4.vhdx</code> in <code>%LOCALAPPDATA%\hideCore\wsl</code>, under
+that name.</p>
+<p>Everything is in <code>~/.hidecore</code>. On a Mac its disk takes only what it uses, and may grow to 64 GiB:
+<a href="settings.html#processors-memory-and-disk">raise that</a> if you need more.
+<a href="settings.html#processors-memory-and-disk">Settings</a> changes that.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="containers.html"><span>Previous</span>Containers and projects</a><a class="next" rel="next" href="builds.html"><span>Next</span>Builds</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/images-volumes.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

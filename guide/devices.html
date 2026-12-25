@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Use a serial port or USB board in Docker on a Mac · hideCore</title>
+  <meta name="description" content="Flash a board or read a USB serial adapter from a container or a Linux machine on a Mac.">
+  <link rel="canonical" href="https://hidecore.app/guide/devices.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Use a serial port or USB board in Docker on a Mac · hideCore">
+  <meta property="og:description" content="Flash a board or read a USB serial adapter from a container or a Linux machine on a Mac.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/devices.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Use a serial port or USB board in Docker on a Mac", "description": "Flash a board or read a USB serial adapter from a container or a Linux machine on a Mac.", "url": "https://hidecore.app/guide/devices.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Use a serial port or USB board in Docker on a Mac", "item": "https://hidecore.app/guide/devices.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html">Builds</a></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html" aria-current=page>Boards and serial adapters</a><ul class="sections"><li><a href="#turn-it-on">Turn it on</a></li><li><a href="#give-one-to-linux">Give one to Linux</a></li><li><a href="#use-it-in-a-container">Use it in a container</a></li><li><a href="#use-it-in-a-linux-machine">Use it in a Linux machine</a></li><li><a href="#if-it-does-not-work">If it does not work</a></li><li><a href="#on-linux-and-windows">On Linux and Windows</a></li></ul></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="boards-and-serial-adapters">Boards and serial adapters</h1>
+<p>On a Mac, a board or a USB serial adapter that is plugged in can go to Linux, to be flashed or read from a container or
+a Linux machine. It works with serial ports only: what macOS shows as <code>/dev/cu.usbserial-…</code> or <code>/dev/cu.usbmodem…</code>.
+Debug probes, security keys, cameras and disks stay with the Mac.</p>
+<p>This was tried with ports that hideCore makes up, and with no real board yet. If something is wrong with
+yours, <a href="https://github.com/youhide/hideCore/issues">tell us</a>.</p>
+<h2 id="turn-it-on">Turn it on<a class="anchor" href="#turn-it-on" aria-label="Link to this section">#</a></h2>
+<p>It is off until you want it: in Settings, <strong>Give serial ports to Linux</strong>, or:</p>
+<pre tabindex="0"><code class="language-bash">hidecore device on
+</code></pre>
+<p>From then on the app has <strong>Devices</strong> in the sidebar, with what is plugged in and who has it.</p>
+<h2 id="give-one-to-linux">Give one to Linux<a class="anchor" href="#give-one-to-linux" aria-label="Link to this section">#</a></h2>
+<p>In <strong>Devices</strong>, press <strong>+</strong> beside it. Or look what it is called, and give it by its file, its serial number or
+its ID:</p>
+<pre tabindex="0"><code class="language-bash">hidecore device list
+</code></pre>
+<pre tabindex="0"><code class="language-bash">hidecore device give cu.usbserial-1420
+</code></pre>
+<p>It stays given: when you plug it in again, Linux has it again. One without a serial number is told apart by
+where it is plugged in, so give it once more at another socket.</p>
+<p><strong>While a program in Linux has the port open, none on the Mac can.</strong> While none there has it open, the Mac's programs may.</p>
+<p>To take it back for good, press <strong>−</strong>, or:</p>
+<pre tabindex="0"><code class="language-bash">hidecore device take cu.usbserial-1420
+</code></pre>
+<p>hideCore does not go to sleep while Linux has a device.</p>
+<h2 id="use-it-in-a-container">Use it in a container<a class="anchor" href="#use-it-in-a-container" aria-label="Link to this section">#</a></h2>
+<p>In Linux it has a name that stays the same each time: <code>/dev/serial/by-id/usb-…</code>. Its details in <strong>Devices</strong> have it
+ready to copy, and <code>hidecore device list</code> has it too.</p>
+<pre tabindex="0"><code class="language-bash">docker run --rm -it --device /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A5069RR4-if00:/dev/ttyUSB0 IMAGE
+</code></pre>
+<p>In a Compose file:</p>
+<pre tabindex="0"><code class="language-yaml">services:
+  flash:
+    image: IMAGE
+    devices:
+      - /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A5069RR4-if00:/dev/ttyUSB0
+</code></pre>
+<p>The user in the container needs no group and no <code>--privileged</code> for it. After the board was unplugged, start the
+container again: it keeps looking at the port that is gone.</p>
+<h2 id="use-it-in-a-linux-machine">Use it in a Linux machine<a class="anchor" href="#use-it-in-a-linux-machine" aria-label="Link to this section">#</a></h2>
+<p>A machine has only the ports that you choose for it. Open the machine in the app and turn the port on under
+<strong>Devices</strong>, or:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine set ubuntu devices cu.usbserial-1420
+</code></pre>
+<p>That gives the port to Linux too. In the machine it is in <code>/dev/serial/by-id</code>, for every user there. It
+comes and goes as you plug it in and pull it out, also while the machine runs, and stays chosen meanwhile.</p>
+<p>The command names all ports that the machine is to have. To leave it none:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine set ubuntu devices none
+</code></pre>
+<p>Two machines can have the same port. As with any serial port, two programs that read it at once each get only
+a part.</p>
+<h2 id="if-it-does-not-work">If it does not work<a class="anchor" href="#if-it-does-not-work" aria-label="Link to this section">#</a></h2>
+<p><strong>It is not in the list.</strong> Look whether the Mac has it:</p>
+<pre tabindex="0"><code class="language-bash">ls /dev/cu.*
+</code></pre>
+<p>If it is not there either, the cable may be one that only charges, or the adapter may need a driver from its
+maker. Ports that do not come by USB, as those of Bluetooth, are not listed.</p>
+<p><strong>It says "Not in Linux".</strong> The line below says why. If a program on the Mac has it open, such as a serial monitor, close
+that: hideCore tries again by itself.</p>
+<p><strong>Docker says that there is no such device.</strong> Look in <strong>Devices</strong> whether it is "In Linux", and copy the name from
+there.</p>
+<h2 id="on-linux-and-windows">On Linux and Windows<a class="anchor" href="#on-linux-and-windows" aria-label="Link to this section">#</a></h2>
+<p>Not yet: containers and machines in hideCore do not get the serial ports of a computer with Linux or Windows.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="machines.html"><span>Previous</span>Linux machines</a><a class="next" rel="next" href="kubernetes.html"><span>Next</span>Kubernetes</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/devices.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

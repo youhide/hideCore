@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Run Docker containers and Compose projects in an app · hideCore</title>
+  <meta name="description" content="Run containers and Compose projects, read their logs, open a shell, change them and stop them, without a terminal.">
+  <link rel="canonical" href="https://hidecore.app/guide/containers.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Run Docker containers and Compose projects in an app · hideCore">
+  <meta property="og:description" content="Run containers and Compose projects, read their logs, open a shell, change them and stop them, without a terminal.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/containers.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Run Docker containers and Compose projects in an app", "description": "Run containers and Compose projects, read their logs, open a shell, change them and stop them, without a terminal.", "url": "https://hidecore.app/guide/containers.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Run Docker containers and Compose projects in an app", "item": "https://hidecore.app/guide/containers.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html" aria-current=page>Containers and projects</a><ul class="sections"><li><a href="#see-what-runs">See what runs</a></li><li><a href="#start-stop-restart-and-delete">Start, stop, restart and delete</a></li><li><a href="#run-an-image">Run an image</a></li><li><a href="#pause-it-rename-it-make-it-again">Pause it, rename it, make it again</a></li><li><a href="#work-with-a-compose-project">Work with a Compose project</a></li><li><a href="#look-into-a-container">Look into a container</a></li><li><a href="#open-a-shell-in-it">Open a shell in it</a></li><li><a href="#see-what-they-use">See what they use</a></li><li><a href="#look-at-a-build">Look at a build</a></li><li><a href="#run-virtual-machines-in-a-container">Run virtual machines in a container</a></li><li><a href="#give-a-container-a-board-or-a-serial-adapter">Give a container a board or a serial adapter</a></li><li><a href="#open-a-window-from-a-container">Open a window from a container</a></li><li><a href="#from-the-menu-bar-or-the-tray">From the menu bar or the tray</a></li><li><a href="#tools-that-do-not-know-docker-contexts">Tools that do not know Docker contexts</a></li></ul></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html">Builds</a></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="containers-and-projects">Containers and projects</h1>
+<p>Everything you make with <code>docker</code> and <code>docker compose</code> shows in the app at once, and what you do in the
+app is what the commands would do.</p>
+<h2 id="see-what-runs">See what runs<a class="anchor" href="#see-what-runs" aria-label="Link to this section">#</a></h2>
+<p><strong>Containers</strong> has all of them, with their state, image and ports. <strong>Projects</strong> has one line for each
+Compose project. Press a line to open it beside the list, and a column's title to sort by it. The search
+is at the top: ⌘F on a Mac, Ctrl+F on Linux and Windows.</p>
+<p><img loading="lazy" width="2160" height="1402" alt="All containers in a table" src="../assets/containers.webp" /></p>
+<h2 id="start-stop-restart-and-delete">Start, stop, restart and delete<a class="anchor" href="#start-stop-restart-and-delete" aria-label="Link to this section">#</a></h2>
+<p>The buttons at the end of each line do that, and so do those of an open container. A right click on a line
+opens a menu with all of it, and with <strong>Copy Name</strong> and <strong>Copy ID</strong>. What cannot
+be done now says why there. Every page of the app has that menu.</p>
+<p>By the keyboard: the arrows choose a line, ⇧F10 opens its menu, ⌘C copies its name and ⌫ deletes it, after
+asking. On Linux and Windows they are Shift+F10 or the menu key, Ctrl+C and Delete.</p>
+<p>For several at once, press more lines with ⌘ on a Mac or Ctrl on Linux and Windows, or press one with Shift
+for all up to it. ⌘A or Ctrl+A takes all. What can be done to them is under the list, and in the menu.</p>
+<p>Deleting a container loses what it wrote outside its volumes. The volumes and the image stay.</p>
+<h2 id="run-an-image">Run an image<a class="anchor" href="#run-an-image" aria-label="Link to this section">#</a></h2>
+<p>The <strong>+</strong> of <strong>Containers</strong> runs one. Say which image, such as <code>nginx</code>; the rest you can leave as it is:</p>
+<ul>
+<li><strong>Name</strong>: without one, Docker chooses it.</li>
+<li><strong>Ports</strong>: one of this computer, and the one of the container it leads to, such as <code>8080</code> and <code>80</code>. With
+  <code>127.0.0.1:8080</code>, only this computer reaches it.</li>
+<li><strong>Folders and volumes</strong>: what the container has from outside, and keeps when it goes. A volume that does not
+  exist is made.</li>
+<li><strong>Variables</strong>: besides those of the image.</li>
+<li><strong>Network</strong>, and whether Docker starts the container again when it ends.</li>
+</ul>
+<p>An image that is not here is pulled first, with its progress beside the list. <strong>Stop</strong> gives it up. If
+something was wrong, press <strong>+</strong> again: what you had filled in is still there.</p>
+<h2 id="pause-it-rename-it-make-it-again">Pause it, rename it, make it again<a class="anchor" href="#pause-it-rename-it-make-it-again" aria-label="Link to this section">#</a></h2>
+<p>These are in the menu under the right button, with its pages, its logs, its files, its image and its project.</p>
+<p>Docker cannot change the ports, folders or variables of a container that exists. <strong>Make Again…</strong> opens the form
+with what it was made with. Change what you want, and another container takes its place and starts:</p>
+<ul>
+<li>What the old one wrote outside its folders and volumes is lost, and so are its logs.</li>
+<li>Its folders and volumes stay, and so does every setting that the form does not show, but for a fixed MAC
+  address.</li>
+<li>If the new one cannot be made, or ends with an error at once, the old one comes back as it was.</li>
+</ul>
+<p>A container that was run with <code>--rm</code> cannot be made again: it is gone as soon as it stops.</p>
+<h2 id="work-with-a-compose-project">Work with a Compose project<a class="anchor" href="#work-with-a-compose-project" aria-label="Link to this section">#</a></h2>
+<p>The <strong>+</strong> of <strong>Projects</strong> starts one: choose its Compose file, or the folder with one. What Compose does shows
+beside the list. It is the same as this in that folder:</p>
+<pre tabindex="0"><code class="language-bash">docker compose up -d
+</code></pre>
+<p>Variables that only your terminal has are not in the app: put them in the project's <code>.env</code>.</p>
+<p>Open it under <strong>Projects</strong>:</p>
+<ul>
+<li><strong>Services</strong> has each service with its state, its addresses and its own buttons.</li>
+<li><strong>Logs</strong> has the output of all services together.</li>
+</ul>
+<p>Starting a project in the app respects <code>depends_on</code>, and waits for a service to be healthy where the
+project says so. <strong>Stop</strong> and <strong>Delete</strong> are for the whole project. Deleting is
+<code>docker compose down</code>: containers and networks go, while volumes, images and your files stay.</p>
+<p>The menu under the right button has more:</p>
+<ul>
+<li><strong>Open in the Browser</strong> has each service with a page.</li>
+<li><strong>Open Folder</strong> and <strong>Open Compose File</strong> open them on your computer.</li>
+<li><strong>Pull and Recreate…</strong> pulls the images of the services, and makes again the containers whose image or part
+  of the Compose file changed. What those wrote outside their volumes is lost.</li>
+<li><strong>Delete with Volumes…</strong> also deletes the data. It first lists the volumes, and asks once more.</li>
+</ul>
+<p>After a change to <code>compose.yaml</code>, start it with <strong>+</strong> again, or use <strong>Pull and Recreate…</strong>.</p>
+<h2 id="look-into-a-container">Look into a container<a class="anchor" href="#look-into-a-container" aria-label="Link to this section">#</a></h2>
+<p><img loading="lazy" width="2160" height="1402" alt="A container open beside the list" src="../assets/container.webp" /></p>
+<ul>
+<li><strong>Overview</strong>: its addresses, ports, mounts, networks and what it uses now.</li>
+<li><strong>Logs</strong>: its output as it comes, with a button to copy all of it. Docker keeps the last 300 MB of each
+  container, unless it was made with <code>--log-opt</code> or <code>logging:</code> of its own. A container made before 0.7.0 keeps
+  all of it: make it again to change that.</li>
+<li><strong>Files</strong>: its folders and files, also while it is stopped, and a button to save a copy. The volumes and
+  folders mounted in it are not there: look for them under <strong>Volumes</strong>, or on your computer.</li>
+<li><strong>Environment</strong> and <strong>Labels</strong>.</li>
+<li><strong>Inspect</strong>: everything Docker says about it.</li>
+</ul>
+<h2 id="open-a-shell-in-it">Open a shell in it<a class="anchor" href="#open-a-shell-in-it" aria-label="Link to this section">#</a></h2>
+<p>Press the shell button. It opens in your terminal, with <code>bash</code> if the container has it and <code>sh</code> if not.
+Settings, <strong>Shells</strong>, says which terminal.</p>
+<p>From a terminal:</p>
+<pre tabindex="0"><code class="language-bash">docker exec -it hello sh
+</code></pre>
+<h2 id="see-what-they-use">See what they use<a class="anchor" href="#see-what-they-use" aria-label="Link to this section">#</a></h2>
+<p><strong>Activity</strong> has the processor, memory, disk and network of each container and machine while it runs, with
+curves of the last minutes. <strong>Where the memory goes</strong> also counts what no container holds.</p>
+<p><img loading="lazy" width="2160" height="1402" alt="What each container and machine uses" src="../assets/activity.webp" /></p>
+<p>In a terminal:</p>
+<pre tabindex="0"><code class="language-bash">hidecore status --memory
+</code></pre>
+<h2 id="look-at-a-build">Look at a build<a class="anchor" href="#look-at-a-build" aria-label="Link to this section">#</a></h2>
+<p><strong>Builds</strong> has what <code>docker build</code> and <code>docker compose build</code> made and what is being built now, each step
+with its time and its output. One that failed says why.</p>
+<p>Only builds of Docker's own builder are there, and not those of one you made with
+<code>docker buildx create</code>.</p>
+<h2 id="run-virtual-machines-in-a-container">Run virtual machines in a container<a class="anchor" href="#run-virtual-machines-in-a-container" aria-label="Link to this section">#</a></h2>
+<p>On Windows and Linux a container can have the processor's own virtualization, which Android's emulator and
+QEMU need to be fast. Ask for it by name:</p>
+<pre tabindex="0"><code class="language-bash">docker run --rm --device /dev/kvm alpine ls -l /dev/kvm
+</code></pre>
+<p><strong>On Linux, if a program in the container says that it may not open <code>/dev/kvm</code>:</strong> your user may not either, and
+<code>hidecore status</code> says so. Being in the group <code>kvm</code> is not enough: containers do not get your groups. This gives
+it to you alone, until the computer restarts, and to the containers that run already:</p>
+<pre tabindex="0"><code class="language-bash">sudo setfacl -m u:$USER:rw /dev/kvm
+</code></pre>
+<p><strong>If Docker says that there is no such device:</strong></p>
+<ul>
+<li><strong>On Linux</strong> this computer has none, or got it after hideCore started. Then <code>hidecore restart</code> helps.</li>
+<li><strong>On Windows</strong> WSL has no virtualization to pass on. It needs Windows 11, and a processor that allows it.</li>
+</ul>
+<p>On a Mac there is no <code>/dev/kvm</code> yet.</p>
+<h2 id="give-a-container-a-board-or-a-serial-adapter">Give a container a board or a serial adapter<a class="anchor" href="#give-a-container-a-board-or-a-serial-adapter" aria-label="Link to this section">#</a></h2>
+<p>On a Mac: see <a href="devices.html#use-it-in-a-container">Boards and serial adapters</a>.</p>
+<h2 id="open-a-window-from-a-container">Open a window from a container<a class="anchor" href="#open-a-window-from-a-container" aria-label="Link to this section">#</a></h2>
+<p>On Linux, a program in a container opens windows on your desktop if you give it the way there:</p>
+<pre tabindex="0"><code class="language-bash">docker run -v /run/hidecore/windows:/run/windows -e WAYLAND_DISPLAY=/run/windows/wayland-0 IMAGE
+</code></pre>
+<p>What it can do then, and on which desktops, is the same as <a href="machines.html#open-a-window-from-it">for a machine</a>.</p>
+<h2 id="from-the-menu-bar-or-the-tray">From the menu bar or the tray<a class="anchor" href="#from-the-menu-bar-or-the-tray" aria-label="Link to this section">#</a></h2>
+<p>hideCore's icon stays there with the window closed. Its menu opens pages in the browser and shells in
+containers, and puts hideCore to sleep. If something runs, it says what will stop.</p>
+<p>The icon tells what goes on:</p>
+<ul>
+<li><strong>Its core runs from cell to cell</strong> while something is built, or while the app does something for you.</li>
+<li><strong>The cells come one by one</strong> while hideCore starts or wakes up.</li>
+<li><strong>They hop once</strong> when a container or a machine has come up.</li>
+<li><strong>The lowest one blinks three times</strong> when a container ended with an error.</li>
+<li><strong>All of it is faint</strong> while hideCore sleeps.</li>
+</ul>
+<p>It moves only then. If your system is set to less motion, it does not move at all.</p>
+<h2 id="tools-that-do-not-know-docker-contexts">Tools that do not know Docker contexts<a class="anchor" href="#tools-that-do-not-know-docker-contexts" aria-label="Link to this section">#</a></h2>
+<p>Some tools want the address of Docker's socket: Docker's library for Node and Testcontainers, for example. On
+a Mac and on Linux:</p>
+<pre tabindex="0"><code class="language-bash">export DOCKER_HOST=unix://$HOME/.hidecore/run/docker.sock
+</code></pre>
+<p>On Windows, in PowerShell:</p>
+<pre tabindex="0"><code class="language-powershell">$env:DOCKER_HOST = docker context inspect hidecore --format &quot;{{.Endpoints.docker.Host}}&quot;
+</code></pre>
+<p>The app has the address under <strong>Settings</strong>, <strong>Docker</strong>, with a button that copies it.</p>
+<p><strong>Testcontainers for Node on Windows</strong> needs it written in another way, or it says <code>Could not find a working
+container runtime strategy</code>. After the line above:</p>
+<pre tabindex="0"><code class="language-powershell">$env:DOCKER_HOST = $env:DOCKER_HOST.Replace(&quot;/./pipe/&quot;, &quot;/.\pipe\&quot;)
+</code></pre>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="moving.html"><span>Previous</span>Coming from another engine</a><a class="next" rel="next" href="images-volumes.html"><span>Next</span>Images, volumes and networks</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/containers.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

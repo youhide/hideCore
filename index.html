@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>hideCore: open source Docker app for Mac, Windows and Linux</title>
+  <meta name="description" content="Run Docker containers, Compose projects and Linux machines in a native app. The real Docker Engine, asleep when nobody uses it. Free and open source.">
+  <link rel="canonical" href="https://hidecore.app/">
+  <meta name="theme-color" content="#16171f">
+  <meta property="og:title" content="hideCore">
+  <meta property="og:description" content="Run everything. Natively. Docker containers and Linux machines, written in Rust, free and open source.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <noscript><style>.reveal { opacity: 1; transform: none; }</style></noscript>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://hidecore.app/#site",
+        "name": "hideCore",
+        "url": "https://hidecore.app/",
+        "inLanguage": "en"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://hidecore.app/#app",
+        "name": "hideCore",
+        "url": "https://hidecore.app/",
+        "description": "A free, open source app that runs Docker containers and Linux machines on macOS, Windows and Linux, with the real Docker Engine.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS 13 or later, Windows 11, Linux",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "license": "https://github.com/youhide/hideCore#license",
+        "downloadUrl": "https://hidecore.app/#download",
+        "releaseNotes": "https://github.com/youhide/hideCore/releases",
+        "softwareHelp": { "@type": "CreativeWork", "url": "https://hidecore.app/guide/" },
+        "screenshot": "https://hidecore.app/assets/projects.png",
+        "image": "https://hidecore.app/tile-180.png",
+        "sameAs": ["https://github.com/youhide/hideCore"],
+        "author": { "@type": "Person", "name": "youHide", "url": "https://github.com/youhide" }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="#top"><img src="logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav>
+      <a href="#features">Works today</a>
+      <a href="#next">Coming</a>
+      <a href="#download">Download</a>
+      <a href="guide/">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      <span>GitHub</span><span class="stars" data-stars hidden></span>
+    </a>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <a class="pill" data-release-pill href="https://github.com/youhide/hideCore/releases">
+        <span class="dot"></span><span data-release-label>See what is new in the latest release</span><span class="arrow">→</span>
+      </a>
+      <h1>Run everything.<br><span class="grad">Natively.</span></h1>
+      <p class="lede">Docker containers and Linux machines, in one small VM that sleeps when nobody uses it, with an app to see and run them all. Written in Rust, free and open source.</p>
+      <div class="cta">
+        <a class="btn primary" href="#download" data-primary-download><span data-primary-label>Download hideCore</span></a>
+        <a class="btn ghost" href="guide/">Read the guide</a>
+      </div>
+      <p class="fine">Free · MIT or Apache-2.0 · macOS, Windows and Linux</p>
+
+      <div class="showcase" data-tilt>
+        <img class="window shot" src="assets/projects.webp" width="2160" height="1402" fetchpriority="high" alt="The hideCore window: the Compose projects shop and blog in a list, and shop open beside it, with its services, their addresses and actions">
+        <div class="glow" aria-hidden="true"></div>
+      </div>
+    </section>
+
+    <section class="stats reveal">
+      <div><strong>Docker</strong><span>the real engine, not a look-alike</span></div>
+      <div><strong>Rust</strong><span>from the daemon to the guest's init</span></div>
+      <div><strong>1</strong><span>small VM, stopped when unused</span></div>
+      <div><strong>0</strong><span>accounts, cloud services or telemetry</span></div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="head reveal">
+        <p class="kicker">Works today</p>
+        <h2>Your Docker, unchanged.<br><span class="muted">Everything around it, rethought.</span></h2>
+        <p class="sub">All of this runs on the Intel Mac hideCore is developed on, and is used there every day. The same download runs on Apple silicon. On Linux it uses your own kernel, and on Windows it runs in WSL2.</p>
+      </div>
+
+      <div class="tour reveal" data-tour>
+        <div class="tabs" role="tablist" aria-label="Sections of the app">
+          <button role="tab" id="tab-containers" aria-controls="tour" aria-selected="true" data-shot="containers" data-alt="All containers in a table, with their state, image, ports and age">Containers</button>
+          <button role="tab" id="tab-images" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="images" data-alt="The images, with their tags, sizes and age, and which are in use">Images</button>
+          <button role="tab" id="tab-volumes" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="volumes" data-alt="The volumes, with their sizes and who uses them">Volumes</button>
+          <button role="tab" id="tab-builds" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="builds" data-alt="The builds, and one of them open, with its steps">Builds</button>
+          <button role="tab" id="tab-pods" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="pods" data-alt="The pods of a Kubernetes cluster, and one of them open, with its containers and what made it">Pods</button>
+          <button role="tab" id="tab-machines" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="machines" data-alt="Two Linux machines, Ubuntu and Fedora, and the settings of one of them">Machines</button>
+          <button role="tab" id="tab-activity" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="activity" data-alt="What each container and machine uses of the processor, the memory, the disk and the network, with curves of the last minutes">Activity</button>
+          <button role="tab" id="tab-settings" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="settings" data-alt="The settings: processors, memory, disk, sleep and shared folders">Settings</button>
+        </div>
+        <div id="tour" role="tabpanel" aria-labelledby="tab-containers">
+          <img class="shot" src="assets/containers.webp" width="2160" height="1402" loading="lazy" alt="All containers in a table, with their state, image, ports and age">
+        </div>
+      </div>
+
+      <div class="bento">
+        <article class="card wide reveal">
+          <div class="copy">
+            <h3>Run, build and change, without a terminal</h3>
+            <p>Every page has a <b>+</b>, and every row a menu under the right button. Run an image with its ports, folders and variables, build a folder, open a Compose file, pull and push. The app does what <code>docker</code> would do, and what you make in one is there in the other.</p>
+          </div>
+          <img class="shot" src="assets/run.webp" width="2160" height="1402" loading="lazy" alt="The form that runs an image, beside the containers, with its name, ports, folders and variables">
+        </article>
+        <article class="card wide reveal">
+          <div class="copy">
+            <h3>Everything about a container, beside the list</h3>
+            <p>Its state, addresses, mounts and variables, its output as it comes, and a shell in your terminal with one click. The files of a container, a volume or an image open in the app, without starting anything.</p>
+          </div>
+          <img class="shot" src="assets/container.webp" width="2160" height="1402" loading="lazy" alt="A container open beside the list, with its facts and what it uses right now">
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Linux machines, for when a container is not enough</h3>
+            <p>Ubuntu, Debian, Fedora, Arch or Alpine, with an init system of their own, your user, and your folders, on a Mac and on Linux at the same paths. One that nobody uses goes to sleep, and the next shell wakes it. <code>ssh</code>, <code>scp</code> and <code>git</code> reach it by name, with no port open.</p>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Names, not port numbers</h3>
+            <p>Each project, container and machine with a web page has a name under <code>localhost</code>, such as <code>shop.hidecore.localhost</code>. No <code>-p</code>, no <code>/etc/hosts</code>, and two projects can both use port 3000. In Safari it takes macOS 26.</p>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Asleep until you need it</h3>
+            <p>With no container running, the VM stops and gives its memory back. The next <code>docker</code> command starts it again. With idle containers, it can pause instead.</p>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Memory that adds up</h3>
+            <p>Activity shows what each container and machine holds, and where the rest of the VM’s memory goes, the part that nobody uses included.</p>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Save on the Mac, reload in Linux</h3>
+            <p>Edits reach file watchers inside containers and machines, so hot reload works with no polling to turn on.</p>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Dependencies where they are fast</h3>
+            <p>Keep <code>node_modules</code>, <code>target</code> or <code>.venv</code> on Linux’ own disk while the code stays shared. Only for the projects you choose.</p>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Kubernetes, when you ask for it</h3>
+            <p>One switch runs a small cluster on the same Docker, so an image you just built runs in a pod without a registry. Its pods and services are in the app, with their logs and a shell, and each service has a name in the browser. Turned off, nothing of it runs, and your cluster waits for the next time.</p>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Your servers, in the same app</h3>
+            <p>Add a server that you reach by <code>ssh</code>, and its containers, images, volumes and logs are there beside your own. With your own keys, and no port to open.</p>
+          </div>
+        </article>
+        <article class="card wide reveal">
+          <div class="copy">
+            <h3>Dark at night, light by day</h3>
+            <p>The app follows the system, with hideTerm’s colors: Dracula and Alucard. It is a native window, drawn on the GPU, and its icon in the menu bar moves while there is work to do.</p>
+          </div>
+          <img class="shot" src="assets/projects-light.webp" width="2160" height="1402" loading="lazy" alt="The hideCore window in light colors, with the same projects">
+        </article>
+      </div>
+
+      <ul class="grid-list reveal">
+        <li><b>A way back</b>: take a snapshot of a machine before you change it, go back to it, or make a second machine of it.</li>
+        <li><b>Windows of Linux programs</b> open on your desktop, from a machine or a container, on Linux.</li>
+        <li><b>Virtual machines in a machine</b>, such as Android's emulator, on Linux and Windows, once you turn it on for one.</li>
+        <li><b>Boards and serial adapters</b>: on a Mac, give a serial port to a container or a machine, to flash or read a board. Off until you turn it on.</li>
+        <li><b>Your computer’s commands from a machine</b>, off until you turn them on for one. Web pages open in your own browser either way.</li>
+        <li><b>Published ports</b>, TCP and UDP, and those a machine listens on, answer on your computer's <code>localhost</code>.</li>
+        <li><b>Bind mounts</b> from your home, other disks and the temporary folders.</li>
+        <li><b>Other architectures</b> run too: arm64 images on an Intel Mac, through QEMU's user emulator.</li>
+        <li><b>Lives next to other engines</b>, on its own Docker context. <code>hidecore migrate</code> copies their images and volumes, and leaves them as they were.</li>
+        <li><b>Space comes back</b>: files deleted in the VM shrink its disk on the Mac. On Windows the app gives it back when you ask.</li>
+        <li><b>Runs as you</b>, never as root. It starts at login, or only when you open it.</li>
+        <li><b>Several at once</b>: choose rows to start, stop or delete them together.</li>
+        <li><b>Volumes and images as files</b>: save one, take it along, and load it on another computer.</li>
+        <li><b>Tells you</b> when a container asks for a folder that is not shared, instead of giving it an empty one.</li>
+      </ul>
+    </section>
+
+    <section id="next" class="section">
+      <div class="head reveal">
+        <p class="kicker">Coming</p>
+        <h2>Not there yet.<br><span class="muted">Here is the order.</span></h2>
+        <p class="sub">None of this can be used today.</p>
+      </div>
+      <ol class="next">
+        <li class="reveal"><span class="tag">Next</span><h3>Published benchmarks</h3><p>On Intel and on an M5, with amd64 images through Rosetta there, and the raw results in the repository. hideCore runs on Apple silicon today, but is not measured on it.</p></li>
+        <li class="reveal"><span class="tag">Next</span><h3>Containers by IP</h3><p>Every port and protocol of a container from the Mac, without publishing it, and a network that gets along with company VPNs.</p></li>
+        <li class="reveal"><span class="tag">Next</span><h3>Editors in a machine</h3><p>VS Code, Zed and JetBrains' IDEs working in a Linux machine over <code>ssh</code>, checked one by one.</p></li>
+        <li class="reveal"><span class="tag">Next</span><h3>hideOS in a window</h3><p>A whole <a href="https://youhide.github.io/hideOS/">hideOS</a> desktop as one more machine, made from the app, on Intel Macs first.</p></li>
+        <li class="reveal"><span class="tag">Later</span><h3>Your other computers</h3><p>hideCores on the same network that find each other, so a heavy build runs on the one that is free. Off until you turn it on.</p></li>
+        <li class="reveal"><span class="tag">Later</span><h3>More of the hardware</h3><p>USB devices other than serial ports, and virtual machines at full speed on an M3 or newer.</p></li>
+      </ol>
+    </section>
+
+    <section class="section split reveal">
+      <div>
+        <p class="kicker">Built right</p>
+        <h2>Measured, not claimed.</h2>
+        <p class="sub">There are no speed figures on this page, because the benchmarks have not been run yet. The method is set: same machine, ten runs or more, the spread as well as the median, and the scenarios hideCore loses.</p>
+        <a class="link" href="guide/">Read the guide →</a>
+      </div>
+      <div class="term" aria-label="The same from a terminal">
+            <div class="titlebar"><i></i><i></i><i></i><span>Or from a terminal</span></div>
+<pre><code><span class="c"># Docker as you know it</span>
+<span class="p">$</span> docker compose up --detach
+<span class="p">$</span> docker buildx build --platform linux/arm64 .
+
+<span class="c"># And the machines</span>
+<span class="p">$</span> hidecore machine create ubuntu
+<span class="p">$</span> hidecore shell ubuntu make test
+<span class="p">$</span> ssh ubuntu.hidecore</code></pre>
+          </div>
+    </section>
+
+    <section id="download" class="section">
+      <div class="head reveal">
+        <p class="kicker">Download</p>
+        <h2>Native on each one.</h2>
+        <p class="sub">Free and open source. No QEMU virtual machines, no Electron: each system's own way of running Linux.</p>
+      </div>
+      <div class="platforms">
+        <a class="dl reveal" data-os="mac" href="https://github.com/youhide/hideCore/releases/latest/download/hideCore-macos.dmg">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.37 12.6c-.02-2.24 1.83-3.32 1.91-3.37-1.04-1.52-2.66-1.73-3.24-1.75-1.38-.14-2.69.81-3.39.81-.7 0-1.78-.79-2.92-.77-1.5.02-2.89.87-3.66 2.22-1.56 2.71-.4 6.72 1.12 8.92.74 1.07 1.63 2.28 2.8 2.24 1.12-.05 1.55-.73 2.9-.73 1.36 0 1.74.73 2.92.7 1.21-.02 1.97-1.09 2.71-2.17.85-1.25 1.2-2.45 1.22-2.52-.03-.01-2.34-.9-2.37-3.58zM14.14 6.03c.62-.75 1.04-1.79.92-2.83-.89.04-1.97.59-2.61 1.34-.57.66-1.07 1.72-.94 2.74 1 .08 2.01-.5 2.63-1.25z"/></svg>
+          <h3>macOS</h3>
+          <p>One <code>.dmg</code> for Apple silicon and Intel, on macOS 13 or later. Apple's Virtualization.framework.</p>
+          <span class="go">Download</span>
+        </a>
+        <a class="dl reveal" data-os="linux" href="https://github.com/youhide/hideCore/releases/latest/download/hidecore_amd64.deb">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c-2.2 0-3.6 1.9-3.6 4.6 0 1.4.4 2.3.2 3.3-.3 1.4-2.6 3.3-3.3 5.6-.5 1.7.1 2.6.6 2.9-.3.6-.4 1.4.4 1.8 1 .5 2.4-.2 3.3.3.9.6 1.6.6 2.4.6s1.6 0 2.4-.6c.9-.5 2.3.2 3.3-.3.8-.4.7-1.2.4-1.8.5-.3 1.1-1.2.6-2.9-.7-2.3-3-4.2-3.3-5.6-.2-1 .2-1.9.2-3.3C15.6 3.9 14.2 2 12 2zm-1.4 4c.4 0 .7.5.7 1.1s-.3 1-.7 1-.7-.4-.7-1 .3-1.1.7-1.1zm2.8 0c.4 0 .7.5.7 1.1s-.3 1-.7 1-.7-.4-.7-1 .3-1.1.7-1.1zM12 9c.9 0 2 .5 2 .9s-1.1 1.1-2 1.1-2-.7-2-1.1.1-.9 2-.9z"/></svg>
+          <h3>Linux</h3>
+          <p><code>.deb</code> for Debian and Ubuntu, x64. Your own kernel, with no VM in between.</p>
+          <span class="go">Download</span>
+        </a>
+        <a class="dl reveal" data-os="win" href="https://github.com/youhide/hideCore/releases/latest/download/hideCore-windows-x86_64-setup.exe">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.1l7.4-1v7.1H3V5.1zm8.3-1.1L21 2.6v8.6h-9.7V4zM3 12.1h7.4v7.1L3 18.2v-6.1zm8.3 0H21v8.6l-9.7-1.4v-7.2z"/></svg>
+          <h3>Windows</h3>
+          <p>Installer for Windows 11, x64, on WSL2. Windows 10 should work, but was not tried.</p>
+          <span class="go">Download</span>
+        </a>
+      </div>
+      <p class="fine center">macOS with Homebrew: <code>brew install --cask youhide/tap/hidecore</code> · Other Linux: an <a href="https://github.com/youhide/hideCore/releases/latest/download/hidecore.x86_64.rpm">.rpm</a> for Fedora, or the <a href="https://github.com/youhide/hideCore/releases/latest/download/hideCore-x86_64.AppImage">AppImage</a> · <a href="guide/install.html#what-linux-needs">What Linux needs</a> · <a href="guide/install.html#on-windows">What Windows needs</a> · <a href="https://github.com/youhide/hideCore/releases">ARM packages, checksums and all releases</a></p>
+    </section>
+
+    <section id="questions" class="section">
+      <div class="head reveal">
+        <p class="kicker">Questions</p>
+        <h2>Before you install it.</h2>
+      </div>
+      <div class="faq">
+        <article class="reveal"><h3>What is hideCore?</h3><p>A free, open source app that runs Docker containers and Linux machines on macOS, Windows and Linux. It runs the real Docker Engine, so <code>docker</code>, Compose and buildx work as they do anywhere else.</p></article>
+        <article class="reveal"><h3>Do I need Docker Desktop, or Docker at all?</h3><p>No. hideCore brings the Docker Engine, and the <code>docker</code> command with Compose and buildx where there is none. If you already have an engine, you can <a href="guide/moving.html">copy its images and volumes, or keep both</a>.</p></article>
+        <article class="reveal"><h3>Is it free at work too?</h3><p>Yes. The license is MIT or Apache-2.0, as you choose, for a person and for a company of any size. There is no paid version and no account.</p></article>
+        <article class="reveal"><h3>Does it run on Apple silicon?</h3><p>Yes, and on Intel Macs, with the same download, from macOS 13 on. It is newer on Apple silicon, and <a href="https://github.com/youhide/hideCore/issues">reports are welcome</a>.</p></article>
+        <article class="reveal"><h3>What does it cost my Mac when nothing runs?</h3><p>After five minutes with no use and no running container, its VM stops and the memory goes back to macOS. The next <code>docker</code> command starts it again. <a href="guide/settings.html#when-nothing-uses-it">You choose when</a>.</p></article>
+        <article class="reveal"><h3>Is there Kubernetes?</h3><p>Yes, a <a href="guide/kubernetes.html">cluster of one node</a> on the same Docker, off until you turn it on. An image you just built runs in a pod, with no registry.</p></article>
+      </div>
+    </section>
+
+    <section class="section source reveal">
+      <p class="kicker">Open source</p>
+      <h2>Come and watch it grow.</h2>
+      <p class="sub">The code, the decisions behind it and every experiment, failed ones included, are on GitHub.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/youhide/hideCore">hideCore on GitHub</a>
+        <a class="btn ghost" href="https://github.com/youhide/hideCore#building">Build it from source</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="brand"><img src="logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="guide/">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>

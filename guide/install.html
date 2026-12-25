@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install hideCore on macOS, Windows and Linux · hideCore</title>
+  <meta name="description" content="Install hideCore with Homebrew, a .dmg, the Windows installer, a .deb, an .rpm or an AppImage, and what each system needs.">
+  <link rel="canonical" href="https://hidecore.app/guide/install.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Install hideCore on macOS, Windows and Linux · hideCore">
+  <meta property="og:description" content="Install hideCore with Homebrew, a .dmg, the Windows installer, a .deb, an .rpm or an AppImage, and what each system needs.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/install.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Install hideCore on macOS, Windows and Linux", "description": "Install hideCore with Homebrew, a .dmg, the Windows installer, a .deb, an .rpm or an AppImage, and what each system needs.", "url": "https://hidecore.app/guide/install.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Install hideCore on macOS, Windows and Linux", "item": "https://hidecore.app/guide/install.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html" aria-current=page>Install hideCore</a><ul class="sections"><li><a href="#on-a-mac">On a Mac</a></li><li><a href="#on-windows">On Windows</a></li><li><a href="#on-debian-and-ubuntu">On Debian and Ubuntu</a></li><li><a href="#on-fedora">On Fedora</a></li><li><a href="#on-any-linux-without-root">On any Linux, without root</a></li><li><a href="#what-linux-needs">What Linux needs</a></li><li><a href="#what-is-different-on-linux">What is different on Linux</a></li><li><a href="#next">Next</a></li></ul></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html">Builds</a></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="install-hidecore">Install hideCore</h1>
+<p>hideCore is for macOS, Windows and Linux. It is free, and asks for no account.</p>
+<h2 id="on-a-mac">On a Mac<a class="anchor" href="#on-a-mac" aria-label="Link to this section">#</a></h2>
+<p>macOS 13 or later. With <a href="https://brew.sh">Homebrew</a>:</p>
+<pre tabindex="0"><code class="language-bash">brew install --cask youhide/tap/hidecore
+</code></pre>
+<p>Or download
+<a href="https://github.com/youhide/hideCore/releases/latest/download/hideCore-macos.dmg">hideCore for macOS</a>,
+open it, and drag hideCore to Applications.</p>
+<p>The same app is for Macs with Intel and with Apple silicon. It is newer on Apple silicon: if something
+is wrong there, <a href="https://github.com/youhide/hideCore/issues">tell us</a>.</p>
+<p>Open hideCore. macOS may say that it runs in the background: that is how Docker works while its window
+is closed.</p>
+<h3 id="the-command-line-from-the-download">The command line from the download<a class="anchor" href="#the-command-line-from-the-download" aria-label="Link to this section">#</a></h3>
+<p>Once hideCore was open, terminals have the <code>hidecore</code> command, and <code>docker</code> if you had none: open a new one.</p>
+<pre tabindex="0"><code class="language-bash">hidecore status
+</code></pre>
+<h3 id="folders-macos-asks-about">Folders macOS asks about<a class="anchor" href="#folders-macos-asks-about" aria-label="Link to this section">#</a></h3>
+<p>When a container first mounts a folder on another disk, or in Documents, Desktop or Downloads, macOS asks
+whether hideCore may read it. The container waits for your answer. It asks once.</p>
+<h2 id="on-windows">On Windows<a class="anchor" href="#on-windows" aria-label="Link to this section">#</a></h2>
+<p>Windows 11, or Windows 10 from version 2004 on, with an Intel or AMD processor. Windows on Arm is not
+possible yet. It was tried on Windows 11 only: if something is wrong on Windows 10,
+<a href="https://github.com/youhide/hideCore/issues">tell us</a>.</p>
+<p>hideCore runs Linux in <strong>WSL 2</strong>, which is part of Windows. If yours does not have it, open a terminal as
+administrator, run this, and restart the computer:</p>
+<pre tabindex="0"><code class="language-powershell">wsl --install --no-distribution
+</code></pre>
+<p>Then take the file that ends in <code>-windows-x86_64-setup.exe</code> from the
+<a href="https://github.com/youhide/hideCore/releases/latest">latest release</a>. See
+<a href="#windows-says-that-it-does-not-know-the-publisher">that it is ours</a>, and open it. It installs hideCore for you
+alone, and asks for no administrator.</p>
+<p>In WSL hideCore has a distribution of its own, with the name <code>hidecore</code>. Your other distributions, and which one
+is the default, stay as they are.</p>
+<h3 id="windows-says-that-it-does-not-know-the-publisher">Windows says that it does not know the publisher<a class="anchor" href="#windows-says-that-it-does-not-know-the-publisher" aria-label="Link to this section">#</a></h3>
+<p>hideCore for Windows is not signed, so nothing in the file tells Windows who made it, and Windows warns of it.
+The warning is right to ask. What answers it is the file's checksum: see it before you open the file.</p>
+<p>Some browsers hold the download back until you say that you want it. Edge may say that the file "isn't commonly
+downloaded". To have it in its folder, where you can check it, choose <strong>More actions</strong>, <strong>Keep</strong>, the arrow beside
+<strong>Delete</strong>, and <strong>Keep anyway</strong>. That does not open it.</p>
+<p>Then, in the folder you downloaded it to:</p>
+<pre tabindex="0"><code class="language-powershell">Get-FileHash .\hideCore-*-setup.exe
+</code></pre>
+<p>The release has a file <code>SHA256SUMS</code>. The line there with the same name must have the same letters and digits;
+capitals do not matter. <strong>If they differ, delete the file, and do not open it.</strong></p>
+<p>If they are the same, the file is the one we made: open it. A window may say "Windows protected your PC". It
+has <strong>Run anyway</strong> under <strong>More info</strong>.</p>
+<p>Some computers let nothing run that is not signed, such as many of a company. hideCore cannot be installed there.</p>
+<h3 id="commands-in-this-guide">Commands in this guide<a class="anchor" href="#commands-in-this-guide" aria-label="Link to this section">#</a></h3>
+<p>They are the same in PowerShell, but for three things:</p>
+<ul>
+<li>For the folder you are in, <code>"$PWD":/app</code> is <code>"${PWD}:/app"</code>.</li>
+<li>Where two commands have <code>&amp;&amp;</code> between them, the PowerShell that comes with Windows wants a <code>;</code>.</li>
+<li><code>~/.config</code> and <code>~/.hidecore</code> are in your user folder, <code>C:\Users\you</code>.</li>
+</ul>
+<h3 id="where-things-are">Where things are<a class="anchor" href="#where-things-are" aria-label="Link to this section">#</a></h3>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<td></td>
+<td></td>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The program</td>
+<td><code>%LOCALAPPDATA%\Programs\hideCore</code></td>
+</tr>
+<tr>
+<td>Containers, images and volumes</td>
+<td>the distribution <code>hidecore</code>, whose disk is in <code>%LOCALAPPDATA%\hideCore\wsl</code></td>
+</tr>
+<tr>
+<td>Settings</td>
+<td><code>%USERPROFILE%\.config\hidecore\config.toml</code></td>
+</tr>
+<tr>
+<td>What hideCore wrote down</td>
+<td><code>%USERPROFILE%\.hidecore\logs</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="on-debian-and-ubuntu">On Debian and Ubuntu<a class="anchor" href="#on-debian-and-ubuntu" aria-label="Link to this section">#</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Processor</th>
+<th>Package</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Intel, AMD</td>
+<td><a href="https://github.com/youhide/hideCore/releases/latest/download/hidecore_amd64.deb">hidecore_amd64.deb</a></td>
+</tr>
+<tr>
+<td>ARM</td>
+<td><a href="https://github.com/youhide/hideCore/releases/latest/download/hidecore_arm64.deb">hidecore_arm64.deb</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>In the folder you downloaded it to:</p>
+<pre tabindex="0"><code class="language-bash">sudo apt install ./hidecore_amd64.deb
+</code></pre>
+<h2 id="on-fedora">On Fedora<a class="anchor" href="#on-fedora" aria-label="Link to this section">#</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Processor</th>
+<th>Package</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Intel, AMD</td>
+<td><a href="https://github.com/youhide/hideCore/releases/latest/download/hidecore.x86_64.rpm">hidecore.x86_64.rpm</a></td>
+</tr>
+<tr>
+<td>ARM</td>
+<td><a href="https://github.com/youhide/hideCore/releases/latest/download/hidecore.aarch64.rpm">hidecore.aarch64.rpm</a></td>
+</tr>
+</tbody>
+</table></div>
+<pre tabindex="0"><code class="language-bash">sudo dnf install ./hidecore.x86_64.rpm
+</code></pre>
+<p>The package is not signed, and <code>dnf</code> says that it skipped that check. <code>rpm -i</code> refuses it.</p>
+<h2 id="on-any-linux-without-root">On any Linux, without root<a class="anchor" href="#on-any-linux-without-root" aria-label="Link to this section">#</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Processor</th>
+<th>AppImage</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Intel, AMD</td>
+<td><a href="https://github.com/youhide/hideCore/releases/latest/download/hideCore-x86_64.AppImage">hideCore-x86_64.AppImage</a></td>
+</tr>
+<tr>
+<td>ARM</td>
+<td><a href="https://github.com/youhide/hideCore/releases/latest/download/hideCore-aarch64.AppImage">hideCore-aarch64.AppImage</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>Put it in a folder of yours where it can stay, make it executable, and open it:</p>
+<pre tabindex="0"><code class="language-bash">chmod +x hideCore-x86_64.AppImage
+</code></pre>
+<pre tabindex="0"><code class="language-bash">./hideCore-x86_64.AppImage
+</code></pre>
+<p>What comes after its name goes to the command line: <code>./hideCore-x86_64.AppImage status</code>. Once it has
+been opened, <code>~/.hidecore/bin/hidecore</code> is the same command.</p>
+<p>On Ubuntu the first start asks for a password, once: it lets AppArmor know hideCore. A system without
+<code>pkexec</code>, as some servers are, cannot ask: hideCore then prints what to do as root instead.</p>
+<h2 id="what-linux-needs">What Linux needs<a class="anchor" href="#what-linux-needs" aria-label="Link to this section">#</a></h2>
+<p>Current distributions have all of this:</p>
+<ul>
+<li>Linux 5.11 or later, with version 2 of the kernel's cgroups.</li>
+<li>glibc 2.35 or later, as in Debian 12, Ubuntu 22.04 and Fedora 36.</li>
+<li>systemd, or <a href="https://github.com/youhide/oxinit">oxinit</a> 0.2.3 or later, for the user: hideCore is a
+  service of yours, not of the system. With an older oxinit it runs too, but does not come back by itself
+  if it breaks. With another service manager, have it start <code>hidecored</code> in a cgroup that is yours.</li>
+<li><code>newuidmap</code> and <code>newgidmap</code>. The packages bring them. For an AppImage, install <code>uidmap</code> on Debian and
+  Ubuntu, or <code>shadow-utils</code> on Fedora.</li>
+<li>For the window, the libraries <code>libxcb</code> and <code>libxkbcommon-x11</code>, and Vulkan's. The packages bring them,
+  and most desktops have them. For an AppImage, on Debian and Ubuntu
+  <code>sudo apt install libxcb1 libxkbcommon-x11-0 libvulkan1</code>, and on Fedora
+  <code>sudo dnf install libxcb libxkbcommon-x11 vulkan-loader</code>. The command line works without.</li>
+<li>A range of IDs for your user in <code>/etc/subuid</code> and <code>/etc/subgid</code>. Most systems give one to each new user.</li>
+</ul>
+<p>It was tried on Debian 12 and 13, Ubuntu 22.04 and 26.04, and Fedora 45, on Intel and AMD
+processors, and on Debian 13 on an ARM one, in a virtual machine.</p>
+<h2 id="what-is-different-on-linux">What is different on Linux<a class="anchor" href="#what-is-different-on-linux" aria-label="Link to this section">#</a></h2>
+<p>There is no virtual machine: containers run on your own kernel, without root.</p>
+<ul>
+<li>hideCore ends when you log out. To keep your containers running: <code>loginctl enable-linger</code>.</li>
+<li>The first <a href="machines.html#the-first-one-on-linux">Linux machine</a> asks for your password, once.</li>
+<li><a href="ports.html#names">Names</a> are on port 7080.</li>
+<li>The app's menu is in the tray, where the desktop has one. KDE and Ubuntu do. Other GNOME desktops
+  need the AppIndicator extension. Without a tray, closing the window quits the app, and containers go on.</li>
+</ul>
+<h2 id="next">Next<a class="anchor" href="#next" aria-label="Link to this section">#</a></h2>
+<p><a href="index.html">First steps</a> shows how to send your Docker commands to hideCore.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="index.html"><span>Previous</span>First steps</a><a class="next" rel="next" href="moving.html"><span>Next</span>Coming from another engine</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/install.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+# hideCore
+
+> hideCore is a free, open source app that runs Docker containers and Linux machines on macOS, Windows and Linux. It runs the real Docker Engine, so docker, Compose and buildx work unchanged. It is written in Rust and licensed MIT or Apache-2.0.
+
+- On a Mac, one small VM through Apple's Virtualization.framework. macOS 13 or later, Apple silicon and Intel.
+- On Windows, WSL 2. Windows 11 on an Intel or AMD processor.
+- On Linux, the computer's own kernel, with no VM. Packages: .deb, .rpm and AppImage.
+- After five minutes with no use and no running container, the VM stops and gives its memory back. The next docker command starts it again.
+- Linux machines: Ubuntu, Debian, Fedora, Arch and Alpine, with their own init system, reached by ssh.
+- Kubernetes: a cluster of one node on the same Docker, off until it is turned on.
+- No account, no cloud service and no telemetry. It asks GitHub for new versions.
+- Install on a Mac: brew install --cask youhide/tap/hidecore
+
+## Project
+
+- [Website](https://hidecore.app/): what it does, and downloads for each system
+- [Source code](https://github.com/youhide/hideCore): the repository, its issues and its releases
+
+## Guide: begin
+
+- [First steps with Docker in hideCore](https://hidecore.app/guide/): Open hideCore, send Docker commands to it, and run a container and a Compose project on macOS, Windows or Linux.
+- [Install hideCore on macOS, Windows and Linux](https://hidecore.app/guide/install.html): Install hideCore with Homebrew, a .dmg, the Windows installer, a .deb, an .rpm or an AppImage, and what each system needs.
+- [Move Docker images and volumes from another engine](https://hidecore.app/guide/moving.html): Copy images and volumes from another Docker engine into hideCore, or run both side by side with Docker contexts.
+
+## Guide: use
+
+- [Run Docker containers and Compose projects in an app](https://hidecore.app/guide/containers.html): Run containers and Compose projects, read their logs, open a shell, change them and stop them, without a terminal.
+- [Manage Docker images, volumes and networks](https://hidecore.app/guide/images-volumes.html): Pull, tag and push Docker images, make, copy and move volumes, and get the disk space back.
+- [Build Docker images and clear the build cache](https://hidecore.app/guide/builds.html): Build a folder with a Dockerfile, see each step, build it again, and clear the build cache.
+- [Docker bind mounts, hot reload and fast node_modules](https://hidecore.app/guide/files.html): Mount folders in containers, reload on save without polling, and keep node_modules and other generated folders fast.
+- [Docker ports, and containers by name on localhost](https://hidecore.app/guide/ports.html): Publish container ports, and open containers by name under localhost without publishing one.
+- [Local HTTPS for Docker containers](https://hidecore.app/guide/https.html): Open containers over HTTPS on localhost with a certificate authority of your own.
+- [Linux machines on macOS, Windows and Linux](https://hidecore.app/guide/machines.html): Make an Ubuntu, Debian, Fedora, Arch or Alpine machine, open a shell, use ssh, and choose what it sees.
+- [Use a serial port or USB board in Docker on a Mac](https://hidecore.app/guide/devices.html): Flash a board or read a USB serial adapter from a container or a Linux machine on a Mac.
+- [Run a local Kubernetes cluster](https://hidecore.app/guide/kubernetes.html): Run a small Kubernetes cluster on the same Docker as your containers, use images without a registry, and turn it off again.
+- [Run and build arm64 and amd64 Docker images](https://hidecore.app/guide/processors.html): Run and build Docker images for another processor: arm64 on Intel and AMD, amd64 on ARM.
+- [Manage Docker on a remote server over SSH](https://hidecore.app/guide/other-computers.html): See and run the containers, images, volumes and logs of a server in the app, over SSH, with no port to open.
+
+## Guide: look after it
+
+- [Settings: memory, processors, disk and sleep](https://hidecore.app/guide/settings.html): Every setting of hideCore, in the app and in config.toml: processors, memory, disk, sleep and shared folders.
+- [The hidecore command line](https://hidecore.app/guide/command-line.html): What the hidecore command does: status, machines, shells, Kubernetes, moving from another engine, and more.
+- [Update hideCore](https://hidecore.app/guide/updates.html): How hideCore finds a new version, and how to install it on macOS, Windows and Linux.
+- [Uninstall hideCore and delete its data](https://hidecore.app/guide/removing.html): Remove hideCore from macOS, Windows or Linux, and what stays on the computer until you delete it.
+- [Fix Docker, container and port problems](https://hidecore.app/guide/troubleshooting.html): What to do when hideCore does not start, docker does not find the engine, or a container, a port or a folder does not work.

@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings: memory, processors, disk and sleep · hideCore</title>
+  <meta name="description" content="Every setting of hideCore, in the app and in config.toml: processors, memory, disk, sleep and shared folders.">
+  <link rel="canonical" href="https://hidecore.app/guide/settings.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Settings: memory, processors, disk and sleep · hideCore">
+  <meta property="og:description" content="Every setting of hideCore, in the app and in config.toml: processors, memory, disk, sleep and shared folders.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/settings.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Settings: memory, processors, disk and sleep", "description": "Every setting of hideCore, in the app and in config.toml: processors, memory, disk, sleep and shared folders.", "url": "https://hidecore.app/guide/settings.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Settings: memory, processors, disk and sleep", "item": "https://hidecore.app/guide/settings.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html">Builds</a></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html" aria-current=page>Settings</a><ul class="sections"><li><a href="#processors-memory-and-disk">Processors, memory and disk</a></li><li><a href="#docker">Docker</a></li><li><a href="#other-computers">Other computers</a></li><li><a href="#when-nothing-uses-it">When nothing uses it</a></li><li><a href="#names-and-https">Names and HTTPS</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#shared-folders">Shared folders</a></li><li><a href="#linux-machines">Linux machines</a></li><li><a href="#windows-of-linux-programs">Windows of Linux programs</a></li><li><a href="#boards-and-serial-adapters">Boards and serial adapters</a></li><li><a href="#fast-folders">Fast folders</a></li><li><a href="#the-app">The app</a></li><li><a href="#updates">Updates</a></li><li><a href="#the-configuration-file">The configuration file</a></li></ul></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="settings">Settings</h1>
+<p>Settings are in the app, and all of them in one file, <code>~/.config/hidecore/config.toml</code>. The app changes
+that file and keeps your comments.</p>
+<p><img loading="lazy" width="2160" height="1402" alt="The settings" src="../assets/settings.webp" /></p>
+<p><strong>When they apply:</strong> those of the app and of updates at once. For the others, press <strong>Apply</strong> at the foot of
+the page: hideCore restarts, and asks first if that stops something. After a change in the file, the same in a
+terminal is:</p>
+<pre tabindex="0"><code class="language-bash">hidecore restart
+</code></pre>
+<h2 id="processors-memory-and-disk">Processors, memory and disk<a class="anchor" href="#processors-memory-and-disk" aria-label="Link to this section">#</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<td></td>
+<th>On a Mac</th>
+<th>On Windows</th>
+<th>On Linux</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Processors</td>
+<td>all</td>
+<td>all that WSL has</td>
+<td>all</td>
+</tr>
+<tr>
+<td>Memory</td>
+<td>at most half of the Mac's</td>
+<td>all that WSL has</td>
+<td>no limit</td>
+</tr>
+<tr>
+<td>Disk</td>
+<td>may grow to 64 GiB</td>
+<td>may grow to 1 TB</td>
+<td>your own disk</td>
+</tr>
+</tbody>
+</table></div>
+<p>They are limits, not reservations: what is not used is not taken.</p>
+<pre tabindex="0"><code class="language-toml">[vm]
+cpus = 4
+memory = &quot;8 GiB&quot;
+disk = &quot;128 GiB&quot;
+</code></pre>
+<p>You can raise the disk's at any time, and keep what is in it. It does not shrink: one that is already larger
+stays as it is.</p>
+<p>On Linux and Windows <code>cpus</code> and <code>memory</code> limit everything in hideCore together, and <code>disk</code> means nothing.</p>
+<p>On Windows the file of hideCore's disk grows and does not shrink by itself: deleting images makes room for new
+ones in it, and not on <code>C:</code>. <strong>Disk space</strong> says how much that is, and
+<a href="images-volumes.html#get-the-space-back">gives that room back</a>. <code>hidecore compact</code> does the same in a terminal.</p>
+<p>What WSL itself may have is in Windows' own file, <code>%USERPROFILE%\.wslconfig</code>. It is for all your distributions, and
+hideCore does not change it.</p>
+<p><code>rosetta = false</code> in the same group turns <a href="processors.html#on-apple-silicon">Rosetta</a> off.</p>
+<h2 id="docker">Docker<a class="anchor" href="#docker" aria-label="Link to this section">#</a></h2>
+<p><strong>Docker commands</strong> says whether the <code>docker</code> of your terminals goes to hideCore, and changes it. <strong>Docker's
+address</strong> copies what tools that know no contexts ask for: see
+<a href="containers.html#tools-that-do-not-know-docker-contexts">those tools</a>.</p>
+<h2 id="other-computers">Other computers<a class="anchor" href="#other-computers" aria-label="Link to this section">#</a></h2>
+<p><strong>Add…</strong> shows the Docker of a server that you reach by SSH beside your own: see
+<a href="other-computers.html">Docker on another computer</a>. Your Docker contexts over <code>ssh://</code> are listed there too. Switch on
+those that you want in the sidebar.</p>
+<h2 id="when-nothing-uses-it">When nothing uses it<a class="anchor" href="#when-nothing-uses-it" aria-label="Link to this section">#</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>In the app</th>
+<th><code>freeze</code></th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stop when empty</td>
+<td><code>"no-containers"</code></td>
+<td>Stops when no container runs, and gives the memory back. This is the default</td>
+</tr>
+<tr>
+<td>Pause too</td>
+<td><code>"no-traffic"</code></td>
+<td>Also pauses containers that nothing talks to: no processor, their memory kept</td>
+</tr>
+<tr>
+<td>Keep running</td>
+<td><code>"never"</code></td>
+<td>Never stops</td>
+</tr>
+</tbody>
+</table></div>
+<pre tabindex="0"><code class="language-toml">[idle]
+freeze = &quot;no-containers&quot;
+after = &quot;5m&quot;
+</code></pre>
+<p><code>after</code> is how long it waits. The next use of Docker wakes it either way. With <strong>Pause too</strong>, jobs inside
+containers that run by the clock stand still while it is paused.</p>
+<p><strong>Sleep</strong> does it at once, and asks first if that stops something. <strong>Wake Up</strong> starts it again.</p>
+<h2 id="names-and-https">Names and HTTPS<a class="anchor" href="#names-and-https" aria-label="Link to this section">#</a></h2>
+<pre tabindex="0"><code class="language-toml">[domains]
+enabled = true
+port = 7080
+</code></pre>
+<p>Without <code>port</code>, it is 80, or 7080 if that cannot be had. See <a href="ports.html#names">names</a> and
+<a href="https.html">local HTTPS</a>.</p>
+<h2 id="certificates">Certificates<a class="anchor" href="#certificates" aria-label="Link to this section">#</a></h2>
+<p>hideCore gets and builds images with the certificates that you or your company added to this computer, and
+with those that Docker has for single registries, in <code>~/.docker/certs.d</code>. It takes new ones when it starts:
+Settings and <code>hidecore status</code> say when there are some.</p>
+<p><strong>This computer's certificates</strong> in Settings turns both off, and so does this:</p>
+<pre tabindex="0"><code class="language-toml">[certificates]
+from_computer = false
+</code></pre>
+<p>Programs in containers <a href="troubleshooting.html#certificate-signed-by-unknown-authority">have their own</a>.</p>
+<h2 id="shared-folders">Shared folders<a class="anchor" href="#shared-folders" aria-label="Link to this section">#</a></h2>
+<p>The folders that containers may mount. Your list takes the place of the default:</p>
+<pre tabindex="0"><code class="language-toml">[shares]
+paths = [&quot;~&quot;, &quot;/Volumes/Work&quot;]
+</code></pre>
+<p>On Windows, write a path between single quotes: <code>paths = ["~", 'D:\work']</code>.</p>
+<p>See <a href="files.html#which-folders-can-be-mounted">which folders can be mounted</a>.</p>
+<h2 id="linux-machines">Linux machines<a class="anchor" href="#linux-machines" aria-label="Link to this section">#</a></h2>
+<p>The folders that machines see, with <code>:ro</code> for only reading, and whether machines sleep.</p>
+<pre tabindex="0"><code class="language-toml">[machines]
+shares = [&quot;~/Git&quot;, &quot;~/Documents:ro&quot;]
+sleep = true
+</code></pre>
+<p>A <a href="machines.html">machine</a> can have a choice of its own for both.</p>
+<h2 id="windows-of-linux-programs">Windows of Linux programs<a class="anchor" href="#windows-of-linux-programs" aria-label="Link to this section">#</a></h2>
+<p>On Linux, machines that may and containers that are given the way
+<a href="machines.html#open-a-window-from-it">open windows on your desktop</a>. To turn it off for all of them, use the
+switch in Settings, or:</p>
+<pre tabindex="0"><code class="language-toml">[desktop]
+windows = false
+</code></pre>
+<p>On a desktop that cannot keep a program to its windows there are none. This allows them all the same, and such a
+program may then also see your screen, and type as you:</p>
+<pre tabindex="0"><code class="language-toml">[desktop]
+without_limits = true
+</code></pre>
+<h2 id="boards-and-serial-adapters">Boards and serial adapters<a class="anchor" href="#boards-and-serial-adapters" aria-label="Link to this section">#</a></h2>
+<p>On a Mac, <strong>Give serial ports to Linux</strong> lets <a href="devices.html">boards and serial adapters</a> go to containers and machines:</p>
+<pre tabindex="0"><code class="language-toml">[usb]
+enabled = true
+given = [&quot;usb-FTDI_FT232R_USB_UART_A5069RR4-if00&quot;]
+</code></pre>
+<p><code>given</code> are the IDs of those that go to Linux whenever they are plugged in. <strong>Devices</strong> writes them there, and
+<code>hidecore device list</code> says them.</p>
+<h2 id="fast-folders">Fast folders<a class="anchor" href="#fast-folders" aria-label="Link to this section">#</a></h2>
+<pre tabindex="0"><code class="language-toml">[hybrid.projects]
+&quot;~/Git/shop&quot; = [&quot;node_modules&quot;]
+</code></pre>
+<p>See <a href="files.html#fast-folders">fast folders</a>.</p>
+<h2 id="the-app">The app<a class="anchor" href="#the-app" aria-label="Link to this section">#</a></h2>
+<pre tabindex="0"><code class="language-toml">[app]
+terminal = &quot;iTerm&quot;
+theme = &quot;system&quot;
+login = true
+menu_bar = true
+</code></pre>
+<ul>
+<li><code>terminal</code> is where shells open: an app's name on a Mac, a program's on Linux. Without it, the system's
+  choice.</li>
+<li><code>theme</code> is <code>"system"</code>, <code>"dark"</code> or <code>"light"</code>.</li>
+<li><code>login</code> starts hideCore when you log in, with its item in the menu bar or the tray and no window.
+  With <code>false</code>, it starts when you open it, and containers that ran before come back then. On Linux your
+  desktop's own list of startup programs can keep the item away and leave Docker as it is.</li>
+<li><code>menu_bar</code> keeps the app in the menu bar, or in the tray, when its window is closed. With <code>false</code>,
+  closing the window quits the app. Containers go on either way.</li>
+</ul>
+<h2 id="updates">Updates<a class="anchor" href="#updates" aria-label="Link to this section">#</a></h2>
+<pre tabindex="0"><code class="language-toml">[updates]
+check = true
+</code></pre>
+<p>With <code>false</code>, hideCore looks only when you press <strong>Check Now</strong>.</p>
+<h2 id="the-configuration-file">The configuration file<a class="anchor" href="#the-configuration-file" aria-label="Link to this section">#</a></h2>
+<pre tabindex="0"><code class="language-bash">hidecore config
+</code></pre>
+<p>opens it in your editor, and checks it when you close it. A setting that is not in the file has its default,
+so the file has only what you changed.</p>
+<p>A mistake in it keeps hideCore from starting, and the app and <code>hidecore config</code> say on which line it is. So
+does the menu in the menu bar or the tray, in short: a click there opens the window with all of it. The file
+has to be UTF-8, as most editors save it.</p>
+<p>If you go back to an older version, a setting that only the newer one knows does nothing and stays in the file.
+<code>hidecore status</code> and Settings name it.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="other-computers.html"><span>Previous</span>Docker on another computer</a><a class="next" rel="next" href="command-line.html"><span>Next</span>The command line</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/settings.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

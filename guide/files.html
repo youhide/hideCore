@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docker bind mounts, hot reload and fast node_modules · hideCore</title>
+  <meta name="description" content="Mount folders in containers, reload on save without polling, and keep node_modules and other generated folders fast.">
+  <link rel="canonical" href="https://hidecore.app/guide/files.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Docker bind mounts, hot reload and fast node_modules · hideCore">
+  <meta property="og:description" content="Mount folders in containers, reload on save without polling, and keep node_modules and other generated folders fast.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/files.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Docker bind mounts, hot reload and fast node_modules", "description": "Mount folders in containers, reload on save without polling, and keep node_modules and other generated folders fast.", "url": "https://hidecore.app/guide/files.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Docker bind mounts, hot reload and fast node_modules", "item": "https://hidecore.app/guide/files.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html">Builds</a></li><li><a href="files.html" aria-current=page>Your files in containers</a><ul class="sections"><li><a href="#mount-a-folder">Mount a folder</a></li><li><a href="#which-folders-can-be-mounted">Which folders can be mounted</a></li><li><a href="#reload-on-save">Reload on save</a></li><li><a href="#projects-on-windows">Projects on Windows</a></li><li><a href="#fast-folders">Fast folders</a></li><li><a href="#give-a-container-less">Give a container less</a></li></ul></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="your-files-in-containers">Your files in containers</h1>
+<h2 id="mount-a-folder">Mount a folder<a class="anchor" href="#mount-a-folder" aria-label="Link to this section">#</a></h2>
+<p>Your folders are in containers at the same paths, so this works from any project:</p>
+<pre tabindex="0"><code class="language-bash">docker run --rm -v &quot;$PWD&quot;:/app -w /app node:24 npm test
+</code></pre>
+<p>What a container writes there is yours, not <code>root</code>'s.</p>
+<p>On Windows your folders are on drives, so a container sees them where you say. In PowerShell:</p>
+<pre tabindex="0"><code class="language-powershell">docker run --rm -v &quot;${PWD}:/app&quot; -w /app node:24 npm test
+</code></pre>
+<p><code>C:\src</code>, <code>C:/src</code> and <code>/c/src</code> all name the same folder. A folder of another computer, such as
+<code>\\server\share</code>, cannot be mounted.</p>
+<h2 id="which-folders-can-be-mounted">Which folders can be mounted<a class="anchor" href="#which-folders-can-be-mounted" aria-label="Link to this section">#</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<td></td>
+<td></td>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>On a Mac</td>
+<td><code>/Users</code>, other disks in <code>/Volumes</code>, and the temporary folders</td>
+</tr>
+<tr>
+<td>On Windows</td>
+<td>your user folder, <code>C:\Users\you</code></td>
+</tr>
+<tr>
+<td>On Linux</td>
+<td>your home, <code>/tmp</code>, <code>/mnt</code>, <code>/media</code> and <code>/run/media</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>To add one, or to share less, open Settings, <strong>Shared folders</strong>. It applies when hideCore starts again.</p>
+<p>A container that is to have a folder that is not shared does not start, and <code>docker</code> says which folder it
+is. Folders of the system, such as <code>/etc</code> or <code>/lib/modules</code>, are the engine's own.</p>
+<p>On a Mac the first mount from another disk, or from Documents, Desktop or Downloads, waits for macOS's
+question. See <a href="install.html#folders-macos-asks-about">folders macOS asks about</a>.</p>
+<h2 id="reload-on-save">Reload on save<a class="anchor" href="#reload-on-save" aria-label="Link to this section">#</a></h2>
+<p>Watchers in containers see what you save on your computer, so Vite, nodemon and others reload without
+polling. If you turned polling on for another engine, such as with <code>CHOKIDAR_USEPOLLING</code>, you can take it
+out.</p>
+<p>On a Mac, a tool that waits only for a file to be <em>deleted</em> may not notice. Those that read the folder
+again do.</p>
+<p>On Windows, watchers hear what you save at any depth of the folder that a container mounts, with these limits:</p>
+<ul>
+<li><strong>A folder that a container makes itself</strong> is not heard until the watcher starts again. One that you make on
+  Windows is.</li>
+<li>Changes in <code>node_modules</code> and <code>.git</code> are not heard.</li>
+<li>Of a project with more than 10,000 other folders, some are not heard. <code>hidecore logs --vm</code> says so.</li>
+</ul>
+<p>What a program reads is right in all of these: it is only not told that something changed.</p>
+<h2 id="projects-on-windows">Projects on Windows<a class="anchor" href="#projects-on-windows" aria-label="Link to this section">#</a></h2>
+<p>A container reads a file on your Windows drive through a bridge between Windows and Linux. For a file or two you
+do not notice. A program that looks at thousands, such as <code>npm install</code>, <code>git status</code> or a linter, takes several
+times as long as in Linux.</p>
+<p>Two things help:</p>
+<ul>
+<li><strong>Make a <a href="#fast-folders">fast folder</a></strong> of <code>node_modules</code> and what is like it. The code stays on Windows, and most
+  of the files are on Linux' side. An editor on Windows does not find the packages then.</li>
+<li><strong>Keep in a volume what only containers use,</strong> such as a database's files.</li>
+</ul>
+<p><strong>The first time is the slowest.</strong> Windows Defender looks at each new file once, when anybody first opens it, and a
+container waits for that as a program on Windows does. After a <code>git clone</code> or an install, the next command that
+reads everything takes long, and the one after it does not. Nothing is wrong, and nothing needs to be turned off.</p>
+<h3 id="what-is-different-there">What is different there<a class="anchor" href="#what-is-different-there" aria-label="Link to this section">#</a></h3>
+<p>A folder on a Windows drive keeps Windows' rules, also in a container. In a volume, and in a fast folder, all of
+this is as on Linux.</p>
+<ul>
+<li><strong>Rights and owners do not hold.</strong> Each file belongs to <code>root</code> and may be read, written and run by all, whatever
+  <code>chmod</code> and <code>chown</code> say. PostgreSQL refuses to start on such a folder: <code>could not change permissions of
+  directory</code>. Give it a volume. MariaDB and Redis start, but are better off in one too.</li>
+<li><strong>Names that differ only in case are one file.</strong> <code>import "./Button"</code> finds <code>button.tsx</code> here, and fails on a
+  Linux server. A program that writes <code>Readme</code> and then <code>README</code> has written one file twice.</li>
+<li><strong>A link that a container makes</strong> works in containers. Windows' programs follow it only if it leads to
+  something that is there, in the same folder or below. At one with <code>..</code> in it, Git for Windows stops with
+  <code>Function not implemented</code>: add it with Git in a container.</li>
+<li><strong>A file that a Windows program holds open</strong> may be <code>Permission denied</code> for a container that replaces or deletes
+  it. Close the program, or its preview of the file.</li>
+<li><strong>There are no sockets and no named pipes</strong> in it. Let a program put its socket in <code>/tmp</code> or <code>/run</code>.</li>
+</ul>
+<p><code>node_modules</code> and <code>.venv</code> belong to the system that filled them. What a container installed does not run on
+Windows, nor the other way round: install again when you change sides, or keep one of them in a volume.</p>
+<h2 id="fast-folders">Fast folders<a class="anchor" href="#fast-folders" aria-label="Link to this section">#</a></h2>
+<p>Generated folders such as <code>node_modules</code>, <code>target</code> or <code>.venv</code> have thousands of small files. hideCore can
+keep them in its own storage, while your code stays shared. On a Mac and on Windows they then skip the
+file sharing between it and Linux. It is for the projects you choose.</p>
+<p>In Settings, <strong>Fast folders</strong>, press <strong>Add Project…</strong> and choose the project. It begins with
+<code>node_modules</code>. For others, write them in <a href="settings.html#the-configuration-file">config.toml</a>:</p>
+<pre tabindex="0"><code class="language-toml">[hybrid.projects]
+&quot;~/Git/shop&quot; = [&quot;node_modules&quot;, &quot;packages/web/node_modules&quot;]
+&quot;~/Git/api&quot; = [&quot;target&quot;]
+</code></pre>
+<p>Start hideCore again, then create the containers again:</p>
+<pre tabindex="0"><code class="language-bash">docker compose up -d --force-recreate
+</code></pre>
+<p>They find the folder empty at first, so install the dependencies again, in a container.</p>
+<p>What to know:</p>
+<ul>
+<li><strong>On your computer the folder looks empty.</strong> An editor there does not find the packages. What was in the
+  folder is hidden from containers, not deleted.</li>
+<li>All containers of the project share the same copy.</li>
+<li>Taking the project out of the list deletes that copy at the next start.</li>
+</ul>
+<h2 id="give-a-container-less">Give a container less<a class="anchor" href="#give-a-container-less" aria-label="Link to this section">#</a></h2>
+<p>A container has only the folders you mount. Add <code>:ro</code> to let it read and not write:</p>
+<pre tabindex="0"><code class="language-bash">docker run --rm -v &quot;$PWD&quot;:/src:ro alpine ls /src
+</code></pre>
+<p>Mounting <code>/var/run/docker.sock</code> or your whole home gives a container all that you can do here. That is so
+with every Docker.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="builds.html"><span>Previous</span>Builds</a><a class="next" rel="next" href="ports.html"><span>Next</span>Ports and names</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/files.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

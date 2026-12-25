@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Build Docker images and clear the build cache · hideCore</title>
+  <meta name="description" content="Build a folder with a Dockerfile, see each step, build it again, and clear the build cache.">
+  <link rel="canonical" href="https://hidecore.app/guide/builds.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Build Docker images and clear the build cache · hideCore">
+  <meta property="og:description" content="Build a folder with a Dockerfile, see each step, build it again, and clear the build cache.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/builds.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Build Docker images and clear the build cache", "description": "Build a folder with a Dockerfile, see each step, build it again, and clear the build cache.", "url": "https://hidecore.app/guide/builds.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Build Docker images and clear the build cache", "item": "https://hidecore.app/guide/builds.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html" aria-current=page>Builds</a><ul class="sections"><li><a href="#build-a-folder">Build a folder</a></li><li><a href="#build-it-again">Build it again</a></li><li><a href="#the-cache">The cache</a></li></ul></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="builds">Builds</h1>
+<p><strong>Builds</strong> has what is built now and what was built before, by the app, <code>docker build</code> or Compose, with each step
+and what it wrote.</p>
+<h2 id="build-a-folder">Build a folder<a class="anchor" href="#build-a-folder" aria-label="Link to this section">#</a></h2>
+<p>Press <strong>+</strong> and fill in:</p>
+<ul>
+<li><strong>Folder</strong>: what the Dockerfile can copy from.</li>
+<li><strong>Dockerfile</strong>: only if it has another name or is somewhere else.</li>
+<li><strong>Name</strong>: of the image, such as <code>shop:1</code>. If another image has the name, hideCore asks before it takes it.</li>
+<li><strong>Processors</strong>: this computer's, <a href="processors.html">another</a>, or both in one image.</li>
+<li><strong>Arguments</strong>: a value for each <code>ARG</code> of the Dockerfile.</li>
+</ul>
+<p>It is the same as this in a terminal:</p>
+<pre tabindex="0"><code class="language-bash">docker build --tag shop:1 --build-arg VERSION=2 .
+</code></pre>
+<p>The steps show beside the list. <strong>Stop</strong> ends the build. You can go on with something else meanwhile, but keep
+hideCore open until it is done.</p>
+<h3 id="arguments-are-no-place-for-secrets">Arguments are no place for secrets<a class="anchor" href="#arguments-are-no-place-for-secrets" aria-label="Link to this section">#</a></h3>
+<p>Whoever has the image can read the arguments it was built with. hideCore leaves values that look like a password or a
+key out of the output and out of its errors, but it cannot take them out of the image. The Dockerfile's own
+<a href="https://docs.docker.com/build/building/secrets/">secrets</a> are made for that.</p>
+<h2 id="build-it-again">Build it again<a class="anchor" href="#build-it-again" aria-label="Link to this section">#</a></h2>
+<p>The menu under the right button has more:</p>
+<ul>
+<li><strong>Build Again</strong> does the same once more, with the same arguments, and what is in the folder now. It is off for a
+  build that did not come from a folder on this computer.</li>
+<li><strong>Show Image</strong> goes to the image that it made.</li>
+<li><strong>Output</strong> has the steps, and <strong>Copy All</strong> under them copies everything.</li>
+<li><strong>Open Folder</strong> opens the folder on your computer.</li>
+</ul>
+<p>Deleting a build takes it out of the list. Its image stays.</p>
+<h2 id="the-cache">The cache<a class="anchor" href="#the-cache" aria-label="Link to this section">#</a></h2>
+<p>Docker keeps the result of each step, so that the next build is faster. <strong>Build Cache…</strong>, under the list, says how much
+that is. <strong>Clear Cache</strong> deletes it: the next build of each folder then does all of its steps again.</p>
+<p>Much of it may be in your images too. That part comes back once you delete those as well.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="images-volumes.html"><span>Previous</span>Images, volumes and networks</a><a class="next" rel="next" href="files.html"><span>Next</span>Your files in containers</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/builds.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

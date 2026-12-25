@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Move Docker images and volumes from another engine · hideCore</title>
+  <meta name="description" content="Copy images and volumes from another Docker engine into hideCore, or run both side by side with Docker contexts.">
+  <link rel="canonical" href="https://hidecore.app/guide/moving.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Move Docker images and volumes from another engine · hideCore">
+  <meta property="og:description" content="Copy images and volumes from another Docker engine into hideCore, or run both side by side with Docker contexts.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/moving.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Move Docker images and volumes from another engine", "description": "Copy images and volumes from another Docker engine into hideCore, or run both side by side with Docker contexts.", "url": "https://hidecore.app/guide/moving.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Move Docker images and volumes from another engine", "item": "https://hidecore.app/guide/moving.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html" aria-current=page>Coming from another engine</a><ul class="sections"><li><a href="#copy-in-the-app">Copy in the app</a></li><li><a href="#copy-in-a-terminal">Copy in a terminal</a></li><li><a href="#what-is-copied">What is copied</a></li><li><a href="#run-both">Run both</a></li></ul></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html">Builds</a></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html">Linux machines</a></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="coming-from-another-engine">Coming from another engine</h1>
+<p>You can copy images and volumes into hideCore, or run both engines side by side. The other one keeps
+everything.</p>
+<h2 id="copy-in-the-app">Copy in the app<a class="anchor" href="#copy-in-the-app" aria-label="Link to this section">#</a></h2>
+<p>The first page offers to copy from the engine that your Docker commands went to before hideCore. The page
+is also at Settings, <strong>Welcome page</strong>. Press <strong>See What There Is</strong>, look at the list, then <strong>Copy</strong>. You can
+stop at any time: what is whole stays, and the next copy brings the rest.</p>
+<p>If the other engine is closed, open it first.</p>
+<h2 id="copy-in-a-terminal">Copy in a terminal<a class="anchor" href="#copy-in-a-terminal" aria-label="Link to this section">#</a></h2>
+<p>The other engine goes by the name of its Docker context. This lists them:</p>
+<pre tabindex="0"><code class="language-bash">docker context ls
+</code></pre>
+<p>See what would be copied, with that name in the place of <code>NAME</code>:</p>
+<pre tabindex="0"><code class="language-bash">hidecore migrate --from NAME --dry-run
+</code></pre>
+<p>Copy it:</p>
+<pre tabindex="0"><code class="language-bash">hidecore migrate --from NAME
+</code></pre>
+<p>On Linux, <code>default</code> is the Docker that your distribution's packages install. It lets in only root and the
+group <code>docker</code>: <code>hidecore migrate</code> says how to get in.</p>
+<h2 id="what-is-copied">What is copied<a class="anchor" href="#what-is-copied" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>Images</strong> that have a tag.</li>
+<li><strong>Volumes</strong>, with their owners, permissions and times. Those that Docker named by itself only with
+  <code>--anonymous-volumes</code>.</li>
+</ul>
+<p>Nothing that is already in hideCore is overwritten.</p>
+<p>Containers, networks and the build cache are not copied. Make the containers again in hideCore, from the
+project's folder:</p>
+<pre tabindex="0"><code class="language-bash">docker compose up -d
+</code></pre>
+<p><strong>Stop what writes to a volume first</strong>, a database above all. The copy of a volume in use may catch a write
+halfway, and hideCore warns about it.</p>
+<p>The copy takes disk space a second time, until you delete the images and volumes in the other engine.</p>
+<h2 id="run-both">Run both<a class="anchor" href="#run-both" aria-label="Link to this section">#</a></h2>
+<p>They do not get in each other's way: each has its own socket and its own Docker context. The first time
+hideCore starts, it makes its context the one in use. After that it leaves the choice to you. To go back to
+the other engine, press <strong>Switch Back</strong> on the first page, or run, with the name of its context:</p>
+<pre tabindex="0"><code class="language-bash">docker context use NAME
+</code></pre>
+<p>And to come back to hideCore:</p>
+<pre tabindex="0"><code class="language-bash">docker context use hidecore
+</code></pre>
+<p><code>docker context ls</code> marks the one in use. For one command: <code>docker --context NAME ps</code>.</p>
+<p>What they share is your computer: a port that one has published is taken for the other.</p>
+<p>If <code>DOCKER_HOST</code> is set in your shell, Docker ignores the context. Remove it.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="install.html"><span>Previous</span>Install hideCore</a><a class="next" rel="next" href="containers.html"><span>Next</span>Containers and projects</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/moving.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>

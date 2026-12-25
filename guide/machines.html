@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linux machines on macOS, Windows and Linux · hideCore</title>
+  <meta name="description" content="Make an Ubuntu, Debian, Fedora, Arch or Alpine machine, open a shell, use ssh, and choose what it sees.">
+  <link rel="canonical" href="https://hidecore.app/guide/machines.html">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#16171f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fffbeb" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Linux machines on macOS, Windows and Linux · hideCore">
+  <meta property="og:description" content="Make an Ubuntu, Debian, Fedora, Arch or Alpine machine, open a shell, use ssh, and choose what it sees.">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="hideCore">
+  <meta property="og:url" content="https://hidecore.app/guide/machines.html">
+  <meta property="og:image" content="https://hidecore.app/assets/projects.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Linux machines on macOS, Windows and Linux", "description": "Make an Ubuntu, Debian, Fedora, Arch or Alpine machine, open a shell, use ssh, and choose what it sees.", "url": "https://hidecore.app/guide/machines.html", "inLanguage": "en", "about": {"@id": "https://hidecore.app/#app"}, "image": "https://hidecore.app/assets/projects.png", "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "hideCore", "item": "https://hidecore.app/"}, {"@type": "ListItem", "position": 2, "name": "Guide", "item": "https://hidecore.app/guide/"}, {"@type": "ListItem", "position": 3, "name": "Linux machines on macOS, Windows and Linux", "item": "https://hidecore.app/guide/machines.html"}]}]}</script>
+  <link rel="icon" href="../tile-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="../tile.svg" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="../tile-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../guide.css">
+</head>
+<body class="guide">
+  <a class="skip" href="#content">Skip to the text</a>
+
+  <header class="nav">
+    <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">hideCore</a>
+    <nav aria-label="Website">
+      <a href="../#features">Features</a>
+      <a href="../#download">Download</a>
+      <a href="index.html" aria-current="true">Guide</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+    </nav>
+    <a class="gh" href="https://github.com/youhide/hideCore">GitHub</a>
+  </header>
+
+  <div class="layout">
+    <details class="pages" open>
+      <summary>All pages</summary>
+      <nav aria-label="Guide"><h2 id="group-begin">Begin</h2><ul aria-labelledby="group-begin"><li><a href="index.html">First steps</a></li><li><a href="install.html">Install hideCore</a></li><li><a href="moving.html">Coming from another engine</a></li></ul><h2 id="group-use">Use</h2><ul aria-labelledby="group-use"><li><a href="containers.html">Containers and projects</a></li><li><a href="images-volumes.html">Images, volumes and networks</a></li><li><a href="builds.html">Builds</a></li><li><a href="files.html">Your files in containers</a></li><li><a href="ports.html">Ports and names</a></li><li><a href="https.html">Local HTTPS</a></li><li><a href="machines.html" aria-current=page>Linux machines</a><ul class="sections"><li><a href="#make-one">Make one</a></li><li><a href="#open-a-shell">Open a shell</a></li><li><a href="#look-at-its-files">Look at its files</a></li><li><a href="#use-ssh-scp-and-git">Use ssh, scp and git</a></li><li><a href="#choose-which-folders-it-sees">Choose which folders it sees</a></li><li><a href="#reach-what-runs-in-it">Reach what runs in it</a></li><li><a href="#open-a-window-from-it">Open a window from it</a></li><li><a href="#when-it-sleeps">When it sleeps</a></li><li><a href="#run-virtual-machines-in-it">Run virtual machines in it</a></li><li><a href="#give-it-a-board-or-a-serial-adapter">Give it a board or a serial adapter</a></li><li><a href="#run-a-command-on-your-computer-from-a-machine">Run a command on your computer from a machine</a></li><li><a href="#keep-it-as-it-is-now-and-go-back">Keep it as it is now, and go back</a></li><li><a href="#make-a-second-one-of-it">Make a second one of it</a></li><li><a href="#delete-it">Delete it</a></li></ul></li><li><a href="devices.html">Boards and serial adapters</a></li><li><a href="kubernetes.html">Kubernetes</a></li><li><a href="processors.html">Images for another processor</a></li><li><a href="other-computers.html">Docker on another computer</a></li></ul><h2 id="group-look-after-it">Look after it</h2><ul aria-labelledby="group-look-after-it"><li><a href="settings.html">Settings</a></li><li><a href="command-line.html">The command line</a></li><li><a href="updates.html">Updates</a></li><li><a href="removing.html">Remove hideCore</a></li><li><a href="troubleshooting.html">When something fails</a></li></ul></nav>
+    </details>
+    <main id="content" tabindex="-1">
+      <article class="prose">
+<h1 id="linux-machines">Linux machines</h1>
+<p>A Linux machine is a whole system with its own services, packages and users, for when a container is not
+enough. All of them share hideCore's one engine with Docker, so a second one costs little.</p>
+<p><img loading="lazy" width="2160" height="1402" alt="Two machines, and the choices for one of them" src="../assets/machines.webp" /></p>
+<h2 id="make-one">Make one<a class="anchor" href="#make-one" aria-label="Link to this section">#</a></h2>
+<p>In the app, under <strong>Machines</strong>, press <strong>+</strong>. Or:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine create ubuntu
+</code></pre>
+<p>There are Ubuntu 26.04 and 24.04, Debian 13 and 12, Fedora 45 and 44, Arch Linux, and Alpine 3.25 and
+3.24. With a name of your own, say which:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine create work --distro debian:12
+</code></pre>
+<p>A name has small letters, digits and dashes. The first time, the system comes from the internet, which
+takes a while.</p>
+<p>On Linux, machines were tried on Ubuntu 26.04 and 22.04, Debian 13 and 12, and Fedora 45 in virtual
+machines, and on no real computer yet. The oldest kernel among those was Linux 5.15. If something is wrong there, <a href="https://github.com/youhide/hideCore/issues">tell us</a>.</p>
+<h3 id="the-first-one-on-linux">The first one on Linux<a class="anchor" href="#the-first-one-on-linux" aria-label="Link to this section">#</a></h3>
+<p>It asks for your password, once. Machines have user IDs of their own, and only root can set some aside for
+you, in <code>/etc/subuid</code> and <code>/etc/subgid</code>. Then hideCore starts again, <strong>which stops the containers that
+run</strong>. No later machine asks for this, nor does an update.</p>
+<p>Leave both lines in those files as long as you have containers or machines in hideCore: the files in them
+belong to these IDs. hideCore does not start without them, and says how to put them back.</p>
+<p>If hideCore cannot ask, as over <code>ssh</code> to a server, it shows the command to run as root. After it:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine allow
+</code></pre>
+<h2 id="open-a-shell">Open a shell<a class="anchor" href="#open-a-shell" aria-label="Link to this section">#</a></h2>
+<pre tabindex="0"><code class="language-bash">hidecore shell ubuntu
+</code></pre>
+<p>Or press its shell button in the app. It opens in the folder you are in, if the machine sees it. To run
+one program there:</p>
+<pre tabindex="0"><code class="language-bash">hidecore shell ubuntu make test
+</code></pre>
+<p>You have the same user name as on your computer, a home of your own in the machine, and <code>sudo</code> without a
+password. On Linux that home is <code>/home/NAME.machine</code>, since your computer's <code>/home/NAME</code> may be there too.</p>
+<p>For a shell as the machine's <code>root</code>, also where there is no <code>sudo</code>:</p>
+<pre tabindex="0"><code class="language-bash">hidecore shell --root ubuntu
+</code></pre>
+<h2 id="look-at-its-files">Look at its files<a class="anchor" href="#look-at-its-files" aria-label="Link to this section">#</a></h2>
+<p>Open a machine in the app and press <strong>Files</strong>, which the menu under the right button has too. It
+works whether the machine runs or not, as long as hideCore is awake. It is only to look: to take something out,
+press <strong>Save a Copy…</strong>.</p>
+<p>Your computer's folders that it sees show empty there, since they are not in the machine. <strong>Open Shared
+Folder</strong>, in the same menu, opens those here.</p>
+<h2 id="use-ssh-scp-and-git">Use ssh, scp and git<a class="anchor" href="#use-ssh-scp-and-git" aria-label="Link to this section">#</a></h2>
+<p>Once, let <code>ssh</code> know the machines. This adds one line at the top of <code>~/.ssh/config</code>, after asking:</p>
+<pre tabindex="0"><code class="language-bash">hidecore ssh setup
+</code></pre>
+<p>From then on:</p>
+<pre tabindex="0"><code class="language-bash">ssh ubuntu.hidecore
+</code></pre>
+<p>In the app, <strong>Copy ssh Command</strong> in a machine's menu has that ready to paste, and so has the button beside it in
+the machine's details. The first time it asks whether to
+add the line.</p>
+<p>There is no port to open and no key to make. <code>scp</code>, <code>git</code> and other programs that use <code>ssh</code> reach it by the
+same name. It starts the machine if it sleeps.</p>
+<h2 id="choose-which-folders-it-sees">Choose which folders it sees<a class="anchor" href="#choose-which-folders-it-sees" aria-label="Link to this section">#</a></h2>
+<p>A machine sees your home, and on a Mac <code>/Volumes</code>, at the same paths, and may write there. On Windows it sees your
+user folder, and <code>C:\Users\you</code> is <code>/mnt/c/Users/you</code> in it.</p>
+<p><strong>A program in it can then change what runs on your computer</strong>, such as your shell's settings. On Linux the
+user of such a machine is you: what breaks out of it can do what you can. For code you do not trust, give
+it nothing:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine create lab --distro alpine --no-share --no-ports
+</code></pre>
+<p>Or only some folders, with <code>:ro</code> for those it may only read:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine create build --share ~/Git/shop --share ~/Documents:ro
+</code></pre>
+<p>On Windows a program in a machine that reads many files works faster with those in the machine's own home, and there it
+also hears each change. In a folder of Windows it hears only what changes at the top of the one it watches.</p>
+<p>Later, change it in the app beside the machine, or:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine set build shares ~/Git/shop:ro
+</code></pre>
+<p>It applies when the machine starts next. The folders for all machines without a list of their own are in
+Settings, <strong>Linux machines</strong>.</p>
+<p>A machine is as separate as a container is, and not as a computer of its own.</p>
+<h2 id="reach-what-runs-in-it">Reach what runs in it<a class="anchor" href="#reach-what-runs-in-it" aria-label="Link to this section">#</a></h2>
+<p>A server in a machine answers on your computer's <code>localhost</code>, on the same port, unless something else has
+that port. Its pages also have a name: <code>http://ubuntu.hidecore.localhost</code>. In the app, <strong>Open in the Browser</strong> in
+the machine's menu has them.</p>
+<p>On Windows, <code>ping</code> of the internet gets no answer from a machine. Everything over TCP and UDP works: to see whether it is
+online, use <code>curl</code> or <code>wget</code>.</p>
+<p>To keep its ports in:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine set ubuntu ports off
+</code></pre>
+<h2 id="open-a-window-from-it">Open a window from it<a class="anchor" href="#open-a-window-from-it" aria-label="Link to this section">#</a></h2>
+<p>On Linux, a program in a machine opens its windows on your desktop, among your own:</p>
+<pre tabindex="0"><code class="language-bash">hidecore shell ubuntu
+sudo apt install -y gnome-text-editor
+gnome-text-editor
+</code></pre>
+<p>It is on for a new machine, and off for one made with <code>--no-share</code> or before hideCore could do this. Change
+it beside the machine in the app, or:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine set ubuntu windows on
+</code></pre>
+<p>A shell that was open before does not know: open a new one. Turned off, it closes no window that is open.</p>
+<p>Such a program can open windows, and read the clipboard while one of them has the focus. It sees neither your screen
+nor what you type elsewhere. For that your desktop has to run on Wayland, and be GNOME, or one that can keep a program
+to its windows, as KDE and sway do. On another one there are no windows, unless you allow it in
+Settings, <strong>Windows of Linux programs</strong>, which says what that gives away.</p>
+<p>Programs that know only X11 open none yet, and there is no sound.</p>
+<h2 id="when-it-sleeps">When it sleeps<a class="anchor" href="#when-it-sleeps" aria-label="Link to this section">#</a></h2>
+<p>A machine that nobody uses for five minutes goes to sleep, and the next shell or <code>ssh</code> wakes it. It is in
+use while a shell is open, something you started there still runs, or it listens on a port. A page of its
+name does not wake it.</p>
+<p>For what works without any of that, such as <code>cron</code>:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine set ubuntu keep-running on
+</code></pre>
+<p>It then starts with hideCore and keeps the engine up.</p>
+<p><code>hidecore machine stop ubuntu</code> turns it off. <code>hidecore machine list</code> says how each one is and who uses it.</p>
+<h2 id="run-virtual-machines-in-it">Run virtual machines in it<a class="anchor" href="#run-virtual-machines-in-it" aria-label="Link to this section">#</a></h2>
+<p>For Android's emulator, QEMU, Firecracker and other programs that need <code>/dev/kvm</code>. A machine has no such device until you
+turn it on, on the machine's page under <strong>Virtual machines</strong>, or:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine set ubuntu virtual-machines on
+</code></pre>
+<p>It counts when the machine starts next. <code>--virtual-machines</code> does the same for a new one.</p>
+<p>Your computer has to allow it:</p>
+<ul>
+<li><strong>Linux:</strong> the processor has to support it, and <code>/dev/kvm</code> has to be open to every user, as it is on Fedora. On Debian it is
+  for a group only: hideCore then shows the commands with which an administrator changes that. They open it to every
+  user of the computer.</li>
+<li><strong>Windows:</strong> Windows 11, and a processor that supports it.</li>
+<li><strong>Mac:</strong> not yet.</li>
+</ul>
+<h2 id="give-it-a-board-or-a-serial-adapter">Give it a board or a serial adapter<a class="anchor" href="#give-it-a-board-or-a-serial-adapter" aria-label="Link to this section">#</a></h2>
+<p>On a Mac, on the machine's page under <strong>Devices</strong>. <a href="devices.html#use-it-in-a-linux-machine">Boards and serial adapters</a> has the
+rest.</p>
+<h2 id="run-a-command-on-your-computer-from-a-machine">Run a command on your computer from a machine<a class="anchor" href="#run-a-command-on-your-computer-from-a-machine" aria-label="Link to this section">#</a></h2>
+<p>Off, until you allow it for one machine:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine set ubuntu commands on
+</code></pre>
+<p>Then, in the machine, on a Mac:</p>
+<pre tabindex="0"><code class="language-bash">mac open report.pdf
+</code></pre>
+<p>And on Linux:</p>
+<pre tabindex="0"><code class="language-bash">host-exec xdg-open report.pdf
+</code></pre>
+<p>And on Windows, where a program is found as in your own terminal, and nothing after it is PowerShell alone:</p>
+<pre tabindex="0"><code class="language-bash">host-exec notepad.exe notes.txt
+</code></pre>
+<p>Paths among the words stay as you write them: a program of Windows does not know <code>/mnt/c</code>. It starts in the same folder,
+if that is one of yours. While hideCore runs as administrator, no machine can run anything.</p>
+<p>A program in it that can run commands on your computer can do all that you can. So can a container started with
+<code>--privileged</code>, while one machine is allowed.</p>
+<p>Web addresses open in your computer's browser from any machine, with <code>xdg-open</code>. That is how command-line tools
+sign in.</p>
+<h2 id="keep-it-as-it-is-now-and-go-back">Keep it as it is now, and go back<a class="anchor" href="#keep-it-as-it-is-now-and-go-back" aria-label="Link to this section">#</a></h2>
+<p>Before an upgrade, or anything else you may regret:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine snapshot ubuntu before-upgrade
+</code></pre>
+<p>And if it went wrong:</p>
+<pre tabindex="0"><code class="language-bash">hidecore machine back ubuntu before-upgrade
+</code></pre>
+<p>Everything that changed in the machine since then is gone, so it asks first. With <code>--keep</code> the machine as it
+is now becomes one more snapshot. In the app, both are in the machine's pane, under <strong>Snapshots</strong>, and
+<strong>Take a Snapshot…</strong> is in its menu too.</p>
+<ul>
+<li><strong>What is in it:</strong> all of the machine's own files. Your computer's folders that it sees are not: going back
+  leaves them as they are.</li>
+<li><strong>How long it takes</strong> depends on the disk that hideCore's data is on. On Linux with Btrfs or XFS the files
+  are cloned: a machine that runs stands still for that, some seconds if it has very many files, and a snapshot takes little space. On a Mac, on
+  Windows, and on Linux with ext4 they are copied. That takes the space of the machine once more, and it has to be off
+  meanwhile: hideCore says how much it is, and asks before it shuts the machine down. It starts it again after.</li>
+<li><strong>A machine that ran while it was cloned</strong> is, in the snapshot, as if the power had gone at that moment. Databases
+  come back from that. The surest snapshot is of a machine that is off.</li>
+<li><strong>It is no backup.</strong> It is on the same disk as the machine, and goes when you delete the machine.</li>
+</ul>
+<p><code>hidecore machine snapshots ubuntu</code> lists them, and <code>hidecore machine forget ubuntu before-upgrade</code> deletes one.</p>
+<h2 id="make-a-second-one-of-it">Make a second one of it<a class="anchor" href="#make-a-second-one-of-it" aria-label="Link to this section">#</a></h2>
+<pre tabindex="0"><code class="language-bash">hidecore machine copy ubuntu second
+</code></pre>
+<p>With <code>--from before-upgrade</code> it has the files of that snapshot. In the app it is <strong>Duplicate…</strong> in the
+machine's menu, or <strong>New Machine…</strong> beside a snapshot.</p>
+<p>The second one has a name, an address, a machine ID and SSH host keys of its own, and sees the same folders of your
+computer. It may not run commands there until you allow it. What hideCore cannot know is the same in both:
+your SSH keys and tokens in it, a VPN's identity, the name of a member of a cluster.</p>
+<h2 id="delete-it">Delete it<a class="anchor" href="#delete-it" aria-label="Link to this section">#</a></h2>
+<pre tabindex="0"><code class="language-bash">hidecore machine delete ubuntu
+</code></pre>
+<p>Everything in it goes: its programs, its settings, its own home and its snapshots. Your computer's folders stay.</p>
+      </article>
+      <nav class="pager" aria-label="Previous and next page"><a class="prev" rel="prev" href="https.html"><span>Previous</span>Local HTTPS</a><a class="next" rel="next" href="devices.html"><span>Next</span>Boards and serial adapters</a></nav>
+      <p class="edit"><a href="https://github.com/youhide/hideCore/blob/main/docs/guide/machines.md">Correct this page on GitHub</a></p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="brand"><img src="../logo.svg" alt="" width="24" height="24">hideCore</div>
+    <p>Made with Rust by <a href="https://github.com/youhide">youHide</a>. MIT or Apache-2.0. Sibling of <a href="https://youhide.github.io/hideTerm/">hideTerm</a>, <a href="https://youhide.github.io/hideGit/">hideGit</a> and <a href="https://youhide.github.io/hideOS/">hideOS</a>.</p>
+    <nav aria-label="Elsewhere">
+      <a href="https://github.com/youhide/hideCore">GitHub</a>
+      <a href="https://github.com/sponsors/youhide">Sponsor</a>
+      <a href="https://github.com/youhide/hideCore/issues">Issues</a>
+    </nav>
+    <p class="fineprint">Drawn on the GPU with <a href="https://gpui.rs">GPUI</a>. The colors are <a href="https://draculatheme.com">Dracula</a>’s, by Zeno Rocha and contributors, MIT. The fonts are Inter and JetBrains Mono, under the SIL Open Font License.</p>
+  </footer>
+
+  <script src="../guide.js" defer></script>
+</body>
+</html>
