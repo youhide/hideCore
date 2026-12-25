@@ -103,11 +103,12 @@ On a Mac hideCore's disk is full. Delete [what nothing uses](images-volumes.md#d
 hideCore's disk grows on your computer's. Make room before that one is full: delete
 [what nothing uses](images-volumes.md#delete-them), or files of your own.
 
-On a Mac with next to no room left, containers and machines stand still, so that they lose nothing. They go on by
-themselves once 1 GB is free.
+On a Mac and on Windows, with next to no room left, containers and machines stand still, so that they lose nothing.
+They go on by themselves once there is room: 1 GB on a Mac, 2 GB on Windows. Until then `docker` answers with the
+reason, so free the space outside hideCore.
 
-On Windows a full drive takes hideCore's disk away, and hideCore then says that WSL cannot open it. Free some space on
-that drive and restart the computer. `wsl --shutdown` in a terminal does it too, and ends all that runs in WSL,
+If other programs fill the drive to the end, Windows takes hideCore's disk away, and hideCore then says that WSL
+cannot open it. Free some space on that drive and restart the computer. `wsl --shutdown` in a terminal does it too, and ends all that runs in WSL,
 your other distributions included.
 
 ## hideCore does not start
