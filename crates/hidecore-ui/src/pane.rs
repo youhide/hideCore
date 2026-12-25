@@ -532,13 +532,39 @@ impl ToCopy {
     }
 }
 
+/// Where something answers on this computer.
+pub struct Here {
+    /// Each with the page that a browser finds there, if any.
+    pub at: Vec<(String, Option<String>)>,
+    /// Why it does not on others, in a sentence each.
+    pub not: Vec<String>,
+}
+
+impl Here {
+    fn render(self, colors: Colors) -> Div {
+        let at = self.at.into_iter().map(|(text, url)| match url {
+            Some(url) => link(text, url, colors),
+            None => div().child(text).into_any_element(),
+        });
+        let not = self.not.into_iter();
+        let not = not.map(|why| div().text_xs().text_color(colors.bad).child(why));
+        group("On this computer", colors)
+            .child(div().flex().flex_wrap().gap_4().children(at))
+            .children(not)
+    }
+}
+
 /// A kind whose items have nothing more to show than facts.
 pub trait HasFacts: Kind {
     /// A line about it, under its name.
     fn about(item: &Self::Item, snapshot: &Snapshot) -> String;
     fn facts(item: &Self::Item, snapshot: &Snapshot) -> Facts;
     /// What there is to copy, for use in a terminal.
-    fn to_copy(_: &Self::Item) -> Option<ToCopy> {
+    fn to_copy(_: &Self::Item, _: &Snapshot) -> Option<ToCopy> {
+        None
+    }
+    /// Where it answers on this computer, for what does.
+    fn here(_: &Self::Item, _: &Snapshot) -> Option<Here> {
         None
     }
     /// Where its files are, for what has any.
@@ -635,8 +661,10 @@ impl<K: HasFacts> Render for FactsPane<K> {
                     .map(|(name, value)| pair(name, value, colors));
                 group(title, colors).children(pairs)
             });
-        let copies = K::to_copy(&item).map(|copies| copies.render(colors));
-        let groups = copies.into_iter().chain(groups).collect();
+        let here = K::here(&item, snapshot).map(|here| here.render(colors));
+        let copies = K::to_copy(&item, snapshot).map(|copies| copies.render(colors));
+        let first = here.into_iter().chain(copies);
+        let groups = first.chain(groups).collect();
         // Files are read by the agent, which is only in our own engine.
         let place = K::place(&item).filter(|_| self.store.read(cx).elsewhere().is_none());
         let tabs = place.map(|_| self::tabs(&TABS, self.tab, Self::select, cx));

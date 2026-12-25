@@ -2,10 +2,14 @@
 
 use std::cmp::Ordering;
 
-use hidecore_core::kubernetes::{Level, NAME, Owner, Pod, PodContainer, Service, ServicePort};
+use hidecore_core::guest::Protocol;
+use hidecore_core::kubernetes::{
+    Level, NAME, Owner, Pod, PodContainer, PortHere, Service, ServicePort,
+};
+use hidecore_core::model::{Lost, LostPort};
 
 use crate::live::Snapshot;
-use crate::show::{Mood, finds, natural, sort};
+use crate::show::{Mood, finds, natural, page_at, sort, why_lost};
 
 /// A column to order pods by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +92,7 @@ pub fn services(
         .iter()
         .filter(|one| {
             let own = [one.name.clone(), one.namespace.clone(), one.kind.clone()];
-            finds(filter, &[&own[..], &[ports(one)]].concat())
+            finds(filter, &[&own[..], &[ports(one, snapshot)]].concat())
         })
         .cloned()
         .collect();
@@ -113,10 +117,60 @@ pub fn services(
     shown
 }
 
-/// `80, 53/udp`.
-pub fn ports(service: &Service) -> String {
-    let ports: Vec<_> = service.ports.iter().map(port).collect();
-    ports.join(", ")
+/// The ports of a service that this computer has, or was to have.
+pub fn ports_here<'a>(
+    service: &'a Service,
+    snapshot: &'a Snapshot,
+) -> impl Iterator<Item = &'a PortHere> {
+    let ports = snapshot.kubernetes.ports.iter();
+    ports.filter(|port| port.service == service.id)
+}
+
+/// `80, 53/udp`, and `30080 → 80` or `80 → 80 (taken)` where this computer has one for it, as
+/// the containers' are shown.
+pub fn ports(service: &Service, snapshot: &Snapshot) -> String {
+    let ports = service.ports.iter().map(|one| {
+        let is_it = |here: &&PortHere| here.port == one.port && is_for(here, one);
+        let Some(here) = ports_here(service, snapshot).find(is_it) else {
+            return port(one);
+        };
+        let ports = format!("{} → {}", here.here, port(one));
+        match here.lost {
+            None => ports,
+            Some(Lost::Taken) => format!("{ports} (taken)"),
+            Some(_) => format!("{ports} (closed)"),
+        }
+    });
+    ports.collect::<Vec<_>>().join(", ")
+}
+
+fn is_for(here: &PortHere, port: &ServicePort) -> bool {
+    match here.protocol {
+        Protocol::Tcp => port.protocol == "TCP",
+        Protocol::Udp => port.protocol == "UDP",
+    }
+}
+
+/// Where a port of a service answers here, or why it does not, in a sentence.
+pub fn answers(port: &PortHere) -> Result<String, String> {
+    match &port.lost {
+        None => Ok(match port.protocol {
+            Protocol::Tcp => format!("localhost:{}", port.here),
+            Protocol::Udp => format!("localhost:{}/udp", port.here),
+        }),
+        Some(why) => Err(why_lost(&LostPort {
+            port: port.here,
+            protocol: port.protocol,
+            why: why.clone(),
+        })),
+    }
+}
+
+/// What a browser finds at a port of a service. `None` where it does not answer, or speaks no
+/// TCP.
+pub fn page(port: &PortHere) -> Option<String> {
+    let is_open = port.lost.is_none() && port.protocol == Protocol::Tcp;
+    is_open.then(|| page_at(port.here, port.port))
 }
 
 pub fn port(port: &ServicePort) -> String {
@@ -170,9 +224,10 @@ pub fn spaced(kind: &str) -> String {
     words
 }
 
-/// How to reach a service from this computer: a port of it here, and the command that has it
-/// answer there for as long as it runs. Nothing for what the command cannot do.
-pub fn ways(service: &Service) -> Vec<(u16, String)> {
+/// How to reach the ports of a service that do not answer on this computer by themselves: a port
+/// here, and the command that has it answer there for as long as it runs. Nothing for what the
+/// command cannot do.
+pub fn ways(service: &Service, snapshot: &Snapshot) -> Vec<(u16, String)> {
     // The API gives no other names, and a shell reads these.
     let is_plain = |name: &str| {
         let mut letters = name.chars();
@@ -183,7 +238,12 @@ pub fn ways(service: &Service) -> Vec<(u16, String)> {
     if !is_plain(&service.name) || !is_plain(&service.namespace) || service.kind == "ExternalName" {
         return Vec::new();
     }
-    let tcp = service.ports.iter().filter(|port| port.protocol == "TCP");
+    let answers = |port: &ServicePort| {
+        let mut here = ports_here(service, snapshot);
+        here.any(|here| here.port == port.port && is_for(here, port) && here.lost.is_none())
+    };
+    let ports = service.ports.iter();
+    let tcp = ports.filter(|port| port.protocol == "TCP" && !answers(port));
     tcp.map(|port| {
         // The user may not listen on the first thousand.
         let here = match port.port {
@@ -285,23 +345,64 @@ mod tests {
     #[test]
     fn a_service_is_reached_by_a_port_that_the_user_may_have() {
         let one = service("web", &[(80, "TCP"), (53, "UDP"), (8443, "TCP")]);
-        assert_eq!(ports(&one), "80, 53/udp, 8443");
+        let nothing = Snapshot::default();
+        assert_eq!(ports(&one, &nothing), "80, 53/udp, 8443");
         let forward = "kubectl --context hidecore -n default port-forward service/web";
         assert_eq!(
-            ways(&one),
+            ways(&one, &nothing),
             [
                 (8080, format!("{forward} 8080:80")),
                 (8443, format!("{forward} 8443:8443")),
             ]
         );
         for name in ["", "-x", "a;b", "$(x)", "a b", "a\nb"] {
-            assert!(ways(&service(name, &[(80, "TCP")])).is_empty(), "{name:?}");
+            let odd = service(name, &[(80, "TCP")]);
+            assert!(ways(&odd, &nothing).is_empty(), "{name:?}");
         }
         let outside = Service {
             kind: "ExternalName".into(),
             ..service("db", &[(80, "TCP")])
         };
-        assert!(ways(&outside).is_empty());
+        assert!(ways(&outside, &nothing).is_empty());
+    }
+
+    #[test]
+    fn a_service_with_ports_here_says_where() {
+        let one = service(
+            "web",
+            &[(80, "TCP"), (53, "UDP"), (8443, "TCP"), (9, "TCP")],
+        );
+        let here = |port, here, protocol, lost| PortHere {
+            service: "web".into(),
+            namespace: "default".into(),
+            name: "web".into(),
+            port,
+            here,
+            protocol,
+            lost,
+        };
+        let mut snapshot = Snapshot::default();
+        snapshot.kubernetes.ports = vec![
+            here(80, 30080, Protocol::Tcp, None),
+            here(53, 53, Protocol::Udp, Some(Lost::Kept)),
+            here(8443, 8443, Protocol::Tcp, Some(Lost::Taken)),
+            PortHere {
+                service: "another".into(),
+                ..here(9, 9, Protocol::Tcp, None)
+            },
+        ];
+        let said = "30080 → 80, 53 → 53/udp (closed), 8443 → 8443 (taken), 9";
+        assert_eq!(ports(&one, &snapshot), said);
+        let mut pages = ports_here(&one, &snapshot).map(page);
+        assert_eq!(pages.next().unwrap().unwrap(), "http://localhost:30080");
+        assert!(pages.all(|page| page.is_none()));
+        let answers: Vec<_> = ports_here(&one, &snapshot).map(answers).collect();
+        assert_eq!(answers[0], Ok("localhost:30080".into()));
+        assert!(answers[1].as_ref().unwrap_err().contains("port 53/udp"));
+        assert!(answers[2].as_ref().unwrap_err().contains("is taken"));
+        // The command is for what does not answer by itself.
+        let ways = ways(&one, &snapshot).into_iter().map(|(here, _)| here);
+        assert_eq!(ways.collect::<Vec<_>>(), [8443, 8009]);
     }
 
     #[test]

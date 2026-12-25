@@ -5,14 +5,16 @@ use std::sync::Arc;
 use gpui::{TestAppContext, WindowAppearance};
 use hidecore_client::activity::{self, Load};
 use hidecore_client::model::{Container, ContainerState};
+use hidecore_core::guest::Protocol;
 use hidecore_core::kubernetes::{
     CONTAINER_LABEL, Cluster, Contents, Kubernetes, Level, NAME_LABEL, NO_CONTAINER, Owner,
-    POD_LABEL, Service, ServicePort, State,
+    POD_LABEL, PortHere, Service, ServicePort, State,
 };
-use hidecore_core::model::EngineState;
+use hidecore_core::model::{EngineState, Lost};
 
 use super::*;
 use crate::containers::Containers;
+use crate::pane::HasFacts;
 use crate::services::Services;
 
 fn pod(name: &str, containers: &[&str]) -> Pod {
@@ -197,7 +199,7 @@ fn a_service_says_how_to_reach_it() {
         }],
         created: 0,
     };
-    let now = snapshot(Contents {
+    let mut now = snapshot(Contents {
         known: true,
         services: vec![service.clone()],
         ..Contents::default()
@@ -209,4 +211,28 @@ fn a_service_says_how_to_reach_it() {
             "Copy Its Name in the Cluster"
         ]
     );
+    assert!(Services::here(&service, &now).is_none());
+
+    // One that has its port here needs no command.
+    now.kubernetes.ports = vec![PortHere {
+        service: "web-uid".into(),
+        namespace: "default".into(),
+        name: "web".into(),
+        port: 80,
+        here: 80,
+        protocol: Protocol::Tcp,
+        lost: None,
+    }];
+    assert_eq!(
+        labels(Services::extras(&service, &now)),
+        ["Open in the Browser", "Copy Its Name in the Cluster"]
+    );
+    let here = Services::here(&service, &now).unwrap();
+    let page = "http://localhost:80".to_owned();
+    assert_eq!(here.at, [("localhost:80".to_owned(), Some(page))]);
+    assert!(here.not.is_empty() && Services::to_copy(&service, &now).is_none());
+    now.kubernetes.ports[0].lost = Some(Lost::Taken);
+    let here = Services::here(&service, &now).unwrap();
+    assert!(here.at.is_empty() && here.not[0].starts_with("Port 80 is taken"));
+    assert!(Services::to_copy(&service, &now).is_some());
 }

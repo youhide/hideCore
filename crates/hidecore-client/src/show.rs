@@ -321,12 +321,17 @@ pub fn port_address(port: &Port, lost_ports: &[LostPort]) -> Option<String> {
     if lost(port, lost_ports).is_some() {
         return None;
     }
-    let scheme = if matches!(port.container, 443 | 8443) {
+    Some(page_at(host, port.container))
+}
+
+/// What a browser opens at a port of this computer, which leads to `inside`.
+pub fn page_at(here: u16, inside: u16) -> String {
+    let scheme = if matches!(inside, 443 | 8443) {
         "https"
     } else {
         "http"
     };
-    Some(format!("{scheme}://localhost:{host}"))
+    format!("{scheme}://localhost:{here}")
 }
 
 /// All that a browser can open of a container: by its name, and on its ports.

@@ -90,6 +90,16 @@ fn a_pod(name: &str, id: &str) -> Value {
     })
 }
 
+fn a_load_balancer() -> Value {
+    json!({
+        "metadata": { "uid": "9", "name": "web", "namespace": "default" },
+        "spec": { "type": "LoadBalancer", "ports": [
+            { "port": 8080, "protocol": "TCP", "nodePort": 30080 },
+        ] },
+        "status": { "loadBalancer": {} },
+    })
+}
+
 /// Says what the API of a cluster says, over TLS, to who shows the right certificate.
 struct FakeApi {
     engine: World,
@@ -200,12 +210,22 @@ async fn respond(
             .body(Full::from(said).boxed_unsync())
             .unwrap();
     }
+    if request.method() == Method::PATCH {
+        assert_eq!(
+            request.headers()[header::CONTENT_TYPE],
+            "application/merge-patch+json"
+        );
+        let body = request.into_body().collect().await.unwrap().to_bytes();
+        ask.send(format!("{path} {}", String::from_utf8_lossy(&body)))
+            .unwrap();
+        return Response::new(Full::from("{}").boxed_unsync());
+    }
     if !query.contains("watch=1") {
         assert_eq!(request.headers()[header::ACCEPT], AS_TABLE);
         let rows = if of_pods {
             vec![row("Running", &a_pod("one", "1"))]
         } else {
-            Vec::new()
+            vec![row("", &a_load_balancer())]
         };
         let list = json!({
             "metadata": { "resourceVersion": "7" },
@@ -309,6 +329,35 @@ async fn a_feed_goes_with_the_cluster() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_load_balancer_is_told_its_address() {
+    let mut api = FakeApi::new().await;
+    let cluster = Arc::new(Cluster::default());
+    let mut ways = cluster.ways();
+    tokio::spawn(ways::keep(api.engine.clone(), cluster.clone()));
+    let ways = ways.wait_for(|ways| !ways.is_empty()).await.unwrap();
+    let port = ways[0].port.clone();
+    assert_eq!((port.here, ways[0].node), (8080, Some(30080)));
+    drop(ways);
+    // Nobody looks, so only the services are asked for.
+    let asked = api.asked.recv().await.unwrap();
+    assert_eq!(asked, "watch /api/v1/services");
+    // It is open by now.
+    api.engine.note_kubernetes(|now| now.ports = vec![port]);
+    let asked = api.asked.recv().await.unwrap();
+    let (path, change) = asked.split_once(' ').unwrap();
+    assert_eq!(path, "/api/v1/namespaces/default/services/web/status");
+    let change: Value = serde_json::from_str(change).unwrap();
+    assert_eq!(change["metadata"]["uid"], "9");
+    let address = &change["status"]["loadBalancer"]["ingress"];
+    assert_eq!(*address, json!([{ "hostname": "localhost" }]));
+
+    api.engine
+        .note_kubernetes(|now| now.cluster.state = State::Off);
+    let mut ways = cluster.ways();
+    ways.wait_for(Vec::is_empty).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pod_is_deleted_only_if_it_is_the_one_that_was_meant() {
     let mut api = FakeApi::new().await;
     let engine = &api.engine;
@@ -324,7 +373,7 @@ async fn a_pod_is_deleted_only_if_it_is_the_one_that_was_meant() {
     assert_eq!(refused.to_string(), "you <U+001B>[2J may not");
     for name in ["", "..", "a/b", "a?b", "a b"] {
         let refused = delete_pod(engine, "default", name, "1").await.unwrap_err();
-        assert!(refused.to_string().contains("no pod"), "{name}");
+        assert!(refused.to_string().contains("such a name"), "{name}");
         assert!(delete_pod(engine, name, "one", "1").await.is_err());
     }
     engine.note_kubernetes(|now| now.cluster.state = State::Off);

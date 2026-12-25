@@ -4,6 +4,8 @@
 //! The API is not believed more than Docker is: what it says has limits, and what it calls
 //! something is shown to the user.
 
+pub mod ways;
+
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -34,6 +36,7 @@ use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use tokio_rustls::TlsConnector;
 
+use self::ways::Wanted;
 use crate::agent::Agent;
 use crate::control::send;
 use crate::engine::{Backend, Engine};
@@ -60,6 +63,15 @@ const AS_TABLE: &str = "application/json;as=Table;v=v1;g=meta.k8s.io";
 pub struct Cluster {
     contents: watch::Sender<Contents>,
     asking: Mutex<Asking>,
+    /// The ports that its services are to have here, whoever looks.
+    ways: watch::Sender<Vec<Wanted>>,
+}
+
+impl Cluster {
+    /// Follows them.
+    pub fn ways(&self) -> watch::Receiver<Vec<Wanted>> {
+        self.ways.subscribe()
+    }
 }
 
 #[derive(Default)]
@@ -134,20 +146,12 @@ pub async fn delete_pod<B: Backend>(
     name: &str,
     id: &str,
 ) -> io::Result<()> {
-    // Kubernetes allows no other letters in either, and these change no path.
-    let is_name = |name: &str| {
-        let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-.".contains(&byte);
-        !name.is_empty() && name.bytes().all(plain) && name.bytes().any(|byte| byte != b'.')
-    };
-    if !is_name(namespace) || !is_name(name) {
-        return Err(io::Error::other("no pod has such a name"));
-    }
+    let path = path_to(namespace, "pods", name)?;
     let _activity = engine.activity();
     if !is_on(engine) {
         return Err(io::Error::other("Kubernetes is not on"));
     }
     let mut api = Api::connect(engine, &Way::to(engine).await?).await?;
-    let path = format!("/api/v1/namespaces/{namespace}/pods/{name}");
     let options = serde_json::json!({
         "apiVersion": "v1",
         "kind": "DeleteOptions",
@@ -160,6 +164,21 @@ pub async fn delete_pod<B: Backend>(
         status if status.is_success() => Ok(()),
         _ => Err(refusal(answer).await),
     }
+}
+
+/// Where the API has one of a kind.
+fn path_to(namespace: &str, kind: &str, name: &str) -> io::Result<String> {
+    // Kubernetes allows no other letters in either, and these change no path.
+    let is_name = |name: &str| {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-.".contains(&byte);
+        !name.is_empty() && name.bytes().all(plain) && name.bytes().any(|byte| byte != b'.')
+    };
+    if !is_name(namespace) || !is_name(name) {
+        return Err(io::Error::other(format!(
+            "none of the {kind} has such a name"
+        )));
+    }
+    Ok(format!("/api/v1/namespaces/{namespace}/{kind}/{name}"))
 }
 
 fn is_on<B: Backend>(engine: &Engine<B>) -> bool {
@@ -319,13 +338,17 @@ impl Api {
         path: &str,
         body: String,
     ) -> io::Result<Response<Incoming>> {
+        let kind = match method {
+            Method::PATCH => "application/merge-patch+json",
+            _ => "application/json",
+        };
         let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header(header::HOST, "127.0.0.1")
             .header(header::ACCEPT, AS_TABLE);
         if !body.is_empty() {
-            request = request.header(header::CONTENT_TYPE, "application/json");
+            request = request.header(header::CONTENT_TYPE, kind);
         }
         let request = request
             .body(Full::from(body))

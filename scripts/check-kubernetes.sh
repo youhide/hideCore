@@ -112,6 +112,24 @@ done
 is "and on this computer through kubectl port-forward" \
   "$(curl -s -m 10 "http://127.0.0.1:$port" || cat "$forward")" hello
 kill "$forwards" 2>/dev/null || true
+# A load balancer has its own port on this computer, says so, and so does a node port.
+in_ours expose pod server --name balanced --type LoadBalancer --port 18480 --target-port 80 >/dev/null
+in_ours expose pod server --name on-node --type NodePort --port 80 >/dev/null
+node=$(in_ours get service on-node -o jsonpath='{.spec.ports[0].nodePort}')
+for port in 18480 "$node"; do
+  for try in $(seq 20); do
+    answer=$(curl -s -m 5 "http://localhost:$port" || true)
+    [ -z "$answer" ] || break
+    sleep 0.5
+  done
+  is "a service answers on localhost:$port" "$answer" hello
+done
+address='{.status.loadBalancer.ingress[*].hostname}'
+is "a load balancer has an address" \
+  "$(in_ours get service balanced -o jsonpath="$address")" localhost
+in_ours delete service balanced on-node >/dev/null
+sleep 2
+is "and the port goes with it" "$(curl -s -m 5 http://localhost:18480 || echo nothing)" nothing
 in_ours apply -f - >/dev/null <<'IN'
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

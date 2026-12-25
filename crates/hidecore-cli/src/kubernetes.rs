@@ -4,6 +4,7 @@ use std::io::{self, IsTerminal, Write};
 
 use clap::Subcommand;
 use hidecore_client::kubernetes::{self, before_delete, before_off};
+use hidecore_client::pods::answers;
 use hidecore_client::show::Size;
 use hidecore_core::kubernetes::{Kubernetes, NAME, State, VERSION};
 use hidecore_core::paths::Paths;
@@ -156,6 +157,13 @@ fn say(now: &Kubernetes) {
             "It answers on localhost, port {port}: kubectl --context {NAME} get pods -A lists all \
              that runs in it."
         );
+    }
+    for port in &now.ports {
+        let service = format!("{}/{}", port.namespace, port.name);
+        match answers(port) {
+            Ok(at) => println!("The service {service} answers at {at}."),
+            Err(why) => println!("The service {service} is not on this computer. {why}"),
+        }
     }
 }
 

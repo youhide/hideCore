@@ -654,11 +654,14 @@ pub(crate) mod tests {
     use hidecore_core::guest::{
         AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, Protocol, PublishedPort,
     };
+    use hidecore_core::kubernetes::PortHere;
     use hidecore_core::machine;
+    use hidecore_core::model::Lost;
     use hidecore_core::protocol::{FrameDecoder, encode};
     use hidecore_platform::ipc::{self, BlockingStream};
 
     use super::*;
+    use crate::cluster::ways::Wanted;
     use crate::engine::Machine;
 
     #[test]
@@ -864,6 +867,7 @@ pub(crate) mod tests {
         pub engine: Arc<Engine<FakeBackend>>,
         pub web: Arc<Web>,
         port: u16,
+        ways: watch::Sender<Vec<Wanted>>,
     }
 
     impl World {
@@ -878,16 +882,19 @@ pub(crate) mod tests {
             });
             let web = start(&engine, Some(0)).expect("listens");
             let port = web.door.port;
+            let ways = watch::Sender::default();
             tokio::spawn(ports::forward(
                 engine.clone(),
                 Some(web.clone()),
                 Arc::default(),
+                ways.subscribe(),
             ));
             Self {
                 guest,
                 engine,
                 web,
                 port,
+                ways,
             }
         }
 
@@ -1034,6 +1041,89 @@ pub(crate) mod tests {
             .starts_with("HTTP/1.1 404 ")
         {
             assert!(Instant::now() < deadline);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_service_has_its_ports_here() {
+        let world = World::new(vec![site("web", 3000, false)]);
+        world.get("web.hidecore.localhost").await;
+        let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port_of = |listener: &std::net::TcpListener| listener.local_addr().unwrap().port();
+        let (theirs, own) = (port_of(&taken), port_of(&free));
+        drop(free);
+        let wanted = |service: &str, here: u16, node: Option<u16>| Wanted {
+            port: PortHere {
+                service: service.into(),
+                namespace: "default".into(),
+                name: service.into(),
+                port: here,
+                here,
+                protocol: Protocol::Tcp,
+                lost: None,
+            },
+            node,
+        };
+        world.ways.send_replace(vec![
+            wanted("behind", world.port, Some(30001)),
+            wanted("second", world.port, Some(30002)),
+            wanted("own", own, Some(30003)),
+            wanted("unlucky", theirs, Some(30004)),
+            wanted("without", 9, None),
+        ]);
+        let mut kubernetes = world.engine.kubernetes();
+        let mut until = async |wanted: &[(&str, Option<Lost>)]| {
+            let is_it = |now: &hidecore_core::kubernetes::Kubernetes| {
+                let of = |name: &str| now.ports.iter().find(|port| port.service == name);
+                let mut wanted = wanted.iter();
+                wanted.all(|(name, lost)| of(name).is_some_and(|port| port.lost == *lost))
+            };
+            let heard = tokio::time::timeout(Duration::from_secs(20), kubernetes.wait_for(is_it));
+            let said = heard.await.map(drop);
+            assert!(said.is_ok(), "{wanted:?}");
+        };
+        let greeting = async || {
+            let mut client = TcpStream::connect(("127.0.0.1", own)).await?;
+            client.shutdown().await?;
+            let mut said = String::new();
+            client.read_to_string(&mut said).await?;
+            io::Result::Ok(said)
+        };
+        let taken_by_another = Some(Lost::Taken);
+        until(&[
+            ("behind", None),
+            ("second", taken_by_another.clone()),
+            ("own", None),
+            ("unlucky", taken_by_another.clone()),
+        ])
+        .await;
+        let ports = world.engine.kubernetes().borrow().ports.clone();
+        assert!(matches!(ports[4].lost, Some(Lost::Other { .. })));
+        assert!(
+            world.engine.lost_ports().borrow().is_empty(),
+            "none of a container's"
+        );
+        assert_eq!(greeting().await.unwrap(), "published:30003\n");
+        let sent = request("app.localhost");
+        assert_eq!(world.say(&sent).await, format!("published:30001\n{sent}"));
+        // On no other address.
+        #[cfg(target_os = "linux")]
+        assert!(TcpStream::connect(("127.0.0.2", own)).await.is_err());
+
+        // A container's goes first, and what is let go is taken.
+        world.publish_on(own, Some(Exposure::Loopback));
+        drop(taken);
+        until(&[("own", taken_by_another), ("unlucky", None)]).await;
+        assert_eq!(greeting().await.unwrap(), format!("published:{own}\n"));
+        world.publish(None);
+        until(&[("own", None)]).await;
+
+        // It goes with the service.
+        world.ways.send_replace(Vec::new());
+        until(&[]).await;
+        while greeting().await.is_ok() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }

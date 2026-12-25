@@ -111,10 +111,7 @@ container used, and declared the node short of disk. With `image-gc-high-thresho
 `eviction-hard` with memory only, they stayed and the node was well. The images are Docker's, and
 `docker image prune` is the user's to run.
 
-For ports: a `NodePort` answers on `127.0.0.1` in the VM, where the agent is, a Service on its
-cluster address, and a `LoadBalancer` service shows `localhost` once somebody writes that in its
-status. That the agent does so, and the daemon listens on the service's port, is the proposal in
-place of `servicelb`. It was tried with `kubectl`, not with code.
+In place of `servicelb` the daemon listens on the ports itself: see 13.
 
 ### 7. A cluster in which nothing of the user's runs is frozen
 
@@ -328,8 +325,8 @@ hideCore's folder.
   pod, with what its containers use together, they count among the containers, and what runs the cluster is a
   part of its own under "Where the memory goes". On another computer (ADR 0039), where there are no pages for
   pods, they are containers as any other.
-- **A service says how to reach it:** the `kubectl port-forward` for each of its TCP ports, ready to copy,
-  until its ports are on this computer.
+- **A service says how to reach it:** where its ports are on this computer (13), with *Open in the Browser*, and for
+  the others the `kubectl port-forward` of each TCP port, ready to copy.
 
 Tried on Linux with the app, the daemon's own code and a real k3s 1.37.4 on a Docker beside them: the lists
 as pods came, failed, ended and were made anew, the logs of a pod with two containers, a shell, deleting a
@@ -346,6 +343,29 @@ On the Intel Mac, on 2026-12-25, through the app's own pages in a hideCore apart
 the download, two pods of a deployment, one with two containers and their logs, one whose image does not
 exist, a service, Activity's sums, and off with the cluster deleted in 3 seconds. Afterwards Docker had the
 containers of before, and none of the cluster's. Not tried: Windows, and the password's own window.
+
+### 13. A service's ports are on this computer
+
+- **Which:** a `LoadBalancer` has its own ports, a `NodePort` the one that each node has. The node port of a
+  load balancer is not open beside its own. TCP and UDP.
+- **Only on `127.0.0.1` and `::1`,** whatever the service says. Nothing in a manifest opens a port to the network.
+- **The daemon listens,** with the code for Docker's published ports, so a port that something else has is said
+  in the same words and tried again every five seconds. Each connection goes to the node port, which kube-proxy has on
+  the engine's loopback too: nothing in the engine is new for it. A load balancer that is told to have none
+  (`allocateLoadBalancerNodePorts: false`) is therefore not reached, and that is said.
+- **Who goes first** where several want a number: a container that publishes it, then the oldest service, then a
+  machine. On port 80 the names stay (ADR 0021), and what is not for a name goes to the service.
+- **`kubectl get service` shows `localhost`** for a load balancer once all its ports are open, and `<pending>` until
+  then. It is a name and not `127.0.0.1`: for an address kube-proxy makes a rule, and would take that port of
+  the engine's own loopback. One that has another address already, or a `loadBalancerClass`, is somebody else's, and its
+  status is left alone.
+- **The daemon follows the services for as long as the cluster is on,** also while no window is open. That is one
+  request that stays open, and tells when something changes.
+
+Tried on Fedora 45 in the box, in a VM: load balancers and a node port answered on `localhost` over IPv4
+and IPv6, and not on the computer's address in its network. One whose port another program had, or a container then
+published, went back to `<pending>` and said why, and had it again within ten seconds of the port being free. The same
+for port 80, which Linux keeps from its users. Not tried: macOS, Windows and UDP.
 
 ## What is proposed, and was not tried
 
@@ -398,7 +418,7 @@ Each step usable:
 1. On, off and delete from the command line, with the kubeconfig, the socket of 4 and the mark of 8. The
    kernel's options before it.
 2. Freezing.
-3. Services on the host's ports, and by name.
+3. Services on the host's ports. *Done (13).* And by name.
 4. The app's pages. *Done (12), before 3.*
 5. Linux, with the question of 9.
 6. Windows, once it was seen there.

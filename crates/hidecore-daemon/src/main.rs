@@ -205,6 +205,11 @@ mod run {
             for_machines.clone(),
             here.clone(),
         ));
+        let ways = here.cluster.ways();
+        tokio::spawn(crate::cluster::ways::keep(
+            engine.clone(),
+            here.cluster.clone(),
+        ));
         tokio::spawn(kubernetes::keep(engine.clone(), here));
         tokio::spawn(machines::remember(
             engine.clone(),
@@ -243,7 +248,7 @@ mod run {
                 }
             });
         }
-        tokio::spawn(ports::forward(engine.clone(), web, for_machines));
+        tokio::spawn(ports::forward(engine.clone(), web, for_machines, ways));
         usb::try_made_up(&engine);
         // On Linux the containers mount the folders themselves, whose events the
         // kernel raises.

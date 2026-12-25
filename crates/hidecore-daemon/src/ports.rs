@@ -14,6 +14,10 @@
 //! (ADR 0023, 5), unless something on the Mac has the number: a container
 //! publishes one because it was asked to, a machine only happens to use it.
 //!
+//! So do the ports of Kubernetes' services (ADR 0038): on `127.0.0.1` and `::1`, whatever a
+//! service says, by the port that each node has for them, which answers on the engine's
+//! loopback. Of one number a container's goes first, then a service's, then a machine's.
+//!
 //! UDP has no connections: each client address on the Mac gets its own
 //! stream to the guest, which carries its datagrams both ways and closes
 //! after [`UDP_IDLE`] without any.
@@ -28,13 +32,14 @@ use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, Exposure, HostMessage, MAX_DATAGRAM, Protocol, PublishedPort,
     STREAM_PORT, StreamTarget, datagram_header,
 };
+use hidecore_core::kubernetes::PortHere;
 use hidecore_core::machine::Machine;
 use hidecore_core::model::{EngineState, Lost, LostPort};
 use hidecore_core::protocol::{FrameDecoder, encode};
 use socket2::{Domain, Socket, Type};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 /// How long a UDP client may be quiet before its stream closes.
@@ -44,6 +49,7 @@ const UDP_IDLE: Duration = Duration::from_secs(120);
 const AGAIN: Duration = Duration::from_secs(5);
 
 use crate::agent::Agent;
+use crate::cluster::ways::Wanted;
 use crate::engine::{Backend, Engine};
 use crate::files::Mounts;
 use crate::machines::{ForMachines, start_kept};
@@ -52,11 +58,13 @@ use crate::web::Web;
 
 /// Keeps the Mac's listeners in step with the guest's published ports, for
 /// as long as the daemon runs.
-/// `host` is for the machines it starts when the VM does.
+/// `host` is for the machines it starts when the VM does, and `services` are the ports that
+/// Kubernetes' services are to have.
 pub async fn forward<B: Backend>(
     engine: Arc<Engine<B>>,
     web: Option<Arc<Web>>,
     host: Arc<ForMachines>,
+    mut services: watch::Receiver<Vec<Wanted>>,
 ) {
     let mut state = engine.state();
     let mut listeners = Listeners {
@@ -66,10 +74,10 @@ pub async fn forward<B: Backend>(
     };
     loop {
         if *state.borrow_and_update() == EngineState::Running {
-            if let Err(error) = follow(&engine, &mut listeners, &host).await {
+            if let Err(error) = follow(&engine, &mut listeners, &host, &mut services).await {
                 log!("published ports: {error}");
             }
-            listeners.update(&engine, &[], &mut []).await;
+            listeners.update(&engine, &[], &[], &mut []).await;
             if let Some(web) = &listeners.web {
                 web.silent();
             }
@@ -90,6 +98,7 @@ async fn follow<B: Backend>(
     engine: &Arc<Engine<B>>,
     listeners: &mut Listeners,
     host: &Arc<ForMachines>,
+    services: &mut watch::Receiver<Vec<Wanted>>,
 ) -> io::Result<()> {
     let mut first = true;
     let Some(stream) = engine.connect_running(AGENT_PORT).await? else {
@@ -108,11 +117,14 @@ async fn follow<B: Backend>(
         let message = loop {
             tokio::select! {
                 message = &mut next => break message,
-                () = tokio::time::sleep(AGAIN), if !listeners.failed.is_empty() => {
-                    listeners.update(engine, &ports, &mut machines).await;
-                    engine.note_machines(machines.clone());
-                }
+                () = tokio::time::sleep(AGAIN), if !listeners.failed.is_empty() => {}
+                Ok(()) = services.changed() => {}
             }
+            let wanted = services.borrow_and_update().clone();
+            listeners
+                .update(engine, &ports, &wanted, &mut machines)
+                .await;
+            engine.note_machines(machines.clone());
         };
         match message {
             Ok(AgentMessage::Containers {
@@ -141,7 +153,10 @@ async fn follow<B: Backend>(
                     web.update(sites.clone());
                 }
                 engine.note_sites(sites);
-                listeners.update(engine, &ports, &mut machines).await;
+                let wanted = services.borrow_and_update().clone();
+                listeners
+                    .update(engine, &ports, &wanted, &mut machines)
+                    .await;
                 engine.note_machines(machines.clone());
                 engine.note_busy(docker);
             }
@@ -157,21 +172,48 @@ async fn follow<B: Backend>(
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Way {
     port: PublishedPort,
-    /// The machine that listens on it. Without one, a container publishes it.
-    machine: Option<String>,
+    whose: Whose,
+}
+
+/// Those that go first come first.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Whose {
+    /// Containers publish it.
+    Containers,
+    /// A service of Kubernetes, by its ID, for which `node` has it in the engine.
+    Service { id: String, node: u16 },
+    /// The machine that listens on it.
+    Machine(String),
+}
+
+impl Whose {
+    fn goes_before(&self, other: &Self) -> bool {
+        let turn = |whose: &Self| match whose {
+            Self::Containers => 0,
+            Self::Service { .. } => 1,
+            Self::Machine(_) => 2,
+        };
+        turn(self) < turn(other)
+    }
 }
 
 impl Way {
     fn target(&self) -> StreamTarget {
         let PublishedPort { port, protocol, .. } = self.port;
-        match (&self.machine, protocol) {
-            (Some(machine), _) => StreamTarget::MachinePort {
-                machine: machine.clone(),
-                port,
-                protocol,
-            },
-            (None, Protocol::Tcp) => StreamTarget::Port { port },
-            (None, Protocol::Udp) => StreamTarget::UdpPort { port },
+        let port = match &self.whose {
+            Whose::Machine(machine) => {
+                return StreamTarget::MachinePort {
+                    machine: machine.clone(),
+                    port,
+                    protocol,
+                };
+            }
+            Whose::Service { node, .. } => *node,
+            Whose::Containers => port,
+        };
+        match protocol {
+            Protocol::Tcp => StreamTarget::Port { port },
+            Protocol::Udp => StreamTarget::UdpPort { port },
         }
     }
 }
@@ -192,12 +234,13 @@ struct Missing {
 }
 
 impl Listeners {
-    /// Listens on what is published and on what the machines listen on, and on
-    /// nothing else. Marks the machines' ports that others have.
+    /// Listens on what is published, on what services have and on what the machines listen
+    /// on, and on nothing else. Marks the machines' ports that others have.
     async fn update<B: Backend>(
         &mut self,
         engine: &Arc<Engine<B>>,
         ports: &[PublishedPort],
+        services: &[Wanted],
         machines: &mut [Machine],
     ) {
         let web = self.web.clone();
@@ -210,9 +253,10 @@ impl Listeners {
         let mut wanted: Vec<Way> = published
             .map(|port| Way {
                 port: *port,
-                machine: None,
+                whose: Whose::Containers,
             })
             .collect();
+        wanted.extend(services.iter().filter_map(way_of));
         for machine in &*machines {
             wanted.extend(machine.ports.iter().map(|port| Way {
                 port: PublishedPort {
@@ -220,23 +264,22 @@ impl Listeners {
                     protocol: port.protocol,
                     exposure: Exposure::Loopback,
                 },
-                machine: Some(machine.name.clone()),
+                whose: Whose::Machine(machine.name.clone()),
             }));
         }
         // The names have some of them (ADR 0021), and pass on what is not for a
-        // name: to the container that publishes it, or else to a machine.
+        // name: to the container that publishes it, or else to a service or a machine.
         let mut behind_names = Vec::new();
         for door in &doors {
             let is_its = |port: &PublishedPort| is_shared(port) && port.port == door.port;
             let published = ports.iter().filter(|port| is_its(port));
             let published = published.max_by_key(|port| port.exposure).map(|port| Way {
                 port: *port,
-                machine: None,
+                whose: Whose::Containers,
             });
-            let way = published.or_else(|| {
-                let mut machines = wanted.iter().filter(|way| way.machine.is_some());
-                machines.find(|way| is_its(&way.port)).cloned()
-            });
+            // Services come before machines there.
+            let mut others = wanted.iter();
+            let way = published.or_else(|| others.find(|way| is_its(&way.port)).cloned());
             door.publish(way.as_ref().map(|way| (way.port.exposure, way.target())));
             behind_names.extend(way);
         }
@@ -244,10 +287,11 @@ impl Listeners {
         self.failed.retain(|way, _| wanted.contains(way));
         let mut closing = Vec::new();
         self.open.retain(|way, tasks| {
-            // A container's port takes it from a machine.
-            let keep = wanted.contains(way)
-                && (way.machine.is_none()
-                    || !ports.iter().any(|port| same_number(port, &way.port)));
+            // A container's port takes it from a machine, and so on.
+            let takes = |other: &Way| {
+                same_number(&other.port, &way.port) && other.whose.goes_before(&way.whose)
+            };
+            let keep = wanted.contains(way) && !wanted.iter().any(takes);
             if !keep {
                 closing.append(tasks);
             }
@@ -273,9 +317,18 @@ impl Listeners {
                 .open
                 .keys()
                 .any(|other| other != way && same_number(&other.port, &way.port));
-            if way.machine.is_some() && !is_open && (ours || !is_free(way.port)) {
+            let is_had = match way.whose {
+                Whose::Containers => false,
+                Whose::Service { .. } => ours,
+                Whose::Machine(_) => ours || !is_free(way.port),
+            };
+            if !is_open && is_had {
                 if !again {
-                    log!("port {} of a machine: something else has it", way.port.port);
+                    let whose = match way.whose {
+                        Whose::Machine(_) => "machine",
+                        _ => "service",
+                    };
+                    log!("port {} of a {whose}: something else has it", way.port.port);
                 }
                 let why = Lost::Taken;
                 self.failed.insert(way.clone(), Missing { addresses, why });
@@ -290,10 +343,16 @@ impl Listeners {
             }
         }
         engine.note_lost_ports(self.lost());
+        let services = services.iter().map(|one| PortHere {
+            lost: self.why_not(one, &behind_names),
+            ..one.port.clone()
+        });
+        let services: Vec<_> = services.collect();
+        engine.note_kubernetes(|now| now.ports = services);
         for machine in machines {
             for port in &mut machine.ports {
                 port.taken = !self.open.keys().chain(&behind_names).any(|way| {
-                    way.machine.as_ref() == Some(&machine.name)
+                    matches!(&way.whose, Whose::Machine(name) if *name == machine.name)
                         && (way.port.port, way.port.protocol) == (port.port, port.protocol)
                 });
             }
@@ -305,7 +364,8 @@ impl Listeners {
     /// The containers' ports among those that could not be opened. A machine's
     /// are marked in the machine.
     fn lost(&self) -> Vec<LostPort> {
-        let containers = self.failed.iter().filter(|(way, _)| way.machine.is_none());
+        let containers = self.failed.iter();
+        let containers = containers.filter(|(way, _)| way.whose == Whose::Containers);
         let mut lost: Vec<_> = containers
             .map(|(way, missing)| LostPort {
                 port: way.port.port,
@@ -317,6 +377,44 @@ impl Listeners {
         lost.dedup_by_key(|lost| (lost.port, lost.protocol));
         lost
     }
+}
+
+impl Listeners {
+    /// Why a service does not have one of its ports. `behind_names` have those that are the
+    /// names' too.
+    fn why_not(&self, wanted: &Wanted, behind_names: &[Way]) -> Option<Lost> {
+        let Some(way) = way_of(wanted) else {
+            return Some(Lost::Other {
+                error: "the service is told to have no port on its node \
+                        (allocateLoadBalancerNodePorts), and hideCore reaches it by that"
+                    .to_owned(),
+            });
+        };
+        if behind_names.contains(&way) {
+            return None;
+        }
+        match self.failed.get(&way) {
+            Some(missing) => Some(missing.why.clone()),
+            None if self.open.contains_key(&way) => None,
+            // The names' port, which leads to another.
+            None => Some(Lost::Taken),
+        }
+    }
+}
+
+/// To nobody but this computer, whatever the service says.
+fn way_of(wanted: &Wanted) -> Option<Way> {
+    Some(Way {
+        port: PublishedPort {
+            port: wanted.port.here,
+            protocol: wanted.port.protocol,
+            exposure: Exposure::Loopback,
+        },
+        whose: Whose::Service {
+            id: wanted.port.service.clone(),
+            node: wanted.node?,
+        },
+    })
 }
 
 fn same_number(one: &PublishedPort, other: &PublishedPort) -> bool {

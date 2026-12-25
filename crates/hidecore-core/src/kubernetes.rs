@@ -4,6 +4,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::guest::Protocol;
+use crate::model::Lost;
+
 /// The k3s that is run. It changes by hand, together with [`IMAGE`]: three things that it
 /// does are not promised by anybody, and `scripts/check-kubernetes.sh` looks at each.
 pub const VERSION: &str = "v1.37.4+k3s1";
@@ -135,6 +138,26 @@ pub struct Kubernetes {
     pub cluster: Cluster,
     /// What went wrong on this computer's side, such as with the user's kubeconfig.
     pub trouble: Option<String>,
+    /// The ports of services that this computer has.
+    #[serde(default)]
+    pub ports: Vec<PortHere>,
+}
+
+/// A port of a service on this computer, where its loopback has it: a load balancer's own, or
+/// the one that each node has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortHere {
+    /// Its ID.
+    pub service: String,
+    pub namespace: String,
+    pub name: String,
+    /// The service's own.
+    pub port: u16,
+    /// This computer's.
+    pub here: u16,
+    pub protocol: Protocol,
+    /// Why it does not answer here.
+    pub lost: Option<Lost>,
 }
 
 /// What runs in the cluster, as its API says.

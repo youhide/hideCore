@@ -6,11 +6,12 @@ use hidecore_client::pods::{self, ServiceColumn as Column};
 use hidecore_client::show;
 use hidecore_core::kubernetes::Service;
 
+use crate::containers::open_pages;
 use crate::engine;
 use crate::extra::{Extra, Offer};
 use crate::form::NoForm;
 use crate::list::{Cell, Kind, Verb};
-use crate::pane::{Facts, FactsPane, HasFacts, ToCopy, now};
+use crate::pane::{Facts, FactsPane, HasFacts, Here, ToCopy, now};
 use crate::pods::KUBERNETES_OWN;
 use crate::store::{Deed, Store};
 use crate::table::Width;
@@ -38,7 +39,8 @@ impl Kind for Services {
     ];
     /// They are the user's files: what is deleted here would come back with the next `apply`.
     const VERBS: usize = 0;
-    const HINT: &'static str = "Try: kubectl expose deployment web --port 80";
+    const HINT: &'static str =
+        "Try: kubectl expose deployment web --type LoadBalancer --port 8080 --target-port 80";
 
     fn find(snapshot: &Snapshot, filter: &str, column: Column, descending: bool) -> Vec<Service> {
         pods::services(snapshot, filter, column, descending)
@@ -60,11 +62,11 @@ impl Kind for Services {
         service.name.clone()
     }
 
-    fn cell(service: &Service, column: Column, _: &Snapshot, now: i64) -> Cell {
+    fn cell(service: &Service, column: Column, snapshot: &Snapshot, now: i64) -> Cell {
         match column {
             Column::Name if service.system => Cell::Muted(service.name.clone()),
             Column::Name => Cell::Text(service.name.clone()),
-            Column::Ports => Cell::Muted(pods::ports(service)),
+            Column::Ports => Cell::Muted(pods::ports(service, snapshot)),
             Column::Kind => Cell::Muted(service.kind.clone()),
             Column::Namespace => Cell::Muted(service.namespace.clone()),
             Column::Created => Cell::Muted(show::ago(service.created, now)),
@@ -75,13 +77,17 @@ impl Kind for Services {
         Vec::new()
     }
 
-    fn extras(service: &Service, _: &Snapshot) -> Vec<Extra> {
-        let ways = pods::ways(service).into_iter();
+    fn extras(service: &Service, snapshot: &Snapshot) -> Vec<Extra> {
+        let pages: Vec<_> = pods::ports_here(service, snapshot)
+            .filter_map(pods::page)
+            .collect();
+        let pages = (!pages.is_empty()).then(|| open_pages(pages).into());
+        let ways = pods::ways(service, snapshot).into_iter();
         let ways = ways.map(|(here, command)| {
             Offer::copy(format!("Copy the Command for Port {here}"), command).into()
         });
         let inside = Offer::copy("Copy Its Name in the Cluster", name_inside(service)).into();
-        ways.chain([inside]).collect()
+        pages.into_iter().chain(ways).chain([inside]).collect()
     }
 
     fn action(_: Verb, _: &Service) -> Deed {
@@ -127,8 +133,23 @@ impl HasFacts for Services {
         ]
     }
 
-    fn to_copy(service: &Service) -> Option<ToCopy> {
-        let ways = pods::ways(service);
+    fn here(service: &Service, snapshot: &Snapshot) -> Option<Here> {
+        let mut here = Here {
+            at: Vec::new(),
+            not: Vec::new(),
+        };
+        for port in pods::ports_here(service, snapshot) {
+            match pods::answers(port) {
+                Ok(at) => here.at.push((at, pods::page(port))),
+                Err(why) => here.not.push(why),
+            }
+        }
+        let is_there = !here.at.is_empty() || !here.not.is_empty();
+        is_there.then_some(here)
+    }
+
+    fn to_copy(service: &Service, snapshot: &Snapshot) -> Option<ToCopy> {
+        let ways = pods::ways(service, snapshot);
         let (first, _) = ways.first()?;
         Some(ToCopy {
             title: "Reach it from this computer",
