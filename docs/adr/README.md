@@ -58,6 +58,7 @@ moving the boundary between crates, or defining a protocol.
 | [0045](0045-the-user-s-other-computers.md) | The user's other computers: paired by hand, and for builds unless told otherwise | Proposed |
 | [0046](0046-usb-devices-by-the-system-s-own-way.md) | USB devices are handed over by the system's own way, and serial ports work everywhere | Proposed |
 | [0047](0047-folders-on-a-windows-drive-keep-no-linux-owners.md) | Folders on a Windows drive keep no Linux owners, and a database goes into a volume | Proposed |
+| [0048](0048-docker-s-usual-pipe-on-windows-when-asked.md) | On Windows hideCore listens on Docker's usual pipe too, when asked | Proposed |
 
 ## Template
 
