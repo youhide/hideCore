@@ -18,7 +18,8 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use rustix::fs::{Dir, FileType, Mode, OFlags, ResolveFlags, fstat, open, openat, openat2};
@@ -40,7 +41,15 @@ const TO_START: Duration = Duration::from_secs(60);
 /// How many folders are read at once: each is a question to Windows.
 const AT_ONCE: usize = 8;
 
-static HELD: OnceLock<Mutex<Held>> = OnceLock::new();
+static HOLDER: OnceLock<Holder> = OnceLock::new();
+
+/// Reading thousands of folders takes seconds, in which other containers start and other
+/// projects change. So nothing is locked meanwhile.
+struct Holder {
+    held: Mutex<Held>,
+    /// One of [`Held::reading`] is done.
+    read: Condvar,
+}
 
 struct Held {
     host: PathBuf,
@@ -49,6 +58,8 @@ struct Held {
     mounts: Vec<Mount>,
     /// By their paths on the host, with no links in them.
     folders: BTreeMap<PathBuf, OwnedFd>,
+    /// Folders that a container mounts, while what is below them is being read.
+    reading: Vec<PathBuf>,
     /// Said once, until there is room again.
     is_full: bool,
 }
@@ -64,6 +75,14 @@ struct Mount {
     runs: bool,
 }
 
+/// A folder with those below it, the nearest to the top first: they are the likelier to be
+/// watched, if there is no room for all.
+struct Found {
+    folders: Vec<(PathBuf, OwnedFd)>,
+    /// One there was no room for.
+    without: Option<PathBuf>,
+}
+
 /// Holds folders from here on, if the host's are on 9p.
 pub fn start() -> io::Result<()> {
     if !fs::read_to_string("/proc/self/mountinfo")?
@@ -73,12 +92,15 @@ pub fn start() -> io::Result<()> {
         return Ok(());
     }
     let listener = UnixListener::bind(SOCKET)?;
-    let held = HELD.get_or_init(|| Mutex::new(Held::new(HOST, MOST).expect("is mounted")));
+    let holder = HOLDER.get_or_init(|| Holder::new(HOST, MOST).expect("is mounted"));
     std::thread::spawn(move || {
         for asked in listener.incoming().flatten() {
-            if let Err(error) = answer(asked, held) {
-                log!("holding folders: {error}");
-            }
+            // Each by itself: every container asks, also those with nothing of the host's.
+            std::thread::spawn(move || {
+                if let Err(error) = answer(asked, holder) {
+                    log!("holding folders: {error}");
+                }
+            });
         }
     });
     Ok(())
@@ -94,14 +116,13 @@ fn is_plan9(line: &str) -> bool {
     of.starts_with("9p ") && target.is_some_and(|target| target.starts_with(HOST))
 }
 
-fn answer(mut asked: UnixStream, held: &Mutex<Held>) -> io::Result<()> {
+fn answer(mut asked: UnixStream, holder: &Holder) -> io::Result<()> {
     asked.set_read_timeout(Some(PATIENCE))?;
     let mut sources = Vec::new();
     asked.read_to_end(&mut sources)?;
     let sources: Vec<String> = serde_json::from_slice(&sources)?;
-    let mut held = held.lock().expect("never poisoned");
     for source in sources {
-        match held.hold(&source) {
+        match holder.hold(&source) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 log!("holding {source}: {error}");
             }
@@ -155,15 +176,71 @@ fn sources(spec: &Value) -> Vec<&str> {
 /// New folders among `paths`, which changed on the host, are held, and those that are gone
 /// let go. Before anybody hears of the changes.
 pub fn follow(paths: &[String]) {
-    if let Some(held) = HELD.get() {
-        held.lock().expect("never poisoned").follow(paths);
+    if let Some(holder) = HOLDER.get() {
+        holder.follow(paths);
     }
 }
 
 /// Lets go of what none of the containers that run mounts any more.
 pub fn keep<'a>(sources: impl Iterator<Item = &'a str>) {
-    if let Some(held) = HELD.get() {
-        held.lock().expect("never poisoned").keep(sources);
+    if let Some(holder) = HOLDER.get() {
+        holder.held().keep(sources);
+    }
+}
+
+impl Holder {
+    fn new(host: impl Into<PathBuf>, most: usize) -> io::Result<Self> {
+        Ok(Self {
+            held: Mutex::new(Held::new(host, most)?),
+            read: Condvar::new(),
+        })
+    }
+
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().expect("never poisoned")
+    }
+
+    /// Holds a folder that a container mounts, with all below it.
+    fn hold(&self, source: &str) -> io::Result<()> {
+        let mut held = self.held();
+        let Some((path, folder)) = held.mount(source)? else {
+            return Ok(());
+        };
+        // Another container of the same project may have asked just before.
+        let is_read = |held: &mut Held| held.reading.iter().any(|one| path.starts_with(one));
+        held = self
+            .read
+            .wait_timeout_while(held, PATIENCE, is_read)
+            .expect("never poisoned")
+            .0;
+        if held.folders.contains_key(&path) || is_read(&mut held) {
+            return Ok(());
+        }
+        held.reading.push(path.clone());
+        let room = held.room();
+        drop(held);
+        let found = find_all(path.clone(), folder, room);
+        let mut held = self.held();
+        held.reading.retain(|one| *one != path);
+        held.put(found);
+        self.read.notify_all();
+        Ok(())
+    }
+
+    fn follow(&self, paths: &[String]) {
+        for path in paths.iter().map(Path::new) {
+            let mut held = self.held();
+            if held.mounts.is_empty() {
+                return;
+            }
+            let Some((path, folder)) = held.look(path) else {
+                continue;
+            };
+            let room = held.room();
+            drop(held);
+            let found = find_all(path, folder, room);
+            self.held().put(found);
+        }
     }
 }
 
@@ -177,8 +254,14 @@ impl Held {
             most,
             mounts: Vec::new(),
             folders: BTreeMap::new(),
+            reading: Vec::new(),
             is_full: false,
         })
+    }
+
+    /// How many more folders can be held.
+    fn room(&self) -> usize {
+        self.most.saturating_sub(self.folders.len())
     }
 
     /// What is at `path` on the host, and where that really is. Of a link at its end, the
@@ -192,12 +275,12 @@ impl Held {
         Ok((file, Path::new("/").join(place)))
     }
 
-    /// Holds a folder that a container mounts, with all below it.
-    fn hold(&mut self, source: &str) -> io::Result<()> {
+    /// Notes a folder that a container mounts, and says where it is. Of a file, nothing.
+    fn mount(&mut self, source: &str) -> io::Result<Option<(PathBuf, OwnedFd)>> {
         let (folder, path) = self.find(source.as_ref(), OFlags::empty())?;
         let stat = fstat(&folder)?;
         if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
-            return Ok(());
+            return Ok(None);
         }
         let is = (stat.st_dev, stat.st_ino);
         self.mounts.retain(|mount| mount.path != path);
@@ -207,42 +290,33 @@ impl Held {
             asked: Some(Instant::now()),
             runs: false,
         });
-        if !self.folders.contains_key(&path) {
-            self.hold_all(path, folder);
-        }
-        Ok(())
+        Ok(Some((path, folder)))
     }
 
-    /// Those nearest to the top first: they are the likelier to be watched, if there is no
-    /// room for all.
-    fn hold_all(&mut self, path: PathBuf, folder: OwnedFd) {
-        let mut level = vec![(path, folder)];
-        while !level.is_empty() {
-            let each = level.len().div_ceil(AT_ONCE);
-            let below = std::thread::scope(|scope| {
-                let parts: Vec<_> = level
-                    .chunks(each)
-                    .map(|part| scope.spawn(|| part.iter().flat_map(below).collect::<Vec<_>>()))
-                    .collect();
-                let parts = parts.into_iter().filter_map(|part| part.join().ok());
-                parts.flatten().collect::<Vec<_>>()
-            });
-            for (path, folder) in level {
-                if self.folders.len() >= self.most {
-                    if !self.is_full {
-                        log!(
-                            "more than {} folders are mounted: changes in others, such as {}, \
-                             are not heard",
-                            self.most,
-                            path.display()
-                        );
-                    }
-                    self.is_full = true;
-                    return;
-                }
-                self.folders.insert(path, folder);
+    /// Holds what was found, if it is still wanted. What [`Self::look`] put there meanwhile is
+    /// newer.
+    fn put(&mut self, found: Found) {
+        let mut without = found.without;
+        for (path, folder) in found.folders {
+            if !self.is_wanted(&path) || self.folders.contains_key(&path) {
+                continue;
             }
-            level = below;
+            if self.room() == 0 {
+                without = Some(path);
+                break;
+            }
+            self.folders.insert(path, folder);
+        }
+        if let Some(path) = without {
+            if !self.is_full {
+                log!(
+                    "more than {} folders are mounted: changes in others, such as {}, \
+                     are not heard",
+                    self.most,
+                    path.display()
+                );
+            }
+            self.is_full = true;
         }
     }
 
@@ -260,40 +334,33 @@ impl Held {
         }
     }
 
-    fn follow(&mut self, paths: &[String]) {
-        if self.mounts.is_empty() {
-            return;
-        }
-        for path in paths.iter().map(Path::new) {
-            match self.find(path, OFlags::NOFOLLOW) {
-                Ok((file, place)) => self.see(file, place),
-                Err(_) => {
-                    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-                        continue;
-                    };
-                    if let Ok((_, parent)) = self.find(parent, OFlags::empty()) {
-                        self.let_go(&parent.join(name));
-                    }
-                }
+    /// Looks at a path that changed, and lets go of what is gone. Returns a folder that is to
+    /// be held.
+    fn look(&mut self, path: &Path) -> Option<(PathBuf, OwnedFd)> {
+        match self.find(path, OFlags::NOFOLLOW) {
+            Ok((file, place)) => self.see(file, place),
+            Err(_) => {
+                let (parent, name) = (path.parent()?, path.file_name()?);
+                let (_, parent) = self.find(parent, OFlags::empty()).ok()?;
+                self.let_go(&parent.join(name));
+                None
             }
         }
     }
 
     /// Something that changed, which may be a folder that was not there.
-    fn see(&mut self, file: OwnedFd, path: PathBuf) {
+    fn see(&mut self, file: OwnedFd, path: PathBuf) -> Option<(PathBuf, OwnedFd)> {
         let identity = |file: &OwnedFd| fstat(file).map(|stat| (stat.st_dev, stat.st_ino));
         let is_folder = fstat(&file)
             .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Directory);
         let before = self.folders.get(&path).map(identity);
         if before.is_some() && is_folder && before == Some(identity(&file)) {
-            return;
+            return None;
         }
         if before.is_some() {
             self.let_go(&path);
         }
-        if is_folder && self.is_wanted(&path) {
-            self.hold_all(path, file);
-        }
+        (is_folder && self.is_wanted(&path)).then_some((path, file))
     }
 
     /// Whether a container mounts it, and not in a folder that is left out.
@@ -331,42 +398,81 @@ fn is_left_out(name: &OsStr) -> bool {
     LEFT_OUT.iter().any(|out| name.as_bytes() == out.as_bytes())
 }
 
-/// The folders in one, but for links to some.
-fn below((path, folder): &(PathBuf, OwnedFd)) -> Vec<(PathBuf, OwnedFd)> {
-    let read = || -> io::Result<Vec<_>> {
-        let to_read = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let to_hold = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let mut below = Vec::new();
-        for entry in Dir::new(openat(folder, ".", to_read, Mode::empty())?)? {
-            let entry = entry?;
+/// A folder with those below it, `room` of them at most.
+fn find_all(path: PathBuf, folder: OwnedFd, room: usize) -> Found {
+    let mut found = Found {
+        folders: Vec::new(),
+        without: None,
+    };
+    let Some(room) = room.checked_sub(1) else {
+        found.without = Some(path);
+        return found;
+    };
+    let room = AtomicUsize::new(room);
+    let mut level = vec![(path, folder)];
+    while !level.is_empty() && found.without.is_none() {
+        let each = level.len().div_ceil(AT_ONCE);
+        let parts: Vec<_> = std::thread::scope(|scope| {
+            let parts: Vec<_> = level
+                .chunks(each)
+                .map(|part| scope.spawn(|| below(part, &room)))
+                .collect();
+            let parts = parts.into_iter().filter_map(|part| part.join().ok());
+            parts.collect()
+        });
+        found.folders.append(&mut level);
+        for mut part in parts {
+            level.append(&mut part.folders);
+            found.without = found.without.or(part.without);
+        }
+    }
+    found.folders.append(&mut level);
+    found
+}
+
+/// The folders in these, but for links to some, and as long as there is room.
+fn below(folders: &[(PathBuf, OwnedFd)], room: &AtomicUsize) -> Found {
+    let to_read = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let to_hold = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut found = Found {
+        folders: Vec::new(),
+        without: None,
+    };
+    for (path, folder) in folders {
+        let entries = openat(folder, ".", to_read, Mode::empty()).and_then(Dir::new);
+        for entry in entries.into_iter().flatten().map_while(Result::ok) {
             let name = OsStr::from_bytes(entry.file_name().to_bytes());
             let may_be = matches!(entry.file_type(), FileType::Directory | FileType::Unknown);
             if !may_be || name == "." || name == ".." || is_left_out(name) {
                 continue;
             }
             // One that is gone since, or may not be opened, is nobody's to watch.
-            if let Ok(folder) = openat(folder, name, to_hold, Mode::empty()) {
-                below.push((path.join(name), folder));
+            let Ok(folder) = openat(folder, name, to_hold, Mode::empty()) else {
+                continue;
+            };
+            let less = |room: usize| room.checked_sub(1);
+            if (room.try_update(Ordering::Relaxed, Ordering::Relaxed, less)).is_err() {
+                found.without = Some(path.join(name));
+                return found;
             }
+            found.folders.push((path.join(name), folder));
         }
-        Ok(below)
-    };
-    read().unwrap_or_default()
+    }
+    found
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn held(host: &Path, most: usize) -> Held {
-        Held::new(host.canonicalize().expect("is there"), most).expect("opens")
+    fn held(host: &Path, most: usize) -> Holder {
+        Holder::new(host.canonicalize().expect("is there"), most).expect("opens")
     }
 
-    fn names(held: &Held) -> Vec<&str> {
-        held.folders
-            .keys()
-            .filter_map(|path| path.to_str())
-            .collect()
+    fn names(holder: &Holder) -> Vec<String> {
+        let held = holder.held();
+        let names = held.folders.keys().filter_map(|path| path.to_str());
+        names.map(str::to_owned).collect()
     }
 
     fn make(host: &Path, folders: &[&str]) {
@@ -391,7 +497,7 @@ mod tests {
         fs::write(host.join("c/app/file"), "").expect("writes");
         std::os::unix::fs::symlink("app", host.join("c/link")).expect("links");
         std::os::unix::fs::symlink("../../other", host.join("c/app/src/out")).expect("links");
-        let mut held = held(host, 100);
+        let held = held(host, 100);
         // Named through a link, and a file.
         held.hold("/c/link").expect("holds");
         held.hold("/c/app/file").expect("is no folder");
@@ -432,16 +538,17 @@ mod tests {
     fn folders_are_let_go_after_the_last_container() {
         let host = tempfile::tempdir().expect("temporary folder");
         make(host.path(), &["app/src", "app-2"]);
-        let mut held = held(host.path(), 100);
+        let held = held(host.path(), 100);
         held.hold("/app").expect("holds");
         // It has yet to run, while others do.
-        held.keep(["/app-2"].into_iter());
+        held.held().keep(["/app-2"].into_iter());
         assert_eq!(names(&held), ["/app", "/app/src"]);
-        held.keep(["/app", "/app-2"].into_iter());
+        held.held().keep(["/app", "/app-2"].into_iter());
         held.hold("/app-2").expect("holds");
-        held.keep(["/app-2"].into_iter());
+        held.held().keep(["/app-2"].into_iter());
         assert_eq!(names(&held), ["/app-2"]);
-        held.keep(std::iter::empty());
+        held.held().keep(std::iter::empty());
+        let held = held.held();
         assert!(held.folders.is_empty() && held.mounts.is_empty());
     }
 
@@ -449,11 +556,55 @@ mod tests {
     fn no_more_than_the_most() {
         let host = tempfile::tempdir().expect("temporary folder");
         make(host.path(), &["app/a/deep", "app/b/deep", "app/c"]);
-        let mut held = held(host.path(), 4);
+        let held = held(host.path(), 4);
         held.hold("/app").expect("holds");
         // Those nearest to the top.
         assert_eq!(names(&held), ["/app", "/app/a", "/app/b", "/app/c"]);
-        assert!(held.is_full);
+        assert!(held.held().is_full);
+        // No more are read than there is room for.
+        let (top, path) = held
+            .held()
+            .find("/app".as_ref(), OFlags::empty())
+            .expect("is there");
+        let found = find_all(path.clone(), top.try_clone().expect("clones"), 3);
+        assert_eq!(found.folders.len(), 3);
+        assert_eq!(found.without.expect("one is left").parent(), Some(&*path));
+        let found = find_all(path.clone(), top, 0);
+        assert_eq!((found.folders.len(), found.without), (0, Some(path)));
+    }
+
+    #[test]
+    fn nobody_waits_for_the_folders_of_another() {
+        let host = tempfile::tempdir().expect("temporary folder");
+        make(host.path(), &["big/src", "small"]);
+        let held = held(host.path(), 100);
+        // As while a container starts whose folder takes long to read.
+        held.held().mount("/big").expect("is there");
+        held.held().reading.push("/big".into());
+        held.hold("/small").expect("holds");
+        make(host.path(), &["small/new"]);
+        held.follow(&["/small/new".into()]);
+        held.held().keep(["/small"].into_iter());
+        assert_eq!(names(&held), ["/small", "/small/new"]);
+
+        // But a second one with the same folder does.
+        std::thread::scope(|scope| {
+            let second = scope.spawn(|| held.hold("/big/src"));
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!second.is_finished());
+            let (top, path) = held
+                .held()
+                .find("/big".as_ref(), OFlags::empty())
+                .expect("is there");
+            let found = find_all(path, top, 100);
+            let mut now = held.held();
+            now.reading.clear();
+            now.put(found);
+            drop(now);
+            held.read.notify_all();
+            second.join().expect("ends").expect("holds");
+        });
+        assert_eq!(names(&held), ["/big", "/big/src", "/small", "/small/new"]);
     }
 
     #[test]
