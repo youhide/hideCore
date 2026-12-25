@@ -16,14 +16,16 @@ together on one computer, and what is alike in them should behave alike.
 One pattern for the three apps:
 
 1. A notification comes under the app's own name and icon on macOS, Windows and Linux.
-2. It comes only while the user is not looking at what it is about.
+2. It comes only while the user is not looking at what it is about: the window has the focus and
+   shows that very thing. Anything else is told, also with the app in front.
 3. The title says what happened, in a few words. The body says which one, then details.
-4. A click brings the app to the front and opens what it is about.
+4. A click brings the app to the front and opens what it is about. If that is gone, it opens the
+   nearest that is left: for a removed container, the list of containers.
 5. A burst is one summary: more than three at once are counted, not listed.
 6. Text from elsewhere, such as a container's name, is cleaned, limited in length and never
    read as markup.
 7. Settings has a **Notifications** page: one switch per kind, **Play a sound**, and **Send
-   Test Notification**.
+   Test Notification**, which sends one at once, whatever the window shows.
 8. Sending never holds up the window. A failure is only logged.
 
 What hideCore tells of, each with its switch, all on:
@@ -47,7 +49,8 @@ closed. Who quits it hears nothing, as with any other app.
 Which way to send them. Neither one that is at hand does all of the above:
 
 - GPUI has its own, with clicks and with a tag that replaces an earlier one, but it sets no
-  sound on macOS.
+  sound on macOS and asks Windows for silence. The app cannot play one beside it: that would
+  sound also while the system holds notifications back.
 - `notify-rust`, which hideTerm and hideGit use, plays the sound. On macOS it goes through an
   interface that Apple has deprecated, or through a newer one that is still a preview there.
 
