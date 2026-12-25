@@ -23,6 +23,7 @@
 //! after [`UDP_IDLE`] without any.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -40,7 +41,7 @@ use socket2::{Domain, Socket, Type};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 
 /// How long a UDP client may be quiet before its stream closes.
 const UDP_IDLE: Duration = Duration::from_secs(120);
@@ -221,10 +222,34 @@ impl Way {
 struct Listeners {
     /// It has a port of its own, and hands over what is not for it.
     web: Option<Arc<Web>>,
-    open: HashMap<Way, Vec<JoinHandle<()>>>,
+    open: HashMap<Way, Vec<Listening>>,
     /// Those that could not be opened, or not on every address, to try again and
     /// to say so once.
     failed: HashMap<Way, Missing>,
+}
+
+/// Listens on an address, until it is closed.
+struct Listening {
+    task: JoinHandle<()>,
+    /// Hears the end of whatever still has its socket.
+    held: mpsc::Receiver<Infallible>,
+}
+
+impl Listening {
+    fn start<F: Future<Output = ()> + Send + 'static>(
+        listen: impl FnOnce(mpsc::Sender<Infallible>) -> F,
+    ) -> Self {
+        let (holds, held) = mpsc::channel(1);
+        let task = tokio::spawn(listen(holds));
+        Self { task, held }
+    }
+
+    /// Returns once the port is anybody's.
+    async fn closed(mut self) {
+        self.task.abort();
+        let _ = self.task.await;
+        let _ = self.held.recv().await;
+    }
 }
 
 /// Where a port could not be opened.
@@ -297,13 +322,8 @@ impl Listeners {
             }
             keep
         });
-        for task in &closing {
-            task.abort();
-        }
         // The number may be wanted again below, and is theirs until they end.
-        for task in closing {
-            let _ = task.await;
-        }
+        futures::future::join_all(closing.into_iter().map(Listening::closed)).await;
         for way in &wanted {
             let is_open = self.open.contains_key(way);
             let before = self.failed.remove(way);
@@ -430,15 +450,23 @@ fn open<B: Backend>(
     is_open: bool,
     engine: &Arc<Engine<B>>,
     say: bool,
-) -> (Vec<JoinHandle<()>>, Option<Missing>) {
+) -> (Vec<Listening>, Option<Missing>) {
     let mut tasks = Vec::new();
     let mut errors = Vec::new();
     for &address in addresses {
         let task = match way.port.protocol {
-            Protocol::Tcp => listen(address)
-                .map(|listener| tokio::spawn(accept(listener, way.clone(), engine.clone()))),
-            Protocol::Udp => bind_udp(address)
-                .map(|socket| tokio::spawn(receive(socket, way.clone(), engine.clone()))),
+            Protocol::Tcp => listen(address).map(|listener| {
+                Listening::start(|_| accept(listener, way.clone(), engine.clone()))
+            }),
+            Protocol::Udp => bind_udp(address).map(|socket| {
+                Listening::start(|holds| {
+                    let socket = Held {
+                        socket,
+                        _holds: holds,
+                    };
+                    receive(socket, way.clone(), engine.clone())
+                })
+            }),
         };
         match task {
             Ok(task) => tasks.push(task),
@@ -492,6 +520,14 @@ pub fn is_unused(port: u16) -> bool {
 /// on every address and one on the loopback, macOS and Windows let both be, and give the
 /// connections to the second: so both have to be asked for before.
 fn is_free(port: PublishedPort) -> bool {
+    #[cfg(windows)]
+    if port.protocol == Protocol::Udp {
+        // Windows asks its user about a program that takes one on every address, and keeps a rule.
+        match os::has_udp(port.port) {
+            Ok(has) => return !has,
+            Err(error) => log!("the UDP ports in use: {error}"),
+        }
+    }
     let kind = match port.protocol {
         Protocol::Tcp => Type::STREAM,
         Protocol::Udp => Type::DGRAM,
@@ -668,17 +704,25 @@ fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
     UdpSocket::from_std(bind(address, Type::DGRAM)?.into())
 }
 
+/// The port is somebody else's again only when all have let go of this.
+struct Held {
+    // The first to go.
+    socket: UdpSocket,
+    _holds: mpsc::Sender<Infallible>,
+}
+
 type Flows = Arc<Mutex<HashMap<SocketAddr, mpsc::Sender<Vec<u8>>>>>;
 
 /// Datagrams from the Mac's clients on one address, each client to its own
-/// stream.
-async fn receive<B: Backend>(socket: UdpSocket, way: Way, engine: Arc<Engine<B>>) {
+/// stream, which ends with this.
+async fn receive<B: Backend>(socket: Held, way: Way, engine: Arc<Engine<B>>) {
     let PublishedPort { port, exposure, .. } = way.port;
     let socket = Arc::new(socket);
     let flows: Flows = Arc::default();
+    let mut tasks = JoinSet::new();
     let mut datagram = vec![0; MAX_DATAGRAM];
     loop {
-        let (len, client) = match socket.recv_from(&mut datagram).await {
+        let (len, client) = match socket.socket.recv_from(&mut datagram).await {
             Ok(received) => received,
             Err(error) => {
                 log!("UDP port {port}: {error}");
@@ -703,8 +747,12 @@ async fn receive<B: Backend>(socket: UdpSocket, way: Way, engine: Arc<Engine<B>>
                     .insert(client, sender.clone());
                 let (socket, flows, engine) = (socket.clone(), flows.clone(), engine.clone());
                 let target = way.target();
-                tokio::spawn(async move {
-                    if let Err(error) = flow(receiver, &socket, client, target, &engine).await {
+                // Those that are over are only forgotten.
+                while tasks.try_join_next().is_some() {}
+                tasks.spawn(async move {
+                    if let Err(error) =
+                        flow(receiver, &socket.socket, client, target, &engine).await
+                    {
                         log!("UDP port {port}, {client}: {error}");
                     }
                     flows.lock().expect("never poisoned").remove(&client);
@@ -851,6 +899,21 @@ mod held {
         assert!(!is_free(port));
         drop(listener);
         assert!(is_free(port));
+    }
+
+    #[tokio::test]
+    async fn a_udp_port_is_looked_up() {
+        for address in ["127.0.0.1:0", "[::1]:0"] {
+            let socket = bind_udp(address.parse().unwrap()).unwrap();
+            let port = PublishedPort {
+                port: socket.local_addr().unwrap().port(),
+                protocol: Protocol::Udp,
+                exposure: Exposure::Loopback,
+            };
+            assert!(!is_free(port), "{address}");
+            drop(socket);
+            assert!(is_free(port), "{address}");
+        }
     }
 }
 

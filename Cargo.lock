@@ -3085,6 +3085,7 @@ dependencies = [
  "base64",
  "clap",
  "flate2",
+ "futures",
  "hidecore-client",
  "hidecore-core",
  "hidecore-platform",

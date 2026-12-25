@@ -32,7 +32,7 @@ impl Kind for Services {
     const NAME: &'static str = "services";
     const COLUMNS: &'static [(Column, &'static str, Width)] = &[
         (Column::Name, "Name", Width::Share),
-        (Column::Ports, "Ports", Width::Fixed(150.)),
+        (Column::Ports, "Ports", Width::Share),
         (Column::Kind, "Type", Width::Fixed(120.)),
         (Column::Namespace, "Namespace", Width::Fixed(130.)),
         (Column::Created, "Created", Width::Fixed(120.)),

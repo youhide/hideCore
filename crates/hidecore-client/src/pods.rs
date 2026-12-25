@@ -225,8 +225,8 @@ pub fn spaced(kind: &str) -> String {
 }
 
 /// How to reach the ports of a service that do not answer on this computer by themselves: a port
-/// here, and the command that has it answer there for as long as it runs. Nothing for what the
-/// command cannot do.
+/// here, and the command that has it answer there for as long as it runs. One that another program
+/// has is not offered again. Nothing for what the command cannot do.
 pub fn ways(service: &Service, snapshot: &Snapshot) -> Vec<(u16, String)> {
     // The API gives no other names, and a shell reads these.
     let is_plain = |name: &str| {
@@ -242,12 +242,17 @@ pub fn ways(service: &Service, snapshot: &Snapshot) -> Vec<(u16, String)> {
         let mut here = ports_here(service, snapshot);
         here.any(|here| here.port == port.port && is_for(here, port) && here.lost.is_none())
     };
+    let is_lost = |port: u16| {
+        let mut here = ports_here(service, snapshot);
+        here.any(|here| here.here == port && here.lost.is_some())
+    };
     let ports = service.ports.iter();
     let tcp = ports.filter(|port| port.protocol == "TCP" && !answers(port));
     tcp.map(|port| {
         // The user may not listen on the first thousand.
         let here = match port.port {
             low @ ..1024 => 8000 + low,
+            port if is_lost(port) => port.checked_add(10_000).unwrap_or_else(|| port - 10_000),
             port => port,
         };
         let command = format!(
@@ -402,7 +407,7 @@ mod tests {
         assert!(answers[2].as_ref().unwrap_err().contains("is taken"));
         // The command is for what does not answer by itself.
         let ways = ways(&one, &snapshot).into_iter().map(|(here, _)| here);
-        assert_eq!(ways.collect::<Vec<_>>(), [8443, 8009]);
+        assert_eq!(ways.collect::<Vec<_>>(), [18443, 8009]);
     }
 
     #[test]

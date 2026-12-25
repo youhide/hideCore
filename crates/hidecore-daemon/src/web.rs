@@ -784,6 +784,11 @@ pub(crate) mod tests {
                     format!("{id}:{port}")
                 }
                 StreamTarget::Port { port } => format!("published:{port}"),
+                StreamTarget::UdpPort { .. } => {
+                    stream.write_all(&early).await?;
+                    let (mut reader, mut writer) = tokio::io::split(stream);
+                    return tokio::io::copy(&mut reader, &mut writer).await.map(drop);
+                }
                 StreamTarget::MachinePages { machine, port } => {
                     let answer = encode(&AgentMessage::Done).unwrap();
                     stream.write_all(&answer).await?;
@@ -1052,6 +1057,45 @@ pub(crate) mod tests {
         {
             assert!(Instant::now() < deadline);
             tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_udp_port_goes_with_what_had_it() {
+        use tokio::net::UdpSocket;
+
+        let world = World::new(vec![site("web", 3000, false)]);
+        world.get("web.hidecore.localhost").await;
+        let client = UdpSocket::bind(("127.0.0.1", 0)).await.unwrap();
+        let free = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let here = free.local_addr().unwrap().port();
+        drop(free);
+        let mut kubernetes = world.engine.kubernetes();
+        // Its clients are not over for two minutes.
+        for round in 0..3 {
+            let port = PortHere {
+                service: format!("dns-{round}"),
+                namespace: "default".into(),
+                name: "dns".into(),
+                port: 53,
+                here,
+                protocol: Protocol::Udp,
+                lost: None,
+            };
+            let service = port.service.clone();
+            let node = Some(30053);
+            world.ways.send_replace(vec![Wanted { port, node }]);
+            let is_there = |now: &hidecore_core::kubernetes::Kubernetes| {
+                now.ports.iter().any(|port| port.service == service)
+            };
+            let heard =
+                tokio::time::timeout(Duration::from_secs(20), kubernetes.wait_for(is_there));
+            assert_eq!(heard.await.unwrap().unwrap().ports[0].lost, None, "{round}");
+            client.send_to(b"hello", ("127.0.0.1", here)).await.unwrap();
+            let mut answer = [0; 8];
+            let answered = client.recv(&mut answer);
+            let answered = tokio::time::timeout(Duration::from_secs(20), answered);
+            assert_eq!(answered.await.unwrap().unwrap(), 5);
         }
     }
 

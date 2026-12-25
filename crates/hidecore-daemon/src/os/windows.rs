@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use hidecore_core::machine;
 use hidecore_core::paths::Paths;
 pub use hidecore_core::shared::{Folders, path_here};
+pub use hidecore_platform::windows::has_udp;
 use hidecore_platform::windows::{hold_alone, space, write_errors_to};
 use hidecore_session::own;
 use socket2::Socket;
