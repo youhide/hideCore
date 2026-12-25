@@ -322,7 +322,7 @@ hideCore's folder.
 
 ## Open
 
-1. **Any Mac,** arm64, the kernel's boot time with the options, and k3s on Windows.
+1. **arm64,** and with it any Mac with Apple silicon.
 2. **What `_synchronous=FULL` costs on a Mac** (8). On Linux it was half a millisecond more for each write, and
    an `fsync` every two seconds while nothing happens.
 3. **What to do when the node's address (3) is one of the user's networks'.** It is `10.41.0.1`, and pods
@@ -332,6 +332,22 @@ hideCore's folder.
    it awake.
 5. **Ingress on port 80** beside our names, and images for the other architecture in pods.
 6. **`gateway-api-crd`,** a manifest of k3s's own, fails to apply at each start. Nothing else suffers.
+
+7. **On Windows all WSL distributions share one kernel,** and most of their network. The cluster's `dummy` module
+   leaves a `dummy0` there, down and without an address, until WSL ends. Where nobody loaded `br_netfilter`
+   before, the first network policy does, and the bridges of other distributions may then go through their
+   `iptables`. That was not tried.
+8. **A `hostPath` that does not exist inside a shared folder** is refused with the words for a folder that is not
+   shared. `docker run -v` makes it.
+
+## Tried since
+
+- **On the Intel Mac and on a Windows 11 computer,** with `scripts/check-kubernetes.sh`: all of it passes. On
+  Windows the first `on` took 48 s with the downloads. A cluster that was stopped answered again 11 s after the
+  engine was asked to start, with what its volume had. After `off` a kubeconfig that was there before was the
+  same to the byte.
+- **`kubectl port-forward` failed everywhere** until the engine had `socat`, which cri-dockerd runs for it. The
+  check has it now.
 
 ## In which order
 
