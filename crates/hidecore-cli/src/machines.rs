@@ -366,7 +366,9 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
         }
         MachineCommand::Start { name } => match computer(&mut client, &name)? {
             // It has its window as it starts.
-            Some(_) => computers::order(&mut client, &name, Order::Show)?,
+            Some(_) => computers::start(&mut client, &name, || {
+                println!("{name} turns off, and starts then.");
+            })?,
             None => machines::start(&mut client, &name)?,
         },
         #[cfg(target_os = "macos")]

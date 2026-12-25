@@ -252,7 +252,17 @@ impl Computers {
         }
         let orders = self.orders.lock().expect("never poisoned");
         match orders.get(name).map(|to| to.send(order)) {
-            Some(Ok(())) => Ok(()),
+            Some(Ok(())) => {
+                if order == Order::TurnOff {
+                    // It says so itself in a moment. Who starts it right after has to know now.
+                    self.change(name, |one| {
+                        if let Some(now) = &mut one.now {
+                            (now.leaving, now.stays_on) = (true, false);
+                        }
+                    });
+                }
+                Ok(())
+            }
             // It starts, and its window comes by itself.
             None if order == Order::Show => Ok(()),
             _ => Err(io::Error::other(format!(
@@ -576,6 +586,7 @@ mod tests {
         computers.order("work", Order::Hide).await.unwrap();
         until(&computers, |one| is(one, |now| now.on && !now.shown)).await;
         computers.order("work", Order::TurnOff).await.unwrap();
+        assert!(is(&computers.get("work").unwrap(), |now| now.leaving));
         until(&computers, |one| is(one, |now| now.stays_on)).await;
         assert!(computers.delete("work").is_err());
 

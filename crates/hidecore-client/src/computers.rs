@@ -3,7 +3,7 @@
 use std::io::{self, ErrorKind, Read, Write};
 use std::time::{Duration, Instant};
 
-use hidecore_core::computer::{Choices, Kept, NewComputer, Now, Order};
+use hidecore_core::computer::{Choices, Computer, Kept, NewComputer, Now, Order};
 use hidecore_core::machine::{Progress, check_name};
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, FrameDecoder, encode};
@@ -65,6 +65,25 @@ pub fn create(
 pub fn order(client: &mut Client, name: &str, order: Order) -> io::Result<()> {
     let name = name.to_owned();
     client.done(&ClientMessage::OrderComputer { name, order })
+}
+
+/// Starts one. One that turns off is started once it is off, and `waits` is called first. One
+/// that is on, or stays on after all, shows its window.
+pub fn start(client: &mut Client, name: &str, waits: impl FnOnce()) -> io::Result<()> {
+    let mut waits = Some(waits);
+    while is_leaving(&client.status()?.computers, name) {
+        if let Some(waits) = waits.take() {
+            waits();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    order(client, name, Order::Show)
+}
+
+/// Whether one was told to turn off, and may. It says itself when it gives that up.
+fn is_leaving(all: &[Computer], name: &str) -> bool {
+    all.iter()
+        .any(|one| one.name == name && one.now.is_some_and(|now| now.leaving))
 }
 
 /// Cuts its power, and waits until it is off, so that what comes next finds it so.
