@@ -568,7 +568,7 @@ pub fn hear(mut errors: impl Read, said: &Mutex<Vec<u8>>) {
 /// What the words of `ssh` mean. Those it has none of are no reason to try again.
 pub fn reason(said: &str) -> Trouble {
     let last = said.lines().map(str::trim).rfind(|line| !line.is_empty());
-    let last = shown(last.unwrap_or("nothing"));
+    let last = shown(last.unwrap_or("SSH ended without a word"));
     let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
     if has(&["IDENTIFICATION HAS CHANGED"]) {
         return Trouble::Stuck(Stuck::Changed(last));
