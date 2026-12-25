@@ -36,9 +36,19 @@ pub fn pack(
     let rows = rows.take(height as usize).map(|all| &all[left..][..row]);
     let plain: Vec<u8> = rows.flatten().copied().collect();
     assert_eq!(plain.len(), row * height as usize, "it is in the picture");
-    let less = lz4_flex::block::compress(&plain);
-    let packed = less.len() < plain.len();
-    let bytes = if packed { &less } else { &plain };
+    let pixels = plain.as_chunks::<PIXEL>().0;
+    let is_one_color = pixels.iter().all(|pixel| *pixel == pixels[0]);
+    let less = if is_one_color {
+        pixels[0].to_vec()
+    } else {
+        lz4_flex::block::compress(&plain)
+    };
+    let packed = !is_one_color && less.len() < plain.len();
+    let bytes = if packed || is_one_color {
+        &less
+    } else {
+        &plain
+    };
     out.extend(bytes);
     Part {
         x,
@@ -78,7 +88,7 @@ pub fn put(parts: &[Part], mut bytes: &[u8], into: &mut Pixels) -> io::Result<()
     }
 }
 
-/// The `size` bytes that `bytes` stand for. `room` is where they are if they were packed.
+/// The `size` bytes that `bytes` stand for. `room` is where they are if there are fewer.
 pub fn unpack<'a>(
     bytes: &'a [u8],
     packed: bool,
@@ -89,6 +99,12 @@ pub fn unpack<'a>(
         return Err(wrong("a part is too large"));
     }
     if !packed {
+        if let Ok(pixel) = <[u8; PIXEL]>::try_from(bytes) {
+            // All are this one.
+            room.resize(size, 0);
+            room.as_chunks_mut().0.fill(pixel);
+            return Ok(room);
+        }
         return if bytes.len() == size {
             Ok(bytes)
         } else {
@@ -100,6 +116,16 @@ pub fn unpack<'a>(
         Ok(came) if came == size => Ok(room),
         Ok(_) => Err(wrong("a part has fewer pixels than it says")),
         Err(error) => Err(io::Error::new(io::ErrorKind::InvalidData, error)),
+    }
+}
+
+/// Whether a picture may be this large, for whoever has its pixels elsewhere than in a [`Canvas`].
+pub fn check(width: u32, height: u32) -> io::Result<()> {
+    let is_side = |side| (1..=SIDE).contains(&side);
+    if is_side(width) && is_side(height) && width * height <= PIXELS {
+        Ok(())
+    } else {
+        Err(wrong("a picture is empty or too large"))
     }
 }
 
@@ -118,10 +144,7 @@ impl Canvas {
         if (width, height) == (self.width, self.height) {
             return Ok(());
         }
-        let is_side = |side| (1..=SIDE).contains(&side);
-        if !is_side(width) || !is_side(height) || width * height > PIXELS {
-            return Err(wrong("a picture is empty or too large"));
-        }
+        check(width, height)?;
         let size = (width * height) as usize * PIXEL;
         self.pixels.clear();
         self.pixels.resize(size, 0);
@@ -190,7 +213,9 @@ mod tests {
         }
         canvas.put(&parts, &bytes).unwrap();
         assert!(canvas.pixels() == whole);
-        assert_eq!(parts.iter().filter(|part| part.packed).count(), 2);
+        // One color is one pixel.
+        let shorter = parts.iter().filter(|part| part.bytes == PIXEL as u32);
+        assert_eq!(shorter.count(), 2);
         assert!(bytes.len() < whole.len() * 6 / 10);
 
         // The next one begins as this one is, unless its size is another.
@@ -220,7 +245,8 @@ mod tests {
 
     #[test]
     fn nonsense_is_refused_and_writes_nothing_outside() {
-        let whole = picture(8, 8);
+        let mut whole = picture(8, 8);
+        whole[127] = 9;
         let mut bytes = Vec::new();
         let good = pack(&whole, 32, [0, 0, 8, 4], &mut bytes);
         assert!(good.packed);
