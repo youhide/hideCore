@@ -86,6 +86,12 @@ Workstation on the Intel Mac, in a virtual machine of its own ([the spike](../sp
 - **The firmware has neither Secure Boot nor a TPM.**
 - **The power button works in a session** and does nothing at the login.
 
+With hideOS's own installer, made from its branch and fetched from the same Mac, `hidecore machine create` took
+two minutes to the first start, without a question. Then came the language, the keyboard, the time zone and the
+account, the login and the desktop. The disk's file had 7.3 GB. The power button turns the desktop off after a
+question, and does nothing during that first start: there only cutting the power is left, until hideOS
+answers it.
+
 ### Not known
 
 - All of this in hideCore's VM, with its kernel, on a Mac and on Windows.

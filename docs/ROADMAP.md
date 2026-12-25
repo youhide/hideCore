@@ -383,7 +383,8 @@ There are two ways to have it, and the app says which one a machine is:
       Intel Mac: it starts in 3.4 s and can be used, without 3D
       ([spike](spikes/m10-hideos.md)). Built: it is on the Machines page, in the menu bar and in
       `hidecore machine`, with its window, its choices and its end. One is made in *New Machine*:
-      its installer is fetched and does its work without questions. The choice is not shown
+      its installer is fetched and does its work without questions, tried with the real one: from
+      nothing to its first start in two minutes, without the download. The choice is not shown
       until hideOS publishes that installer.*
 - [ ] **From elsewhere.** A hideOS machine is reached from another computer over SSH, and its
       screen too, only when the user turns that on, and never open to the network without a key.
