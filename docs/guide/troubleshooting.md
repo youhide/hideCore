@@ -98,6 +98,18 @@ RUN apt-get update && apt-get install -y ca-certificates && update-ca-certificat
 On a Mac hideCore's disk is full. Delete [what nothing uses](images-volumes.md#delete-them), or raise
 **Disk** in Settings and press **Apply**: what is there stays.
 
+## "This computer's disk has less than 3 GB left"
+
+hideCore's disk grows on your computer's. Make room before that one is full: delete
+[what nothing uses](images-volumes.md#delete-them), or files of your own.
+
+On a Mac with next to no room left, containers and machines stand still, so that they lose nothing. They go on by
+themselves once 1 GB is free.
+
+On Windows a full drive takes hideCore's disk away, and hideCore then says that WSL cannot open it. Free some space on
+that drive and restart the computer. `wsl --shutdown` in a terminal does it too, and ends all that runs in WSL,
+your other distributions included.
+
 ## hideCore does not start
 
 - **On a Mac it asks to be allowed.** In System Settings, General, Login Items, allow hideCore. Then start it

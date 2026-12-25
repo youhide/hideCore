@@ -68,6 +68,8 @@ wsl --unregister hidecore
 | Containers, images, volumes and machines, in `~/.hidecore` | Stay, unless you ran `hidecore delete` |
 | On Windows, containers, images and volumes, in the distribution `hidecore` | Stay, unless you ran `hidecore delete` or [unregistered it](#the-data-on-windows) |
 | On Linux, the user IDs set aside for machines | Stay: a line each in `/etc/subuid` and `/etc/subgid`. Take them out only after `hidecore delete` |
+| The Kubernetes cluster, if you turned it on | Stays with the other data, unless you ran `hidecore delete`. It goes out of `~/.kube/config` |
+| On Linux with an AppImage, the files that Kubernetes asked for | Stay, and do no harm: `/etc/systemd/system/user@.service.d/hidecore.conf` and `/etc/modprobe.d/hidecore.conf`. The packages remove them |
 | Settings, in `~/.config/hidecore` | Stay. Delete the folder if you like |
 | The line for `ssh` in `~/.ssh/config`, if you added it | Stays. It does no harm. You can delete it |
 | With an AppImage on Ubuntu, a file in `/etc/apparmor.d` | Stays: `hidecore-` and your user ID |

@@ -89,7 +89,9 @@ After a change to `compose.yaml`, start it with **+** again, or use **Pull and R
 ![A container open beside the list](../../site/assets/container.webp)
 
 - **Overview**: its addresses, ports, mounts, networks and what it uses now.
-- **Logs**: its output as it comes, with a button to copy all of it.
+- **Logs**: its output as it comes, with a button to copy all of it. Docker keeps the last 300 MB of each
+  container, unless it was made with `--log-opt` or `logging:` of its own. A container made before 0.7.0 keeps
+  all of it: make it again to change that.
 - **Files**: its folders and files, also while it is stopped, and a button to save a copy. The volumes and
   folders mounted in it are not there: look for them under **Volumes**, or on your computer.
 - **Environment** and **Labels**.
@@ -150,6 +152,16 @@ sudo setfacl -m u:$USER:rw /dev/kvm
 - **On Windows** WSL has no virtualization to pass on. It needs Windows 11, and a processor that allows it.
 
 On a Mac there is no `/dev/kvm` yet.
+
+## Open a window from a container
+
+On Linux, a program in a container opens windows on your desktop if you give it the way there:
+
+```bash
+docker run -v /run/hidecore/windows:/run/windows -e WAYLAND_DISPLAY=/run/windows/wayland-0 IMAGE
+```
+
+What it can do then, and on which desktops, is the same as [for a machine](machines.md#open-a-window-from-it).
 
 ## From the menu bar or the tray
 

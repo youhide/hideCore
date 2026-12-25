@@ -16,6 +16,7 @@ It is there in every terminal opened after hideCore's first start. If yours does
 | `hidecore status --memory` | The same, and where the memory goes |
 | `hidecore logs` | What hideCore wrote down. `--follow` goes on printing |
 | `hidecore logs --vm` | What Linux and Docker wrote down. On Linux and Windows it is `--engine` |
+| `hidecore compact` | On Windows: gives back the space that hideCore's disk no longer needs, [after asking](images-volumes.md#get-the-space-back). hideCore stops meanwhile |
 | `hidecore config` | Opens [config.toml](settings.md#the-configuration-file) and checks it |
 
 **What a stop does.** `hidecore stop` ends all containers, and hideCore does not start at your next login. Closing the
@@ -40,23 +41,42 @@ them.
 
 | Command | What it does |
 | --- | --- |
-| `hidecore machine create NAME` | Makes one. `--distro`, `--share`, `--no-share`, `--no-ports` and `--keep-running` choose |
+| `hidecore machine create NAME` | Makes one. `--distro`, `--share`, `--no-share`, `--no-ports`, `--keep-running`, `--virtual-machines` and on Linux `--no-windows` choose |
 | `hidecore machine allow` | On Linux, sets user IDs aside for machines, which asks for your password once |
 | `hidecore machine list` | Those there are, their ports, and who uses them |
-| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running` or `commands` |
+| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running`, `virtual-machines`, `commands` or on Linux `windows` |
 | `hidecore machine start NAME` | Starts it |
 | `hidecore machine stop NAME` | Turns it off |
+| `hidecore machine snapshot NAME [SNAPSHOT]` | Keeps its files as they are now. `--stop` shuts it down for that without asking, where the disk needs it |
+| `hidecore machine snapshots NAME` | Its snapshots, when they were taken and their sizes |
+| `hidecore machine back NAME SNAPSHOT` | Has its files be as they were then, after asking. `--keep` keeps it as it is now, too |
+| `hidecore machine copy NAME SECOND` | Makes a second machine of it, or `--from` a snapshot |
+| `hidecore machine forget NAME SNAPSHOT` | Deletes a snapshot, after asking |
 | `hidecore machine delete NAME` | Deletes it and everything in it, after asking |
 | `hidecore shell NAME` | A shell in it |
 | `hidecore shell NAME COMMAND` | One program in it. It ends as that program does, so scripts can use it |
 | `hidecore shell --root NAME` | The same as its `root`, with or without a command |
 | `hidecore ssh setup` | Lets `ssh` reach machines as `NAME.hidecore` |
 
+## Kubernetes
+
+[Kubernetes](kubernetes.md) explains it.
+
+| Command | What it does |
+| --- | --- |
+| `hidecore kubernetes on` | Turns it on. The first time downloads it |
+| `hidecore kubernetes status` | Whether it is on, its pods, and how much room it takes |
+| `hidecore kubernetes off` | Turns it off, and keeps the cluster and its volumes |
+| `hidecore kubernetes off --delete` | Deletes them too, after asking |
+| `hidecore kubernetes delete` | The same, for a cluster that is off |
+
+`--yes` answers what they ask.
+
 ## Remove
 
 | Command | What it does |
 | --- | --- |
-| `hidecore delete` | Deletes every container, image, volume and machine, after asking. The settings stay |
+| `hidecore delete` | Deletes every container, image, volume and machine, and the Kubernetes cluster, after asking. The settings stay |
 | `hidecore leave` | Before you remove the program: stops it and takes its context out of Docker |
 
 [Removing hideCore](removing.md) says when to use which.

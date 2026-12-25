@@ -86,7 +86,8 @@ From then on:
 ssh ubuntu.hidecore
 ```
 
-In the app, **Copy ssh Command** in a machine's menu has that ready to paste. The first time it asks whether to
+In the app, **Copy ssh Command** in a machine's menu has that ready to paste, and so has the button beside it in
+the machine's details. The first time it asks whether to
 add the line.
 
 There is no port to open and no key to make. `scp`, `git` and other programs that use `ssh` reach it by the
@@ -128,7 +129,8 @@ A machine is as separate as a container is, and not as a computer of its own.
 ## Reach what runs in it
 
 A server in a machine answers on your computer's `localhost`, on the same port, unless something else has
-that port. Its pages also have a name: `http://ubuntu.hidecore.localhost`.
+that port. Its pages also have a name: `http://ubuntu.hidecore.localhost`. In the app, **Open in the Browser** in
+the machine's menu has them.
 
 On Windows, `ping` of the internet gets no answer from a machine. Everything over TCP and UDP works: to see whether it is
 online, use `curl` or `wget`.
@@ -138,6 +140,32 @@ To keep its ports in:
 ```bash
 hidecore machine set ubuntu ports off
 ```
+
+## Open a window from it
+
+On Linux, a program in a machine opens its windows on your desktop, among your own:
+
+```bash
+hidecore shell ubuntu
+sudo apt install -y gnome-text-editor
+gnome-text-editor
+```
+
+It is on for a new machine, and off for one made with `--no-share` or before hideCore could do this. Change
+it beside the machine in the app, or:
+
+```bash
+hidecore machine set ubuntu windows on
+```
+
+A shell that was open before does not know: open a new one. Turned off, it closes no window that is open.
+
+Such a program can open windows, and read the clipboard while one of them has the focus. It sees neither your screen
+nor what you type elsewhere. For that your desktop has to run on Wayland, and be GNOME, or one that can keep a program
+to its windows, as KDE and sway do. On another one there are no windows, unless you allow it in
+Settings, **Windows of Linux programs**, which says what that gives away.
+
+Programs that know only X11 open none yet, and there is no sound.
 
 ## When it sleeps
 
@@ -154,6 +182,25 @@ hidecore machine set ubuntu keep-running on
 It then starts with hideCore and keeps the engine up.
 
 `hidecore machine stop ubuntu` turns it off. `hidecore machine list` says how each one is and who uses it.
+
+## Run virtual machines in it
+
+For Android's emulator, QEMU, Firecracker and other programs that need `/dev/kvm`. A machine has no such device until you
+turn it on, on the machine's page under **Virtual machines**, or:
+
+```bash
+hidecore machine set ubuntu virtual-machines on
+```
+
+It counts when the machine starts next. `--virtual-machines` does the same for a new one.
+
+Your computer has to allow it:
+
+- **Linux:** the processor has to support it, and `/dev/kvm` has to be open to every user, as it is on Fedora. On Debian it is
+  for a group only: hideCore then shows the commands with which an administrator changes that. They open it to every
+  user of the computer.
+- **Windows:** Windows 11, and a processor that supports it.
+- **Mac:** not yet.
 
 ## Run a command on your computer from a machine
 
@@ -190,10 +237,53 @@ A program in it that can run commands on your computer can do all that you can. 
 Web addresses open in your computer's browser from any machine, with `xdg-open`. That is how command-line tools
 sign in.
 
+## Keep it as it is now, and go back
+
+Before an upgrade, or anything else you may regret:
+
+```bash
+hidecore machine snapshot ubuntu before-upgrade
+```
+
+And if it went wrong:
+
+```bash
+hidecore machine back ubuntu before-upgrade
+```
+
+Everything that changed in the machine since then is gone, so it asks first. With `--keep` the machine as it
+is now becomes one more snapshot. In the app, both are in the machine's pane, under **Snapshots**, and
+**Take a Snapshot…** is in its menu too.
+
+- **What is in it:** all of the machine's own files. Your computer's folders that it sees are not: going back
+  leaves them as they are.
+- **How long it takes** depends on the disk that hideCore's data is on. On Linux with Btrfs or XFS the files
+  are cloned: a machine that runs stands still for that, some seconds if it has very many files, and a snapshot takes little space. On a Mac, on
+  Windows, and on Linux with ext4 they are copied. That takes the space of the machine once more, and it has to be off
+  meanwhile: hideCore says how much it is, and asks before it shuts the machine down. It starts it again after.
+- **A machine that ran while it was cloned** is, in the snapshot, as if the power had gone at that moment. Databases
+  come back from that. The surest snapshot is of a machine that is off.
+- **It is no backup.** It is on the same disk as the machine, and goes when you delete the machine.
+
+`hidecore machine snapshots ubuntu` lists them, and `hidecore machine forget ubuntu before-upgrade` deletes one.
+
+## Make a second one of it
+
+```bash
+hidecore machine copy ubuntu second
+```
+
+With `--from before-upgrade` it has the files of that snapshot. In the app it is **Duplicate…** in the
+machine's menu, or **New Machine…** beside a snapshot.
+
+The second one has a name, an address, a machine ID and SSH host keys of its own, and sees the same folders of your
+computer. It may not run commands there until you allow it. What hideCore cannot know is the same in both:
+your SSH keys and tokens in it, a VPN's identity, the name of a member of a cluster.
+
 ## Delete it
 
 ```bash
 hidecore machine delete ubuntu
 ```
 
-Everything in it goes: its programs, its settings and its own home. Your computer's folders stay.
+Everything in it goes: its programs, its settings, its own home and its snapshots. Your computer's folders stay.
