@@ -352,7 +352,11 @@ go by it. Tried with made-up ports and with a terminal of the computer in the pl
   for Bluetooth and the like, none was listed.
 - A Linux machine with Alpine, in QEMU on x86_64, with a made-up port. Its ordinary user wrote to the port and read the answer: with the port
   chosen before it was plugged in, taken from the running machine and given again, pulled out with a program that had it open, plugged in
-  again, and after the machine had started anew. Other systems in the machine were not tried.
+  again, and after the machine had started anew.
+- The same on the Intel Mac, in the whole of hideCore, with Alpine and with Ubuntu, which has systemd: a machine that had not chosen the port
+  saw an empty folder, its root could write nothing there, and the choice held through a new start of the machine and of the daemon.
+- A container that was started at once after `hidecore device give` found no such device, three times of three: the command had ended
+  when Linux had the device, and not yet its name. It now ends once the agent has given the name. Then it held, six times of six.
 - The choice on the machine's page, on Fedora 45, where the daemon's answer was changed for it again: a click gave the port to Linux and
   chose it, one that was pulled out stayed chosen, and one that this computer had taken back could be given again from there.
 

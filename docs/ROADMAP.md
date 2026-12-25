@@ -430,13 +430,14 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       hideCore started without it.*
 - [ ] A full disk loses nothing. Below 3 GB hideCore says so, and on a Mac and on Windows the engine stands still
       while there is next to no room, and goes on by itself. *Tried on an Intel Mac: a disk got full while a
-      container wrote 4.5 GB, and all of it was there in the end. Tried on a Windows computer: that it stands still
-      and goes on. Missing: this version of it there.*
+      container wrote 4.5 GB, and all of it was there in the end. Tried on a Windows computer, with eight files at once:
+      the drive kept 1.4 GB, and the files were whole. Missing there: that Linux writes at once only while there is
+      little room.*
 - [ ] USB devices in Linux, shown in the app's Devices section
       ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md), proposed): serial ports on every Mac, and other
       devices from macOS 27 on, which runs on Apple silicon only. Cameras and sound are said not to work
       there. *Serial ports are built, with the section, its switch and `hidecore device`, and were
-      tried with made-up ports, in containers and in a Linux machine. Missing: a real one on a Mac,
+      tried with made-up ports on an Intel Mac, in containers and in Linux machines. Missing: a real one on a Mac,
       and all other devices.*
 - [ ] The user's other computers. hideCores on the same network find each other, once that is
       turned on, and two are paired by a number that both show. Each is a Docker context, so
