@@ -7,7 +7,7 @@ app is what the commands would do.
 
 **Containers** has all of them, with their state, image and ports. **Projects** has one line for each
 Compose project. Press a line to open it beside the list, and a column's title to sort by it. The search
-is at the top: ⌘F on a Mac, Ctrl+F on Linux.
+is at the top: ⌘F on a Mac, Ctrl+F on Linux and Windows.
 
 ![All containers in a table](../../site/assets/containers.webp)
 
@@ -18,10 +18,10 @@ opens a menu with all of it, and with **Copy Name** and **Copy ID**. What cannot
 be done now says why there. Every page of the app has that menu.
 
 By the keyboard: the arrows choose a line, ⇧F10 opens its menu, ⌘C copies its name and ⌫ deletes it, after
-asking. On Linux they are Shift+F10 or the menu key, Ctrl+C and Delete.
+asking. On Linux and Windows they are Shift+F10 or the menu key, Ctrl+C and Delete.
 
-For several at once, press more lines with ⌘ on a Mac or Ctrl on Linux, or press one with Shift for all up to
-it. ⌘A or Ctrl+A takes all. What can be done to them is under the list, and in the menu.
+For several at once, press more lines with ⌘ on a Mac or Ctrl on Linux and Windows, or press one with Shift
+for all up to it. ⌘A or Ctrl+A takes all. What can be done to them is under the list, and in the menu.
 
 Deleting a container loses what it wrote outside its volumes. The volumes and the image stay.
 
