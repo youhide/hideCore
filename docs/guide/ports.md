@@ -8,6 +8,8 @@ docker run -d -p 8080:80 nginx
 
 It answers at `http://localhost:8080`, only on this computer. TCP and UDP both work.
 
+The services of [Kubernetes](kubernetes.md#open-it-in-the-browser) can have ports here too.
+
 To let the rest of your network in, say so:
 
 ```bash

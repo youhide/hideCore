@@ -65,7 +65,7 @@ them.
 | Command | What it does |
 | --- | --- |
 | `hidecore kubernetes on` | Turns it on. The first time downloads it |
-| `hidecore kubernetes status` | Whether it is on, its pods, and how much room it takes |
+| `hidecore kubernetes status` | Whether it is on, its pods, where its services answer, and how much room it takes |
 | `hidecore kubernetes off` | Turns it off, and keeps the cluster and its volumes |
 | `hidecore kubernetes off --delete` | Deletes them too, after asking |
 | `hidecore kubernetes delete` | The same, for a cluster that is off |
