@@ -1105,11 +1105,17 @@ pub(crate) mod tests {
         pub machines: Arc<std::sync::Mutex<Vec<machine::Machine>>>,
         pub lacks_kvm: std::sync::Mutex<Option<Lacks>>,
         pub waits_for_room: AtomicBool,
+        pub cluster: Arc<FakeCluster>,
     }
+
+    /// Where the API of its cluster is, and who may ask it.
+    #[derive(Default)]
+    pub struct FakeCluster(pub std::sync::Mutex<Option<(std::net::SocketAddr, Credentials)>>);
 
     pub struct FakeMachine {
         running: Arc<AtomicBool>,
         machines: Arc<std::sync::Mutex<Vec<machine::Machine>>>,
+        cluster: Arc<FakeCluster>,
         pub paused: AtomicBool,
     }
 
@@ -1120,6 +1126,7 @@ pub(crate) mod tests {
             self.boots.fetch_add(1, Ordering::SeqCst);
             Ok(FakeMachine {
                 machines: self.machines.clone(),
+                cluster: self.cluster.clone(),
                 running: Arc::new(AtomicBool::new(true)),
                 paused: AtomicBool::new(false),
             })
@@ -1138,9 +1145,10 @@ pub(crate) mod tests {
         fn connect(&self, port: u32) -> io::Result<BlockingStream> {
             let (ours, theirs) = BlockingStream::pair()?;
             let (running, machines) = (self.running.clone(), self.machines.clone());
+            let cluster = self.cluster.clone();
             std::thread::spawn(move || match port {
-                AGENT_PORT => agent(theirs, &running, &machines),
-                STREAM_PORT => echo(theirs),
+                AGENT_PORT => agent(theirs, &running, &machines, &cluster),
+                STREAM_PORT => echo(theirs, &cluster),
                 _ => {}
             });
             Ok(ours)
@@ -1177,6 +1185,7 @@ pub(crate) mod tests {
         mut stream: BlockingStream,
         running: &AtomicBool,
         machines: &std::sync::Mutex<Vec<machine::Machine>>,
+        cluster: &FakeCluster,
     ) {
         let mut decoder = FrameDecoder::new();
         let mut buffer = [0; 4096];
@@ -1211,10 +1220,13 @@ pub(crate) mod tests {
                         ..Room::default()
                     }),
                     HostMessage::KubernetesCredentials => AgentMessage::Kubernetes {
-                        credentials: Credentials {
-                            authority: "QQ==".into(),
-                            certificate: "Qg==".into(),
-                            key: "Qw==".into(),
+                        credentials: match &*cluster.0.lock().unwrap() {
+                            Some((_, credentials)) => credentials.clone(),
+                            None => Credentials {
+                                authority: "QQ==".into(),
+                                certificate: "Qg==".into(),
+                                key: "Qw==".into(),
+                            },
                         },
                     },
                     HostMessage::Subscribe => AgentMessage::Containers {
@@ -1242,7 +1254,25 @@ pub(crate) mod tests {
         }
     }
 
-    fn echo(mut stream: BlockingStream) {
+    /// Leads to the cluster's API, as the agent does.
+    fn lead(stream: BlockingStream, early: Vec<u8>, cluster: &FakeCluster) {
+        let Some((api, _)) = *cluster.0.lock().unwrap() else {
+            return;
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let api = tokio::net::TcpStream::connect(api).await.unwrap();
+                let (reader, writer) = tokio::io::split(ipc::adopt(stream).unwrap());
+                // What came together with the request goes first.
+                let reader = tokio::io::AsyncReadExt::chain(io::Cursor::new(early), reader);
+                let _ = hidecore_stream::relay(api, tokio::io::join(reader, writer)).await;
+            });
+    }
+
+    fn echo(mut stream: BlockingStream, cluster: &FakeCluster) {
         let mut decoder = FrameDecoder::new();
         let mut buffer = [0; 4096];
         loop {
@@ -1257,6 +1287,9 @@ pub(crate) mod tests {
                 Ok(Some(
                     StreamTarget::Docker | StreamTarget::Files { .. } | StreamTarget::Volume { .. },
                 )) => break,
+                Ok(Some(StreamTarget::KubernetesApi)) => {
+                    return lead(stream, decoder.into_remaining(), cluster);
+                }
                 Ok(Some(StreamTarget::Session { .. })) => {
                     let _ = stream.write_all(&encode(&AgentMessage::Done).expect("encodes"));
                     break;

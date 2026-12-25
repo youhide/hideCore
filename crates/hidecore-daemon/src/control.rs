@@ -6,12 +6,13 @@ use std::sync::Arc;
 use hidecore_core::guest::{HostMessage, STREAM_PORT, StreamTarget};
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{
-    ClientMessage, FrameDecoder, PROTOCOL_VERSION, ServerMessage, encode,
+    ClientMessage, FrameDecoder, FrameError, PROTOCOL_VERSION, ServerMessage, encode,
 };
 use hidecore_platform::ipc::{Listener, Stream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
+use crate::cluster;
 use crate::compact;
 use crate::computers::Computers;
 use crate::engine::{Backend, Engine};
@@ -62,10 +63,18 @@ async fn session<B: Backend>(
             return Ok(());
         }
         decoder.push(&buffer[..read]);
-        while let Some(message) = decoder
-            .next_message::<ClientMessage>()
-            .map_err(io::Error::other)?
-        {
+        loop {
+            let message = match decoder.next_message::<ClientMessage>() {
+                Ok(Some(message)) => message,
+                Ok(None) => break,
+                // From a client of another version, which goes on without what it asked for.
+                Err(FrameError::Json(_)) => {
+                    let message = "this hideCore does not know what it was asked".to_owned();
+                    send(&mut client, &ServerMessage::Error { message }).await?;
+                    continue;
+                }
+                Err(error) => return Err(io::Error::other(error)),
+            };
             let reply = match message {
                 ClientMessage::Hello { version, .. } if version == PROTOCOL_VERSION => {
                     greeted = true;
@@ -178,6 +187,14 @@ async fn session<B: Backend>(
                         message: error.to_string(),
                     },
                 },
+                ClientMessage::WatchKubernetes => {
+                    return cluster::watch(client, engine, &here.cluster).await;
+                }
+                ClientMessage::DeletePod {
+                    namespace,
+                    name,
+                    id,
+                } => result(cluster::delete_pod(engine, &namespace, &name, &id).await),
                 ClientMessage::DeleteKubernetes => result(kubernetes::delete(engine, here).await),
                 ClientMessage::Disk => match compact::disk_use(engine).await {
                     Ok(disk) => ServerMessage::Disk(disk),

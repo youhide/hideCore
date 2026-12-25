@@ -114,6 +114,94 @@ pub struct Kubernetes {
     pub trouble: Option<String>,
 }
 
+/// What runs in the cluster, as its API says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contents {
+    /// The API answered. Not so while the cluster is off or starting: that there is nothing
+    /// says nothing then.
+    pub known: bool,
+    /// By namespace and name, as the services are.
+    pub pods: Vec<Pod>,
+    pub services: Vec<Service>,
+    /// Why the API does not answer.
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pod {
+    pub id: String,
+    pub namespace: String,
+    pub name: String,
+    /// In the words of Kubernetes, such as `CrashLoopBackOff`.
+    pub state: String,
+    pub level: Level,
+    /// What Kubernetes says about a state that is not as it should be.
+    pub why: Option<String>,
+    /// It is Kubernetes' own, not the user's. A service has the same.
+    pub system: bool,
+    pub restarts: u32,
+    /// Seconds since the Unix epoch.
+    pub created: i64,
+    /// What makes another one when this is deleted.
+    pub owner: Option<Owner>,
+    pub containers: Vec<PodContainer>,
+}
+
+/// What a pod's state means for the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    /// All of it runs, and is ready.
+    Running,
+    /// It is on its way, or going.
+    Waiting,
+    /// It did what it was for.
+    Done,
+    Failing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Owner {
+    /// Such as `Deployment`.
+    pub kind: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PodContainer {
+    pub name: String,
+    pub image: String,
+    /// Docker's, once it was made there.
+    pub id: Option<String>,
+    pub running: bool,
+    pub ready: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Service {
+    pub id: String,
+    pub namespace: String,
+    pub name: String,
+    /// `ClusterIP`, `NodePort`, `LoadBalancer` or `ExternalName`.
+    pub kind: String,
+    pub system: bool,
+    /// Where the cluster's pods reach it. `None` for one that has no address of its own.
+    pub address: Option<String>,
+    pub ports: Vec<ServicePort>,
+    /// Seconds since the Unix epoch.
+    pub created: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServicePort {
+    pub name: Option<String>,
+    pub port: u16,
+    /// `TCP`, `UDP` or `SCTP`.
+    pub protocol: String,
+    /// The one that each node has for it.
+    pub node_port: Option<u16>,
+}
+
 /// By what a client knows the cluster, and the cluster its user: each in base64, as in a
 /// kubeconfig.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

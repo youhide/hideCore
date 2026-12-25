@@ -21,6 +21,7 @@ use tokio::sync::{Mutex, MutexGuard, watch};
 use tokio::task::JoinHandle;
 
 use crate::agent::Agent;
+use crate::cluster::Cluster;
 use crate::control::send;
 use crate::engine::{Backend, Engine};
 use crate::host::HOST;
@@ -49,6 +50,8 @@ pub struct Here {
     /// The user's kubeconfig.
     kubeconfig: PathBuf,
     port: Option<u16>,
+    /// What runs in it, for who looks.
+    pub cluster: Arc<Cluster>,
     /// Turning on and off go one after the other. What is in it listens for the API.
     turn: Mutex<Listening>,
     /// How often it was to be off: turning on takes minutes, and ends at the next one.
@@ -61,6 +64,7 @@ impl Here {
             kubeconfig: kubeconfig::usual(&paths.expand("~")),
             paths,
             port,
+            cluster: Arc::default(),
             turn: Mutex::default(),
             offs: watch::Sender::default(),
         }

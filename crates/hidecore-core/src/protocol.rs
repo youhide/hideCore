@@ -15,7 +15,7 @@ use crate::computer;
 use crate::costs::Costs;
 use crate::disk::{Compacted, DiskUse};
 use crate::files::Place;
-use crate::kubernetes::Room;
+use crate::kubernetes::{Contents, Room};
 use crate::machine::{Choices, Machine, MachineJob, Measured, NewMachine, Progress, Session};
 use crate::model::Status;
 use crate::volumes::VolumeJob;
@@ -136,6 +136,17 @@ pub enum ClientMessage {
     /// Asks for [`ServerMessage::KubernetesRoom`]. An engine that sleeps is not woken for it:
     /// then it is what the cluster took when it was looked at last.
     KubernetesRoom,
+    /// Turns the connection into a feed of what runs in the cluster: a
+    /// [`ServerMessage::Cluster`] now, and after each change. As watching the status, it is no
+    /// use of the engine.
+    WatchKubernetes,
+    /// Deletes a pod of the cluster that is on.
+    DeletePod {
+        namespace: String,
+        name: String,
+        /// Another one may have its name by now, and stays.
+        id: String,
+    },
     /// What the engine's disk takes of this computer, and what is in it. It wakes the engine.
     /// Answered with [`ServerMessage::Disk`].
     Disk,
@@ -180,6 +191,7 @@ pub enum ServerMessage {
     KubernetesRoom {
         room: Option<Room>,
     },
+    Cluster(Contents),
     Disk(DiskUse),
     Compacted(Compacted),
     /// The request was carried out.
@@ -226,8 +238,9 @@ impl FrameDecoder {
         self.buffer.extend_from_slice(bytes);
     }
 
-    /// The next whole message, or `None` until more bytes arrive. After an
-    /// error the connection is out of step and must be closed.
+    /// The next whole message, or `None` until more bytes arrive. After
+    /// [`FrameError::Json`] the next one can be read; after any other error the connection
+    /// is out of step and must be closed.
     pub fn next_message<T: DeserializeOwned>(&mut self) -> Result<Option<T>, FrameError> {
         let Some(header) = self.buffer.first_chunk::<HEADER>() else {
             return Ok(None);
