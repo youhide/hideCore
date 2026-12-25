@@ -8,8 +8,7 @@ use std::path::{Path, PathBuf};
 use hidecore_core::machine;
 use hidecore_core::paths::Paths;
 pub use hidecore_core::shared::{Folders, path_here};
-pub use hidecore_platform::windows::has_udp;
-use hidecore_platform::windows::{hold_alone, space, write_errors_to};
+use hidecore_platform::windows::{self, hold_alone, space, write_errors_to};
 use hidecore_session::own;
 use socket2::Socket;
 use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
@@ -90,4 +89,12 @@ pub fn browser() -> Vec<OsString> {
 /// port too, and get the connections. What `claim` asks for elsewhere would here let it.
 pub fn claim(socket: &Socket) -> io::Result<()> {
     hold_alone(socket)
+}
+
+/// Whether a program has a UDP port. To take it on every address for a moment, as elsewhere, has Windows
+/// ask its user about the firewall, and it keeps a rule.
+pub fn has_udp(port: u16) -> Option<bool> {
+    let has = windows::has_udp(port);
+    has.inspect_err(|error| log!("the UDP ports in use: {error}"))
+        .ok()
 }

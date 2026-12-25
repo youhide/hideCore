@@ -120,6 +120,12 @@ pub fn claim(socket: &Socket) -> io::Result<()> {
     socket.set_reuse_address(true)
 }
 
+/// Whether a program has a UDP port, where the system says so to who asks. Here it is taken for a moment
+/// to see.
+pub fn has_udp(_: u16) -> Option<bool> {
+    None
+}
+
 /// A command that runs.
 pub struct Running {
     program: hidecore_session::Program,

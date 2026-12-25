@@ -520,13 +520,10 @@ pub fn is_unused(port: u16) -> bool {
 /// on every address and one on the loopback, macOS and Windows let both be, and give the
 /// connections to the second: so both have to be asked for before.
 fn is_free(port: PublishedPort) -> bool {
-    #[cfg(windows)]
-    if port.protocol == Protocol::Udp {
-        // Windows asks its user about a program that takes one on every address, and keeps a rule.
-        match os::has_udp(port.port) {
-            Ok(has) => return !has,
-            Err(error) => log!("the UDP ports in use: {error}"),
-        }
+    if port.protocol == Protocol::Udp
+        && let Some(has) = os::has_udp(port.port)
+    {
+        return !has;
     }
     let kind = match port.protocol {
         Protocol::Tcp => Type::STREAM,
