@@ -177,6 +177,8 @@ mod run {
         let reads = Reads {
             name: Some(Arc::new(move |path| folders.by_its_share(path))),
             refuse: Some(refuse),
+            #[cfg(windows)]
+            fast: crate::host::fast_folders(&config, &paths, |_| ()).into(),
             ..Reads::default()
         };
         tokio::spawn(docker::serve(docker_socket, engine.clone(), reads));
