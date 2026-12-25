@@ -52,7 +52,9 @@ As hideTerm does, each system by its own interface:
 - **macOS:** `UNUserNotificationCenter`, with a delegate of ours that is told of the click, and
   that has a notification shown and heard with the app in front too. Never outside an app bundle:
   it ends such a program.
-- **Windows:** a toast, under an identity that hideCore registers with its name and icon.
+- **Windows:** a toast, under an identity that hideCore registers with its name and icon. hideGit
+  tried this on a real Windows 11: its name and icon, the sound on and off, and a click with the
+  window behind another, minimised, or minutes later from the notification centre.
 - **Linux:** the desktop's notification service, through `notify-rust`. The body is escaped only
   for a service that reads markup.
 
