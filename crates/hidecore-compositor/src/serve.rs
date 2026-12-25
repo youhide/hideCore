@@ -30,6 +30,8 @@ struct Door {
     socket: OwnedFd,
     /// How many programs the agent was told of.
     told: usize,
+    /// Nobody comes from there any more.
+    is_gone: bool,
 }
 
 struct Connection {
@@ -111,6 +113,9 @@ impl Server {
         let _ = self.display.flush_clients();
         let ready = self.wait(ends)?;
         self.app.tick();
+        if ready.agent && !self.take()? {
+            return Ok(false);
+        }
         let reads = PollFlags::IN | PollFlags::HUP | PollFlags::ERR;
         if ready.screen.intersects(reads) {
             self.with_screen(Link::read);
@@ -129,9 +134,6 @@ impl Server {
             self.welcome(door);
         }
         self.report()?;
-        if ready.agent {
-            return self.take();
-        }
         Ok(true)
     }
 
@@ -139,7 +141,9 @@ impl Server {
         if let Some(link) = &mut self.screen
             && let Err(error) = does(link, &mut self.app)
         {
-            eprintln!("hidecore-compositor: the screen: {error}");
+            if !error.is_empty() {
+                eprintln!("hidecore-compositor: the screen: {error}");
+            }
             link::closed(&mut self.app);
             self.screen = None;
         }
@@ -182,6 +186,11 @@ impl Server {
     fn see_off(&mut self) {
         let mut there = Vec::new();
         let backend = self.display.backend();
+        for one in &self.connections {
+            if program(&one.client).taken.why.get().is_some() {
+                let _ = backend.dispatch_single_client(&mut self.app, one.client.id());
+            }
+        }
         backend.handle().with_all_clients(|id| there.push(id));
         if there.len() == self.connections.len() {
             return;
@@ -244,6 +253,7 @@ impl Server {
                 Err(error) => return Err(format!("the agent: {error}")),
             }
         }
+        self.doors.retain(|door| !door.is_gone || door.told > 0);
         Ok(())
     }
 
@@ -266,10 +276,19 @@ impl Server {
                     machine,
                     socket,
                     told: 0,
+                    is_gone: false,
                 });
             }
             Some((Handover::Gone { machine }, _)) => {
-                self.doors.retain(|door| door.machine != machine);
+                let doors = self.doors.iter_mut();
+                for door in doors.filter(|door| door.machine == machine) {
+                    door.is_gone = true;
+                }
+                let handle = self.display.handle();
+                let own = self.connections.iter();
+                for one in own.filter(|one| one.machine == machine) {
+                    throw_out(&one.client, &handle, "it may not open windows any more");
+                }
             }
             Some(_) => return Err("the agent gave no socket".to_owned()),
         }
@@ -310,7 +329,9 @@ impl Server {
         let has_room = self.connections.len() < PROGRAMS && !self.app.screens.is_empty();
         let doors = self.doors.iter().enumerate();
         let open: Vec<_> = doors
-            .filter(|(_, door)| has_room && self.has(door.machine.as_ref()) < OF_ONE)
+            .filter(|(_, door)| {
+                has_room && !door.is_gone && self.has(door.machine.as_ref()) < OF_ONE
+            })
             .collect();
         all.extend(
             open.iter()

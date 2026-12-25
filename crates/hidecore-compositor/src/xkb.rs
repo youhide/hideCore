@@ -17,7 +17,7 @@ pub const LAST: u32 = 255 - FIRST;
 const EMPTY: [(&str, &str); 5] = [
     (
         "rules/evdev",
-        "! model = keycodes types compat symbols\n  * = none none none none\n",
+        "! model = keycodes types compat\n  * = none none none\n! layout = symbols\n  * = none\n",
     ),
     (
         "keycodes/none",

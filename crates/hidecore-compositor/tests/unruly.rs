@@ -433,6 +433,21 @@ fn only_memory_and_the_disk_are_read() {
 }
 
 #[test]
+fn a_machine_that_may_no_more_has_none() {
+    let mut desk = Desk::new(1, LINGER);
+    let mut program = Program::new(&desk.display());
+    let own = program.window("one");
+    program.draw(&own.surface, (32, 32), &[7; 4096]);
+    let number = desk.wait_for_window();
+    let machine = Some("work".to_owned());
+    handover::send(desk.agent(), &handover::Handover::Gone { machine }, None).unwrap();
+    desk.until("its window to go", |desk| desk.windows[&number].gone);
+    assert!(!program.try_talk());
+    let heard = [(); 2].map(|()| handover::heard(desk.agent()).unwrap().unwrap().programs);
+    assert_eq!(heard, [1, 0]);
+}
+
+#[test]
 fn the_agent_hears_who_is_connected() {
     let mut desk = Desk::new(1, LINGER);
     let one = Program::new(&desk.display());

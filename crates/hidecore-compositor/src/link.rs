@@ -55,12 +55,13 @@ impl Link {
         &self.stream
     }
 
-    /// Reads what came. An error means that the stream is of no use anymore.
+    /// Reads what came. An error means that the stream is of no use anymore, and an empty one that
+    /// it ended.
     pub fn read(&mut self, app: &mut App) -> Result<(), String> {
         let mut room = [0; 16 << 10];
         loop {
             match recv(&self.stream, &mut room, RecvFlags::empty()) {
-                Ok((_, 0)) => return Err("it ended".to_owned()),
+                Ok((_, 0)) => return Err(String::new()),
                 Ok((_, read)) => self.came.push(&room[..read]),
                 Err(Errno::AGAIN) => return Ok(()),
                 Err(Errno::INTR) => {}
