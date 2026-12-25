@@ -437,6 +437,12 @@ mod tests {
 
     use super::*;
 
+    /// Git on Windows changes them unless told not to, and no shell reads the script then.
+    #[test]
+    fn the_script_has_the_line_ends_of_linux() {
+        assert!(!CARRY.contains('\r'));
+    }
+
     /// Gives what it has in pieces of `size`.
     struct Pieces<'a>(&'a [u8], usize);
 

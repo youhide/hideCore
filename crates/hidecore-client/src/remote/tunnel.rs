@@ -620,6 +620,12 @@ pub fn ping(socket: &Path, limit: Duration) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    /// Git on Windows changes them unless told not to, and no shell reads the script then.
+    #[test]
+    fn the_script_has_the_line_ends_of_linux() {
+        assert!(!FIND.contains('\r'));
+    }
+
     #[test]
     fn what_may_be_over_soon_is_tried_again() {
         for said in [
