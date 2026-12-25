@@ -268,7 +268,9 @@ fn docker_answers(mut server: Server) {
     drop(remote);
     eventually("nothing is left", || server.left().is_empty());
     let log = fs::read_to_string(server.path("sshd.log")).unwrap();
-    assert!(!log.contains("error"), "{log}");
+    // Not the "Read error" that a killed `ssh` is to it.
+    let has_error = log.lines().any(|line| line.starts_with("error"));
+    assert!(!has_error, "{log}");
 }
 
 #[test]
