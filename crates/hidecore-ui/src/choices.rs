@@ -5,11 +5,13 @@ use gpui::{
     App, ClickEvent, ClipboardItem, Context, Div, EventEmitter, FontWeight, IntoElement,
     PathPromptOptions, Render, SharedString, Subscription, Window, div, prelude::*,
 };
-use hidecore_client::machines;
 use hidecore_client::show::HOST;
+use hidecore_client::{machines, usb};
 use hidecore_core::config::Config;
 use hidecore_core::kvm::Lacks;
 use hidecore_core::machine::{Choices, Share};
+use hidecore_core::model::EngineState;
+use hidecore_core::usb::{Device, NAMES, Usb};
 
 use crate::daemon;
 use crate::icons::Icon;
@@ -20,6 +22,9 @@ use crate::widgets::{button, icon_button, segmented, toggle};
 /// The user changed something.
 pub struct Changed;
 
+/// The user wants Linux to have the device with this ID again.
+pub struct Give(pub String);
+
 /// Whether this system has them already (ADR 0040).
 const WINDOWS: bool = cfg!(target_os = "linux");
 
@@ -27,6 +32,8 @@ pub struct ChoicesEditor {
     choices: Choices,
     config: Config,
     problem: Option<SharedString>,
+    /// What is plugged into this computer, for a machine that is there (ADR 0046).
+    devices: Option<(Usb, Option<EngineState>)>,
     /// Why it cannot have virtual machines on this computer.
     lacks: Option<Lacks>,
     /// Looks again when the user comes back to the window, maybe from having changed that.
@@ -34,6 +41,7 @@ pub struct ChoicesEditor {
 }
 
 impl EventEmitter<Changed> for ChoicesEditor {}
+impl EventEmitter<Give> for ChoicesEditor {}
 
 const FOLDERS: [(bool, &str); 2] = [(false, "As in Settings"), (true, "Its own")];
 const SLEEP: [(Option<bool>, &str); 3] = [
@@ -48,6 +56,7 @@ impl ChoicesEditor {
             choices,
             config,
             problem: None,
+            devices: None,
             // Known without asking.
             lacks: cfg!(target_os = "macos").then_some(Lacks::Mac),
             activation: None,
@@ -86,6 +95,13 @@ impl ChoicesEditor {
         if self.choices != choices || self.config != config {
             self.choices = choices;
             self.config = config;
+            cx.notify();
+        }
+    }
+
+    pub fn set_devices(&mut self, usb: &Usb, engine: Option<EngineState>, cx: &mut Context<Self>) {
+        if self.devices.as_ref().map(|(usb, engine)| (usb, *engine)) != Some((usb, engine)) {
+            self.devices = Some((usb.clone(), engine));
             cx.notify();
         }
     }
@@ -280,6 +296,109 @@ impl ChoicesEditor {
         )
     }
 
+    /// Nothing where serial ports stay with this computer, unless one was chosen before.
+    fn render_devices(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let colors = Colors::get(cx);
+        let (usb, engine) = self.devices.as_ref()?;
+        if !usb.wanted && self.choices.devices.is_empty() {
+            return None;
+        }
+        let all = usb::choices(usb, &self.choices.devices);
+        let text = if !usb.wanted {
+            "Serial ports stay with this computer: Settings has them turned off."
+        } else if all.is_empty() {
+            "No board or serial adapter is plugged in."
+        } else {
+            "What is turned on here goes to Linux, and this machine has it whenever it is plugged \
+             in. While a program there has it open, none on this computer can."
+        };
+        let rows = all.into_iter().enumerate().map(|(index, one)| {
+            let (name, state) = match &one.device {
+                Some(device) => {
+                    let (state, _) = usb::state(device, *engine);
+                    let state = match usb::why(device, *engine) {
+                        Some(why) => format!("{state}. {why}"),
+                        None => state.to_owned(),
+                    };
+                    (usb::name(device), state)
+                }
+                None => (one.link.clone(), "Not plugged in".to_owned()),
+            };
+            // Its file in the machine, or on this computer: two of a kind have the same name.
+            let file = match &one.device {
+                Some(device) if !one.chosen => device.file.clone().unwrap_or_default(),
+                _ => format!("{NAMES}/{}", one.link),
+            };
+            let copy = one.chosen.then(|| {
+                let (label, file) = (format!("Copy {file}"), file.clone());
+                icon_button(("copy-device", index), Icon::Copy, label, colors)
+                    .flex_none()
+                    .on_click(move |_: &ClickEvent, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(file.clone()));
+                    })
+            });
+            let file = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_ellipsis_start()
+                        .font_family(crate::MONOSPACE)
+                        .text_xs()
+                        .child(file),
+                )
+                .children(copy);
+            // One that this computer took back: Linux gets it again from here.
+            let is_back = |device: &Device| one.chosen && !device.given;
+            let give = one.device.filter(is_back).map(|device| {
+                let give = button(("give-device", index), "Give to Linux", colors);
+                give.debug_selector(|| "give-device".into())
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        cx.emit(Give(device.id.clone()));
+                    }))
+            });
+            let (chosen, link) = (one.chosen, one.link);
+            let selector = format!("machine-device-{link}");
+            let switch = toggle(("machine-device", index), name.clone(), chosen, colors)
+                .flex_none()
+                .debug_selector(move || selector)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.change(
+                        |choices| match chosen {
+                            true => choices.devices.retain(|one| *one != link),
+                            false => choices.devices.push(link.clone()),
+                        },
+                        cx,
+                    );
+                }));
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
+                        .child(about(state, colors))
+                        .child(file)
+                        .children(give.map(|give| div().flex().pt_1().child(give))),
+                )
+                .child(switch)
+        });
+        Some(
+            group("Devices", colors)
+                .child(about(text, colors))
+                .children(rows),
+        )
+    }
+
     fn render_windows(&self, cx: &mut Context<Self>) -> Div {
         const TITLE: &str = "Windows on this desktop";
         let colors = Colors::get(cx);
@@ -440,6 +559,7 @@ impl Render for ChoicesEditor {
             )
             .child(self.render_folders(cx))
             .child(self.render_ports(cx))
+            .children(self.render_devices(cx))
             .children(WINDOWS.then(|| self.render_windows(cx)))
             .child(self.render_sleep(cx))
             .children(self.render_virtual_machines(cx))
@@ -448,7 +568,11 @@ impl Render for ChoicesEditor {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use gpui::{Modifiers, TestAppContext, WindowAppearance, px, size};
+    use hidecore_core::usb::At;
 
     use super::*;
 
@@ -477,5 +601,70 @@ mod tests {
         // And then there is nothing to turn on.
         cx.run_until_parked();
         assert!(cx.debug_bounds("machine-virtual-machines").is_none());
+    }
+
+    #[gpui::test]
+    fn a_device_is_chosen_and_stays_so_while_it_is_away(cx: &mut TestAppContext) {
+        const BOARD: &str = "usb-Maker_Board_1-if00";
+        const SWITCH: &str = "machine-device-usb-Maker_Board_1-if00";
+        cx.update(|cx| cx.set_global(Colors::of(WindowAppearance::Dark)));
+        let (editor, cx) =
+            cx.add_window_view(|_, _| ChoicesEditor::new(Choices::default(), Config::default()));
+        cx.simulate_resize(size(px(500.), px(900.)));
+        let given = Rc::new(RefCell::new(Vec::new()));
+        let _heard = cx.update(|_, cx| {
+            let given = given.clone();
+            cx.subscribe(&editor, move |_, Give(id): &Give, _| {
+                given.borrow_mut().push(id.clone())
+            })
+        });
+        let board = Device {
+            id: "its ID".into(),
+            link: Some(BOARD.into()),
+            name: "Board".into(),
+            maker: String::new(),
+            serial: String::new(),
+            vendor: 1,
+            product: 2,
+            file: Some("/dev/cu.usbmodem1".into()),
+            given: false,
+            at: At::Here,
+            trouble: None,
+        };
+        let show = |wanted, devices: &[&Device], cx: &mut gpui::VisualTestContext| {
+            let usb = Usb {
+                can: true,
+                wanted,
+                devices: devices.iter().map(|&device| device.clone()).collect(),
+            };
+            editor.update(cx, |editor, cx| editor.set_devices(&usb, None, cx));
+            cx.run_until_parked();
+        };
+        let press = |what: &'static str, cx: &mut gpui::VisualTestContext| {
+            let what = cx.debug_bounds(what).expect(what);
+            cx.simulate_click(what.center(), Modifiers::default());
+            cx.run_until_parked();
+            editor.read_with(cx, |editor, _| editor.choices().devices.clone())
+        };
+        // Nothing to choose from where Linux gets none, nor in the form of a new machine.
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(SWITCH).is_none());
+        show(false, &[], cx);
+        assert!(cx.debug_bounds(SWITCH).is_none());
+
+        show(true, &[&board], cx);
+        assert!(cx.debug_bounds("give-device").is_none());
+        assert_eq!(press(SWITCH, cx), [BOARD]);
+        // The user took it back, or it has not gone to Linux yet.
+        assert_eq!(press("give-device", cx), [BOARD]);
+        assert_eq!(*given.borrow(), ["its ID"]);
+
+        // Pulled out, or with all of them turned off, it can still be taken from the machine.
+        show(true, &[], cx);
+        assert!(cx.debug_bounds("give-device").is_none());
+        show(false, &[], cx);
+        assert_eq!(press(SWITCH, cx), [""; 0]);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(SWITCH).is_none());
     }
 }

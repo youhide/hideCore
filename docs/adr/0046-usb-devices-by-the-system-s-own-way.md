@@ -256,8 +256,9 @@ one. So `--device /dev/serial/by-id/…:/dev/ttyUSB0` in a Compose file works on
   open it too: the file is open to all in the VM, since the user gave it to Linux, and who runs containers there is root anyway.
 - **A machine** gets those chosen for it, by the names that they have in Linux, and only those: also while it runs, as they are
   plugged in and pulled out. Its users may open them. They are in `/dev/serial/by-id`, a folder that the machine's root cannot write to.
-  The agent mounts each port there, on a folder of the VM's that the machine's own mount follows. *Built: `hidecore machine set NAME
-  devices …`, which gives the port to Linux too. The choice on the machine's page is not there yet.*
+  The agent mounts each port there, on a folder of the VM's that the machine's own mount follows. The choice is on the machine's page and
+  in `hidecore machine set NAME devices …`, and gives the port to Linux too. It stays while the port is away. *Devices* and
+  `hidecore device list` say for which machines a port is.
 - **While Linux has a device, the VM does not go to sleep,** and `hidecore status` names the device as the reason. A stop that the
   user asks for says which devices it takes away.
 
@@ -352,6 +353,8 @@ go by it. Tried with made-up ports and with a terminal of the computer in the pl
 - A Linux machine with Alpine, in QEMU on x86_64, with a made-up port. Its ordinary user wrote to the port and read the answer: with the port
   chosen before it was plugged in, taken from the running machine and given again, pulled out with a program that had it open, plugged in
   again, and after the machine had started anew. Other systems in the machine were not tried.
+- The choice on the machine's page, on Fedora 45, where the daemon's answer was changed for it again: a click gave the port to Linux and
+  chose it, one that was pulled out stayed chosen, and one that this computer had taken back could be given again from there.
 
 What macOS says of a real adapter, and whether the launch agent may open it, a Mac with one has yet to say.
 

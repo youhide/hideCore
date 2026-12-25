@@ -437,7 +437,7 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       devices from macOS 27 on, which runs on Apple silicon only. Cameras and sound are said not to work
       there. *Serial ports are built, with the section, its switch and `hidecore device`, and were
       tried with made-up ports, in containers and in a Linux machine. Missing: a real one on a Mac,
-      the choice on a machine's page, and all other devices.*
+      and all other devices.*
 - [ ] The user's other computers. hideCores on the same network find each other, once that is
       turned on, and two are paired by a number that both show. Each is a Docker context, so
       `docker --context pc build .` works from any terminal.

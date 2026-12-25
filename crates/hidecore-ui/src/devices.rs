@@ -97,12 +97,14 @@ impl HasFacts for Devices {
     fn facts(device: &Device, snapshot: &Snapshot) -> Facts {
         let (state, _) = usb::state(device, snapshot.engine);
         let why = usb::why(device, snapshot.engine);
+        let machines = usb::machines(device, &snapshot.machines);
         vec![
             (
                 "Now",
                 vec![
                     ("State".into(), state.into()),
                     ("Why".into(), why.unwrap_or_default()),
+                    ("For machines".into(), machines.join(", ")),
                     (
                         "On this computer".into(),
                         device.file.clone().unwrap_or_default(),
@@ -122,8 +124,8 @@ impl HasFacts for Devices {
 
     fn to_copy(device: &Device, _: &Snapshot) -> Option<ToCopy> {
         Some(ToCopy {
-            title: "Give it to a container",
-            about: "Its name in Linux stays the same each time that you plug it in. Name it with \
+            title: "Give it to a container or a machine",
+            about: "A Linux machine gets it on the machine's own page. For a container: its name in Linux stays the same each time that you plug it in. Name it with \
                     docker run --device, or under devices in a Compose file. While a program there \
                     has it open, none on this computer can."
                 .to_owned(),
