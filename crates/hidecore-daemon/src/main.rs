@@ -14,6 +14,7 @@ macro_rules! log {
 
 mod agent;
 mod api;
+mod cluster;
 mod commands;
 mod compact;
 mod computers;

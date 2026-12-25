@@ -67,3 +67,5 @@ pub mod unused;
 pub mod volumes;
 pub mod welcome;
 pub mod work;
+
+pub use answer::shown;
