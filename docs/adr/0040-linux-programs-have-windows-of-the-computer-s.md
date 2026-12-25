@@ -160,8 +160,9 @@ program as more than a window. Second, after Wayland works.
 
 ## Open
 
-1. **vsock with this load,** and the time from a key to the letter, on both Macs. If a window that scrolls stays
-   below 30 pictures a second on the Intel one, tiles have to get smaller before anything else is made.
+1. **The time from a key to the letter,** on both Macs. The way over is wide enough on the Intel one: a whole Retina
+   window takes 10 ms and a letter's tile 2 ms, there and back
+   ([the trial](../spikes/linux-windows.md#the-way-to-a-mac)). What drawing and showing add is still open.
 2. **A window on the Windows desktop.** WSL's sockets do work from inside of our box, from a container and from a
    machine, against a second copy of WSL's compositor
    ([the trial](../spikes/linux-windows.md#on-windows-as-far-as-it-went)). WSL's own answered nobody on that PC, with
@@ -176,5 +177,5 @@ program as more than a window. Second, after Wayland works.
 1. Linux, Wayland: the listener, the switch of a machine, the place for containers.
 2. Windows, once the rest of 2 above was tried.
 3. X11 programs on Linux.
-4. macOS: first the way over alone, with pictures that a test makes, and its numbers. Then the compositor and one
-   window with keys and mouse. Then menus, the clipboard, Retina and X11.
+4. macOS: the way over alone was measured on the Intel Mac. Next are the compositor and one window with keys and
+   mouse. Then menus, the clipboard, Retina and X11.

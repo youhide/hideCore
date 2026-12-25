@@ -103,13 +103,33 @@ point is from a second copy of WSL's Weston, started by hand.
 - **With no window open** it took about 124 MB in Linux, 96 of them for Xwayland, and `msrdc.exe` took 47 MB on Windows for
   each distribution. This is from the compositor that was stuck: a healthy one may differ.
 
+## The way to a Mac
+
+Tried on 2026-12-25 on the Intel MacBook Pro of 2018, with the signed 0.8.0 and the Mac in ordinary use. A program in a
+container answers each request of four bytes with as many bytes as it asks for, which do not compress. The way is that of a
+published port: Docker's network, the agent, vsock, the daemon, and a socket on `localhost`. A window's stream would
+have fewer steps. Three runs were alike; this is the second.
+
+| Asked for | Median | 95 % | Worst |
+|---|---|---|---|
+| 4 KB, a letter's tile | 2.1 ms | 2.3 ms | 2.7 ms |
+| 40 KB, a line | 2.5 ms | 2.7 ms | 2.9 ms |
+| 0.55 MB, a window of 1920×1200 with LZ4 | 5.8 ms | 6.5 ms | 7.2 ms |
+| 2.2 MB, four times that, as on a Retina display | 9.9 ms | 10.3 ms | 10.6 ms |
+| 9.2 MB, a window that is not compressed | 23.6 ms | 24.6 ms | 24.7 ms |
+| 4 KB, while another stream has 30 of the 2.2 MB each second | 1.7 ms | 3.2 ms | 5.6 ms |
+
+One stream carried 421 to 535 MB/s. Thirty whole Retina windows a second are 66 MB. So the way is wide enough, and a letter
+need not wait behind a window that is on its way. Drawing, compressing, unpacking and showing it come on top, and were
+not tried.
+
 ## Not tried
 
 - On Windows: a window on its desktop, the keyboard, the mouse and the clipboard. There is no `wl_seat` without
   `msrdc.exe`.
 
-- Anything on macOS: how fast vsock carries this, how a window there feels, and the time from a key to the
-  letter.
+- On macOS: a window there, how it feels, and the whole time from a key to the letter. The way over was
+  tried on an Intel Mac only.
 - X11 programs, sound, and drawing with a graphics processor.
 - GNOME, KDE or sway on a real screen. All of them ran without one.
 
@@ -123,4 +143,12 @@ docker build -t linux-windows docs/spikes/linux-windows
 docker run --rm --network none --cap-add SYS_NICE --security-opt seccomp=unconfined --shm-size 1g \
   --user 1000:1000 -e HOME=/tmp --tmpfs /run/user/1000:uid=1000,mode=700 -v "$PWD/w:/w" \
   linux-windows bash /w/globals.sh
+```
+
+The way to a Mac, with hideCore running there:
+
+```bash
+docker run -d --rm --name way -p 127.0.0.1:17000:7000 -v "$PWD/docs/spikes/linux-windows/way-server.py:/s.py:ro" \
+  python:alpine python -u /s.py
+python3 docs/spikes/linux-windows/way-client.py 17000
 ```
