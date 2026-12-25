@@ -132,7 +132,8 @@ pub struct Part {
     pub height: u32,
     /// How many bytes of the message are this part's.
     pub bytes: u32,
-    /// They are one block of LZ4, without a frame or a length. Else they are the pixels.
+    /// They are one block of LZ4, without a frame or a length. Else they are the pixels, or a single
+    /// one, if all of them are the same: most of a window is one color.
     pub packed: bool,
 }
 

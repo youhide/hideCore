@@ -5,9 +5,11 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use hidecore_client::kubernetes::{own_kubeconfig, remove_file, room_file};
 use hidecore_client::{config, kubeconfig};
+use hidecore_core::config::{FreezePolicy, IdleConfig};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, StreamTarget};
 use hidecore_core::kubernetes::{API_PORT, Credentials, Room};
 use hidecore_core::machine::Progress;
@@ -51,6 +53,8 @@ pub struct Here {
     /// The user's kubeconfig.
     kubeconfig: PathBuf,
     port: Option<u16>,
+    /// How long nobody may use a cluster with nothing of the user's before it stands still.
+    rests: Option<Duration>,
     /// What runs in it, for who looks.
     pub cluster: Arc<Cluster>,
     /// What of this computer's is plugged in and goes to Linux.
@@ -62,11 +66,12 @@ pub struct Here {
 }
 
 impl Here {
-    pub fn new(paths: Paths, port: Option<u16>, usb: Arc<Ports>) -> Self {
+    pub fn new(paths: Paths, port: Option<u16>, idle: &IdleConfig, usb: Arc<Ports>) -> Self {
         Self {
             kubeconfig: kubeconfig::usual(&paths.expand("~")),
             paths,
             port,
+            rests: (idle.freeze != FreezePolicy::Never).then_some(idle.after),
             cluster: Arc::default(),
             usb,
             turn: Mutex::default(),
@@ -190,6 +195,7 @@ async fn bring_up<B: Backend>(
     let mut guest = engine.connect(STREAM_PORT).await?;
     let target = StreamTarget::Kubernetes {
         places: PLACES.iter().map(|place| (*place).to_owned()).collect(),
+        rests: here.rests,
     };
     guest
         .write_all(&encode(&target).map_err(io::Error::other)?)
@@ -397,7 +403,7 @@ async fn accept<B: Backend>(listener: TcpListener, engine: Arc<Engine<B>>) {
             Ok((client, _)) => {
                 let engine = engine.clone();
                 tokio::spawn(async move {
-                    let target = StreamTarget::KubernetesApi;
+                    let target = StreamTarget::KubernetesApi { looks: false };
                     if let Err(error) = ports::carry(client, Vec::new(), target, &engine).await {
                         log!("Kubernetes' API: {error}");
                     }
@@ -405,7 +411,7 @@ async fn accept<B: Backend>(listener: TcpListener, engine: Arc<Engine<B>>) {
             }
             Err(error) => {
                 log!("Kubernetes' API: {error}");
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
     }
@@ -430,7 +436,7 @@ mod tests {
     fn here(home: &Path, port: u16) -> Here {
         let paths = Paths::for_home(home);
         let usb = Arc::new(Ports::new(paths.clone(), Default::default()));
-        Here::new(paths, Some(port), usb)
+        Here::new(paths, Some(port), &IdleConfig::default(), usb)
     }
 
     fn text(file: &Path) -> String {

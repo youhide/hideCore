@@ -153,7 +153,7 @@ pub async fn delete_pod<B: Backend>(
     if !is_on(engine) {
         return Err(io::Error::other("Kubernetes is not on"));
     }
-    let mut api = Api::connect(engine, &Way::to(engine).await?).await?;
+    let mut api = Api::connect(engine, &Way::to(engine).await?, false).await?;
     let options = serde_json::json!({
         "apiVersion": "v1",
         "kind": "DeleteOptions",
@@ -188,6 +188,13 @@ fn is_on<B: Backend>(engine: &Engine<B>) -> bool {
         && engine.kubernetes().borrow().cluster.state == State::On
 }
 
+/// Waits until a cluster that stands still goes on, or is no more: to ask it anew would have it
+/// go on, and nothing changes in it meanwhile.
+async fn goes<B: Backend>(engine: &Engine<B>) {
+    let mut kubernetes = engine.kubernetes();
+    let _ = kubernetes.wait_for(|now| !now.cluster.paused).await;
+}
+
 /// Has a frozen engine go on, for somebody who wants to see what is in the cluster, or change it.
 async fn wake<B: Backend>(engine: &Engine<B>) -> io::Result<()> {
     if *engine.state().borrow() == EngineState::Frozen {
@@ -211,6 +218,7 @@ async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: std::sync::Weak<Clust
     if let Err(error) = wake(&engine).await {
         log!("the engine does not go on for Kubernetes' pages: {error}");
     }
+    let mut asked = false;
     loop {
         state.borrow_and_update();
         kubernetes.borrow_and_update();
@@ -220,6 +228,11 @@ async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: std::sync::Weak<Clust
                 _ = state.changed() => {}
                 _ = kubernetes.changed() => {}
             }
+            continue;
+        }
+        // The first time somebody has just come to see it.
+        if std::mem::replace(&mut asked, true) && kubernetes.borrow().cluster.paused {
+            goes(&engine).await;
             continue;
         }
         let off = async {
@@ -322,10 +335,11 @@ fn asleep() -> io::Error {
 struct Api(SendRequest<Full<Bytes>>);
 
 impl Api {
-    async fn connect<B: Backend>(engine: &Engine<B>, way: &Way) -> io::Result<Self> {
+    /// One that only `looks` keeps nothing from standing still.
+    async fn connect<B: Backend>(engine: &Engine<B>, way: &Way, looks: bool) -> io::Result<Self> {
         let guest = engine.connect_running(STREAM_PORT).await?;
         let mut guest = guest.ok_or_else(asleep)?;
-        let target = encode(&StreamTarget::KubernetesApi).map_err(io::Error::other)?;
+        let target = encode(&StreamTarget::KubernetesApi { looks }).map_err(io::Error::other)?;
         guest.write_all(&target).await?;
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
         tokio::spawn(async move {
@@ -437,7 +451,7 @@ impl<T: Clone + Named> List<T> {
         path: &str,
         read: Read<T>,
     ) -> io::Result<Self> {
-        let mut api = Api::connect(engine, way).await?;
+        let mut api = Api::connect(engine, way, true).await?;
         let get = |more: &str| format!("{path}?includeObject=Object{more}");
         let answer = api.ask(Method::GET, &get(""), String::new()).await?;
         if !answer.status().is_success() {

@@ -1,6 +1,9 @@
 //! What runs in Kubernetes, as the lists of pods and services have it (ADR 0038).
 
 use std::cmp::Ordering;
+use std::io::{ErrorKind, Read as _};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::time::Duration;
 
 use hidecore_core::domains::{self, Place, Route};
 use hidecore_core::guest::Protocol;
@@ -165,6 +168,29 @@ pub fn answers(port: &PortHere) -> Result<String, String> {
             why: why.clone(),
         })),
     }
+}
+
+/// Whether something answers now where [`answers`] says. `None`: that cannot be known without
+/// saying something to it.
+///
+/// hideCore takes every connection there, and ends one at once for which no pod is ready.
+pub fn is_answered(port: &PortHere) -> Option<bool> {
+    const OPENS: Duration = Duration::from_secs(1);
+    let is_open = port.lost.is_none() && port.protocol == Protocol::Tcp;
+    is_open.then(|| {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port.here));
+        // Windows tries a closed port for two seconds: a connection that is not there in time is
+        // no answer, unlike one on which nothing is said.
+        let Ok(mut stream) = TcpStream::connect_timeout(&address, OPENS) else {
+            return false;
+        };
+        let waits = stream.set_read_timeout(Some(OPENS));
+        match waits.and_then(|()| stream.read(&mut [0])) {
+            Ok(read) => read > 0,
+            // Most wait for who came to say something.
+            Err(error) => matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+        }
+    })
 }
 
 /// What a browser finds at a port of a service. `None` where it does not answer, or speaks no
@@ -411,6 +437,44 @@ mod tests {
             ..service("db", &[(80, "TCP")])
         };
         assert!(ways(&outside, &nothing).is_empty());
+    }
+
+    #[test]
+    fn a_service_answers_only_if_somebody_is_there() {
+        use std::io::Write as _;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut port = PortHere {
+            service: "web".into(),
+            namespace: "default".into(),
+            name: "web".into(),
+            port: 80,
+            here: listener.local_addr().unwrap().port(),
+            protocol: Protocol::Tcp,
+            lost: None,
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // Ends it at once, as hideCore does without a pod. Then one that waits for a
+                // request, and one that speaks first.
+                drop(listener.accept().unwrap());
+                let (mut waits, _) = listener.accept().unwrap();
+                let _ = waits.read(&mut [0]);
+                let (mut speaks, _) = listener.accept().unwrap();
+                speaks.write_all(b"220").unwrap();
+            });
+            assert_eq!(is_answered(&port), Some(false));
+            assert_eq!(is_answered(&port), Some(true));
+            assert_eq!(is_answered(&port), Some(true));
+        });
+        drop(listener);
+        assert_eq!(is_answered(&port), Some(false));
+        port.protocol = Protocol::Udp;
+        assert_eq!(is_answered(&port), None);
+        port.protocol = Protocol::Tcp;
+        port.lost = Some(Lost::Taken);
+        assert_eq!(is_answered(&port), None);
     }
 
     #[test]

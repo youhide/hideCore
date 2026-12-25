@@ -15,6 +15,7 @@
 
 pub mod agent;
 pub mod computer;
+pub mod desktop;
 mod trust;
 mod usage;
 mod vm;

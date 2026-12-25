@@ -410,7 +410,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       the command line and in the app's Settings, and the app has the pages Pods and Services.
       A load balancer and a node port answer on this computer's loopback, and every service with pages has
       a name under `k8s.hidecore.localhost`, also while the engine is paused, tried on Fedora and an Intel Mac. The ports
-      and the app's part were tried on Windows. Missing: pausing a cluster in which nothing of the user's runs.*
+      and the app's part were tried on Windows. With nothing of the user's in it, the cluster pauses until it is
+      used, tried on Fedora and an Intel Mac.*
 - [ ] Remote engines over SSH, in the app and through a context of their own
       ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). hideOS's computers (M10)
       need them. *It is there: add a server in Settings, choose it in the

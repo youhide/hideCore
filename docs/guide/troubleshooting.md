@@ -155,8 +155,12 @@ If you said no, allow it in System Settings, Privacy & Security, Files and Folde
 
 ## A container says "exec format error"
 
-Its image is for another processor, and your Linux is older than 6.7. One package helps: see
-[images for another processor](processors.md).
+Its image is for another processor. `docker image inspect --format '{{.Architecture}}' IMAGE` says for which.
+
+- `amd64` or `arm64`: both run on every computer, but on a Linux older than 6.7 that takes one package. See
+  [images for another processor](processors.md).
+- `arm`, `s390x`, `riscv64` and the like: hideCore does not run it. Look for an image for `amd64` or
+  `arm64`.
 
 ## A script is there, and "no such file or directory"
 

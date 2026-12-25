@@ -152,9 +152,13 @@ sent.
 | `pointer` | Where the mouse is, its buttons, and scrolling, from a wheel or a trackpad |
 | `close` | The user closes the window |
 
+- **A refresh of the screen takes one picture,** the newest. A window that nobody sees takes none.
+- **The Mac's keys.** ⌘ and Control are Ctrl, the right Option is AltGr and the left one Alt. ⌘H, ⌘M and ⌘\` stay the
+  Mac's.
 - **The keyboard** is a list of keys, each with the signs that it writes alone, with Shift, with AltGr and with both, dead ones
   among them. The compositor makes from it the layout that Linux programs read. Which key is Ctrl or AltGr is decided on the
   Mac, which sends the code of the Linux key that is meant.
+- **One color is one pixel.** Most tiles of a window are, and LZ4 is slow at them on the Mac.
 - **The Mac believes nothing.** The crate refuses pictures and messages that are too large or that point outside, and
   the stream ends then.
 - **Later, each with a new version:** menus, as a window with a parent and a place, whose pictures, pointer and keys are those of
@@ -240,6 +244,10 @@ program as more than a window. Second, after Wayland works.
 1. **The time from a key to the letter,** on both Macs. The way over is wide enough on the Intel one: a whole Retina
    window takes 10 ms and a letter's tile 2 ms, there and back
    ([the trial](../spikes/linux-windows.md#the-way-to-a-mac)). What drawing and showing add is still open.
+   The Mac's program alone, with a compositor that is none in the same process and other work on the Intel Mac: a
+   Retina window of 500×300 points full of text is drawn anew 60 times a second, as often as the screen. One of
+   1632×997 points is 30 times if it is one color, and 10 times if all of it is text that moves, as in a page that is
+   scrolled. Most of that is LZ4, on one thread at each side.
 2. **A window on the Windows desktop.** WSL's sockets do work from inside of our box, from a container and from a
    machine, against a second copy of WSL's compositor
    ([the trial](../spikes/linux-windows.md#on-windows-as-far-as-it-went)). WSL's own answered nobody on that PC, with
@@ -254,5 +262,6 @@ program as more than a window. Second, after Wayland works.
 1. Linux, Wayland: the listener, the switch of a machine, the place for containers.
 2. Windows, once the rest of 2 above was tried.
 3. X11 programs on Linux.
-4. macOS: the way over alone was measured on the Intel Mac. Next are the compositor and one window with keys and
-   mouse. Then menus, the clipboard, Retina and X11.
+4. macOS: the way over alone was measured on the Intel Mac, and the program that shows the windows, `hidecore-screen`,
+   is there. `cargo run --release -p hidecore-screen --example try` tries it on a Mac without a compositor, with
+   simulated keys and clicks. Next is the compositor. Then menus, the clipboard and X11.

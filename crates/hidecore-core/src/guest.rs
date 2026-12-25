@@ -18,6 +18,7 @@
 
 use std::fmt;
 use std::net::Ipv4Addr;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +37,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 23;
+pub const GUEST_PROTOCOL_VERSION: u32 = 24;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -90,10 +91,16 @@ pub enum StreamTarget {
     /// says first, with an [`crate::asks::Answer`], what comes of it.
     Asked { id: u64 },
     /// Turns the cluster on, or finds that it is (ADR 0038). The agent answers as for
-    /// [`Self::NewMachine`]. `places` are folders below which everything is the host's.
-    Kubernetes { places: Vec<String> },
-    /// The cluster's API, once it answers: the agent waits for one that is starting.
-    KubernetesApi,
+    /// [`Self::NewMachine`]. `places` are folders below which everything is the host's. One in
+    /// which nothing of the user's is stands still once nobody used it for as long as `rests`.
+    Kubernetes {
+        places: Vec<String>,
+        rests: Option<Duration>,
+    },
+    /// The cluster's API, once it answers: the agent waits for one that is starting, and has
+    /// one that stands still go on. It goes on while this is open, unless who asks only
+    /// `looks` at what changes.
+    KubernetesApi { looks: bool },
     /// A TCP port of a service in the cluster, by the address that it has there. The agent
     /// says first whether something answers, as for [`Self::Container`].
     Service { address: Ipv4Addr, port: u16 },
@@ -720,7 +727,7 @@ mod tests {
         let json = serde_json::to_string(&ports).expect("serializes");
         assert_eq!(
             json,
-            r#"{"type":"containers","docker":true,"running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"folders":[],"machines":[],"kubernetes":{"state":{"is":"off"},"pods":0,"kept":false}}"#
+            r#"{"type":"containers","docker":true,"running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"folders":[],"machines":[],"kubernetes":{"state":{"is":"off"},"pods":0,"kept":false,"paused":false}}"#
         );
         assert_eq!(
             serde_json::from_str::<AgentMessage>(&json).expect("parses"),

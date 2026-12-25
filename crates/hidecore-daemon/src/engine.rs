@@ -578,6 +578,12 @@ impl<B: Backend> Engine<B> {
         });
     }
 
+    /// The same, as Kubernetes stands still: nobody used it for long enough, and the engine need
+    /// not wait as long again.
+    pub fn note_still_pods(&self, running: u32) {
+        self.containers.store(running, Ordering::SeqCst);
+    }
+
     /// The machines the guest has: one that starts or stops counts as use, and
     /// so does a shell in one. One that goes to sleep does not: it was not used
     /// for long enough, and the VM need not wait as long again.
@@ -805,7 +811,9 @@ impl<B: Backend> Engine<B> {
     /// Nothing runs in a VM that is not there. The machines still are.
     fn forget_containers(&self) {
         self.note_containers(0, Mounts::default());
-        self.note_kubernetes(|now| (now.cluster.state, now.cluster.pods) = Default::default());
+        self.note_kubernetes(|now| {
+            (now.cluster.state, now.cluster.pods, now.cluster.paused) = Default::default()
+        });
         let mut machines = self.machines.borrow().clone();
         for machine in &mut machines {
             machine.without_the_vm();
@@ -1370,7 +1378,7 @@ pub(crate) mod tests {
                     let _ = std::io::copy(&mut stream, &mut std::io::sink());
                     return;
                 }
-                Ok(Some(StreamTarget::KubernetesApi)) => {
+                Ok(Some(StreamTarget::KubernetesApi { .. })) => {
                     return lead(stream, decoder.into_remaining(), cluster);
                 }
                 Ok(Some(StreamTarget::Session { .. })) => {
@@ -1674,6 +1682,20 @@ pub(crate) mod tests {
             engine.note_busy(true);
             assert_eq!(*engine.busy().borrow(), returns);
         }
+    }
+
+    #[tokio::test]
+    async fn a_cluster_that_is_paused_was_not_used_by_that() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        engine.note_containers(4, Mounts::default());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let quiet = engine.quiet_for().unwrap();
+        engine.note_still_pods(0);
+        engine.note_containers(0, Mounts::default());
+        assert!(engine.running() == 0 && engine.quiet_for().unwrap() >= quiet);
+        // One that goes on was.
+        engine.note_containers(4, Mounts::default());
+        assert!(engine.quiet_for().unwrap() < quiet);
     }
 
     #[tokio::test(flavor = "multi_thread")]

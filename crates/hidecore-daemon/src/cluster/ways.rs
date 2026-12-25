@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use super::{
-    Api, Cluster, List, Named, Service, Way, each, is_on, path_to, refusal, service, text,
+    Api, Cluster, List, Named, Service, Way, each, goes, is_on, path_to, refusal, service, text,
 };
 use crate::engine::{Backend, Engine, Services};
 
@@ -97,6 +97,10 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: Arc<Cluster>) {
             let _ = state.changed().await;
             continue;
         }
+        if kubernetes.borrow().cluster.paused {
+            goes(&engine).await;
+            continue;
+        }
         let off = async {
             while is_there(&engine) {
                 tokio::select! {
@@ -111,10 +115,11 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: Arc<Cluster>) {
         };
         // What is open stays so: it leads to the same place.
         if let Err(error) = ended {
-            if is_on(&engine) {
+            tokio::time::sleep(AGAIN).await;
+            // It ends a moment before the cluster counts as off, and that is no error.
+            if is_there(&engine) {
                 log!("the services of Kubernetes: {error}");
             }
-            tokio::time::sleep(AGAIN).await;
         }
     }
 }
@@ -236,7 +241,7 @@ async fn give<B: Backend>(
         "metadata": { "uid": service.id },
         "status": { "loadBalancer": { "ingress": ingress } },
     });
-    let mut api = Api::connect(engine, way).await?;
+    let mut api = Api::connect(engine, way, false).await?;
     let answer = api.ask(Method::PATCH, &path, change.to_string()).await?;
     match answer.status() {
         StatusCode::NOT_FOUND | StatusCode::CONFLICT => Ok(()),

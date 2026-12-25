@@ -1,0 +1,22 @@
+[package]
+name = "hidecore-screen"
+description = "Shows the windows of Linux programs as the Mac's own."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+clap.workspace = true
+hidecore-desktop.workspace = true
+hidecore-platform.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+dispatch2.workspace = true
+
+[lints]
+workspace = true

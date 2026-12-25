@@ -29,7 +29,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 use crate::door::{Listener, Stream};
-use crate::kubernetes::Kubernetes;
+use crate::kubernetes::{self, Kubernetes};
 use crate::machine::jobs::Asker;
 use crate::machine::{self, All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
@@ -171,6 +171,7 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
     log!("listening on ports {AGENT_PORT} and {STREAM_PORT}");
     tokio::spawn(agent.machines.clone().look());
     let running = ports::watch();
+    agent.kubernetes.follow(running.clone());
     tokio::spawn({
         let mut running = running.clone();
         async move {
@@ -253,6 +254,7 @@ async fn forward(
             hidecore_stream::relay(docker, early_first(early, stream)).await?;
         }
         StreamTarget::Port { port } => {
+            let _using = use_the_cluster(&kubernetes, port).await;
             let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
             tcp.set_nodelay(true)?;
             hidecore_stream::relay(tcp, early_first(early, stream)).await?;
@@ -277,6 +279,7 @@ async fn forward(
             }
         }
         StreamTarget::UdpPort { port } => {
+            let _using = use_the_cluster(&kubernetes, port).await;
             let udp = tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await?;
             udp.connect(("127.0.0.1", port)).await?;
             relay_udp(stream, early, udp).await?;
@@ -355,10 +358,11 @@ async fn forward(
         StreamTarget::Session { session } => begin(stream, early, session, machines).await?,
         StreamTarget::Asked { id } => answer_ask(stream, early, id, machines).await?,
         StreamTarget::Ssh { machine } => begin_ssh(stream, early, machine, machines).await?,
-        StreamTarget::Kubernetes { places } => {
-            turn_on_kubernetes(stream, places, kubernetes).await?;
+        StreamTarget::Kubernetes { places, rests } => {
+            turn_on_kubernetes(stream, places, rests, kubernetes).await?;
         }
-        StreamTarget::KubernetesApi => {
+        StreamTarget::KubernetesApi { looks } => {
+            let using = kubernetes.used().await;
             let mut state = kubernetes.watch();
             // The request may be what woke the VM: the host turns the cluster on meanwhile.
             let on = state.wait_for(|cluster| cluster.state == State::On);
@@ -367,6 +371,8 @@ async fn forward(
                 .map_err(std::io::Error::other)?;
             let tcp = tokio::net::TcpStream::connect(("127.0.0.1", API_PORT)).await?;
             tcp.set_nodelay(true)?;
+            // Who only looks sees nothing change while it stands still.
+            let _using = (!looks).then_some(using);
             hidecore_stream::relay(tcp, early_first(early, stream)).await?;
         }
         StreamTarget::UsbThere { name } => {
@@ -381,7 +387,8 @@ async fn forward(
             AsyncWriteExt::shutdown(&mut stream).await?;
         }
         StreamTarget::Service { address, port } => {
-            let found = crate::kubernetes::connect(address, port).await;
+            let _using = kubernetes.used().await;
+            let found = kubernetes::connect(address, port).await;
             let answer = match &found {
                 Ok(_) => AgentMessage::Done,
                 Err(error) => AgentMessage::Error {
@@ -420,10 +427,19 @@ async fn forward(
     Ok(())
 }
 
+/// Keeps the cluster going while somebody is connected to `port`, if that may be a service's.
+async fn use_the_cluster(kubernetes: &Arc<Kubernetes>, port: u16) -> Option<kubernetes::Use> {
+    if !kubernetes::is_of_a_service(port) {
+        return None;
+    }
+    Some(kubernetes.used().await)
+}
+
 /// Turns the cluster on and says how it goes. Whoever asked leaves to give it up.
 async fn turn_on_kubernetes(
     stream: Stream,
     places: Vec<String>,
+    rests: Option<Duration>,
     kubernetes: Arc<Kubernetes>,
 ) -> std::io::Result<()> {
     let (mut reader, mut writer) = tokio::io::split(stream);
@@ -435,7 +451,9 @@ async fn turn_on_kubernetes(
             let say = |progress| {
                 let _ = tell.send(progress);
             };
-            let on = kubernetes.turn_on(places, say, gone.notified()).await;
+            let on = kubernetes
+                .turn_on(places, rests, say, gone.notified())
+                .await;
             let _ = tell.send(match on {
                 Ok(()) => Progress::Done,
                 Err(error) => Progress::Failed {
@@ -859,18 +877,21 @@ async fn feed(
     loop {
         let current = running.borrow_and_update().clone();
         let all = machines.borrow_and_update().clone();
+        let kubernetes = Cluster {
+            pods: current.pods,
+            ..cluster.borrow_and_update().clone()
+        };
+        // Pods that stand still do not run.
+        let still = if kubernetes.paused { current.system } else { 0 };
         let message = AgentMessage::Containers {
             docker: current.docker,
-            running: current.containers,
+            running: current.containers.saturating_sub(still),
             ports: current.ports,
             mounts: (current.mounts.into_iter().chain(all.watched.files)).collect(),
             sites: current.sites,
             folders: all.watched.folders.into_iter().collect(),
             machines: all.machines,
-            kubernetes: Cluster {
-                pods: current.pods,
-                ..cluster.borrow_and_update().clone()
-            },
+            kubernetes,
         };
         let frame = encode(&message).map_err(std::io::Error::other)?;
         AsyncWriteExt::write_all(&mut stream, &frame).await?;

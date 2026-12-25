@@ -139,6 +139,9 @@ async fn follow<B: Backend>(
                 machines: all,
                 kubernetes,
             }) => {
+                if kubernetes.paused && !engine.kubernetes().borrow().cluster.paused {
+                    engine.note_still_pods(running);
+                }
                 engine.note_kubernetes(|now| now.cluster = kubernetes);
                 (ports, machines) = (published, all);
                 engine.only_machines(&machines);

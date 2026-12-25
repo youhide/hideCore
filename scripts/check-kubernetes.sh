@@ -4,7 +4,9 @@
 # has to run with Kubernetes on. The check turns it off and on again, so not on a cluster
 # that somebody works in. What it makes it removes.
 # Needs docker, hidecore, kubectl and curl.
-# Usage: [NAMES_PORT=80] scripts/check-kubernetes.sh
+# Usage: [NAMES_PORT=80] [PAUSES=1] scripts/check-kubernetes.sh
+# With PAUSES it also waits until the cluster pauses, for which nothing else may be in it: as
+# long as `after` says in config.toml, and longer.
 set -eu
 registry=${REGISTRY:-public.ecr.aws/docker/library}
 small=$registry/alpine:3
@@ -209,7 +211,7 @@ fi
 in_ours delete pod plain create refused --now --ignore-not-found >/dev/null
 
 # 6. Off, nothing of it is left, and what else runs goes on.
-docker run -d --name "$name" --restart no "$small" sleep 1000 >/dev/null
+docker run -d --name "$name" --restart no "$small" sleep 10000 >/dev/null
 docker_before=$(inside 'pidof dockerd')
 hidecore kubernetes off --yes >/dev/null
 case $(by_name server) in
@@ -234,5 +236,32 @@ for try in $(seq 30); do
   sleep 1
 done
 is "and the service answers by its name" "$answer" hello
+
+# 8. With nothing of the user's in it, it stands still until it is used. The container above
+# keeps the engine from stopping.
+is_paused() { hidecore kubernetes status | grep -q 'is paused'; }
+until_paused() {
+  for try in $(seq 300); do
+    is_paused && return
+    sleep 3
+  done
+  return 1
+}
+if [ -n "${PAUSES:-}" ]; then
+  k delete namespace "$name" >/dev/null
+  if until_paused; then passed "empty, it pauses"; else broke "it does not pause"; fi
+  used() { inside 'awk "/usage_usec/ {print \$2}" /sys/fs/cgroup/k3s/cpu.stat'; }
+  before=$(used)
+  sleep 5
+  is "and takes no processor time" "$(used)" "$before"
+  k get namespaces >/dev/null 2>&1 || broke "paused, its API does not answer"
+  if is_paused; then broke "it is used, and paused still"; else passed "used, it goes on"; fi
+  until_paused || broke "it does not pause again"
+  dns=$(docker ps -q --filter label=io.kubernetes.container.name=coredns)
+  is "docker exec in one of its pods has it go on" \
+    "$(docker exec "$dns" /coredns -version | grep -c CoreDNS)" 1
+else
+  echo "skipped whether it pauses: PAUSES=1 waits for that"
+fi
 
 exit "$failed"
