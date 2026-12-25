@@ -213,9 +213,19 @@ Boot, disk, screen, keyboard and pointer were tried; the rest is by Apple's docu
   machine on, and its line in the app opens it again.
 - **Memory** does not come back on its own ([ADR 0010](0010-memory-comes-back-by-stopping.md)), so the form
   says the amount before the machine is made, and the machine is off when it is off.
-- **Installed without questions**: hideOS gives a disk that is ready to start, or its installer takes its
-  answers from hideCore: it asks nothing when it has them as arguments. The first start asks what a new
-  computer asks (`hidesetup`).
+- **Installed without questions**, by hideOS's own installer. hideCore fetches it, unpacks it and starts the
+  new computer with it as a second disk, read-only, beside its own empty one. The two talk over a console
+  port of the virtual machine, `os.hide.Install1`, with one JSON object a line: the installer says
+  which disks there are, hideCore names the empty one, and then it hears how far it is, until the
+  computer turns itself off. The window stays hidden, unless the installer asks on its screen because
+  nobody answered it. Off without having said `done` is not installed, and then nothing is left of it. The
+  first start asks what a new computer asks (`hidesetup`). A ready disk was not chosen: every copy would
+  have the same identity and the same key.
+- **hideOS names its image in a JSON file** at one address: the version, the processor, where the packed image
+  is, its size and checksum, and those of what is in it. hideCore asks there when the user makes a
+  computer, takes the download up again where the line broke, and checks both.
+- **Its disk is not encrypted by hideOS.** Without a TPM it would ask for the password at every start. The file
+  is as safe as the Mac's disk, which FileVault encrypts.
 - **What it proves is less than on a computer.** The framework's firmware checks no
   signature and has no TPM. Then the kernel image is not refused when it was changed
   from outside, and the disk opens with a passphrase and not by itself. Inside, everything from the
@@ -240,7 +250,7 @@ that single programs are to be shown: worth a look after those exist, and it is 
 | The kernel options that containers need, on aarch64 | Whole, with hideCore or Docker inside | hideOS |
 | An SSH server, off until asked for, keys only, that can serve one connection from its input | `hidecore ssh`, reaching it from elsewhere | hideOS |
 | A signature on the image, and the key | Light | hideOS |
-| A way to hand the installer its answers, or a ready disk, which must not carry the same key for everybody | Whole | hideOS |
+| Its installer as an image, published, with the file that names it. *The installer takes its answers from hideCore; nothing is published yet* | Whole | hideOS |
 | An agent for the clipboard and the window's size | Whole | hideOS |
 
 ### 7. What is tried first, in this order

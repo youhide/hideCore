@@ -171,7 +171,7 @@ environments. Clients never talk to the guest directly.
 | Control socket | `~/.hidecore/run/hidecore.sock` | Mode `0600`, in a directory only the user can enter. |
 | Docker socket | `~/.hidecore/run/docker.sock` | Reached through the `hidecore` Docker context. |
 | Docker socket for watching | `~/.hidecore/run/docker-watch.sock` | The app's: never wakes the VM, and does not count as use ([ADR 0018](adr/0018-the-app-looks-without-touching.md)). |
-| Whole computers on a Mac | `~/.hidecore/computers/NAME/` | Its disk, its firmware's memory and what was chosen for it. Its program is reached at `run/computer-NAME.sock`. |
+| Whole computers on a Mac | `~/.hidecore/computers/NAME/` | Its disk, its firmware's memory and what was chosen for it; its installer too, until that has done its work. Its program is reached at `run/computer-NAME.sock`. |
 | Sockets that lead to other computers | `~/.hidecore/run/remote/`; on Linux `$XDG_RUNTIME_DIR/hidecore-remote/` | Each in a folder of its connection's, there only as long as that. On Linux not in the home folder, where a container could reach them. On Windows the engine's is a pipe, and the folder has only settings ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). |
 | The three sockets on Windows | Named pipes: `\\.\pipe\hidecore-<user>`, `hidecore-docker-<user>` and `hidecore-watch-<user>` | The user's alone. The app has a fourth, `hidecore-app-<user>`, by which the next one finds it. |
 | Images, volumes and machines on Windows | `%LOCALAPPDATA%\hideCore\wsl` | The disk of the WSL distribution, which is not to follow the user to another computer. |
