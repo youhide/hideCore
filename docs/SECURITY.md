@@ -249,6 +249,10 @@ before the exchange. None is put in place unless the user says so. An AppImage a
 Windows have no signature yet, so there the checksum is all: see
 [ADR 0022](adr/0022-the-app-replaces-itself-whole.md), 11 and 14.
 
+The image that a hideOS computer is made from comes over HTTPS too. Its size and its checksums, packed and
+unpacked, come from hideOS's own page, and one that differs is deleted. It has no signature: who can
+change that page can change the image.
+
 ## Found and fixed
 
 1. **The daemon could run out of files.** launchd gives a program 256, and it never asked for

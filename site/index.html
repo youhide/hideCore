@@ -139,6 +139,18 @@
             <p>Keep <code>node_modules</code>, <code>target</code> or <code>.venv</code> on Linux’ own disk while the code stays shared. Only for the projects you choose.</p>
           </div>
         </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Kubernetes, when you ask for it</h3>
+            <p><code>hidecore kubernetes on</code> runs a small cluster on the same Docker, so an image you just built runs in a pod without a registry. Turned off, nothing of it runs, and your cluster waits for the next time.</p>
+          </div>
+        </article>
+        <article class="card reveal">
+          <div class="copy">
+            <h3>Your servers, in the same app</h3>
+            <p>Add a server that you reach by <code>ssh</code>, and its containers, images, volumes and logs are there beside your own. With your own keys, and no port to open.</p>
+          </div>
+        </article>
         <article class="card wide reveal">
           <div class="copy">
             <h3>Dark at night, light by day</h3>
@@ -149,12 +161,15 @@
       </div>
 
       <ul class="grid-list reveal">
+        <li><b>A way back</b>: take a snapshot of a machine before you change it, go back to it, or make a second machine of it.</li>
+        <li><b>Windows of Linux programs</b> open on your desktop, from a machine or a container, on Linux.</li>
+        <li><b>Virtual machines in a machine</b>, such as Android's emulator, on Linux and Windows, once you turn it on for one.</li>
         <li><b>Your computer’s commands from a machine</b>, off until you turn them on for one. Web pages open in your own browser either way.</li>
         <li><b>Published ports</b>, TCP and UDP, and those a machine listens on, answer on your computer's <code>localhost</code>.</li>
         <li><b>Bind mounts</b> from your home, other disks and the temporary folders.</li>
         <li><b>Other architectures</b> run too: arm64 images on an Intel Mac, through QEMU's user emulator.</li>
         <li><b>Lives next to other engines</b>, on its own Docker context. <code>hidecore migrate</code> copies their images and volumes, and leaves them as they were.</li>
-        <li><b>Space comes back</b>: files deleted in the VM shrink its disk on the Mac.</li>
+        <li><b>Space comes back</b>: files deleted in the VM shrink its disk on the Mac. On Windows the app gives it back when you ask.</li>
         <li><b>Runs as you</b>, never as root. It starts at login, or only when you open it.</li>
         <li><b>Several at once</b>: choose rows to start, stop or delete them together.</li>
         <li><b>Volumes and images as files</b>: save one, take it along, and load it on another computer.</li>
@@ -172,10 +187,9 @@
         <li class="reveal"><span class="tag">Next</span><h3>Published benchmarks</h3><p>On Intel and on an M5, with amd64 images through Rosetta there, and the raw results in the repository. hideCore runs on Apple silicon today, but is not measured on it.</p></li>
         <li class="reveal"><span class="tag">Next</span><h3>Containers by IP</h3><p>Every port and protocol of a container from the Mac, without publishing it, and a network that gets along with company VPNs.</p></li>
         <li class="reveal"><span class="tag">Next</span><h3>Editors in a machine</h3><p>VS Code, Zed and JetBrains' IDEs working in a Linux machine over <code>ssh</code>, checked one by one.</p></li>
-        <li class="reveal"><span class="tag">Later</span><h3>Snapshots and clones</h3><p>A machine as it was before you broke it, or a second one just like it. Volumes after that.</p></li>
-        <li class="reveal"><span class="tag">Later</span><h3>Kubernetes</h3><p>A small cluster next to your containers, off until you ask for it.</p></li>
-        <li class="reveal"><span class="tag">Later</span><h3>Docker on another computer</h3><p>Its containers in the same app, over SSH.</p></li>
-        <li class="reveal"><span class="tag">Later</span><h3>More of the hardware</h3><p>USB devices, windows of graphical Linux programs, and virtual machines at full speed on an M3 or newer.</p></li>
+        <li class="reveal"><span class="tag">Next</span><h3>hideOS in a window</h3><p>A whole <a href="https://youhide.github.io/hideOS/">hideOS</a> desktop as one more machine, made from the app, on Intel Macs first.</p></li>
+        <li class="reveal"><span class="tag">Later</span><h3>Your other computers</h3><p>hideCores on the same network that find each other, so a heavy build runs on the one that is free. Off until you turn it on.</p></li>
+        <li class="reveal"><span class="tag">Later</span><h3>More of the hardware</h3><p>USB devices, and virtual machines at full speed on an M3 or newer.</p></li>
       </ol>
     </section>
 

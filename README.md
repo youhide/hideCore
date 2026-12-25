@@ -106,6 +106,14 @@ No account, no cloud, no telemetry.
 - **Your computer's commands from a machine.** Off, and turned on for one machine at a
   time: `mac open report.pdf` on a Mac, `host-exec` on Windows and Linux. Web pages open in
   your own browser either way.
+- **Kubernetes when you ask.** `hidecore kubernetes on` runs a small cluster on the same Docker, so an
+  image you just built runs in a pod without a registry. Off, nothing of it runs.
+- **Docker on your servers.** Add one that you reach by SSH, and see and run its containers, images and
+  volumes in the same app.
+- **A way back.** Take a snapshot of a machine before you change it, go back to it, or make a second
+  machine of it.
+- **More for a machine.** On Linux its programs open windows on your desktop, and on Linux and Windows it can
+  run virtual machines, such as Android's emulator, with `/dev/kvm`.
 - **Activity that adds up.** What each container and machine uses, and where the rest of the
   memory goes, with what nobody uses
   ([ADR 0026](docs/adr/0026-memory-is-shown-by-who-holds-it.md)).
@@ -117,8 +125,8 @@ No account, no cloud, no telemetry.
 - **A shell in one click.** The app opens a shell in any container or machine, in
   your terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-Planned: containers reachable by IP, snapshots of machines, Kubernetes and Docker on other
-computers. The [roadmap](docs/ROADMAP.md) has the order.
+Planned: containers reachable by IP, USB devices, builds on your other computers and
+[hideOS](https://github.com/youhide/hideOS) in a window. The [roadmap](docs/ROADMAP.md) has the order.
 
 ## Platforms
 

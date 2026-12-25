@@ -11,11 +11,15 @@ commit. Major decisions, and the reasons for them, live in the
 |---|---|
 | The VM on macOS, its guest and the docker environment | Saving the VM's state on Apple silicon, to give memory back while containers wait |
 | On Linux a box of namespaces in the VM's place, without root (M7) | |
-| On Windows the same box in a WSL distribution of hideCore's own (M8) | An installer for Windows that is signed; giving the disk's free space back to Windows |
+| On Windows the same box in a WSL distribution of hideCore's own (M8) | An installer for Windows that is signed |
 | The daemon: the Docker socket, published ports, idle stop and freeze, file events | |
 | The control API, the CLI, and the desktop app with its item in the menu bar or the tray | The rest of the machines' page (M9) |
 | Shares at the same paths, and hybrid folders | Copying hybrid folders back to the Mac |
 | Linux machines, `ssh` into them, their commands on the host, and snapshots and copies of them | Snapshots in a moment on a Mac, and of volumes ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)) |
+| Kubernetes on the same Docker, from the command line ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)) | Its pages in the app, and its services by name |
+| The Docker of a server, in the app, over the user's own `ssh` ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)) | The user's other computers ([ADR 0045](adr/0045-the-user-s-other-computers.md)) |
+| Windows of Linux programs on a Linux desktop, and `/dev/kvm` in machines on Linux and Windows | The same windows on macOS and Windows, `/dev/kvm` on Macs with an M3 or newer, and USB |
+| hideOS as a computer in a window, on Intel Macs, not offered until hideOS publishes its installer ([ADR 0042](adr/0042-hideos-is-a-machine-light-or-whole.md)) | hideOS as a light machine |
 | Names under `localhost`, and HTTPS with a certificate of the user's | HTTPS with a CA of hideCore's own; container IPs, and the privileged helper they need |
 | What each container and machine costs | |
 | Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | |
