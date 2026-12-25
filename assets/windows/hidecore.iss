@@ -102,6 +102,10 @@ Filename: "{app}\bin\hidecore-ui.exe"; Flags: nowait skipifnotsilent; Check: ItR
 [UninstallDelete]
 ; A newer version that the app has downloaded, and that never took its place (hidecore-update).
 Type: files; Name: "{app}\..\hideCore-update.exe"
+; What Kubernetes' switch has fetched for who had none, and what is left of one that ran.
+Type: files; Name: "{app}\bin\kubectl.exe"
+Type: files; Name: "{app}\bin\kubectl.new"
+Type: files; Name: "{app}\bin\kubectl.old"
 
 [UninstallRun]
 ; It stops, and takes back its entry at login, its folders in the PATH and what it told Docker.

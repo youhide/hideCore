@@ -4,7 +4,6 @@
 
 #[cfg(target_os = "macos")]
 pub mod image;
-#[cfg(unix)]
 pub mod kubectl;
 #[cfg(target_os = "linux")]
 pub mod linux;

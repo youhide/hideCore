@@ -3,6 +3,7 @@
 //! window at all.
 
 use std::io;
+use std::path::PathBuf;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -14,6 +15,7 @@ use gpui::{
 use hidecore_client::kubernetes::{self as words, Allowing};
 use hidecore_client::live::{Action, TurnOn};
 use hidecore_client::show::Size;
+use hidecore_client::terminal::Found;
 use hidecore_core::kubernetes::{Kubernetes as Now, Room, State as ClusterState};
 use hidecore_core::machine::Progress;
 
@@ -323,7 +325,12 @@ impl Kubernetes {
         }
         // The cluster is on without it.
         Ok(match fetching.await {
-            Ok(()) => format!("{on} Terminals that you open from now on have kubectl."),
+            Ok(None) => format!("{on} Terminals that you open from now on have kubectl."),
+            // The user took hideCore's folder out, or has a shell that it does not know.
+            Ok(Some(place)) => format!(
+                "{on} Your terminals do not look for commands in hideCore's folder: kubectl is at {}.",
+                place.display()
+            ),
             Err(error) => format!(
                 "{on} kubectl could not be fetched, so your terminals have none: {}",
                 sentence(&error.to_string())
@@ -693,7 +700,6 @@ fn needs(lacking: &[String]) -> io::Result<Needs> {
 }
 
 /// Whether the user's terminals have a `kubectl`, or there is none to offer.
-#[cfg(unix)]
 fn has_kubectl() -> bool {
     let Some(paths) = hidecore_core::paths::Paths::current() else {
         return true;
@@ -702,22 +708,14 @@ fn has_kubectl() -> bool {
     hidecore_client::terminal::have(&paths.data_dir, &home, "kubectl")
 }
 
-#[cfg(not(unix))]
-fn has_kubectl() -> bool {
-    true
-}
-
-#[cfg(unix)]
-fn fetch_kubectl(tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+/// Returns where it is if terminals do not find it by themselves.
+fn fetch_kubectl(tell: &mut dyn FnMut(u64, u64)) -> io::Result<Option<PathBuf>> {
     let paths = hidecore_core::paths::Paths::current()
         .ok_or_else(|| io::Error::other("your home folder was not found"))?;
     let home = paths.expand("~");
-    hidecore_update::kubectl::offer(&paths.data_dir, &home, tell).map(drop)
-}
-
-#[cfg(not(unix))]
-fn fetch_kubectl(_: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
-    Ok(())
+    let found = hidecore_update::kubectl::offer(&paths.data_dir, &home, tell)?;
+    let ours = hidecore_client::terminal::kubectl(&paths.data_dir);
+    Ok(Some(ours).filter(|ours| found == Found::No && ours.exists()))
 }
 
 fn text(text: String) -> Div {

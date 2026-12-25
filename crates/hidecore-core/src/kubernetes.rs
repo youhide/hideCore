@@ -33,7 +33,7 @@ pub const STARTING: &str = "Starting Kubernetes";
 
 /// `kubectl` of the same Kubernetes, for who has none: for each system and processor, as Rust
 /// calls them, where it is below `https://dl.k8s.io/release/`, its bytes and its SHA-256.
-pub const KUBECTL: [(&str, &str, &str, u64, &str); 4] = [
+pub const KUBECTL: [(&str, &str, &str, u64, &str); 6] = [
     (
         "macos",
         "x86_64",
@@ -61,6 +61,20 @@ pub const KUBECTL: [(&str, &str, &str, u64, &str); 4] = [
         "v1.37.4/bin/linux/arm64/kubectl",
         57_999_522,
         "266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871",
+    ),
+    (
+        "windows",
+        "x86_64",
+        "v1.37.4/bin/windows/amd64/kubectl.exe",
+        63_541_760,
+        "f167b827e2592ab050128d6d73c6d369fad6e6092b89c27ef1c48b923688acee",
+    ),
+    (
+        "windows",
+        "aarch64",
+        "v1.37.4/bin/windows/arm64/kubectl.exe",
+        58_638_336,
+        "70169e0334a33371bd9581b30ccbc74fb74c862154c8695a3db13256c1608d17",
     ),
 ];
 

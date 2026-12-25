@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hidecore_client::terminal::Found;
+use hidecore_client::terminal::{Found, path_in};
 use hidecore_platform::windows::tell_of_environment;
 use windows_registry::{CURRENT_USER, Type};
 
@@ -126,14 +126,8 @@ fn noted(data_dir: &Path) -> io::Result<Option<Vec<String>>> {
     }
 }
 
-/// As it is written, with the names of other variables in it. Empty where there is none.
 fn read(key: &str) -> io::Result<String> {
-    const NOT_FOUND: u32 = 0x8007_0002;
-    let value = CURRENT_USER.open(key).and_then(|key| key.get_string(PATH));
-    match value {
-        Err(error) if error.code().0.cast_unsigned() == NOT_FOUND => Ok(String::new()),
-        value => Ok(value?),
-    }
+    path_in(CURRENT_USER, key)
 }
 
 /// Keeps the kind of value it was: only one kind has the names of variables replaced.

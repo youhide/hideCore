@@ -16,6 +16,12 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::{have, kubectl, offer_kubectl, path_in, withdraw_kubectl};
+
 /// What marks the line as hideCore's.
 const MARK: &str = "# hideCore's commands";
 
@@ -103,6 +109,7 @@ pub fn have_docker(data_dir: &Path, home: &Path) -> bool {
 }
 
 /// Whether a new terminal finds a command. It asks the user's shell, if hideCore knows how.
+#[cfg(not(windows))]
 pub fn have(data_dir: &Path, home: &Path, command: &str) -> bool {
     let (shell, path) = terminals(data_dir);
     match shell.filter(|shell| Startup::of(shell, home).is_some()) {
@@ -111,7 +118,14 @@ pub fn have(data_dir: &Path, home: &Path, command: &str) -> bool {
     }
 }
 
+/// The `kubectl` that hideCore fetches for who has none.
+#[cfg(not(windows))]
+pub fn kubectl(data_dir: &Path) -> PathBuf {
+    folder(data_dir).join("kubectl")
+}
+
 /// As [`offer`], for the `kubectl` that came with Kubernetes.
+#[cfg(not(windows))]
 pub fn offer_kubectl(data_dir: &Path, home: &Path) -> io::Result<Found> {
     let found = offer(data_dir, home, &["kubectl"])?;
     if let (Found::Ours { new: true }, Some(mut done)) = (found, done(data_dir)) {
@@ -121,15 +135,26 @@ pub fn offer_kubectl(data_dir: &Path, home: &Path) -> io::Result<Found> {
     Ok(found)
 }
 
-/// Takes that one away, and the line if it was there for nothing else.
-pub fn withdraw_kubectl(data_dir: &Path) -> io::Result<()> {
-    // The second one is of a download that was cut short.
-    for file in ["kubectl", "kubectl.new"] {
-        match fs::remove_file(folder(data_dir).join(file)) {
+/// Takes a program away, with what is left of a download of it.
+pub fn take_away(program: &Path) -> io::Result<()> {
+    let old = program.with_extension("old");
+    for file in [&program.with_extension("new"), &old, program] {
+        match fs::remove_file(file) {
+            // Windows lets go of no program that runs, but has it called something else. The next
+            // time it is gone.
+            Err(_) if cfg!(windows) && file == program && fs::rename(file, &old).is_ok() => {}
+            Err(_) if cfg!(windows) && *file == old => {}
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
     }
+    Ok(())
+}
+
+/// Takes that one away, and the line if it was there for nothing else.
+#[cfg(not(windows))]
+pub fn withdraw_kubectl(data_dir: &Path) -> io::Result<()> {
+    take_away(&kubectl(data_dir))?;
     if done(data_dir).is_some_and(|done| done.for_kubectl) {
         withdraw(data_dir)?;
     }
