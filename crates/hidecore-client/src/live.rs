@@ -529,8 +529,14 @@ impl Live {
     /// dropped meanwhile.
     pub fn act(&self, action: Action, done: impl FnOnce(io::Result<()>) + Send + 'static) {
         let (action, sockets, far) = (self.allowed(action), self.sockets(), self.computer());
+        let shared = self.shared.clone();
         spawn("action", move || {
-            let result = action.and_then(|action| act(&sockets, action));
+            let result = action.and_then(|action| {
+                act(&sockets, action.clone())?;
+                // Docker's event about it comes later: nothing is to show what is gone.
+                shared.update(|snapshot| forget(snapshot, &action));
+                Ok(())
+            });
             done(result.map_err(|error| lost(far.as_deref(), error)));
         });
     }
@@ -1325,34 +1331,34 @@ impl Shared {
                 else {
                     return;
                 };
-                for kind in touched(&event) {
-                    if tell.send(*kind).is_err() {
+                for one in touched(&event) {
+                    if tell.send(one).is_err() {
                         return;
                     }
                 }
             }
         });
-        let mut touched = BTreeSet::from_iter(Kind::ALL.iter().copied());
+        let mut stale = Stale::all();
         loop {
-            self.read_lists(&engine, &touched)?;
+            self.read_stale(&engine, &stale)?;
             // The containers are still to be read once more, now or with what comes first.
-            touched.retain(|kind| *kind == Kind::Container);
+            stale.read();
             let mut next = told.recv_timeout(SETTLE);
             if next == Err(RecvTimeoutError::Timeout) {
-                if !touched.is_empty() {
-                    self.read_lists(&engine, &touched)?;
-                    touched.clear();
+                if !stale.is_empty() {
+                    self.read_stale(&engine, &stale)?;
+                    stale.settled();
                 }
                 next = told.recv().map_err(RecvTimeoutError::from);
             }
             let Ok(first) = next else {
                 return Ok(());
             };
-            touched.insert(first);
+            stale.add(first);
             let deadline = Instant::now() + GATHER.1;
             while Instant::now() < deadline {
                 match told.recv_timeout(GATHER.0) {
-                    Ok(kind) => touched.insert(kind),
+                    Ok(one) => stale.add(one),
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 };
@@ -1360,7 +1366,45 @@ impl Shared {
         }
     }
 
+    fn read_stale(&self, engine: &Engine, stale: &Stale) -> io::Result<()> {
+        if stale.is_few() && self.is(|snapshot| snapshot.all.containers.is_none()) {
+            self.read_containers(engine, stale)?;
+            let others = stale.lists.iter().copied();
+            let others = others.filter(|kind| *kind != Kind::Container).collect();
+            return self.read_lists(engine, &others);
+        }
+        self.read_lists(engine, &stale.lists)
+    }
+
+    /// Reads those of the containers again that something happened to. Docker takes some
+    /// milliseconds for each it tells of, which for hundreds are seconds.
+    fn read_containers(&self, engine: &Engine, stale: &Stale) -> io::Result<()> {
+        let mut new = Vec::new();
+        if !stale.containers.is_empty() {
+            let these = json!({ "id": stale.containers }).to_string();
+            let (path, all) = Kind::Container.path();
+            let query = [all, &[("filters", &*these)]].concat();
+            new = array(&engine.get(path, &query)?)
+                .iter()
+                .map(Container::read)
+                .collect();
+        }
+        self.update(|snapshot| {
+            if !snapshot.engine.is_some_and(EngineState::is_up) {
+                return false;
+            }
+            leave_projects(&mut new, &snapshot.images);
+            let now = stale.put(&snapshot.containers, new);
+            let all = &mut snapshot.all.containers;
+            replace(&mut snapshot.containers, all, Some(now))
+        });
+        Ok(())
+    }
+
     fn read_lists(&self, engine: &Engine, kinds: &BTreeSet<Kind>) -> io::Result<()> {
+        if kinds.is_empty() {
+            return Ok(());
+        }
         // At once: each is a way there and back, which may be long.
         let answers: io::Result<Vec<_>> = thread::scope(|scope| {
             let ask = |kind: Kind| {
@@ -1604,23 +1648,143 @@ impl Kind {
     }
 }
 
-/// The lists an event changes, if any. A health check alone makes three
-/// events that change none, every few seconds.
-fn touched(event: &Value) -> &'static [Kind] {
+/// What an event changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Touched {
+    List(Kind),
+    /// Only this one of the containers.
+    Container(String),
+    /// It is no more.
+    Gone(String),
+}
+
+/// What is to be read again.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Stale {
+    lists: BTreeSet<Kind>,
+    containers: BTreeSet<String>,
+    gone: BTreeSet<String>,
+    /// An image changed since all containers were read. Each has the name of its image, which
+    /// may be another one's by now.
+    images: bool,
+}
+
+impl Stale {
+    /// Of more than these the whole list is read: each makes the question longer.
+    const FEW: usize = 100;
+
+    fn all() -> Self {
+        Self {
+            lists: Kind::ALL.iter().copied().collect(),
+            ..Self::default()
+        }
+    }
+
+    fn add(&mut self, touched: Touched) {
+        match touched {
+            Touched::List(kind) => {
+                self.images |= kind == Kind::Image;
+                self.lists.insert(kind);
+            }
+            Touched::Container(id) => {
+                self.containers.insert(id);
+            }
+            Touched::Gone(id) => {
+                self.containers.remove(&id);
+                self.gone.insert(id);
+            }
+        }
+        if !self.containers.is_empty() && (self.images || self.containers.len() > Self::FEW) {
+            self.lists.insert(Kind::Container);
+        }
+    }
+
+    /// Whether the containers can be read one by one, those that there are to read.
+    fn is_few(&self) -> bool {
+        !self.lists.contains(&Kind::Container)
+            && !(self.containers.is_empty() && self.gone.is_empty())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.lists.is_empty() && self.containers.is_empty()
+    }
+
+    /// All of it was read. The containers will be once more.
+    fn read(&mut self) {
+        if self.lists.contains(&Kind::Container) {
+            self.images = false;
+        }
+        self.lists.retain(|kind| *kind == Kind::Container);
+        self.gone.clear();
+    }
+
+    /// Those were, too.
+    fn settled(&mut self) {
+        self.lists.clear();
+        self.containers.clear();
+    }
+
+    /// `before`, with what was read of these containers.
+    fn put(&self, before: &[Container], new: Vec<Container>) -> Vec<Container> {
+        let is_stale = |id: &String| self.containers.contains(id) || self.gone.contains(id);
+        let others = before.iter().filter(|one| !is_stale(&one.id)).cloned();
+        let new = new.into_iter();
+        let new = new.filter(|one| self.containers.contains(&one.id));
+        let mut now: Vec<_> = others.chain(new).collect();
+        now.sort_by_cached_key(|one| one.name.clone());
+        now
+    }
+}
+
+/// Takes what an action deleted out of the lists. False if it deleted nothing in them.
+fn forget(snapshot: &mut Snapshot, action: &Action) -> bool {
+    fn without<T: Clone>(list: &mut Arc<Vec<T>>, is_it: impl Fn(&T) -> bool) -> bool {
+        let there = list.iter().any(&is_it);
+        if there {
+            Arc::make_mut(list).retain(|one| !is_it(one));
+        }
+        there
+    }
+    match action {
+        Action::RemoveContainer(id) => without(&mut snapshot.containers, |one| one.id == *id),
+        Action::RemoveImage(names) => without(&mut snapshot.images, |one| {
+            one.tags == *names || one.tags.is_empty() && *names == [&*one.id]
+        }),
+        Action::RemoveVolume(name) => without(&mut snapshot.volumes, |one| one.name == *name),
+        Action::RemoveNetwork(name) => without(&mut snapshot.networks, |one| {
+            one.id == *name || one.name == *name
+        }),
+        _ => false,
+    }
+}
+
+/// What an event changes in the lists, if anything. A health check alone makes three
+/// events that change nothing, every few seconds.
+fn touched(event: &Value) -> Vec<Touched> {
     let kind = text(&event["Type"]);
     let action = text(&event["Action"]);
     let idle = [
         "exec_", "attach", "detach", "resize", "top", "copy", "export",
     ];
     if idle.iter().any(|prefix| action.starts_with(prefix)) {
-        return &[];
+        return Vec::new();
     }
+    let actor = &event["Actor"];
+    let container = |id: &Value| match text(id) {
+        id if id.is_empty() => Touched::List(Kind::Container),
+        id if kind == Kind::Container.name() && action == "destroy" => Touched::Gone(id),
+        id => Touched::Container(id),
+    };
     // Which networks a container is in is in the list of the containers.
     if kind == Kind::Network.name() && matches!(action.as_str(), "connect" | "disconnect") {
-        return &[Kind::Container, Kind::Network];
+        let container = container(&actor["Attributes"]["container"]);
+        return vec![container, Touched::List(Kind::Network)];
     }
-    let place = Kind::ALL.iter().position(|one| one.name() == kind);
-    place.map_or(&[], |at| &Kind::ALL[at..=at])
+    match Kind::ALL.iter().find(|one| one.name() == kind) {
+        Some(Kind::Container) => vec![container(&actor["ID"])],
+        Some(kind) => vec![Touched::List(*kind)],
+        None => Vec::new(),
+    }
 }
 
 fn details(engine: &Engine, id: &str) -> io::Result<Details> {
@@ -2169,19 +2333,114 @@ mod tests {
 
     #[test]
     fn events_touch_lists() {
-        let event = |kind: &str, action: &str| touched(&json!({ "Type": kind, "Action": action }));
-        assert_eq!(event("container", "start"), [Kind::Container]);
-        assert_eq!(
-            event("container", "health_status: healthy"),
-            [Kind::Container]
-        );
+        let event = |kind: &str, action: &str| {
+            let actor = json!({ "ID": "a", "Attributes": { "container": "b" } });
+            touched(&json!({ "Type": kind, "Action": action, "Actor": actor }))
+        };
+        let one = |id: &str| Touched::Container(id.to_owned());
+        assert_eq!(event("container", "start"), [one("a")]);
+        assert_eq!(event("container", "health_status: healthy"), [one("a")]);
+        assert_eq!(event("container", "destroy"), [Touched::Gone("a".into())]);
         assert_eq!(event("container", "exec_start: /bin/sh -c true"), []);
-        assert_eq!(event("network", "create"), [Kind::Network]);
+        assert_eq!(event("network", "create"), [Touched::List(Kind::Network)]);
         assert_eq!(
             event("network", "connect"),
-            [Kind::Container, Kind::Network]
+            [one("b"), Touched::List(Kind::Network)]
         );
+        assert_eq!(event("network", "destroy"), [Touched::List(Kind::Network)]);
         assert_eq!(event("builder", "prune"), []);
+        // Of one that does not say which, all are read.
+        let nobody = json!({ "Type": "container", "Action": "start" });
+        assert_eq!(touched(&nobody), [Touched::List(Kind::Container)]);
+    }
+
+    fn container(id: &str, name: &str, state: &str) -> Container {
+        Container::read(&json!({ "Id": id, "Names": [format!("/{name}")], "State": state }))
+    }
+
+    #[test]
+    fn only_the_containers_that_changed_are_read() {
+        let one = |id: &str| Touched::Container(id.to_owned());
+        let mut stale = Stale::all();
+        assert!(!stale.is_few());
+        stale.read();
+        assert_eq!(stale.lists, [Kind::Container].into());
+        stale.settled();
+        assert!(stale.is_empty() && !stale.is_few());
+
+        // What happened to one that is gone does not matter.
+        for touched in [one("b"), one("c"), one("d"), Touched::Gone("c".into())] {
+            stale.add(touched);
+        }
+        assert!(stale.is_few());
+        let before = ["a", "b", "c"].map(|id| container(id, id, "running"));
+        let new = vec![
+            container("d", "aa", "created"),
+            container("b", "z", "exited"),
+            // Of an engine that tells of all, whatever it is asked.
+            container("a", "a", "exited"),
+        ];
+        assert_eq!(
+            stale.put(&before, new),
+            [
+                container("a", "a", "running"),
+                container("d", "aa", "created"),
+                container("b", "z", "exited"),
+            ]
+        );
+        // They are read once more, and the one that is gone is not.
+        stale.read();
+        assert_eq!(stale.containers, ["b".into(), "d".into()].into());
+        assert!(stale.gone.is_empty() && stale.is_few());
+        stale.settled();
+        // All that is left of many is that they are gone.
+        for id in 0..1000 {
+            stale.add(Touched::Gone(id.to_string()));
+        }
+        assert!(stale.is_few());
+    }
+
+    #[test]
+    fn all_containers_are_read_where_that_is_right() {
+        let one = |id: usize| Touched::Container(id.to_string());
+        let mut stale = Stale::default();
+        (0..=Stale::FEW).for_each(|id| stale.add(one(id)));
+        assert!(!stale.is_few() && stale.lists.contains(&Kind::Container));
+
+        // An image may have lost its name to another: known with the next container.
+        let mut stale = Stale::default();
+        stale.add(Touched::List(Kind::Image));
+        assert_eq!(stale.lists, [Kind::Image].into());
+        stale.read();
+        stale.settled();
+        stale.add(one(1));
+        assert!(!stale.is_few());
+        stale.read();
+        stale.settled();
+        stale.add(one(1));
+        assert!(stale.is_few());
+    }
+
+    #[test]
+    fn what_was_deleted_shows_no_more() {
+        let image = |id: &str, tags: &[&str]| Image::read(&json!({ "Id": id, "RepoTags": tags }));
+        let mut now = Snapshot {
+            containers: Arc::new(vec![container("a", "web", "running")]),
+            images: Arc::new(vec![image("i", &["x:1", "x:2"]), image("j", &[])]),
+            ..Snapshot::default()
+        };
+        let mut deleted = |action: Action| {
+            let changed = forget(&mut now, &action);
+            (changed, now.containers.len(), now.images.len())
+        };
+        assert_eq!(deleted(Action::StopContainer("a".into())), (false, 1, 2));
+        assert_eq!(deleted(Action::RemoveContainer("b".into())), (false, 1, 2));
+        assert_eq!(deleted(Action::RemoveContainer("a".into())), (true, 0, 2));
+        // It has another name still.
+        let names = |names: &[&str]| Action::RemoveImage(names.iter().map(|&n| n.into()).collect());
+        assert_eq!(deleted(names(&["x:1"])), (false, 0, 2));
+        assert_eq!(deleted(names(&["x:1", "x:2"])), (true, 0, 1));
+        assert_eq!(deleted(names(&["j"])), (true, 0, 0));
     }
 
     #[test]
