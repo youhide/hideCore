@@ -409,7 +409,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)). *On, off and delete are there, in
       the command line and in the app's Settings, and the app has the pages Pods and Services.
       A load balancer and a node port answer on this computer's loopback, and every service with pages has
-      a name under `k8s.hidecore.localhost`, tried on Fedora only. Missing: the app's part tried on Windows.*
+      a name under `k8s.hidecore.localhost`, also while the engine is paused, tried on Fedora and an Intel Mac. The ports
+      and the app's part were tried on Windows. Missing: pausing a cluster in which nothing of the user's runs.*
 - [ ] Remote engines over SSH, in the app and through a context of their own
       ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). hideOS's computers (M10)
       need them. *It is there: add a server in Settings, choose it in the
@@ -431,8 +432,7 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] A full disk loses nothing. Below 3 GB hideCore says so, and on a Mac and on Windows the engine stands still
       while there is next to no room, and goes on by itself. *Tried on an Intel Mac: a disk got full while a
       container wrote 4.5 GB, and all of it was there in the end. Tried on a Windows computer, with eight files at once:
-      the drive kept 1.4 GB, and the files were whole. Missing there: that Linux writes at once only while there is
-      little room.*
+      the drive kept 1 GB at the least, and the files were whole.*
 - [ ] USB devices in Linux, shown in the app's Devices section
       ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md), proposed): serial ports on every Mac, and other
       devices from macOS 27 on, which runs on Apple silicon only. Cameras and sound are said not to work

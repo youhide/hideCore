@@ -71,6 +71,36 @@ request for the user's word.
   `hidecore.localhost`, and `SameSite` does not keep them apart. Two projects that do not trust
   each other belong in two browser profiles.
 
+## Kubernetes
+
+Off until the user turns it on ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)).
+
+- **Who may use the cluster can do what the user can.** A pod may ask for any shared folder (`hostPath`) and for
+  `--privileged`'s rights, as a container may. So the key to it is worth as much as Docker's socket: it is in
+  `~/.kube/config` and `~/.hidecore/kubeconfig`, which only the user can read, and counts for a year at most. A pod's own
+  account may do next to nothing in the cluster, unless a manifest gives it more. That is Kubernetes' to keep.
+- **Nothing of it is open to the network.** Its API, load balancers and node ports listen on `127.0.0.1` and `::1`
+  only, whatever a manifest says. The API answers nobody without a key.
+- **Every service with pages has a name,** which any program of this computer reaches, as it reaches a container by its
+  own, and a web page can send requests to it blindly. A network policy does not keep these out, since they come from the
+  node. The label `hidecore.http.port=none` takes one service's name away, `domains.enabled = false` all.
+- **What is meant for a service stays in the engine.** Without a rule of its own a request for the cluster's addresses would
+  go to whoever has them in the user's network. They have a route that leads nowhere instead.
+- **What it downloads** is told apart by its checksum: k3s's image by its digest, and `kubectl` from `dl.k8s.io` by its
+  SHA-256. What a manifest names comes from wherever it says.
+
+## Serial ports
+
+On a Mac, off until the user turns the section on, and then none is given until the user gives it
+([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)).
+
+- **A port that is given is open to all of the VM:** to a container that asks for it, to every privileged one, and to
+  machines for which it was chosen. No other machine sees it. Who can write to a board can put another program on it.
+- **It is known by its serial number,** and one without by where it is plugged in. Another board does not take its place
+  by itself, unless it says the same number of itself.
+- **What Linux sends is not believed:** the daemon speaks with the port alone, holds 64 KB at most each way, and hangs up on what
+  no serial adapter is ever sent. No other device of the Mac's can be asked for this way.
+
 ## On Linux
 
 There is no VM on Linux: Docker runs in a box of the user's own namespaces, without root
@@ -257,7 +287,8 @@ change that page can change the image.
 
 1. **The daemon could run out of files.** launchd gives a program 256, and it never asked for
    more: with that limit the Docker socket stopped answering at the 118th connection.
-   It now allows itself 10,240, and a machine gets at most 256 ports on the Mac.
+   It now allows itself 10,240, and a machine gets at most 256 ports on the Mac. Started by launchd, a signed
+   0.7.0 answered 600 connections that were open at once.
    The agent in the VM came next: it had the kernel's 1024, and at some 500 connections to a
    published port it took no more, or powered the VM off. It has 524,288 now, and waits when
    there is nothing left. Containers and machines may ask for as many, where they had 4096.
@@ -281,5 +312,5 @@ change that page can change the image.
 
 ## Not tried
 
-The daemon's limit as launchd really sets it, on a Mac: only a signed release has the launch
-agent. No one from outside the project has looked at any of this.
+Kubernetes' API and its services from another computer of the network, on Windows. No one from outside the project has
+looked at any of this.
