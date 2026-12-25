@@ -45,7 +45,8 @@ pub fn gather(gathered: &mut Gathered, args: &Args) -> io::Result<PathBuf> {
         ));
     }
     kernel(gathered, args)?;
-    crates::gather(gathered, &["hidecore-guest"], &[&args.target])?;
+    let ours = ["hidecore-guest", "hidecore-compositor"];
+    crates::gather(gathered, &ours, &[&args.target])?;
     let database = fs::read_to_string(args.root.join("lib/apk/db/installed"))?;
     let packages = alpine::packages(&database);
     let index = alpine::index(gathered, &args.alpine)?;
