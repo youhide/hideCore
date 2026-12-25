@@ -379,7 +379,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             #[cfg(not(target_os = "macos"))]
             let cut = false;
             match computer(&mut client, &name)? {
-                Some(_) if cut => computers::order(&mut client, &name, Order::Cut)?,
+                Some(_) if cut => computers::cut(&mut client, &name)?,
                 Some(_) => {
                     println!("{name} was told to turn off. It may ask something on its screen.");
                     computers::order(&mut client, &name, Order::TurnOff)?;

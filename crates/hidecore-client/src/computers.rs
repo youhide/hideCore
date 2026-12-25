@@ -67,6 +67,25 @@ pub fn order(client: &mut Client, name: &str, order: Order) -> io::Result<()> {
     client.done(&ClientMessage::OrderComputer { name, order })
 }
 
+/// Cuts its power, and waits until it is off, so that what comes next finds it so.
+pub fn cut(client: &mut Client, name: &str) -> io::Result<()> {
+    order(client, name, Order::Cut)?;
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let computers = client.status()?.computers;
+        if !computers
+            .iter()
+            .any(|one| one.name == name && one.now.is_some())
+        {
+            return Ok(());
+        }
+        if Instant::now() >= until {
+            return Err(io::Error::other(format!("{name} is still on")));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Changes what was chosen for it. It counts from its next start.
 pub fn choose(client: &mut Client, name: &str, choices: Choices) -> io::Result<()> {
     let name = name.to_owned();
