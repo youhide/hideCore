@@ -43,8 +43,9 @@ const AT_ONCE: usize = 8;
 
 static HOLDER: OnceLock<Holder> = OnceLock::new();
 
-/// Reading thousands of folders takes seconds, in which other containers start and other
-/// projects change. So nothing is locked meanwhile.
+/// Reading thousands of folders takes seconds, and closing them nearly one, in which other
+/// containers start and other projects change. So nothing is locked meanwhile: what is let go of
+/// is only put into `gone`, and closed when that is dropped.
 struct Holder {
     held: Mutex<Held>,
     /// One of [`Held::reading`] is done.
@@ -184,7 +185,8 @@ pub fn follow(paths: &[String]) {
 /// Lets go of what none of the containers that run mounts any more.
 pub fn keep<'a>(sources: impl Iterator<Item = &'a str>) {
     if let Some(holder) = HOLDER.get() {
-        holder.held().keep(sources);
+        let mut gone = Vec::new();
+        holder.held().keep(sources, &mut gone);
     }
 }
 
@@ -220,26 +222,30 @@ impl Holder {
         let room = held.room();
         drop(held);
         let found = find_all(path.clone(), folder, room);
+        let mut gone = Vec::new();
         let mut held = self.held();
         held.reading.retain(|one| *one != path);
-        held.put(found);
+        held.put(found, &mut gone);
+        drop(held);
         self.read.notify_all();
         Ok(())
     }
 
     fn follow(&self, paths: &[String]) {
         for path in paths.iter().map(Path::new) {
+            // Before the lock, to be dropped after it.
+            let mut gone = Vec::new();
             let mut held = self.held();
             if held.mounts.is_empty() {
                 return;
             }
-            let Some((path, folder)) = held.look(path) else {
+            let Some((path, folder)) = held.look(path, &mut gone) else {
                 continue;
             };
             let room = held.room();
             drop(held);
             let found = find_all(path, folder, room);
-            self.held().put(found);
+            self.held().put(found, &mut gone);
         }
     }
 }
@@ -295,18 +301,22 @@ impl Held {
 
     /// Holds what was found, if it is still wanted. What [`Self::look`] put there meanwhile is
     /// newer.
-    fn put(&mut self, found: Found) {
+    fn put(&mut self, found: Found, gone: &mut Vec<OwnedFd>) {
         let mut without = found.without;
-        for (path, folder) in found.folders {
+        let mut folders = found.folders.into_iter();
+        for (path, folder) in folders.by_ref() {
             if !self.is_wanted(&path) || self.folders.contains_key(&path) {
+                gone.push(folder);
                 continue;
             }
             if self.room() == 0 {
+                gone.push(folder);
                 without = Some(path);
                 break;
             }
             self.folders.insert(path, folder);
         }
+        gone.extend(folders.map(|(_, folder)| folder));
         if let Some(path) = without {
             if !self.is_full {
                 log!(
@@ -320,7 +330,7 @@ impl Held {
         }
     }
 
-    fn let_go(&mut self, path: &Path) {
+    fn let_go(&mut self, path: &Path, gone: &mut Vec<OwnedFd>) {
         let all: Vec<_> = self
             .folders
             .range(path.to_owned()..)
@@ -329,27 +339,32 @@ impl Held {
             .cloned()
             .collect();
         for path in all {
-            self.folders.remove(&path);
+            gone.extend(self.folders.remove(&path));
             self.is_full = false;
         }
     }
 
     /// Looks at a path that changed, and lets go of what is gone. Returns a folder that is to
     /// be held.
-    fn look(&mut self, path: &Path) -> Option<(PathBuf, OwnedFd)> {
+    fn look(&mut self, path: &Path, gone: &mut Vec<OwnedFd>) -> Option<(PathBuf, OwnedFd)> {
         match self.find(path, OFlags::NOFOLLOW) {
-            Ok((file, place)) => self.see(file, place),
+            Ok((file, place)) => self.see(file, place, gone),
             Err(_) => {
                 let (parent, name) = (path.parent()?, path.file_name()?);
                 let (_, parent) = self.find(parent, OFlags::empty()).ok()?;
-                self.let_go(&parent.join(name));
+                self.let_go(&parent.join(name), gone);
                 None
             }
         }
     }
 
     /// Something that changed, which may be a folder that was not there.
-    fn see(&mut self, file: OwnedFd, path: PathBuf) -> Option<(PathBuf, OwnedFd)> {
+    fn see(
+        &mut self,
+        file: OwnedFd,
+        path: PathBuf,
+        gone: &mut Vec<OwnedFd>,
+    ) -> Option<(PathBuf, OwnedFd)> {
         let identity = |file: &OwnedFd| fstat(file).map(|stat| (stat.st_dev, stat.st_ino));
         let is_folder = fstat(&file)
             .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Directory);
@@ -358,7 +373,7 @@ impl Held {
             return None;
         }
         if before.is_some() {
-            self.let_go(&path);
+            self.let_go(&path, gone);
         }
         (is_folder && self.is_wanted(&path)).then_some((path, file))
     }
@@ -371,7 +386,7 @@ impl Held {
         })
     }
 
-    fn keep<'a>(&mut self, sources: impl Iterator<Item = &'a str>) {
+    fn keep<'a>(&mut self, sources: impl Iterator<Item = &'a str>, gone: &mut Vec<OwnedFd>) {
         if self.mounts.is_empty() {
             return;
         }
@@ -387,10 +402,13 @@ impl Held {
             }
             mount.runs || mount.asked.is_some_and(|asked| asked.elapsed() < TO_START)
         });
-        let mut folders = std::mem::take(&mut self.folders);
-        folders.retain(|path, _| self.is_wanted(path));
-        self.is_full &= folders.len() >= self.most;
-        self.folders = folders;
+        let folders = std::mem::take(&mut self.folders);
+        let (wanted, others): (BTreeMap<_, _>, BTreeMap<_, _>) = folders
+            .into_iter()
+            .partition(|(path, _)| self.is_wanted(path));
+        gone.extend(others.into_values());
+        self.is_full &= wanted.len() >= self.most;
+        self.folders = wanted;
     }
 }
 
@@ -541,13 +559,17 @@ mod tests {
         let held = held(host.path(), 100);
         held.hold("/app").expect("holds");
         // It has yet to run, while others do.
-        held.held().keep(["/app-2"].into_iter());
+        held.held().keep(["/app-2"].into_iter(), &mut Vec::new());
         assert_eq!(names(&held), ["/app", "/app/src"]);
-        held.held().keep(["/app", "/app-2"].into_iter());
+        held.held()
+            .keep(["/app", "/app-2"].into_iter(), &mut Vec::new());
         held.hold("/app-2").expect("holds");
-        held.held().keep(["/app-2"].into_iter());
+        held.held().keep(["/app-2"].into_iter(), &mut Vec::new());
         assert_eq!(names(&held), ["/app-2"]);
-        held.held().keep(std::iter::empty());
+        // Not closed yet, as long as others would wait for that.
+        let mut gone = Vec::new();
+        held.held().keep(std::iter::empty(), &mut gone);
+        assert_eq!(gone.len(), 1);
         let held = held.held();
         assert!(held.folders.is_empty() && held.mounts.is_empty());
     }
@@ -584,7 +606,7 @@ mod tests {
         held.hold("/small").expect("holds");
         make(host.path(), &["small/new"]);
         held.follow(&["/small/new".into()]);
-        held.held().keep(["/small"].into_iter());
+        held.held().keep(["/small"].into_iter(), &mut Vec::new());
         assert_eq!(names(&held), ["/small", "/small/new"]);
 
         // But a second one with the same folder does.
@@ -599,7 +621,7 @@ mod tests {
             let found = find_all(path, top, 100);
             let mut now = held.held();
             now.reading.clear();
-            now.put(found);
+            now.put(found, &mut Vec::new());
             drop(now);
             held.read.notify_all();
             second.join().expect("ends").expect("holds");
