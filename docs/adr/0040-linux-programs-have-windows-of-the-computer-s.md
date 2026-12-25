@@ -111,13 +111,55 @@ On Linux and macOS the setting is there too, and on: nothing runs for it until a
   closed. It is not the app, so that closing hideCore's window closes nobody's program, and not the daemon, which
   has no screen.
 - **Between them** is a protocol of ours in a stream of
-  [ADR 0019](0019-every-stream-has-its-own-flow-control.md), so that a window that is slow to take its
-  tiles holds up nothing else. A window has at most two pictures on the way: with
-  a slow one the next picture replaces the one that waits.
+  [ADR 0019](0019-every-stream-has-its-own-flow-control.md), as said below. A window has at most two pictures on
+  the way: with a slow one the next picture replaces the one that waits.
 - **What Wayland means stays in the VM.** The Mac's side knows no Wayland, and so it stays small.
 - Pictures have the Mac's pixels: on a Retina display programs draw at twice the size.
 - The Mac's keyboard layout goes over with the keys, and ⌘ is what the user chooses, Ctrl at first, so that
   ⌘C copies.
+- **Off until it is whole.** Until then nothing of it is in the app, and no socket is there.
+
+**What Smithay costs.** The least compositor that can have these windows, with Smithay 0.7.1 and without its
+drawing, was built for the guest: one static program of 1.7 MB, 0.7 MB in the compressed system, of which all is
+94 MB. It brings ten crates that hideCore did not have, all under MIT or Apache-2.0, and `libxkbcommon`, a C library under
+MIT and licenses like it, which is linked in. The layouts of Linux (`xkeyboard-config`, 3.4 MB) are not needed: the Mac's is
+sent.
+
+**The protocol** is in the crate `hidecore-desktop`, which both sides use and which says each message exactly.
+
+- **One stream for all windows.** A message is short, 256 KB of a picture at the most, and those of several windows
+  come in turns. So a letter waits for one message of its neighbor's and not for the page, and all that is said
+  about windows comes in one order.
+- **A message** is two lengths, a head in JSON and bytes. Only pictures have bytes.
+- **The first one has the version** and comes from the Mac, with its screens and its keyboard. Both programs come from one
+  release, so another version than one's own is not spoken: each says its own, and the stream ends.
+- **Windows belong to the compositor.** A stream that is new gets all that are there, each with its whole picture. So
+  the Mac's program can crash, or be replaced by an update, and the Linux programs go on.
+
+| From the VM | |
+|---|---|
+| `window`, `gone` | A window with its machine, program, title, parent, least and largest size, and whether it draws a title bar of its own: all of it, whenever something of it changes |
+| `picture`, `parts`, `complete` | The size and scale of the next picture, the rectangles that differ, packed with LZ4 or not, and that it is whole. It says which `configure` it answers |
+| `cursor` | The pointer over a window: a name, a picture, or none |
+| `wish` | The program wants to be moved or resized by the mouse, minimized, maximized or fullscreen |
+
+| From the Mac | |
+|---|---|
+| `screens`, `keyboard` | They are others now |
+| `configure` | The size, scale and state that a window is to have |
+| `taken` | A picture is on the screen. Without it no third one comes, and the program is not asked to draw |
+| `focus`, `key` | Who gets the keys, with what is down at that moment; a key by its place, as Linux numbers it |
+| `pointer` | Where the mouse is, its buttons, and scrolling, from a wheel or a trackpad |
+| `close` | The user closes the window |
+
+- **The keyboard** is a list of keys, each with the signs that it writes alone, with Shift, with AltGr and with both, dead ones
+  among them. The compositor makes from it the layout that Linux programs read. Which key is Ctrl or AltGr is decided on the
+  Mac, which sends the code of the Linux key that is meant.
+- **The Mac believes nothing.** The crate refuses pictures and messages that are too large or that point outside, and
+  the stream ends then.
+- **Later, each with a new version:** menus, as a window with a parent and a place, whose pictures, pointer and keys are those of
+  any window; the clipboard, as what is offered, asked for and given; writing with an input method, as Japanese needs
+  it.
 
 ### 6. X11 programs
 
@@ -153,7 +195,8 @@ program as more than a window. Second, after Wayland works.
 
 - On Linux it is little to write, on Windows as well, and nothing to draw. On macOS it is a compositor, a
   protocol and a Mac program.
-- The guest's system grows by the compositor: to be measured, and nothing runs until a program opens a window.
+- The guest's system grows by the compositor, by 1 % of its compressed size at first, and nothing runs until a program
+  opens a window.
 - A program in a machine can show a window that looks like another program's. Its title says which machine it is
   from.
 - Sound is not in here. It needs a decision of its own, since a sound server's socket gives the microphone too.
