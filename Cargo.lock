@@ -3249,6 +3249,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hidecore-usb"
+version = "0.6.1"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "hidecore-wsl"
 version = "0.6.1"
 dependencies = [

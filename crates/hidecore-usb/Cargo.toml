@@ -1,0 +1,17 @@
+[package]
+name = "hidecore-usb"
+description = "A made-up USB serial adapter: what hideCore's guest sees in the place of a port of the computer's."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true
