@@ -1139,5 +1139,11 @@ mod tests {
         assert_eq!(of(false, ClusterState::On), "It is being turned off.");
         let failed = of(true, ClusterState::Failed { why });
         assert_eq!(failed, "It did not start: No room.");
+        let mut paused = Now {
+            wanted: true,
+            ..Now::default()
+        };
+        (paused.cluster.state, paused.cluster.paused) = (ClusterState::On, true);
+        assert_eq!(how(&paused), "It is paused until it is used.");
     }
 }

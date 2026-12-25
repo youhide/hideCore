@@ -142,6 +142,36 @@ An idle cluster is not idle: 13 to 14% of one processor of the cloud VM, where D
 - **One setting is not to be touched:** with the node's state told once a minute instead of the
   default, the first new pod after ten minutes waited 61 s.
 
+How it is done:
+
+- **The agent decides it,** and not the daemon: every way to the API leads through the agent or through its network.
+  Once nobody used the cluster for as long as `[idle]` `after` says, five minutes unless it is changed, it asks the cluster
+  for pods and for the eight kinds that Kubernetes itself makes pods for or runs them as. Anything else that makes pods does so
+  in a pod of its own. If something of the user's is there, it asks again a minute later, and not at all while Docker
+  says that a pod of the user's runs. With `freeze = "never"` the cluster is not paused either.
+- **What is made at that moment is not missed.** Between the question and standing still somebody could make the first
+  object. Every write is in the state's files before k3s says that it is done (8), so the agent looks at the time and
+  the size of those files before it asks and after k3s stands still. If anything was written, by whomever, the cluster goes on and
+  is asked again a second later.
+- **What waits for a time keeps it awake,** because it is an object: a CronJob, but also a job that is done until it is
+  deleted, and a deployment with no replicas. That is the rule that can be told in a sentence. An object of the
+  user's that makes no pod, such as a service, a secret or a volume that no pod has, does not.
+- **Who wakes it:** a connection to the API, from the computer or from a container; the app's pages as they are opened; a
+  service's name, and a port that nodes have for services. What stands still cannot say that somebody waits, so
+  once a second the agent asks the kernel: whether the API's port has a connection that nobody took or bytes that nobody read,
+  and whether the pods' processes are as many as they were. The last is for `docker exec` and `docker start`, whose
+  process would stand still too, and for a pod that was killed.
+- **Who keeps it awake:** a connection to the API for as long as it is open, `kubectl get --watch` too. The daemon's own
+  request that stays open (13), and that of the app's pages, say that they only look: they have it go on once, as they are
+  made, and hold nothing. The daemon does not make its own anew while the cluster is paused.
+- **It counts as nothing that runs.** The engine then does what `[idle]` says, at once if nothing else used it meanwhile, as when a
+  machine goes to sleep: by default it stops, and gives its memory back. The next request starts it and then the cluster,
+  which takes as long as after `hidecore stop`.
+- **It says so:** `hidecore status`, `hidecore kubernetes status` and Settings say "paused until it is used".
+
+One thing goes unnoticed: a container of Docker's that asks the cluster's own DNS for a name. It gets no answer while the cluster is
+paused, which has nothing of the user's to name then.
+
 While pods of the user's run, some 5% stay, beside what the pods do themselves. With all its memory k3s
 takes about 290 MB of its own, 455 to 475 MB with the pages of its program. Neither goes away when it
 is frozen, only when it is off. On the Intel Mac Activity shows 366 to 374 MB for what runs the
@@ -365,8 +395,7 @@ containers of before, and none of the cluster's. Not tried: Windows, and the pas
   the engine's own loopback. One that has another address already, or a `loadBalancerClass`, is somebody else's, and its
   status is left alone.
 - **The daemon follows the services for as long as the cluster is on,** also while no window is open. That is one
-  request that stays open, and tells when something changes. When clusters freeze (7), it may not count as one that
-  wakes them.
+  request that stays open, and tells when something changes. It neither keeps a cluster awake nor wakes one (7).
 
 Tried on Fedora 45 in the box, in a VM: load balancers and a node port answered on `localhost` over IPv4
 and IPv6, and not on the computer's address in its network. One whose port another program had, or a container then
@@ -432,13 +461,9 @@ By the rules of [ADR 0021](0021-local-domains-are-names-under-localhost.md), wit
    an `fsync` every two seconds while nothing happens.
 3. **What to do when the node's address (3) is one of the user's networks'.** It is `10.41.0.1`, and pods
    and services have `10.42.0.0/16` and `10.43.0.0/16`.
-4. **What counts as nothing of the user's** (7) was tried with an empty cluster only. The agent has to
-   learn of the first object before it freezes, and what waits for a time, such as a CronJob, keeps
-   it awake.
-5. **Images for the other architecture** in pods.
-6. **`gateway-api-crd`,** a manifest of k3s's own, fails to apply at each start. Nothing else suffers.
-
-7. **On Windows all WSL distributions share one kernel,** and most of their network. The cluster's `dummy` module
+4. **Images for the other architecture** in pods.
+5. **`gateway-api-crd`,** a manifest of k3s's own, fails to apply at each start. Nothing else suffers.
+6. **On Windows all WSL distributions share one kernel,** and most of their network. The cluster's `dummy` module
    leaves a `dummy0` there, down and without an address, until WSL ends. Where nobody loaded `br_netfilter`
    before, the first network policy does, and the bridges of other distributions may then go through their
    `iptables`. That was not tried.
@@ -457,6 +482,21 @@ By the rules of [ADR 0021](0021-local-domains-are-names-under-localhost.md), wit
   engine: that is what the route is for, and after it none did. A paused engine went on for a
   request, by a name or on a load balancer's port, which took 0.15 s; before, it closed those ports as it paused. Not tried: a Mac,
   Windows, and a computer whose own network has `10.43.0.0/16`.
+- **An empty cluster that pauses (7)** on Fedora 45, on an emulated computer that is many times slower than a real one: the
+  numbers are to be compared with each other only. All of the engine with an empty cluster and one container that does nothing
+  took 59% of one processor, and 1.3% once the cluster was paused; its memory stayed, 462 MB and 429 MB. The first answer of
+  `kubectl` took 5.0 s right after it paused, 6.0 s after one minute, 6.1 s after ten and 6.9 s after thirty, and 1.4 s
+  awake. A new pod ran after 12, 23 and 25 s, and after 15 s awake.
+- **What wakes it and keeps it awake,** there too: `kubectl`, a container that asks the API, `docker exec` and `docker kill` in one
+  of its pods, a service's name and a node port wake it. A CronJob that is not due, a deployment with no replicas and
+  `kubectl get --watch` kept it awake.
+- **A clock that jumps:** 8 hours ahead while it was paused, and once more while it was awake with a CronJob. The node stayed
+  `Ready`, new pods ran, and the CronJob went on by itself, after one try that was refused because its
+  key had run out. Not tried: a computer that really sleeps, and one paused for so long that a certificate runs out,
+  which k3s renews only when it starts.
+- **The engine stopped 14 s after the cluster paused,** with nothing else in it. `kubectl` then asks for an engine that starts:
+  it waits 10 s for each of five tries, says so for each, and gave up before the emulated computer was ready. A
+  cluster on a computer of today's answered 11 s after the engine was asked to start.
 
 ## In which order
 
@@ -464,7 +504,7 @@ Each step usable:
 
 1. On, off and delete from the command line, with the kubeconfig, the socket of 4 and the mark of 8. The
    kernel's options before it.
-2. Freezing.
+2. Freezing. *Done (7).*
 3. Services on the host's ports. *Done (13).* And by name. *Done (14).*
 4. The app's pages. *Done (12), before 3.*
 5. Linux, with the question of 9.

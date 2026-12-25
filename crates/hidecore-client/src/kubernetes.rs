@@ -148,8 +148,8 @@ fn kubectl_size() -> Option<u64> {
 pub fn while_on() -> Vec<String> {
     vec![
         format!(
-            "Kubernetes takes about {} of memory for itself, and some of the processor, also while \
-             nothing of yours runs in it.",
+            "Kubernetes takes about {} of memory for itself, and some of the processor. With \
+             nothing of yours in it, it pauses until it is used.",
             Size(MEMORY)
         ),
         format!(
@@ -229,6 +229,8 @@ pub fn before_delete(kubernetes: &Kubernetes, room: Option<Room>) -> String {
 /// How it is, in a few words.
 pub fn state(kubernetes: &Kubernetes) -> String {
     match &kubernetes.cluster.state {
+        // In the words for the engine.
+        State::On if kubernetes.cluster.paused => "paused until it is used".to_owned(),
         State::On => match kubernetes.cluster.pods {
             0 => "on, with no pods of yours".to_owned(),
             1 => "on, with one pod of yours".to_owned(),
@@ -236,7 +238,7 @@ pub fn state(kubernetes: &Kubernetes) -> String {
         },
         State::Starting => "starting".to_owned(),
         State::Failed { why } => format!("failed: {why}"),
-        State::Off if kubernetes.wanted => "starts with the engine".to_owned(),
+        State::Off if kubernetes.wanted => "off until the engine starts".to_owned(),
         State::Off => "off".to_owned(),
     }
 }

@@ -2,20 +2,22 @@
 //! it, and until then nothing of it was downloaded, runs or is on the disk.
 //!
 //! [`launch`] runs k3s in Docker's environment, [`door`] is what it has for Docker's socket,
-//! and [`clean`] takes away what it leaves in the network.
+//! [`clean`] takes away what it leaves in the network, and [`idle`] has it stand still while
+//! nobody needs it.
 
 mod clean;
 mod door;
+mod idle;
 pub mod launch;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::Ipv4Addr;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use bollard::Docker;
@@ -35,7 +37,9 @@ use tokio::net::TcpStream;
 use tokio::sync::{Mutex as Turn, watch};
 
 use crate::reaper::{Spawned, reaper, signal};
-use crate::{agent, environment, init};
+use crate::{agent, environment, init, ports};
+
+pub use idle::{Use, is_of_a_service};
 
 /// What the node is called, and its hostname.
 const NODE: &str = "hidecore";
@@ -75,6 +79,9 @@ const BROUGHT: &str = "kubernetes-images";
 
 /// How long it has to answer. Seconds are usual.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
+
+/// How long kubelet has to look at the pods that there were.
+const KUBELETS_TURN: Duration = Duration::from_secs(60);
 
 /// How often k3s is started before it counts as one that does not start. Kubernetes ends itself
 /// if it is not ready for its own work within 30 s, which a busy computer can take, and goes by
@@ -139,6 +146,9 @@ pub struct Kubernetes {
     /// Turning on, off and deleting go one after the other.
     turn: Turn<Option<Kept>>,
     state: watch::Sender<Cluster>,
+    gate: Mutex<idle::Gate>,
+    /// What runs, as Docker says.
+    running: OnceLock<watch::Receiver<ports::Running>>,
 }
 
 /// A cluster that is kept running.
@@ -151,6 +161,11 @@ struct Kept {
 impl Kubernetes {
     pub fn watch(&self) -> watch::Receiver<Cluster> {
         self.state.subscribe()
+    }
+
+    /// Goes by what runs, as Docker says.
+    pub fn follow(&self, running: watch::Receiver<ports::Running>) {
+        let _ = self.running.set(running);
     }
 
     /// Looks whether there is a cluster on the disk.
@@ -168,10 +183,12 @@ impl Kubernetes {
     }
 
     /// Turns the cluster on, or waits for one that is on its way. Gives up when `gone` says so,
-    /// and leaves one that others turned on.
+    /// and leaves one that others turned on. One that nobody used for as long as `rests`
+    /// stands still, if nothing of the user's is in it.
     pub async fn turn_on(
         self: &Arc<Self>,
         places: Vec<String>,
+        rests: Option<Duration>,
         mut tell: impl FnMut(Progress),
         gone: impl Future<Output = ()>,
     ) -> io::Result<()> {
@@ -203,7 +220,7 @@ impl Kubernetes {
             }
             let (stop, stopped) = watch::channel(false);
             let settings = clean::Settings::now();
-            let keeping = tokio::spawn(self.clone().keep(places, stopped));
+            let keeping = tokio::spawn(self.clone().keep(places, rests, stopped));
             *turn = Some(Kept {
                 stop,
                 keeping,
@@ -297,6 +314,7 @@ impl Kubernetes {
         {
             let _ = kept.stop.send(true);
         }
+        self.may_be_still(false);
         end_k3s();
     }
 
@@ -316,7 +334,12 @@ impl Kubernetes {
     }
 
     /// Keeps k3s running until it is told to stop, or does not start.
-    async fn keep(self: Arc<Self>, places: Vec<String>, mut stop: watch::Receiver<bool>) {
+    async fn keep(
+        self: Arc<Self>,
+        places: Vec<String>,
+        rests: Option<Duration>,
+        mut stop: watch::Receiver<bool>,
+    ) {
         let mut turns = STARTS;
         loop {
             let run = async {
@@ -333,17 +356,26 @@ impl Kubernetes {
                 ready?;
                 blocking(|| made_whole(&here(KEPT))).await?;
                 self.look();
+                self.may_be_still(true);
                 self.says(State::On);
                 // One that started has more turns: the engine may have started again under it.
                 turns = 5;
-                let why = (&mut k3s.ended).await.unwrap_or_default();
+                let why = tokio::select! {
+                    why = &mut k3s.ended => why.unwrap_or_default(),
+                    never = self.rest(rests) => match never {},
+                };
                 Err::<(), _>(io::Error::other(why))
             };
             let ended = tokio::select! {
                 ended = run => ended.err(),
                 () = async { drop(stop.wait_for(|stop| *stop).await) } => None,
             };
-            let _ = tokio::task::spawn_blocking(end_k3s).await;
+            let this = self.clone();
+            let end = move || {
+                this.may_be_still(false);
+                end_k3s();
+            };
+            let _ = tokio::task::spawn_blocking(end).await;
             let Some(why) = ended.map(|error| error.to_string()) else {
                 return;
             };
@@ -710,7 +742,41 @@ async fn ready() -> io::Result<()> {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }
+    // A cluster that was kept has its pods as they were when it stopped, until kubelet looked at
+    // each. Services lead to the addresses of then, which others may have by now.
+    let began = Instant::now();
+    while !pods_are_of_now().await? {
+        if began.elapsed() > KUBELETS_TURN {
+            log!("kubernetes: some of its pods are still as they were when it stopped");
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
     Ok(())
+}
+
+/// Whether every container that the cluster says is ready runs.
+async fn pods_are_of_now() -> io::Result<bool> {
+    const READY: [&str; 4] = [
+        "get",
+        "pods",
+        "-A",
+        "-o=jsonpath={.items[*].status.containerStatuses[?(@.ready==true)].containerID}",
+    ];
+    let ready = blocking(|| kubectl(&READY)).await?;
+    let running = docker()?
+        .list_containers(None::<ListContainersOptions>)
+        .await
+        .map_err(io::Error::other)?;
+    let running: HashSet<_> = running.into_iter().filter_map(|one| one.id).collect();
+    Ok(all_run(&ready, &running))
+}
+
+/// `ready` is as the cluster writes them: `docker://` and the ID.
+fn all_run(ready: &str, running: &HashSet<String>) -> bool {
+    let ids = ready.split_whitespace();
+    let mut ids = ids.map(|one| one.strip_prefix("docker://").unwrap_or(one));
+    ids.all(|id| running.contains(id))
 }
 
 fn kubectl(args: &[&str]) -> io::Result<String> {
@@ -800,8 +866,13 @@ async fn clear() {
     .await;
 }
 
+/// Where kubelet has the pods.
+fn kubepods() -> PathBuf {
+    Path::new(environment::CGROUPS).join("docker/kubepods")
+}
+
 fn remove_kubepods() -> io::Result<()> {
-    let pods = Path::new(environment::CGROUPS).join("docker/kubepods");
+    let pods = kubepods();
     environment::kill_cgroup(&pods)?;
     environment::remove_cgroup(&pods)
 }
@@ -884,6 +955,14 @@ mod tests {
         }
         let off = connect(Ipv4Addr::new(10, 43, 0, 9), 80).await.unwrap_err();
         assert_eq!(off.to_string(), "Kubernetes is off");
+    }
+
+    #[test]
+    fn a_pod_of_the_last_time_is_not_ready() {
+        let running = HashSet::from(["aa".to_owned(), "bb".to_owned()]);
+        assert!(all_run("", &running));
+        assert!(all_run("docker://bb docker://aa", &running));
+        assert!(!all_run("docker://aa docker://cc", &running));
     }
 
     #[test]

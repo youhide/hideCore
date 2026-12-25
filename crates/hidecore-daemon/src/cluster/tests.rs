@@ -389,6 +389,26 @@ async fn a_load_balancer_is_told_its_address() {
     services.wait_for(is_gone).await.unwrap();
 }
 
+/// To ask it would have it go on, by the daemon's own doing and for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_cluster_is_not_asked_for_its_services() {
+    let mut api = FakeApi::new().await;
+    let engine = api.engine.clone();
+    engine.note_kubernetes(|now| now.cluster.paused = true);
+    let cluster = Arc::new(Cluster::default());
+    tokio::spawn(ways::keep(engine.clone(), cluster.clone()));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(api.asked.try_recv().is_err());
+
+    engine.note_kubernetes(|now| now.cluster.paused = false);
+    let asked = api.asked.recv().await.unwrap();
+    assert_eq!(asked, "watch /api/v1/services");
+    // Who comes to see what runs has it go on, and is told.
+    engine.note_kubernetes(|now| now.cluster.paused = true);
+    let mut client = Client::new(&engine, &cluster);
+    client.until(|now| now.known).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_frozen_engine_goes_on_for_who_looks() {
     let api = FakeApi::new().await;
@@ -501,7 +521,7 @@ async fn a_real_cluster_says_what_is_read_here() {
     assert!(api.system && api.ports[0].port == 443 && api.kind == "ClusterIP");
     println!("{now:#?}");
 
-    let mut asks = Api::connect(&engine, &Way::to(&engine).await.unwrap())
+    let mut asks = Api::connect(&engine, &Way::to(&engine).await.unwrap(), false)
         .await
         .unwrap();
     let name = "hidecore-test";

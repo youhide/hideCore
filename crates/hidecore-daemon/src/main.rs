@@ -206,7 +206,12 @@ mod run {
         });
         let usb = Arc::new(usb::Ports::new(paths.clone(), config.usb.clone()));
         tokio::spawn(usb::keep(engine.clone(), usb.clone()));
-        let here = Arc::new(Here::new(paths.clone(), config.kubernetes.port, usb));
+        let here = Arc::new(Here::new(
+            paths.clone(),
+            config.kubernetes.port,
+            &config.idle,
+            usb,
+        ));
         tokio::spawn(control::serve(
             control_socket,
             engine.clone(),

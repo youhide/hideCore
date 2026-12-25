@@ -406,7 +406,7 @@ mod tests {
     fn nowhere() -> Here {
         let paths = Paths::for_home(std::path::Path::new("/nonexistent"));
         let usb = Arc::new(crate::usb::Ports::new(paths.clone(), Default::default()));
-        Here::new(paths, None, usb)
+        Here::new(paths, None, &Default::default(), usb)
     }
 
     /// Asks one thing on a connection of its own.

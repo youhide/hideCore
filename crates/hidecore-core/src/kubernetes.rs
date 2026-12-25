@@ -109,6 +109,9 @@ pub struct Cluster {
     pub pods: u32,
     /// There is one, whether it is on or not.
     pub kept: bool,
+    /// It is on, and stands still until it is used: nothing of the user's is in it.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// What a cluster takes on the disk, in bytes, and deleting it gives back.

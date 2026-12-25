@@ -39,6 +39,8 @@ pub struct Running {
     pub sites: Vec<Site>,
     /// The pods of the user's.
     pub pods: u32,
+    /// The containers of Kubernetes' own pods.
+    pub system: u32,
 }
 
 /// Starts watching; the receiver always holds what runs now.
@@ -126,7 +128,7 @@ async fn refresh(
     let mut mounts = BTreeSet::new();
     let mut mounted = Vec::new();
     let mut sites = Vec::new();
-    let mut pods = BTreeSet::new();
+    let (mut pods, mut system) = (BTreeSet::new(), 0);
     for summary in containers {
         let Some(id) = summary.id else { continue };
         // A container may be gone between the list and its inspection.
@@ -145,7 +147,9 @@ async fn refresh(
         };
         let created = summary.created.unwrap_or(0);
         if let Some(pod) = pod {
-            if !is_system(&label(NAMESPACE_LABEL).unwrap_or_default()) {
+            if is_system(&label(NAMESPACE_LABEL).unwrap_or_default()) {
+                system += 1;
+            } else {
                 pods.insert(pod);
             }
         } else {
@@ -186,6 +190,7 @@ async fn refresh(
         mounted,
         sites,
         pods: u32::try_from(pods.len()).unwrap_or(u32::MAX),
+        system,
     };
     running.send_if_modified(|current| {
         if *current == found {
