@@ -275,8 +275,13 @@ the Mac would: with Mousepad (GTK 3), foot, `wl-copy` and `wl-paste`. A menu, on
 button had the right pictures and places, were turned over at the end of the screen, and closed by Escape, by a click in the same
 window and in another program's, and when the keys went. Text with accents went from the Mac by the shortcut
 and by the menu, to the Mac also from a program that ended, and between programs; 3 MB went, 17 MB did not. `wl-paste`
-without the keys got nothing. The Mac's part was only compiled and checked on Linux. Menus of GTK 4 and Qt were not tried, nor
-whether macOS asks the user before hideCore may paste.
+without the keys got nothing.
+
+So were GNOME Text Editor (GTK 4) and QTerminal (Qt 6): their menus with one more in them, by the mouse and by the arrow keys, from one
+menu of the bar to the next by moving the mouse alone, and their own Paste. QTerminal and Mousepad in two containers, one
+of them without any capability, had the same, a click in one closed the menu of the other, and text went from one to the other. The image
+for ARM was started in QEMU too, with Mousepad in an Alpine machine: menus, a menu in a menu, and text in both
+directions. The Mac's part was only compiled and checked on Linux, and nobody knows yet whether macOS asks the user before hideCore may paste.
 
 ### 6. X11 programs
 
