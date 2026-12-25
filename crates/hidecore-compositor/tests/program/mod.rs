@@ -2,17 +2,23 @@
 
 #![allow(dead_code, reason = "each test uses its own part")]
 
+use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
+use wayland_client::backend::ObjectId;
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry,
-    wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
+    wl_data_source, wl_keyboard, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+    wl_subcompositor, wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
-use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::xdg::shell::client::{
+    xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
+};
 
 /// What came from the compositor.
 #[derive(Default)]
@@ -41,7 +47,32 @@ pub struct Heard {
     pub buttons: Vec<(u32, bool, u32)>,
     pub scrolled: Vec<(f64, bool)>,
     pub is_closed: bool,
-    pub popup_is_done: bool,
+    version: u32,
+    /// The keyboard's layout, each that it was given.
+    pub layouts: Vec<String>,
+    /// Menus that were closed.
+    pub done: Vec<ObjectId>,
+    /// Where each menu is to be, and how large.
+    pub places: Vec<[i32; 4]>,
+    /// The surfaces with the keys and the mouse.
+    pub keys_at: Option<ObjectId>,
+    pub mouse_at: Option<ObjectId>,
+    pub serial: u32,
+    data: Option<wl_data_device_manager::WlDataDeviceManager>,
+    pub device: Option<wl_data_device::WlDataDevice>,
+    pub offer: Option<wl_data_offer::WlDataOffer>,
+    /// Of the offers, one after the other.
+    pub kinds: Vec<String>,
+    /// What it gives if it is asked for what it copied. `None`: it takes the file and says nothing.
+    pub copies: Option<Vec<u8>>,
+    kept: Vec<OwnedFd>,
+    pub lost_clipboard: u32,
+}
+
+pub struct Menu {
+    pub surface: wl_surface::WlSurface,
+    pub shell: xdg_surface::XdgSurface,
+    pub popup: xdg_popup::XdgPopup,
 }
 
 pub struct Program {
@@ -66,6 +97,11 @@ pub struct Memory {
 
 impl Program {
     pub fn new(display: &Path) -> Self {
+        Self::knows(display, 7)
+    }
+
+    /// One that knows the seat only up to this version.
+    pub fn knows(display: &Path, version: u32) -> Self {
         let stream = UnixStream::connect(display).unwrap();
         let connection = Connection::from_socket(stream).unwrap();
         let queue = connection.new_event_queue();
@@ -75,7 +111,10 @@ impl Program {
             connection,
             queue,
             handle,
-            heard: Heard::default(),
+            heard: Heard {
+                version,
+                ..Heard::default()
+            },
         };
         program.talk();
         program
@@ -146,16 +185,73 @@ impl Program {
         }
     }
 
-    pub fn popup(&mut self, own: &Own) -> xdg_popup::XdgPopup {
+    /// Something of this size that opens down and to the right of a point, and may be put elsewhere.
+    pub fn positioner(&self, at: [i32; 2], size: [i32; 2]) -> xdg_positioner::XdgPositioner {
         let shell = self.heard.shell.as_ref().unwrap();
         let place = shell.create_positioner(&self.handle, ());
-        place.set_size(10, 10);
-        place.set_anchor_rect(0, 0, 1, 1);
+        place.set_size(size[0], size[1]);
+        place.set_anchor_rect(at[0], at[1], 1, 1);
+        place.set_anchor(xdg_positioner::Anchor::TopLeft);
+        place.set_gravity(xdg_positioner::Gravity::BottomRight);
+        let may = xdg_positioner::ConstraintAdjustment::all();
+        place.set_constraint_adjustment(may);
+        place
+    }
+
+    /// Opens a menu on a window or on another menu, and hears what comes of it.
+    pub fn menu(
+        &mut self,
+        on: &xdg_surface::XdgSurface,
+        place: &xdg_positioner::XdgPositioner,
+        grabs: bool,
+    ) -> Menu {
         let surface = self.surface();
-        let popup = shell.get_xdg_surface(&surface, &self.handle, ());
-        let popup = popup.get_popup(Some(&own.shell), &place, &self.handle, ());
+        let shell = self.heard.shell.as_ref().unwrap();
+        let shell = shell.get_xdg_surface(&surface, &self.handle, ());
+        let popup = shell.get_popup(Some(on), place, &self.handle, ());
+        if grabs {
+            popup.grab(self.heard.seat.as_ref().unwrap(), self.heard.serial);
+        }
         surface.commit();
-        popup
+        self.talk();
+        for serial in self.heard.asked.drain(..) {
+            shell.ack_configure(serial);
+        }
+        Menu {
+            surface,
+            shell,
+            popup,
+        }
+    }
+
+    pub fn is_done(&self, menu: &Menu) -> bool {
+        self.heard.done.contains(&menu.popup.id())
+    }
+
+    pub fn closes(&self, menu: &Menu) {
+        menu.popup.destroy();
+        menu.shell.destroy();
+        menu.surface.destroy();
+    }
+
+    pub fn copies(&mut self, kinds: &[&str], text: Option<&[u8]>) {
+        self.heard.copies = text.map(<[u8]>::to_vec);
+        let data = self.heard.data.as_ref().unwrap();
+        let source = data.create_data_source(&self.handle, ());
+        for kind in kinds {
+            source.offer((*kind).to_owned());
+        }
+        let device = self.heard.device.as_ref().unwrap();
+        device.set_selection(Some(&source), self.heard.serial);
+        self.connection.flush().unwrap();
+    }
+
+    /// The end that what is pasted comes out of.
+    pub fn pastes(&self, offer: &wl_data_offer::WlDataOffer, kind: &str) -> std::io::PipeReader {
+        let (from, to) = std::io::pipe().unwrap();
+        offer.receive(kind.to_owned(), to.as_fd());
+        self.connection.flush().unwrap();
+        from
     }
 
     pub fn memory(&self, size: usize) -> Memory {
@@ -232,10 +328,15 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Heard {
             "wl_shm" => heard.shm = Some(registry.bind(name, 1, handle, ())),
             "xdg_wm_base" => heard.shell = Some(registry.bind(name, 5, handle, ())),
             "wl_seat" => {
-                let seat: wl_seat::WlSeat = registry.bind(name, 7, handle, ());
+                let seat: wl_seat::WlSeat = registry.bind(name, heard.version, handle, ());
                 seat.get_keyboard(handle, ());
                 seat.get_pointer(handle, ());
                 heard.seat = Some(seat);
+                heard.has_data(handle);
+            }
+            "wl_data_device_manager" => {
+                heard.data = Some(registry.bind(name, 3, handle, ()));
+                heard.has_data(handle);
             }
             _ => {}
         }
@@ -263,7 +364,90 @@ macro_rules! hears {
 
 hears!(wl_callback::WlCallback, wl_callback::Event::Done { .. }, heard => heard.frames += 1);
 hears!(xdg_surface::XdgSurface, xdg_surface::Event::Configure { serial }, heard => heard.asked.push(serial));
-hears!(xdg_popup::XdgPopup, xdg_popup::Event::PopupDone, heard => heard.popup_is_done = true);
+impl Heard {
+    fn has_data(&mut self, handle: &QueueHandle<Self>) {
+        if let (Some(data), Some(seat)) = (&self.data, &self.seat) {
+            self.device = Some(data.get_data_device(seat, handle, ()));
+        }
+    }
+}
+
+impl Dispatch<xdg_popup::XdgPopup, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        popup: &xdg_popup::XdgPopup,
+        event: xdg_popup::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            xdg_popup::Event::PopupDone => heard.done.push(popup.id()),
+            xdg_popup::Event::Configure {
+                x,
+                y,
+                width,
+                height,
+            } => heard.places.push([x, y, width, height]),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_data_device::WlDataDevice, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &wl_data_device::WlDataDevice,
+        event: wl_data_device::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_device::Event::DataOffer { .. } => heard.kinds.clear(),
+            wl_data_device::Event::Selection { id } => heard.offer = id,
+            _ => {}
+        }
+    }
+
+    wayland_client::event_created_child!(Heard, wl_data_device::WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (wl_data_offer::WlDataOffer, ()),
+    ]);
+}
+
+impl Dispatch<wl_data_source::WlDataSource, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &wl_data_source::WlDataSource,
+        event: wl_data_source::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Send { fd, .. } => match heard.copies.clone() {
+                Some(text) => {
+                    // As a program does that has more to do.
+                    std::thread::spawn(move || {
+                        let _ = std::fs::File::from(fd).write_all(&text);
+                    });
+                }
+                None => heard.kept.push(fd),
+            },
+            wl_data_source::Event::Cancelled => heard.lost_clipboard += 1,
+            _ => {}
+        }
+    }
+}
+
+/// All that comes out of it.
+pub fn all_of(mut from: std::io::PipeReader) -> String {
+    let mut text = String::new();
+    from.read_to_string(&mut text).unwrap();
+    text
+}
+
+hears!(wl_data_offer::WlDataOffer, wl_data_offer::Event::Offer { mime_type }, heard => heard.kinds.push(mime_type));
 hears!(wl_surface::WlSurface, wl_surface::Event::PreferredBufferScale { factor }, heard => heard.scale = factor);
 
 impl Dispatch<wl_buffer::WlBuffer, ()> for Heard {
@@ -332,12 +516,28 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Heard {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            wl_keyboard::Event::Enter { keys, .. } => {
+            wl_keyboard::Event::Keymap { fd, size, .. } => {
+                let mut layout = vec![0; size as usize];
+                let file = std::fs::File::from(fd);
+                file.read_exact_at(&mut layout, 0).unwrap();
+                let layout = String::from_utf8(layout).unwrap();
+                heard.layouts.push(layout);
+            }
+            wl_keyboard::Event::Enter {
+                keys,
+                surface,
+                serial,
+            } => {
+                heard.keys_at = Some(surface.id());
+                heard.serial = serial;
                 let keys = keys.as_chunks::<4>().0.iter();
                 heard.held = keys.map(|key| u32::from_ne_bytes(*key)).collect();
                 heard.has_focus = true;
             }
-            wl_keyboard::Event::Leave { .. } => heard.has_focus = false,
+            wl_keyboard::Event::Leave { .. } => {
+                heard.has_focus = false;
+                heard.keys_at = None;
+            }
             wl_keyboard::Event::Key { key, state, .. } => {
                 let down = state == WEnum::Value(wl_keyboard::KeyState::Pressed);
                 heard.keys.push((key, down));
@@ -361,6 +561,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wl_pointer::Event::Enter { surface, .. } = &event {
+            heard.mouse_at = Some(surface.id());
+        }
         match event {
             wl_pointer::Event::Enter {
                 surface_x,
@@ -372,7 +575,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Heard {
                 surface_y,
                 ..
             } => heard.at = Some((surface_x, surface_y)),
-            wl_pointer::Event::Leave { .. } => heard.at = None,
+            wl_pointer::Event::Leave { .. } => {
+                heard.at = None;
+                heard.mouse_at = None;
+            }
             wl_pointer::Event::Button {
                 serial,
                 button,
@@ -380,6 +586,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Heard {
                 ..
             } => {
                 let down = state == WEnum::Value(wl_pointer::ButtonState::Pressed);
+                heard.serial = serial;
                 heard.buttons.push((button, down, serial));
             }
             wl_pointer::Event::Axis { axis, value, .. } => {
@@ -397,6 +604,7 @@ delegate_noop!(Heard: ignore wl_shm::WlShm);
 delegate_noop!(Heard: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Heard: ignore wl_region::WlRegion);
 delegate_noop!(Heard: ignore wl_seat::WlSeat);
+delegate_noop!(Heard: ignore wl_data_device_manager::WlDataDeviceManager);
 delegate_noop!(Heard: ignore wayland_protocols::xdg::shell::client::xdg_positioner::XdgPositioner);
 
 impl Dispatch<wl_subsurface::WlSubsurface, wl_surface::WlSurface> for Heard {

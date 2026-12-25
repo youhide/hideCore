@@ -29,6 +29,8 @@ pub enum FromGuest {
         opaque: bool,
         /// The last [`FromScreen::Configure`] that the program knew as it drew this. 0: none.
         answers: u64,
+        /// Where a [menu](Window::is_menu) is with this picture. No other window says so.
+        place: Option<Place>,
     },
     /// Pieces of the picture that has begun. The bytes of all of them follow the head, in this order.
     Parts { window: u32, parts: Vec<Part> },
@@ -38,6 +40,19 @@ pub enum FromGuest {
     Cursor { window: u32, cursor: Cursor },
     /// The program asks for something that is the computer's to do.
     Wish { window: u32, wish: Wish },
+    /// The next bytes of a text that a program copied. They follow the head.
+    Copied {
+        /// Counts up. Of a text that never ends, because another one came, nothing is to be kept.
+        number: u64,
+        /// All of it is here.
+        last: bool,
+    },
+    /// A program copied a text that is too long, or that it did not give. The computer's clipboard
+    /// stays as it is, and the user is to know it.
+    NotCopied,
+    /// A program pastes what [`FromScreen::Clipboard`] said is there. The answer is
+    /// [`FromScreen::Pasted`] with this number.
+    Paste { number: u64 },
 }
 
 /// What the screen's side says.
@@ -92,8 +107,17 @@ pub enum FromScreen {
         pointer: Pointer,
         time: u32,
     },
-    /// The user closes the window. The program may ask back, or not do it.
+    /// The user closes the window. The program may ask back, or not do it. A menu is gone with this,
+    /// and those that were opened from it.
     Close { window: u32 },
+    /// Where the screen that this window is on has room for its menus. Never of a menu itself.
+    Room { window: u32, room: Room },
+    /// Something else is in the computer's clipboard than before, and no program put it there. Only
+    /// whether it is a text is said: the text itself waits for a [`FromGuest::Paste`].
+    Clipboard { has_text: bool },
+    /// The next bytes of the text that a program pastes. They follow the head. Without any, and the
+    /// last ones: it gets nothing.
+    Pasted { number: u64, last: bool },
 }
 
 /// A window of a program's.
@@ -107,6 +131,11 @@ pub struct Window {
     pub title: String,
     /// It belongs to this other one, as a dialog does, and stays before it.
     pub parent: Option<u32>,
+    /// It is open for a short while, as a menu is, a list to choose from, or a hint, and lies on its
+    /// `parent`, which it always has. That may be a menu too. It has no title and no bar, and no
+    /// focus of its own: keys are said to go to the window that all of it was opened from, and the
+    /// compositor knows which menu they are for.
+    pub is_menu: bool,
     /// The program draws its own title bar, with buttons. Else the computer has to.
     pub has_own_bar: bool,
     /// The program does not want to be smaller or larger than this.
@@ -117,6 +146,23 @@ pub struct Window {
 /// In points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Where a menu's top left is, in points from that of its parent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// What a menu may cover of a screen, in points from the window's top left: so its own is mostly less
+/// than nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Room {
+    pub x: i32,
+    pub y: i32,
     pub width: u32,
     pub height: u32,
 }

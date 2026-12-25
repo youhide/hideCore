@@ -23,6 +23,14 @@
 //! that were not taken; what the program draws meanwhile goes into the next one. It is also how
 //! programs learn when to draw again: one whose window nobody sees gets no `Taken`, and rests.
 //!
+//! **Menus** are windows with a parent and a place. The compositor chooses the place, as the program
+//! wants it and so that the menu is within the [`FromScreen::Room`] of the window. It closes them when
+//! the user clicks into another program's window or the focus goes. What it does not see, such as a click
+//! on a title bar, the screen's side says with [`FromScreen::Close`].
+//!
+//! **The clipboard** is for text. What a program copies goes to the computer's at once. What is in the
+//! computer's stays there until a program with the focus asks for it. Neither side writes any of it to a log.
+//!
 //! **Races.** Both sides speak at any time. What names a window that is gone, or that is not known
 //! yet, is passed over.
 //!
@@ -41,12 +49,12 @@ pub mod wire;
 
 pub use keyboard::{Key, Keyboard, Sign};
 pub use message::{
-    Button, Cursor, Edge, FromGuest, FromScreen, Held, Locks, Part, Pointer, Screen, Size, Window,
-    Wish,
+    Button, Cursor, Edge, FromGuest, FromScreen, Held, Locks, Part, Place, Pointer, Room, Screen,
+    Size, Window, Wish,
 };
 
 /// Of all that is said here. Raised with every change, for no two versions speak to each other.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Pictures of one window that may be on their way: complete, and not taken yet.
 pub const ON_THE_WAY: usize = 2;
@@ -63,3 +71,9 @@ pub const PIXELS: u32 = 40 << 20;
 /// The longest text of a program's, in bytes: a title, a name. The compositor cuts longer ones,
 /// and takes control characters out.
 pub const TEXT: usize = 1024;
+
+/// The longest text that is copied from one side to the other, in bytes. Of a longer one nothing is.
+pub const CLIPBOARD: usize = 16 << 20;
+
+/// How far a menu may be from its parent, in points.
+pub const FAR: i32 = 1 << 16;

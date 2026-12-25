@@ -5,12 +5,14 @@ use std::time::Instant;
 
 use hidecore_desktop::picture::{self, PIXEL};
 use hidecore_desktop::wire::{self, BYTES};
-use hidecore_desktop::{Cursor, FromGuest, ON_THE_WAY, PIXELS, SIDE, Window as Facts, Wish};
+use hidecore_desktop::{
+    Cursor, FromGuest, ON_THE_WAY, PIXELS, Place, Room, SIDE, Window as Facts, Wish,
+};
 use smithay::reexports::wayland_server::protocol::wl_callback::WlCallback;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::Serial;
 use smithay::wayland::compositor::with_states;
-use smithay::wayland::shell::xdg::ToplevelSurface;
+use smithay::wayland::shell::xdg::{PopupSurface, ToplevelSurface};
 
 use crate::limits::Share;
 use crate::rect::Rect;
@@ -41,6 +43,25 @@ pub struct Layout {
     pub origin: (i32, i32),
     pub pieces: Vec<Piece>,
     pub opaque: bool,
+    /// Only of a menu.
+    pub place: Option<Place>,
+}
+
+/// What all of a picture has besides its pixels.
+#[derive(Clone, Copy, PartialEq)]
+struct Whole {
+    width: i32,
+    height: i32,
+    scale: i32,
+    opaque: bool,
+    place: Option<Place>,
+}
+
+/// What the program has made of a surface.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Role {
+    Window(ToplevelSurface),
+    Menu(PopupSurface),
 }
 
 /// A picture that is on its way to the screen: what is left of it.
@@ -75,8 +96,14 @@ impl New {
 }
 
 pub struct Window {
-    pub toplevel: ToplevelSurface,
+    pub role: Role,
     pub facts: Facts,
+    /// What its menus may cover, once the screen has said it.
+    pub room: Option<Room>,
+    /// Pixels for each point of the screen that it is on.
+    pub scale: i32,
+    /// A menu that the user closed. Its program is to let go of it, and nobody sees it anymore.
+    pub is_dismissed: bool,
     /// The program has said all that it says of a window before it draws.
     pub is_ready: bool,
     /// The screen knows the facts as they are.
@@ -99,7 +126,7 @@ pub struct Window {
     canvas: Vec<u8>,
     /// For the canvas of this layout, or a larger one.
     pub share: Option<[Share; 2]>,
-    has: Option<(i32, i32, i32, bool)>,
+    has: Option<Whole>,
     sending: Option<Sending>,
     number: u64,
     /// Pictures that are complete and not on the screen yet.
@@ -113,10 +140,13 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn new(toplevel: ToplevelSurface, facts: Facts) -> Self {
+    pub fn new(role: Role, facts: Facts) -> Self {
         Self {
-            toplevel,
+            role,
             facts,
+            room: None,
+            scale: 1,
+            is_dismissed: false,
             is_ready: false,
             told: false,
             known: false,
@@ -141,7 +171,24 @@ impl Window {
     }
 
     pub fn surface(&self) -> &WlSurface {
-        self.toplevel.wl_surface()
+        match &self.role {
+            Role::Window(toplevel) => toplevel.wl_surface(),
+            Role::Menu(popup) => popup.wl_surface(),
+        }
+    }
+
+    pub fn toplevel(&self) -> Option<&ToplevelSurface> {
+        match &self.role {
+            Role::Window(toplevel) => Some(toplevel),
+            Role::Menu(_) => None,
+        }
+    }
+
+    pub fn popup(&self) -> Option<&PopupSurface> {
+        match &self.role {
+            Role::Window(_) => None,
+            Role::Menu(popup) => Some(popup),
+        }
     }
 
     pub fn is_shown(&self) -> bool {
@@ -239,15 +286,23 @@ impl Window {
             height,
             scale,
             opaque,
+            place,
             ..
         } = self.layout;
-        let has = Some((width, height, scale, opaque));
+        let has = Some(Whole {
+            width,
+            height,
+            scale,
+            opaque,
+            place,
+        });
         let is_dirty = self.dirty.contains(&true);
         let same = self.has == has && self.answered == self.answers;
         if !is_dirty && same {
             return !self.callbacks.is_empty();
         }
-        let whole = self.has.is_none_or(|had| (had.0, had.1) != (width, height));
+        let is_other = |had: Whole| (had.width, had.height) != (width, height);
+        let whole = self.has.is_none_or(is_other);
         if whole {
             self.canvas = vec![0; long(width) * long(height) * PIXEL];
             self.dirty.fill(true);
@@ -358,7 +413,13 @@ impl Window {
             return Vec::new();
         };
         let (window, number) = (self.facts.window, self.number);
-        let (width, height, scale, opaque) = self.has.expect("a picture has begun");
+        let Whole {
+            width,
+            height,
+            scale,
+            opaque,
+            place,
+        } = self.has.expect("a picture has begun");
         if !std::mem::replace(&mut sending.begun, true) {
             let picture = FromGuest::Picture {
                 window,
@@ -368,6 +429,7 @@ impl Window {
                 scale: short(scale),
                 opaque,
                 answers: self.answered,
+                place,
             };
             wire::encode(&picture, &[], out);
         }
@@ -463,6 +525,7 @@ pub fn layout(surface: &WlSurface, geometry: Option<Rect>) -> Layout {
         pieces: surface::pieces(surface, origin, scale),
         opaque: covers.and(geometry) == geometry
             && with_states(surface, |data| surface::is_opaque(data, geometry)),
+        place: None,
     }
 }
 

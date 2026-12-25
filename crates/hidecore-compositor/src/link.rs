@@ -18,7 +18,6 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::Sta
 use smithay::utils::SERIAL_COUNTER;
 
 use crate::app::{App, scale, states};
-use crate::surface;
 use crate::window::Window;
 use crate::xkb;
 
@@ -70,14 +69,18 @@ impl Link {
             loop {
                 let message = self.came.take::<FromScreen>();
                 match message.map_err(|error| error.to_string())? {
-                    Some((message, _)) => self.heard(app, message)?,
+                    Some((message, bytes)) => {
+                        // Mostly there are none.
+                        let bytes = bytes.to_vec();
+                        self.heard(app, message, &bytes)?;
+                    }
                     None => break,
                 }
             }
         }
     }
 
-    fn heard(&mut self, app: &mut App, message: FromScreen) -> Result<(), String> {
+    fn heard(&mut self, app: &mut App, message: FromScreen, bytes: &[u8]) -> Result<(), String> {
         match (self.is_open, message) {
             (
                 false,
@@ -101,7 +104,7 @@ impl Link {
                 Ok(())
             }
             (false, _) => Err("it did not say what it is".to_owned()),
-            (true, message) => hear(app, message),
+            (true, message) => hear(app, message, bytes),
         }
     }
 
@@ -163,6 +166,7 @@ impl Link {
                 wire::encode(&cursor, &bytes, &mut self.out);
             }
         }
+        app.clipboard.next(&mut self.out);
         let mut later = Vec::new();
         for window in app.windows.iter_mut().filter(|window| window.known) {
             if window.begin() {
@@ -191,7 +195,7 @@ impl Link {
 
 fn has_news(app: &mut App) -> bool {
     let mut later = Vec::new();
-    let mut has = !app.gone.is_empty();
+    let mut has = !app.gone.is_empty() || app.clipboard.has_news();
     for window in app.windows.iter_mut().filter(|window| window.is_ready) {
         has |= !window.told || !window.wishes.is_empty() || window.cursor.is_some();
         if window.known {
@@ -208,13 +212,19 @@ fn has_news(app: &mut App) -> bool {
 fn set_keyboard(app: &mut App, keyboard: &Keyboard) -> Result<(), String> {
     let handle = app.seat.get_keyboard().expect("it has one");
     let number = |number: u32| i32::try_from(number.min(10_000)).expect("short");
-    handle.change_repeat_info(number(keyboard.rate), number(keyboard.delay));
+    let (rate, delay) = (number(keyboard.rate), number(keyboard.delay));
+    handle.change_repeat_info(rate, delay);
     let layout = xkb::layout(keyboard);
-    let set = handle.set_keymap_from_string(app, layout);
-    set.map_err(|error| format!("the keyboard's layout: {error}"))
+    let failed = |error: &dyn std::fmt::Display| format!("the keyboard's layout: {error}");
+    let set = handle.set_keymap_from_string(app, layout.clone());
+    set.map_err(|error| failed(&error))?;
+    let has = app.old.has(&layout, (rate, delay));
+    has.map_err(|error| failed(&error))?;
+    app.tell_held();
+    Ok(())
 }
 
-fn hear(app: &mut App, message: FromScreen) -> Result<(), String> {
+fn hear(app: &mut App, message: FromScreen, bytes: &[u8]) -> Result<(), String> {
     match message {
         FromScreen::Hello { .. } => return Err("it said twice what it is".to_owned()),
         FromScreen::Screens { screens } => {
@@ -237,7 +247,13 @@ fn hear(app: &mut App, message: FromScreen) -> Result<(), String> {
             let Some(window) = app.window(window) else {
                 return Ok(());
             };
-            let toplevel = window.toplevel.clone();
+            // Where a menu is and how large is not the screen's to say.
+            let Some(toplevel) = window.toplevel().cloned() else {
+                window.ask(None, number);
+                let surface = window.surface().clone();
+                app.show_scale(&surface, scale(pixels));
+                return Ok(());
+            };
             let wanted = [
                 (State::Activated, active),
                 (State::Maximized, maximized),
@@ -259,11 +275,14 @@ fn hear(app: &mut App, message: FromScreen) -> Result<(), String> {
             pointer,
             time,
         } => point(app, window, pointer, time),
-        FromScreen::Close { window } => {
-            if let Some(window) = app.window(window) {
-                window.toplevel.send_close();
-            }
-        }
+        FromScreen::Close { window } => match app.window(window).map(|window| window.toplevel()) {
+            Some(Some(toplevel)) => toplevel.send_close(),
+            Some(None) => app.dismiss(window),
+            None => {}
+        },
+        FromScreen::Room { window, room } => app.has_room(window, room),
+        FromScreen::Clipboard { has_text } => app.has_clipboard(has_text),
+        FromScreen::Pasted { number, last } => app.clipboard.came(number, bytes, last)?,
     }
     Ok(())
 }
@@ -290,8 +309,13 @@ fn key(app: &mut App, code: u32, down: bool, time: u32) {
 
 pub fn focus(app: &mut App, window: Option<u32>, held: Held) {
     let keyboard = app.seat.get_keyboard().expect("it has one");
-    let surface =
-        window.and_then(|window| app.window(window).map(|window| window.surface().clone()));
+    // A menu stays open as long as the window that it was opened from has the focus.
+    if let Some(menu) = app.menus.last().copied()
+        && app.root(menu) != window
+    {
+        app.closes_menus();
+    }
+    app.focused = None;
     // Whoever had it hears that it is gone, and nothing of the keys.
     keyboard.set_focus(app, None, SERIAL_COUNTER.next_serial());
     let time = app.now();
@@ -307,9 +331,8 @@ pub fn focus(app: &mut App, window: Option<u32>, held: Held) {
     for code in held.keys {
         key(app, code, true, time);
     }
-    if surface.is_some() {
-        keyboard.set_focus(app, surface, SERIAL_COUNTER.next_serial());
-    }
+    app.focused = window;
+    app.direct_keys();
 }
 
 fn point(app: &mut App, number: u32, said: Pointer, time: u32) {
@@ -322,20 +345,12 @@ fn point(app: &mut App, number: u32, said: Pointer, time: u32) {
         Pointer::At { x, y } => {
             // JSON has no numbers without an end, but large ones.
             let (x, y) = (x.clamp(-1e6, 1e6), y.clamp(-1e6, 1e6));
-            let Some(window) = app.window(number) else {
+            if app.window(number).is_none() {
                 return;
-            };
-            let found = surface::hit(window.surface(), window.layout.origin, (x, y));
+            }
             let is_new = app.over != Some(number);
             app.over = Some(number);
-            let focus = found
-                .map(|(surface, (left, top))| (surface, (f64::from(left), f64::from(top)).into()));
-            let event = MotionEvent {
-                location: (x, y).into(),
-                serial,
-                time,
-            };
-            pointer.motion(app, focus, &event);
+            app.moves(number, (x, y), time);
             if is_new {
                 app.show_cursor();
             }
@@ -370,6 +385,9 @@ fn point(app: &mut App, number: u32, said: Pointer, time: u32) {
                 button,
                 state,
             };
+            if down {
+                app.is_pressed(time);
+            }
             pointer.button(app, &event);
         }
         Pointer::Scroll { x, y, fine } => {
@@ -409,6 +427,12 @@ pub fn closed(app: &mut App) {
         let time = app.now();
         point(app, over, Pointer::Left, time);
     }
+    // None that is left open would be of any use to who comes next.
+    let menus = app.windows.iter().filter(|window| window.facts.is_menu);
+    for menu in menus.map(|menu| menu.facts.window).collect::<Vec<_>>() {
+        app.dismiss(menu);
+    }
+    app.clipboard.forget_screen();
     app.gone.clear();
     let callbacks: Vec<_> = app
         .windows

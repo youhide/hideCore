@@ -9,7 +9,7 @@ publish.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 hidecore-desktop = { path = "../hidecore-desktop" }
-rustix = { workspace = true, features = ["event", "fs", "net", "process", "stdio", "system", "thread", "time"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "pipe", "process", "stdio", "system", "thread", "time"] }
 serde_json.workspace = true
 smithay = { version = "0.7.1", default-features = false, features = ["wayland_frontend"] }
 

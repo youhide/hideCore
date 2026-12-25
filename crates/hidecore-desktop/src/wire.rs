@@ -159,7 +159,7 @@ mod tests {
         };
         assert_eq!(
             json(&hello),
-            r#"{"type":"hello","version":1,"screens":[{"size":{"width":1440,"height":875},"scale":2,"rate":60}],"keyboard":{"keys":[{"code":18,"signs":[{"writes":"e"},{"writes":"E"},{"dead":"´"},null],"caps":true}],"delay":500,"rate":30}}"#
+            r#"{"type":"hello","version":2,"screens":[{"size":{"width":1440,"height":875},"scale":2,"rate":60}],"keyboard":{"keys":[{"code":18,"signs":[{"writes":"e"},{"writes":"E"},{"dead":"´"},null],"caps":true}],"delay":500,"rate":30}}"#
         );
         let at = FromScreen::Pointer {
             window: 1,

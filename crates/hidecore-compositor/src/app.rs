@@ -1,5 +1,6 @@
 //! The state of it all, and what programs ask of it.
 
+use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -32,10 +33,9 @@ use smithay::wayland::compositor::{
 };
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
-use smithay::wayland::selection::SelectionHandler;
+use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
 use smithay::wayland::selection::data_device::{
     ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
-    set_data_device_focus,
 };
 use smithay::wayland::shell::xdg::decoration::{XdgDecorationHandler, XdgDecorationState};
 use smithay::wayland::shell::xdg::{
@@ -45,13 +45,15 @@ use smithay::wayland::shell::xdg::{
 use smithay::wayland::tablet_manager::TabletSeatHandler;
 use smithay::{
     delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_output,
-    delegate_seat, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_xdg_decoration, delegate_xdg_shell,
 };
 
+use crate::clipboard::{Clipboard, Offer};
+use crate::keys::{Focus, Old};
 use crate::limits::{OWN_WINDOWS, Room, Taken, throw_out};
 use crate::surface;
-use crate::window::{self, Window};
-use crate::xkb;
+use crate::window::{self, Role, Window};
+use crate::{menu, xkb};
 
 pub struct App {
     pub display: DisplayHandle,
@@ -68,6 +70,14 @@ pub struct App {
     pub gone: Vec<u32>,
     /// The window that the pointer is in.
     pub over: Option<u32>,
+    /// Where it was last, from which window's top left.
+    pub last_at: Option<(u32, (f64, f64))>,
+    /// The window that the screen says the keys go to. If a menu is open they go to that.
+    pub focused: Option<u32>,
+    /// The menus that have the keys and the mouse until they are closed, each opened from the one before.
+    pub menus: Vec<u32>,
+    pub clipboard: Clipboard,
+    pub old: Old,
     cursor: CursorImageStatus,
     /// Programs that drew something nobody can see a difference of: they may go on when the screen
     /// would have shown a picture.
@@ -142,6 +152,11 @@ impl App {
             last: 0,
             gone: Vec::new(),
             over: None,
+            last_at: None,
+            focused: None,
+            menus: Vec::new(),
+            clipboard: Clipboard::default(),
+            old: Old::default(),
             cursor: CursorImageStatus::default_named(),
             waiting: Vec::new(),
             tick: None,
@@ -165,7 +180,7 @@ impl App {
         windows.find(|window| window.facts.window == number)
     }
 
-    fn window_of(&mut self, surface: &WlSurface) -> Option<&mut Window> {
+    pub fn window_of(&mut self, surface: &WlSurface) -> Option<&mut Window> {
         let mut windows = self.windows.iter_mut();
         windows.find(|window| window.surface() == surface)
     }
@@ -234,13 +249,17 @@ impl App {
             .screens
             .first()
             .map_or(1, |(_, _, screen)| scale(screen.scale));
-        for window in &self.windows {
-            self.show_scale(window.surface(), first);
+        let surfaces = self.windows.iter().map(|window| window.surface().clone());
+        for surface in surfaces.collect::<Vec<_>>() {
+            self.show_scale(&surface, first);
         }
     }
 
     /// Tells the program for how many pixels a point it has to draw.
-    pub fn show_scale(&self, surface: &WlSurface, wanted: i32) {
+    pub fn show_scale(&mut self, surface: &WlSurface, wanted: i32) {
+        if let Some(window) = self.window_of(surface) {
+            window.scale = wanted;
+        }
         with_surface_tree_downward(
             surface,
             (),
@@ -262,10 +281,41 @@ impl App {
         }
     }
 
+    /// `false`: there are too many already.
+    fn has_new(&mut self, role: Role) -> bool {
+        let mut window = Window::new(
+            role,
+            Facts {
+                window: self.last + 1,
+                machine: None,
+                program: String::new(),
+                title: String::new(),
+                parent: None,
+                is_menu: false,
+                has_own_bar: true,
+                least: None,
+                most: None,
+            },
+        );
+        let client = window.surface().client();
+        let own = self.windows.iter();
+        let own = own.filter(|window| window.surface().client() == client);
+        if self.windows.len() >= WINDOWS || own.count() >= OWN_WINDOWS {
+            return false;
+        }
+        let program = client.as_ref().and_then(Client::get_data::<Program>);
+        window.facts.machine = program.and_then(|program| program.machine.clone());
+        self.last += 1;
+        self.windows.push(window);
+        true
+    }
+
     /// The window is not there anymore, though its program may show it again: as a new one.
-    fn end(&mut self, position: usize) {
+    pub fn end(&mut self, position: usize) {
+        let number = self.windows[position].facts.window;
+        self.closes_menus_of(number);
+        self.leaves(position);
         let window = &mut self.windows[position];
-        let number = window.facts.window;
         let known = window.known;
         let mut callbacks = window.forget_screen();
         callbacks.append(&mut window.callbacks);
@@ -273,6 +323,7 @@ impl App {
         window.wishes.clear();
         window.layout = window::Layout::default();
         window.is_ready = false;
+        window.room = None;
         window.share = None;
         window.facts.window = self.last + 1;
         if known {
@@ -283,6 +334,10 @@ impl App {
             self.over = None;
         }
         self.draw_on_later(callbacks);
+        if self.menus.contains(&number) {
+            self.menus.retain(|menu| *menu != number);
+            self.direct_keys();
+        }
     }
 
     /// Notes how the pointer looks, for the window that it is in.
@@ -490,25 +545,41 @@ impl CompositorHandler for App {
             self.draw_on_later(news.callbacks);
             return;
         };
-        let toplevel = self.windows[position].toplevel.clone();
-        self.learn(&toplevel);
-        if !toplevel.is_initial_configure_sent() {
-            let screen = self.screens.first().map(|(_, _, screen)| *screen);
-            if let Some(screen) = screen {
-                let bounds = (points(screen.size.width), points(screen.size.height));
-                toplevel.with_pending_state(|state| state.bounds = Some(bounds.into()));
-                self.show_scale(&root, scale(screen.scale));
+        if self.windows[position].is_dismissed {
+            self.draw_on_later(news.callbacks);
+            return;
+        }
+        match self.windows[position].role.clone() {
+            Role::Window(toplevel) => {
+                self.learn(&toplevel);
+                if !toplevel.is_initial_configure_sent() {
+                    let screen = self.screens.first().map(|(_, _, screen)| *screen);
+                    if let Some(screen) = screen {
+                        let bounds = (points(screen.size.width), points(screen.size.height));
+                        toplevel.with_pending_state(|state| state.bounds = Some(bounds.into()));
+                        self.show_scale(&root, scale(screen.scale));
+                    }
+                    toplevel.send_configure();
+                    self.windows[position].is_ready = true;
+                }
             }
-            toplevel.send_configure();
-            self.windows[position].is_ready = true;
+            Role::Menu(popup) if !popup.is_initial_configure_sent() => {
+                self.opens(position, &popup);
+                if self.windows[position].is_dismissed {
+                    self.draw_on_later(news.callbacks);
+                    return;
+                }
+            }
+            Role::Menu(_) => {}
         }
         let geometry = with_states(&root, |data| {
             let mut state = data.cached_state.get::<SurfaceCachedState>();
             let geometry = state.current().geometry;
             geometry.map(|at| surface::rect_of(at.loc.into(), at.size.into()))
         });
-        let layout = window::layout(&root, geometry);
+        let mut layout = window::layout(&root, geometry);
         let window = &mut self.windows[position];
+        layout.place = window.popup().map(menu::place);
         let was_shown = window.is_shown();
         if (layout.width, layout.height) != (window.layout.width, window.layout.height) {
             let long = |side: i32| usize::try_from(side).unwrap_or(0);
@@ -526,7 +597,10 @@ impl CompositorHandler for App {
             let callbacks = std::mem::take(&mut window.callbacks);
             self.draw_on_later(callbacks);
             if was_shown {
-                toplevel.reset_initial_configure_sent();
+                match &self.windows[position].role {
+                    Role::Window(toplevel) => toplevel.reset_initial_configure_sent(),
+                    Role::Menu(popup) => popup.reset_initial_configure_sent(),
+                }
                 self.end(position);
             }
         }
@@ -576,36 +650,37 @@ impl XdgShellHandler for App {
     }
 
     fn new_toplevel(&mut self, toplevel: ToplevelSurface) {
-        let client = toplevel.wl_surface().client();
-        let own = self.windows.iter();
-        let own = own.filter(|window| window.surface().client() == client);
-        if self.windows.len() >= WINDOWS || own.count() >= OWN_WINDOWS {
+        if !self.has_new(Role::Window(toplevel.clone())) {
             toplevel.send_close();
+        }
+    }
+
+    fn new_popup(&mut self, popup: PopupSurface, _: PositionerState) {
+        let parent = popup.get_parent_surface();
+        let parent = parent.and_then(|parent| Some(self.window_of(&parent)?.facts.window));
+        if parent.is_none() || !self.has_new(Role::Menu(popup.clone())) {
+            popup.send_popup_done();
             return;
         }
-        let program = client.as_ref().and_then(Client::get_data::<Program>);
-        self.last += 1;
-        let facts = Facts {
-            window: self.last,
-            machine: program.and_then(|program| program.machine.clone()),
-            program: String::new(),
-            title: String::new(),
-            parent: None,
-            has_own_bar: true,
-            least: None,
-            most: None,
-        };
-        self.windows.push(Window::new(toplevel, facts));
+        let facts = &mut self.windows.last_mut().expect("just made").facts;
+        (facts.parent, facts.is_menu) = (parent, true);
     }
 
-    // Menus are not shown yet: the program hears at once that they were closed.
-    fn new_popup(&mut self, popup: PopupSurface, _: PositionerState) {
-        popup.send_popup_done();
+    fn grab(&mut self, popup: PopupSurface, _: WlSeat, _: Serial) {
+        self.holds(&popup);
     }
 
-    fn grab(&mut self, _: PopupSurface, _: WlSeat, _: Serial) {}
+    fn reposition_request(&mut self, popup: PopupSurface, to: PositionerState, token: u32) {
+        self.places_anew(&popup, to, token);
+    }
 
-    fn reposition_request(&mut self, _: PopupSurface, _: PositionerState, _: u32) {}
+    fn popup_destroyed(&mut self, popup: PopupSurface) {
+        let place = |window: &Window| window.popup() == Some(&popup);
+        if let Some(position) = self.windows.iter().position(place) {
+            self.end(position);
+            self.windows.remove(position);
+        }
+    }
 
     fn move_request(&mut self, toplevel: ToplevelSurface, _: WlSeat, _: Serial) {
         self.pull(&toplevel, Wish::Move);
@@ -653,13 +728,17 @@ impl XdgShellHandler for App {
     }
 
     fn ack_configure(&mut self, surface: WlSurface, configure: Configure) {
-        if let (Configure::Toplevel(seen), Some(window)) = (configure, self.window_of(&surface)) {
-            window.ack(seen.serial);
+        let serial = match configure {
+            Configure::Toplevel(seen) => seen.serial,
+            Configure::Popup(seen) => seen.serial,
+        };
+        if let Some(window) = self.window_of(&surface) {
+            window.ack(serial);
         }
     }
 
     fn toplevel_destroyed(&mut self, toplevel: ToplevelSurface) {
-        let place = |window: &Window| window.toplevel == toplevel;
+        let place = |window: &Window| window.toplevel() == Some(&toplevel);
         if let Some(position) = self.windows.iter().position(place) {
             self.end(position);
             self.windows.remove(position);
@@ -694,7 +773,7 @@ impl XdgDecorationHandler for App {
 }
 
 impl SeatHandler for App {
-    type KeyboardFocus = WlSurface;
+    type KeyboardFocus = Focus;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
 
@@ -702,9 +781,8 @@ impl SeatHandler for App {
         &mut self.seats
     }
 
-    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
-        let client = focused.and_then(Resource::client);
-        set_data_device_focus(&self.display, seat, client);
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Focus>) {
+        self.may_paste(seat, focused.and_then(|Focus(surface)| surface.client()));
     }
 
     fn cursor_image(&mut self, _: &Seat<Self>, image: CursorImageStatus) {
@@ -716,7 +794,30 @@ impl SeatHandler for App {
 impl TabletSeatHandler for App {}
 
 impl SelectionHandler for App {
-    type SelectionUserData = ();
+    type SelectionUserData = Offer;
+
+    fn new_selection(
+        &mut self,
+        target: SelectionTarget,
+        source: Option<SelectionSource>,
+        _: Seat<Self>,
+    ) {
+        if target == SelectionTarget::Clipboard {
+            let kinds = source.map(|source| source.mime_types());
+            self.clipboard.is_copied(&kinds.unwrap_or_default());
+        }
+    }
+
+    fn send_selection(
+        &mut self,
+        _: SelectionTarget,
+        _: String,
+        to: OwnedFd,
+        _: Seat<Self>,
+        offer: &Offer,
+    ) {
+        self.clipboard.pastes(*offer, to);
+    }
 }
 
 impl DataDeviceHandler for App {
@@ -732,7 +833,6 @@ impl OutputHandler for App {}
 delegate_compositor!(App);
 delegate_xdg_shell!(App);
 delegate_xdg_decoration!(App);
-delegate_seat!(App);
 delegate_cursor_shape!(App);
 delegate_data_device!(App);
 delegate_output!(App);

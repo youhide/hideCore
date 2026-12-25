@@ -15,8 +15,8 @@ use hidecore_desktop::handover::{self, Handover};
 use hidecore_desktop::picture::Canvas;
 use hidecore_desktop::wire::{self, Decoder};
 use hidecore_desktop::{
-    Cursor, FromGuest, FromScreen, Held, Key, Keyboard, Pointer, Screen, Sign, Size, VERSION,
-    Window, Wish,
+    Cursor, FromGuest, FromScreen, Held, Key, Keyboard, Place, Pointer, Room, Screen, Sign, Size,
+    VERSION, Window, Wish,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
@@ -32,6 +32,7 @@ pub struct Shown {
     pub scale: u32,
     pub opaque: bool,
     pub answers: u64,
+    pub place: Option<Place>,
     /// The number of the last picture that is complete.
     pub complete: u64,
     pub cursor: Option<Cursor>,
@@ -53,6 +54,12 @@ pub struct Desk {
     /// Says at once that it has seen each picture.
     pub sees: bool,
     begun: Instant,
+    /// What programs copied.
+    pub copied: Vec<String>,
+    copying: Vec<u8>,
+    pub not_copied: u32,
+    /// What was asked for to be pasted.
+    pub pastes: Vec<u64>,
 }
 
 /// The kernel's own numbers of a few keys.
@@ -149,6 +156,10 @@ impl Desk {
             scale,
             sees: true,
             begun: Instant::now(),
+            copied: Vec::new(),
+            copying: Vec::new(),
+            not_copied: 0,
+            pastes: Vec::new(),
         };
         desk.hello();
         desk
@@ -217,6 +228,22 @@ impl Desk {
                     assert_eq!(*version, VERSION);
                     continue;
                 }
+                FromGuest::Copied { last, .. } => {
+                    self.copying.extend(bytes);
+                    if *last {
+                        let text = std::mem::take(&mut self.copying);
+                        self.copied.push(String::from_utf8(text).unwrap());
+                    }
+                    continue;
+                }
+                FromGuest::NotCopied => {
+                    self.not_copied += 1;
+                    continue;
+                }
+                FromGuest::Paste { number } => {
+                    self.pastes.push(*number);
+                    continue;
+                }
                 FromGuest::Window(facts) => facts.window,
                 FromGuest::Gone { window }
                 | FromGuest::Picture { window, .. }
@@ -239,8 +266,12 @@ impl Desk {
                     scale,
                     opaque,
                     answers,
+                    place,
                     ..
                 } => {
+                    let is_menu = shown.facts.as_ref().unwrap().is_menu;
+                    assert_eq!(place.is_some(), is_menu);
+                    shown.place = place;
                     assert_eq!(number, shown.number + 1);
                     shown.canvas.begin(width, height).unwrap();
                     (shown.number, shown.scale) = (number, scale);
@@ -254,7 +285,7 @@ impl Desk {
                 }
                 FromGuest::Cursor { cursor, .. } => shown.cursor = Some(cursor),
                 FromGuest::Wish { wish, .. } => shown.wishes.push(wish),
-                FromGuest::Hello { .. } => unreachable!(),
+                _ => unreachable!(),
             }
         }
         if self.sees {
@@ -364,6 +395,45 @@ impl Desk {
             pointer,
             time,
         });
+    }
+
+    /// What menus may cover, from this window's top left.
+    pub fn room(&mut self, window: u32, [x, y]: [i32; 2], [width, height]: [u32; 2]) {
+        let room = Room {
+            x,
+            y,
+            width,
+            height,
+        };
+        self.say(&FromScreen::Room { window, room });
+    }
+
+    /// The windows that are there with a picture, menus last.
+    pub fn shown(&self) -> Vec<u32> {
+        let there = self.windows.iter();
+        let there = there.filter(|(_, shown)| !shown.gone && shown.complete > 0);
+        let mut there: Vec<_> = there.map(|(number, _)| *number).collect();
+        there.sort_unstable();
+        there
+    }
+
+    pub fn place(&self, window: u32) -> (i32, i32) {
+        let place = self.windows[&window].place.expect("it is a menu");
+        (place.x, place.y)
+    }
+
+    /// Gives a program what it pastes, in pieces.
+    pub fn paste(&mut self, number: u64, text: &[u8]) {
+        let mut pieces: Vec<_> = text.chunks(wire::BYTES).collect();
+        if pieces.is_empty() {
+            pieces.push(&[]);
+        }
+        for (place, piece) in (1..).zip(&pieces) {
+            let last = place == pieces.len();
+            let mut out = Vec::new();
+            wire::encode(&FromScreen::Pasted { number, last }, piece, &mut out);
+            self.stream.write_all(&out).unwrap();
+        }
     }
 
     /// Processor time that the compositor has had.

@@ -11,8 +11,10 @@ use std::sync::mpsc::{self, Receiver};
 
 use hidecore_desktop::picture::{PIXEL, unpack};
 use hidecore_desktop::wire::{Decoder, encode};
-use hidecore_desktop::{Cursor, FromGuest, FromScreen, Pointer, TEXT, VERSION, WINDOWS, Window};
-use hidecore_platform::macos::desktop::{self, Desk, Order, Picture};
+use hidecore_desktop::{
+    CLIPBOARD, Cursor, FAR, FromGuest, FromScreen, Place, Pointer, TEXT, VERSION, WINDOWS, Window,
+};
+use hidecore_platform::macos::desktop::{self, Desk, Order, Picture, Text};
 
 use frames::Frames;
 
@@ -33,9 +35,9 @@ pub fn show(stream: UnixStream) -> io::Result<Infallible> {
         };
         end(&error);
     });
-    desktop::run(move |message| {
+    desktop::run(move |message, bytes| {
         // Whoever writes them ends the process if that is over.
-        let _ = says.send(message);
+        let _ = says.send((message, bytes.to_vec()));
     })
     .map_err(io::Error::other)?;
     Err(io::Error::other("the windows ended"))
@@ -46,19 +48,19 @@ fn end(error: &io::Error) {
     std::process::exit(1);
 }
 
-/// Everything that waits goes at once. Of the ways that the mouse took meanwhile only the last place
-/// counts.
-fn write(said: &Receiver<FromScreen>, to: &mut impl Write) -> io::Result<()> {
+/// Everything that waits goes at once. Of the ways that the mouse or a window took meanwhile only the
+/// last place counts.
+fn write(said: &Receiver<(FromScreen, Vec<u8>)>, to: &mut impl Write) -> io::Result<()> {
     let mut bytes = Vec::new();
     while let Ok(first) = said.recv() {
         let mut last = first;
         while let Ok(next) = said.try_recv() {
-            if !is_overtaken(&last, &next) {
-                encode(&last, &[], &mut bytes);
+            if !is_overtaken(&last.0, &next.0) {
+                encode(&last.0, &last.1, &mut bytes);
             }
             last = next;
         }
-        encode(&last, &[], &mut bytes);
+        encode(&last.0, &last.1, &mut bytes);
         to.write_all(&bytes)?;
         bytes.clear();
     }
@@ -71,7 +73,8 @@ fn is_overtaken(one: &FromScreen, by: &FromScreen) -> bool {
             window,
             pointer: Pointer::At { .. },
             ..
-        } => Some(*window),
+        } => Some((*window, 0)),
+        FromScreen::Room { window, .. } => Some((*window, 1)),
         _ => None,
     };
     place(one).is_some() && place(one) == place(by)
@@ -100,11 +103,14 @@ fn read(mut from: impl Read, tell: impl Fn(Order)) -> io::Result<()> {
 struct Windows {
     greeted: bool,
     all: HashMap<u32, Shown>,
+    /// What came so far of a text that a program copied, and its number.
+    copied: (u64, Vec<u8>),
 }
 
 #[derive(Default)]
 struct Shown {
     frames: Frames,
+    is_menu: bool,
     /// What the picture that has begun is besides its pixels.
     begun: Option<Begun>,
 }
@@ -114,6 +120,7 @@ struct Begun {
     scale: u32,
     opaque: bool,
     answers: u64,
+    place: Option<Place>,
 }
 
 impl Windows {
@@ -121,13 +128,14 @@ impl Windows {
         let has_bytes = matches!(
             message,
             FromGuest::Parts { .. }
+                | FromGuest::Copied { .. }
                 | FromGuest::Cursor {
                     cursor: Cursor::Picture { .. },
                     ..
                 }
         );
         if !has_bytes && !bytes.is_empty() {
-            return Err(wrong("there are bytes of no picture"));
+            return Err(wrong("there are bytes of nothing"));
         }
         if let FromGuest::Hello { version } = message {
             if version != VERSION || self.greeted {
@@ -154,15 +162,18 @@ impl Windows {
                 scale,
                 opaque,
                 answers,
+                place,
             } => {
                 if let Some(shown) = self.all.get_mut(&window) {
                     check_scale(scale)?;
+                    check_place(place, shown.is_menu)?;
                     shown.frames.begin(width, height)?;
                     shown.begun = Some(Begun {
                         number,
                         scale,
                         opaque,
                         answers,
+                        place,
                     });
                 }
                 None
@@ -186,6 +197,9 @@ impl Windows {
                 let is_there = self.all.contains_key(&window);
                 is_there.then_some(Order::Wish(window, wish))
             }
+            FromGuest::Copied { number, last } => self.copies(number, last, bytes)?,
+            FromGuest::NotCopied => Some(Order::NotCopied),
+            FromGuest::Paste { number } => Some(Order::Paste(number)),
         };
         Ok(order)
     }
@@ -201,8 +215,37 @@ impl Windows {
         if !self.all.contains_key(&about.window) && self.all.len() == WINDOWS {
             return Err(wrong("there are too many windows"));
         }
-        self.all.entry(about.window).or_default();
+        let has_parent = |parent| parent != about.window && self.all.contains_key(&parent);
+        if about.is_menu && !about.parent.is_some_and(has_parent) {
+            return Err(wrong("a menu is on no window"));
+        }
+        let is_new = !self.all.contains_key(&about.window);
+        let shown = self.all.entry(about.window).or_default();
+        if !is_new && shown.is_menu != about.is_menu {
+            return Err(wrong("a window is a menu, or none, all of a sudden"));
+        }
+        shown.is_menu = about.is_menu;
         Ok(Order::Window(about))
+    }
+
+    fn copies(&mut self, number: u64, last: bool, bytes: &[u8]) -> io::Result<Option<Order>> {
+        let (of, text) = &mut self.copied;
+        if *of != number {
+            // The one before was given up.
+            *of = number;
+            text.clear();
+        }
+        if text.len() + bytes.len() > CLIPBOARD {
+            return Err(wrong("a text that was copied is too long"));
+        }
+        text.extend(bytes);
+        if !last {
+            return Ok(None);
+        }
+        let text = String::from_utf8(std::mem::take(text));
+        // What is wrong with it would be some of the text.
+        let text = text.map_err(|_| wrong("a text that was copied is none"))?;
+        Ok(Some(Order::Copied(Text(text))))
     }
 }
 
@@ -220,6 +263,7 @@ impl Shown {
             scale: begun.scale,
             opaque: begun.opaque,
             answers: begun.answers,
+            place: begun.place,
         })
     }
 }
@@ -260,6 +304,15 @@ fn check_scale(scale: u32) -> io::Result<()> {
     }
 }
 
+fn check_place(place: Option<Place>, is_menu: bool) -> io::Result<()> {
+    let is_near = |at: i32| (-FAR..=FAR).contains(&at);
+    match place {
+        Some(Place { x, y }) if is_menu && is_near(x) && is_near(y) => Ok(()),
+        None if !is_menu => Ok(()),
+        _ => Err(wrong("a picture is nowhere")),
+    }
+}
+
 fn wrong(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what)
 }
@@ -278,6 +331,7 @@ mod tests {
             program: "org.example.Editor".to_owned(),
             title: "Notes".to_owned(),
             parent: None,
+            is_menu: false,
             has_own_bar: false,
             least: None,
             most: None,
@@ -293,6 +347,7 @@ mod tests {
             scale,
             opaque: true,
             answers: 3,
+            place: None,
         }
     }
 
@@ -388,6 +443,62 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_is_on_a_window_and_says_where() {
+        let menu = |number, parent| {
+            let FromGuest::Window(about) = window(number) else {
+                unreachable!()
+            };
+            FromGuest::Window(Window {
+                parent,
+                is_menu: true,
+                ..about
+            })
+        };
+        let at = |place| {
+            let mut said = picture(2, 1, 1);
+            if let FromGuest::Picture { place: at, .. } = &mut said {
+                *at = place;
+            }
+            said
+        };
+        let with_menu = || {
+            let mut windows = greeted();
+            windows.hears(window(1), &[]).unwrap();
+            windows.hears(menu(2, Some(1)), &[]).unwrap();
+            windows
+        };
+        let place = |x, y| Some(Place { x, y });
+        assert!(with_menu().hears(at(place(-5, FAR)), &[]).is_ok());
+        assert!(with_menu().hears(at(None), &[]).is_err());
+        assert!(with_menu().hears(at(place(0, FAR + 1)), &[]).is_err());
+        assert!(with_menu().hears(at(place(i32::MIN, 0)), &[]).is_err());
+        for parent in [None, Some(3), Some(9)] {
+            assert!(with_menu().hears(menu(3, parent), &[]).is_err());
+        }
+        assert!(with_menu().hears(menu(1, Some(2)), &[]).is_err());
+        assert!(with_menu().hears(window(2), &[]).is_err());
+    }
+
+    #[test]
+    fn what_is_copied_is_whole_or_not_there() {
+        let mut windows = greeted();
+        let mut copies = |number, last, bytes: &[u8]| {
+            let copied = FromGuest::Copied { number, last };
+            windows.hears(copied, bytes)
+        };
+        assert!(copies(1, false, b"never ends").unwrap().is_none());
+        assert!(copies(2, false, "Ol\u{e1}".as_bytes()).unwrap().is_none());
+        let order = copies(2, true, b"!").unwrap().unwrap();
+        // Not even by mistake it comes into a log.
+        assert_eq!(format!("{order:?}"), "Copied(Text(5 bytes))");
+        assert!(matches!(order, Order::Copied(Text(text)) if text == "Ol\u{e1}!"));
+        assert!(copies(3, true, b"\xff").is_err());
+        let piece = vec![b'a'; CLIPBOARD];
+        assert!(copies(4, false, &piece).unwrap().is_none());
+        assert!(copies(4, false, b"a").is_err());
+    }
+
+    #[test]
     fn of_the_mouse_only_the_last_place_waits() {
         let at = |window, x| FromScreen::Pointer {
             window,
@@ -401,17 +512,23 @@ mod tests {
         };
         let (says, said) = mpsc::channel();
         for message in [at(1, 1.), at(1, 2.), key.clone(), at(1, 3.), at(2, 4.)] {
-            says.send(message).unwrap();
+            says.send((message, Vec::new())).unwrap();
         }
+        let pasted = FromScreen::Pasted {
+            number: 1,
+            last: true,
+        };
+        says.send((pasted.clone(), b"text".to_vec())).unwrap();
         drop(says);
         let mut bytes = Vec::new();
         write(&said, &mut bytes).unwrap();
         let mut decoder = Decoder::default();
         decoder.push(&bytes);
         let mut came = Vec::new();
-        while let Some((message, _)) = decoder.take::<FromScreen>().unwrap() {
+        while let Some((message, bytes)) = decoder.take::<FromScreen>().unwrap() {
+            assert_eq!(bytes.len(), if message == pasted { 4 } else { 0 });
             came.push(message);
         }
-        assert_eq!(came, [at(1, 2.), key, at(1, 3.), at(2, 4.)]);
+        assert_eq!(came, [at(1, 2.), key, at(1, 3.), at(2, 4.), pasted]);
     }
 }
