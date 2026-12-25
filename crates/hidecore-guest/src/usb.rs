@@ -12,11 +12,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use hidecore_core::usb::NAMES;
 use tokio::net::UnixStream;
 
+use crate::machine::devices;
+
 const CONTROLLER: &str = "/sys/devices/platform/vhci_hcd.0";
-/// Where programs look for an adapter that they know by its name.
-const NAMES: &str = "/dev/serial/by-id";
 /// Bus 1, device 2: the kernel only passes it on.
 const DEVICE: u32 = 1 << 16 | 2;
 /// The kernel's word for a port of the controller that has nothing.
@@ -29,6 +30,11 @@ const PATIENCE: Duration = Duration::from_secs(20);
 pub struct Device {
     port: u32,
     link: PathBuf,
+}
+
+/// Whether this Linux takes devices at all. That of a computer with Linux has its own.
+pub fn is_there() -> bool {
+    Path::new(CONTROLLER).exists()
 }
 
 /// Has the kernel attach a device. Returns it with our end of what they say to each other. The
@@ -108,6 +114,8 @@ impl Device {
         };
         match Link::new(&self.link, &file) {
             Ok(_link) => {
+                let name = self.link.file_name().unwrap_or_default().to_string_lossy();
+                let _there = devices::There::new(&name, Path::new("/dev").join(&file));
                 log!("USB: {file} is {link}");
                 std::future::pending().await
             }

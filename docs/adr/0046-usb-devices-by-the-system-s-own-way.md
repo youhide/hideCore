@@ -254,7 +254,10 @@ one. So `--device /dev/serial/by-id/…:/dev/ttyUSB0` in a Compose file works on
 
 - **A container** gets it when it asks, as with any Docker, and has to be started again after the device was unplugged. Its ordinary user may
   open it too: the file is open to all in the VM, since the user gave it to Linux, and who runs containers there is root anyway.
-- **A machine** gets those chosen for it on its page, and new ones while it runs. Its users may open them.
+- **A machine** gets those chosen for it, by the names that they have in Linux, and only those: also while it runs, as they are
+  plugged in and pulled out. Its users may open them. They are in `/dev/serial/by-id`, a folder that the machine's root cannot write to.
+  The agent mounts each port there, on a folder of the VM's that the machine's own mount follows. *Built: `hidecore machine set NAME
+  devices …`, which gives the port to Linux too. The choice on the machine's page is not there yet.*
 - **While Linux has a device, the VM does not go to sleep,** and `hidecore status` names the device as the reason. A stop that the
   user asks for says which devices it takes away.
 
@@ -346,6 +349,9 @@ go by it. Tried with made-up ports and with a terminal of the computer in the pl
   program had it open, it was gone at once, and the program ended. It was there again, and once, after the switch was off and on, after the
   daemon was started anew and after it was killed. The VM stayed awake while it had a port, and went to sleep after. Of the Mac's own ports,
   for Bluetooth and the like, none was listed.
+- A Linux machine with Alpine, in QEMU on x86_64, with a made-up port. Its ordinary user wrote to the port and read the answer: with the port
+  chosen before it was plugged in, taken from the running machine and given again, pulled out with a program that had it open, plugged in
+  again, and after the machine had started anew. Other systems in the machine were not tried.
 
 What macOS says of a real adapter, and whether the launch agent may open it, a Mac with one has yet to say.
 

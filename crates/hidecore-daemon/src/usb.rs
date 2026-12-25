@@ -288,6 +288,7 @@ async fn lend_what_is_given<B: Backend>(
             let old = old.filter(|_| lent.contains_key(&one.id));
             Device {
                 id: one.id.clone(),
+                link: Some(one.link.clone()),
                 name: one.who.name.clone(),
                 maker: one.who.maker.clone(),
                 serial: one.who.serial.clone(),
@@ -311,6 +312,7 @@ async fn lend_what_is_given<B: Backend>(
         let away = away.filter(|id| !found.iter().any(|one| one.id == **id));
         usb.devices.extend(away.map(|id| Device {
             id: id.clone(),
+            link: None,
             name: id.clone(),
             maker: String::new(),
             serial: String::new(),
@@ -385,7 +387,7 @@ async fn give<B: Backend, P: Port>(
             let (engine, id) = (engine.clone(), one.id.clone());
             move |is_open| {
                 note(&engine, &id, |device| {
-                    if let At::Linux { open, .. } = &mut device.at {
+                    if let At::Linux { open } = &mut device.at {
                         *open = is_open;
                     }
                     if is_open {
@@ -399,10 +401,7 @@ async fn give<B: Backend, P: Port>(
     let there = || {
         activity = Some(engine.activity());
         note(engine, &one.id, |device| {
-            device.at = At::Linux {
-                name: one.link.clone(),
-                open: false,
-            };
+            device.at = At::Linux { open: false };
         });
     };
     across(guest, &one.who, &one.link, port, there).await

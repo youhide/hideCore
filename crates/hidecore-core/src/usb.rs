@@ -19,6 +19,9 @@ pub struct Device {
     /// The same one after it was plugged in again: at any socket if it has a serial number, else
     /// at the same one.
     pub id: String,
+    /// Its name in Linux, which stays the same as the ID does. Not known of one that is not
+    /// plugged in.
+    pub link: Option<String>,
     /// How it calls itself. That of one which is not plugged in is its ID.
     pub name: String,
     pub maker: String,
@@ -43,11 +46,7 @@ pub enum At {
     #[default]
     Here,
     /// Linux sees it. This computer's programs can have it as long as none there has it open.
-    Linux {
-        /// Its name there, that stays the same.
-        name: String,
-        open: bool,
-    },
+    Linux { open: bool },
 }
 
 /// Where the names are, which `docker run --device` takes.
@@ -56,14 +55,12 @@ pub const NAMES: &str = "/dev/serial/by-id";
 impl Device {
     /// Its file in Linux, while it is there.
     pub fn there(&self) -> Option<String> {
-        match &self.at {
-            At::Linux { name, .. } => Some(format!("{NAMES}/{name}")),
-            At::Here => None,
-        }
+        let link = self.link.as_ref().filter(|_| self.at != At::Here)?;
+        Some(format!("{NAMES}/{link}"))
     }
 
     /// A program in Linux has it open.
     pub fn is_open(&self) -> bool {
-        matches!(self.at, At::Linux { open: true, .. })
+        matches!(self.at, At::Linux { open: true })
     }
 }

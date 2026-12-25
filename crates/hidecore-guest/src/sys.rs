@@ -139,6 +139,20 @@ pub fn read_only(tree: BorrowedFd) -> io::Result<()> {
     )
 }
 
+/// Makes one mount that is not attached yet read-only. What is mounted in it is as it was, and
+/// it still follows what it is a copy of.
+pub fn read_only_itself(mount: BorrowedFd) -> io::Result<()> {
+    set_mount(
+        mount,
+        libc::mount_attr {
+            attr_set: libc::MOUNT_ATTR_RDONLY,
+            attr_clr: 0,
+            propagation: 0,
+            userns_fd: 0,
+        },
+    )
+}
+
 fn set_mount(mount: BorrowedFd, attributes: libc::mount_attr) -> io::Result<()> {
     set_mounts(mount, 0, attributes)
 }
