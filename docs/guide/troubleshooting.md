@@ -160,9 +160,9 @@ Its image is for another processor, and your Linux is older than 6.7. One packag
 ## A script is there, and "no such file or directory"
 
 `exec /run.sh: no such file or directory` for a file that is there: it has Windows' line endings, and Linux
-takes their extra character for a part of the name `sh`. Git for Windows puts them in when it checks a project out. For the
-same reason `git status` in a container may say that every file has changed. This line in the project's
-`.gitattributes` keeps Linux' endings on every computer:
+takes their extra character for a part of the name `sh`. Git for Windows puts them in when it checks a project
+out. For the same reason `git status` in a container may say that every file has changed. This line in the
+project's `.gitattributes` keeps Linux' endings on every computer:
 
 ```text
 * text=auto eol=lf
