@@ -27,7 +27,7 @@ use std::convert::Infallible;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hidecore_core::guest::{
     AGENT_PORT, AgentMessage, Exposure, HostMessage, MAX_DATAGRAM, Protocol, PublishedPort,
@@ -42,6 +42,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::Instant;
 
 /// How long a UDP client may be quiet before its stream closes.
 const UDP_IDLE: Duration = Duration::from_secs(120);
@@ -761,8 +762,7 @@ async fn receive<B: Backend>(socket: Held, way: Way, engine: Arc<Engine<B>>) {
     }
 }
 
-/// One client's stream to the guest, until neither side has sent anything
-/// for [`UDP_IDLE`].
+/// One client's stream to the guest.
 async fn flow<B: Backend>(
     mut outgoing: mpsc::Receiver<Vec<u8>>,
     socket: &UdpSocket,
@@ -775,8 +775,20 @@ async fn flow<B: Backend>(
     guest
         .write_all(&encode(&target).map_err(io::Error::other)?)
         .await?;
+    exchange(guest, &mut outgoing, socket, client).await
+}
+
+/// Carries a client's datagrams both ways, until neither side has sent anything
+/// for [`UDP_IDLE`].
+async fn exchange(
+    guest: impl AsyncRead + AsyncWrite,
+    outgoing: &mut mpsc::Receiver<Vec<u8>>,
+    socket: &UdpSocket,
+    client: SocketAddr,
+) -> io::Result<()> {
     let (mut reader, mut writer) = tokio::io::split(guest);
-    let last_reply = Mutex::new(Instant::now());
+    let last = Mutex::new(Instant::now());
+    let sent = || *last.lock().expect("never poisoned") = Instant::now();
     // Each loop runs to its end: neither is cancelled halfway through a
     // datagram.
     let replies = async {
@@ -787,20 +799,22 @@ async fn flow<B: Backend>(
             let len = usize::from(u16::from_be_bytes(header));
             reader.read_exact(&mut datagram[..len]).await?;
             socket.send_to(&datagram[..len], client).await?;
-            *last_reply.lock().expect("never poisoned") = Instant::now();
+            sent();
         }
     };
     let requests = async {
         loop {
-            match tokio::time::timeout(UDP_IDLE, outgoing.recv()).await {
+            // Only what is left of it: a reply that came since then has it begin anew.
+            let end = *last.lock().expect("never poisoned") + UDP_IDLE;
+            match tokio::time::timeout_at(end, outgoing.recv()).await {
                 Ok(Some(bytes)) => {
                     writer.write_all(&datagram_header(bytes.len())).await?;
                     writer.write_all(&bytes).await?;
+                    sent();
                 }
                 Ok(None) => return Ok(()),
                 Err(_) => {
-                    let quiet = last_reply.lock().expect("never poisoned").elapsed();
-                    if quiet >= UDP_IDLE {
+                    if last.lock().expect("never poisoned").elapsed() >= UDP_IDLE {
                         return Ok(());
                     }
                 }
@@ -910,6 +924,44 @@ mod held {
             assert!(!is_free(port), "{address}");
             drop(socket);
             assert!(is_free(port), "{address}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod quiet {
+    use super::*;
+
+    /// How long a client's stream is there with one datagram, which is answered after that
+    /// time. The clock is the test's.
+    async fn lasts(after: Duration) -> Duration {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let client = client.local_addr().unwrap();
+        let (guest, mut program) = tokio::io::duplex(64);
+        let (sender, mut outgoing) = mpsc::channel(1);
+        sender.send(b"x".to_vec()).await.unwrap();
+        let begun = Instant::now();
+        let answers = async {
+            let mut datagram = [0; 3];
+            program.read_exact(&mut datagram).await.unwrap();
+            tokio::time::sleep(after).await;
+            program.write_all(&datagram).await.unwrap();
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            ended = exchange(guest, &mut outgoing, &socket, client) => ended.unwrap(),
+            () = answers => {}
+        }
+        begun.elapsed()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_ends_once_after_the_last_datagram() {
+        for after in [0, 1, 5, 100_000].map(Duration::from_millis) {
+            let more = lasts(after).await - after;
+            let little = Duration::from_millis(10);
+            assert!(more >= UDP_IDLE && more < UDP_IDLE + little, "{more:?}");
         }
     }
 }
