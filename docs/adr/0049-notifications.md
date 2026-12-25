@@ -21,9 +21,10 @@ One pattern for the three apps:
 3. The title says what happened, in a few words. The body says which one, then details.
 4. A click brings the app to the front and opens what it is about. If that is gone, it opens the
    nearest that is left: for a removed container, the list of containers.
-5. A burst is one summary: more than three at once are counted, not listed.
-6. Text from elsewhere, such as a container's name, is cleaned, limited in length and never
-   read as markup.
+5. A burst is one summary. The first three within ten seconds come at once, and the rest are held
+   and become one that counts them. While it goes on, the wait doubles, up to a minute.
+6. Text from elsewhere, such as a container's name, is never read as markup. Control characters
+   and Unicode's direction marks are taken out. A title has up to 120 characters, a body 500.
 7. Settings has a **Notifications** page: one switch per kind, **Play a sound**, and **Send
    Test Notification**, which sends one at once, whatever the window shows.
 8. Sending never holds up the window. A failure is only logged.
@@ -44,20 +45,33 @@ The app sends them, not the daemon: on macOS a notification belongs to an app wi
 and a click has to reach the window. The app runs in the menu bar or tray while its window is
 closed. Who quits it hears nothing, as with any other app.
 
-## Open
+### How they are sent
 
-Which way to send them. Neither one that is at hand does all of the above:
+As hideTerm does, each system by its own interface:
 
-- GPUI has its own, with clicks and with a tag that replaces an earlier one, but it sets no
-  sound on macOS and asks Windows for silence. The app cannot play one beside it: that would
+- **macOS:** `UNUserNotificationCenter`, with a delegate of ours that is told of the click, and
+  that has a notification shown and heard with the app in front too. Never outside an app bundle:
+  it ends such a program.
+- **Windows:** a toast, under an identity that hideCore registers with its name and icon.
+- **Linux:** the desktop's notification service, through `notify-rust`. The body is escaped only
+  for a service that reads markup.
+
+What a notification is about goes with it as a tag that no other run of the app has. Otherwise a
+click on one left from yesterday would open something else.
+
+## Alternatives considered
+
+- **GPUI's own notifications:** they have clicks, and a tag that replaces an earlier one. They set
+  no sound on macOS and ask Windows for silence. The app cannot play one beside it: that would
   sound also while the system holds notifications back.
-- `notify-rust`, which hideTerm and hideGit use, plays the sound. On macOS it goes through an
-  interface that Apple has deprecated, or through a newer one that is still a preview there.
-
-The three apps should end up with the same one.
+- **`notify-rust` everywhere:** on macOS it goes through an interface that Apple has deprecated, or
+  through a newer one that is still a preview there and asks twice a second whether the
+  notification is still shown.
 
 ## Consequences
 
+- On Wayland a click opens the right thing, but the desktop may only mark the window instead of
+  raising it.
 - macOS asks for permission at the first notification, not at the first start.
 - Each kind has to be tried on a real macOS, Windows and Linux: that sending returned no error
   does not say that anything appeared, or under which name.
