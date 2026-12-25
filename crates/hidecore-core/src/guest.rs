@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::asks::Ask;
 use crate::costs::Inside;
+use crate::desktop::Windows;
 use crate::domains::Site;
 use crate::files::Place;
 use crate::kubernetes::{Cluster, Credentials, Room};
@@ -37,7 +38,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 24;
+pub const GUEST_PROTOCOL_VERSION: u32 = 25;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -113,6 +114,11 @@ pub enum StreamTarget {
     /// stream what it is, so the agent waits for that, not for long. It says
     /// [`AgentMessage::Done`] or an error, and the stream ends.
     UsbThere { name: String },
+    /// The windows of programs, for who shows them. The agent says first, with
+    /// [`AgentMessage::Done`] or an error, whether there can be any; then the stream carries what
+    /// `hidecore-desktop` says. A new one takes the place of the one before, which ends. It also
+    /// ends some time after the last program did: nobody has to show anything then.
+    Desktop,
 }
 
 /// The largest datagram a UDP stream carries: IPv4's limit.
@@ -229,6 +235,13 @@ pub enum HostMessage {
     KubernetesCredentials,
     /// Asks what the cluster takes on the disk.
     KubernetesRoom,
+    /// Whether programs in containers and machines can have windows on the host's screen
+    /// (ADR 0040, 5). They cannot until this is said, and it is to be said after each start of
+    /// the guest. Answered once the sockets are there, or are gone together with every
+    /// connection of a program.
+    SetWindows {
+        on: bool,
+    },
     /// Runs a program in the guest system and returns its output: for
     /// diagnostics and tests, never for the daemon's own work.
     Run {
@@ -287,6 +300,8 @@ pub enum AgentMessage {
         machines: Vec<Machine>,
         #[serde(default)]
         kubernetes: Cluster,
+        #[serde(default)]
+        windows: Windows,
     },
     /// Answers [`HostMessage::KubernetesRoom`].
     KubernetesRoom(Room),
@@ -718,6 +733,7 @@ mod tests {
             folders: Vec::new(),
             machines: Vec::new(),
             kubernetes: Cluster::default(),
+            windows: Windows::default(),
             ports: vec![PublishedPort {
                 port: 8080,
                 protocol: Protocol::Tcp,
@@ -727,7 +743,7 @@ mod tests {
         let json = serde_json::to_string(&ports).expect("serializes");
         assert_eq!(
             json,
-            r#"{"type":"containers","docker":true,"running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"folders":[],"machines":[],"kubernetes":{"state":{"is":"off"},"pods":0,"kept":false,"paused":false}}"#
+            r#"{"type":"containers","docker":true,"running":1,"ports":[{"port":8080,"protocol":"tcp","exposure":"loopback"}],"mounts":["/Users/someone/project"],"sites":[],"folders":[],"machines":[],"kubernetes":{"state":{"is":"off"},"pods":0,"kept":false,"paused":false},"windows":{"on":false,"programs":0,"waits":null}}"#
         );
         assert_eq!(
             serde_json::from_str::<AgentMessage>(&json).expect("parses"),

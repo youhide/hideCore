@@ -795,6 +795,7 @@ pub(crate) mod tests {
                 sites: self.sites.lock().unwrap().clone(),
                 machines: self.machines.lock().unwrap().clone(),
                 kubernetes: Default::default(),
+                windows: Default::default(),
             };
             let frame = encode(&message).unwrap();
             let mut feeds = self.feeds.lock().unwrap();
@@ -1288,6 +1289,7 @@ pub(crate) mod tests {
                 })
                 .collect(),
             shells: 0,
+            windows: 0,
             left: Vec::new(),
             rest: machine::Rest::Off,
             choices: machine::Choices::default(),

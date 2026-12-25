@@ -1295,6 +1295,7 @@ pub(crate) mod tests {
                     | HostMessage::StartMachine { .. }
                     | HostMessage::StopKubernetes
                     | HostMessage::DeleteKubernetes
+                    | HostMessage::SetWindows { .. }
                     | HostMessage::Trust { .. } => AgentMessage::Done,
                     HostMessage::KubernetesRoom => AgentMessage::KubernetesRoom(Room {
                         cluster: 3 << 20,
@@ -1319,6 +1320,7 @@ pub(crate) mod tests {
                         folders: Vec::new(),
                         machines: machines.lock().unwrap().clone(),
                         kubernetes: Default::default(),
+                        windows: Default::default(),
                     },
                     HostMessage::Costs => AgentMessage::Costs(Inside {
                         total: 4 << 30,
@@ -1657,6 +1659,7 @@ pub(crate) mod tests {
             running,
             ports: Vec::new(),
             shells: 0,
+            windows: 0,
             left: Vec::new(),
             rest: machine::Rest::default(),
             choices: machine::Choices::default(),

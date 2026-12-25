@@ -28,6 +28,7 @@ fn machines(running: bool, clones: bool) -> Vec<Machine> {
         running,
         ports: Vec::new(),
         shells: 0,
+        windows: 0,
         left: Vec::new(),
         rest: Default::default(),
         choices: Choices {

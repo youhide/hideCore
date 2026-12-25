@@ -347,6 +347,7 @@ impl Machines {
                 running,
                 ports: seen.ports.clone(),
                 shells: one.sessions.load(Ordering::SeqCst),
+                windows: 0,
                 left: seen.left.clone(),
                 rest: later.rest,
                 choices: later.choices.clone(),
