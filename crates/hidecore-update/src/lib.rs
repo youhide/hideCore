@@ -2,6 +2,8 @@
 //! the running app without stopping anything, and then puts it in its place in
 //! one step. The app says when, and shows how it goes; every call here blocks.
 
+#[cfg(target_os = "macos")]
+pub mod image;
 #[cfg(unix)]
 pub mod kubectl;
 #[cfg(target_os = "linux")]

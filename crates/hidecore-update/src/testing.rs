@@ -86,8 +86,15 @@ impl Platform for Fake {
     }
 }
 
-/// What to answer to each path: a status and a body.
-type Answers = Mutex<HashMap<String, (u16, Vec<u8>)>>;
+#[derive(Default)]
+struct Answers {
+    /// To each path: a status and a body.
+    all: Mutex<HashMap<String, (u16, Vec<u8>)>>,
+    /// How many bytes of a body come before the line is cut.
+    cut: Mutex<Option<usize>>,
+    /// The first byte that was asked for, each time.
+    asked: Mutex<Vec<usize>>,
+}
 
 /// A server with one release, whose parts can be made wrong.
 pub struct Server {
@@ -117,8 +124,18 @@ impl Server {
     }
 
     pub fn serve(&self, path: &str, status: u16, body: Vec<u8>) {
-        let mut answers = self.answers.lock().unwrap();
+        let mut answers = self.answers.all.lock().unwrap();
         answers.insert(path.to_owned(), (status, body));
+    }
+
+    /// Cuts the line each time that so many bytes went over it.
+    pub fn cut_after(&self, bytes: usize) {
+        *self.answers.cut.lock().unwrap() = Some(bytes);
+    }
+
+    /// From which byte on it was asked for something, each time.
+    pub fn asked(&self) -> Vec<usize> {
+        self.answers.asked.lock().unwrap().clone()
     }
 
     /// Publishes a version whose package has some `weight`.
@@ -144,20 +161,34 @@ impl Server {
 fn answer(mut client: TcpStream, answers: &Answers) -> io::Result<()> {
     let mut lines = BufReader::new(client.try_clone()?).lines();
     let request = lines.next().unwrap_or_else(|| Ok(String::new()))?;
-    while lines
-        .next()
-        .transpose()?
-        .is_some_and(|line| !line.is_empty())
-    {}
+    let mut from = None;
+    while let Some(line) = lines.next().transpose()?.filter(|line| !line.is_empty()) {
+        let line = line.to_ascii_lowercase();
+        if let Some(range) = line.strip_prefix("range: bytes=") {
+            from = range.trim_end_matches('-').parse::<usize>().ok();
+        }
+    }
     let path = request.split(' ').nth(1).unwrap_or_default();
-    let found = answers.lock().unwrap().get(path).cloned();
-    let (status, body) = found.unwrap_or((404, Vec::new()));
+    let found = answers.all.lock().unwrap().get(path).cloned();
+    let (mut status, mut body) = found.unwrap_or((404, Vec::new()));
+    answers.asked.lock().unwrap().push(from.unwrap_or(0));
+    let mut range = String::new();
+    if let Some(from) = from.filter(|from| status == 200 && *from < body.len()) {
+        status = 206;
+        range = format!(
+            "Content-Range: bytes {from}-{}/{}\r\n",
+            body.len() - 1,
+            body.len()
+        );
+        body.drain(..from);
+    }
     write!(
         client,
-        "HTTP/1.1 {status} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} x\r\nContent-Length: {}\r\n{range}Connection: close\r\n\r\n",
         body.len()
     )?;
-    client.write_all(&body)
+    let cut = answers.cut.lock().unwrap().unwrap_or(usize::MAX);
+    client.write_all(&body[..body.len().min(cut)])
 }
 
 /// An app of version `current` in `folder`, and what updates it.
