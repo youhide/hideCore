@@ -13,7 +13,10 @@ use bollard::models::ContainerInspectResponse;
 use bollard::query_parameters::{InspectContainerOptions, InspectImageOptions};
 use hidecore_core::files::Place;
 use hidecore_core::machine::check_name;
-use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags, StatxFlags, open, openat, openat2, statx};
+use rustix::fs::{
+    AtFlags, FileType, Mode, OFlags, ResolveFlags, StatxFlags, open, openat, openat2, statx,
+    unlinkat,
+};
 use rustix::io::Errno;
 
 use crate::containerd::{Containerd, View, chain, mounts_of, root_of};
@@ -71,14 +74,63 @@ impl Engine {
 
     /// Whether nothing is at this path for the engine. What cannot be told is there.
     pub fn is_missing(&self, path: &str) -> bool {
-        let found = openat2(
+        matches!(self.find(Path::new(path)), Err(Errno::NOENT))
+    }
+
+    /// Whether what is at this path, or would be made there, is in the engine's own system and
+    /// not in a folder of the host's: nothing is mounted on the way. What cannot be told is
+    /// the host's.
+    pub fn is_its_own(&self, path: &Path) -> bool {
+        // Without the last names, until one is there.
+        let found = path.ancestors().find_map(|path| match self.find(path) {
+            Err(Errno::NOENT) => None,
+            found => Some(found),
+        });
+        let mount = |found: &OwnedFd| {
+            statx(found, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)
+                .map(|status| status.stx_mnt_id)
+        };
+        let (Some(Ok(found)), Ok(root)) = (found, mount(&self.root)) else {
+            return false;
+        };
+        mount(&found) == Ok(root)
+    }
+
+    /// Takes away what somebody made at `path` in the engine's own system with nothing in it,
+    /// and the empty folders that it is in, up to `top`.
+    pub fn remove_empty(&self, path: &Path, top: &Path) {
+        let inside = path.ancestors().take_while(|path| *path != top);
+        for path in inside {
+            let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+                return;
+            };
+            let Ok(folder) = self.find(folder) else {
+                continue;
+            };
+            let is_empty_file = statx(&folder, name, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::all())
+                .is_ok_and(|status| {
+                    FileType::from_raw_mode(status.stx_mode.into()) == FileType::RegularFile
+                        && status.stx_size == 0
+                });
+            let how = match is_empty_file {
+                true => AtFlags::empty(),
+                false => AtFlags::REMOVEDIR,
+            };
+            match unlinkat(&folder, name, how) {
+                Ok(()) | Err(Errno::NOENT) => {}
+                Err(_) => return,
+            }
+        }
+    }
+
+    fn find(&self, path: &Path) -> Result<OwnedFd, Errno> {
+        openat2(
             &self.root,
             path,
             OFlags::PATH | OFlags::CLOEXEC,
             Mode::empty(),
             ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS,
-        );
-        matches!(found, Err(Errno::NOENT))
+        )
     }
 
     async fn volume(&self, docker: &Docker, name: &str) -> io::Result<Tree> {

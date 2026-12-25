@@ -29,6 +29,7 @@ clean() {
   docker rmi -f "$name" >/dev/null 2>&1 || true
   kill "${forwards:-}" 2>/dev/null || true
   rm -f "$forward"
+  rm -rf "${HOME:?}/$name"
 }
 trap clean EXIT
 trap 'exit 1' INT TERM
@@ -121,7 +122,47 @@ sleep 5
 is "a policy keeps others out" "$(ask)" nothing
 in_ours delete networkpolicy nobody >/dev/null
 
-# 5. Off, nothing of it is left, and what else runs goes on.
+# 5. A folder of this computer's that a pod is given: one that is not there yet is made if it
+# is in a shared one, and refused with the reason if it is not, not made in the engine.
+case $(uname) in
+  Darwin) in_engine=$HOME not_shared=/Users/Shared/$name ;;
+  Linux) in_engine=$HOME not_shared=/home/$name ;;
+  *) in_engine=/mnt$HOME not_shared=/mnt/$name ;; # Git's shell on Windows.
+esac
+with_folder() {
+  in_ours apply -f - >/dev/null <<IN
+apiVersion: v1
+kind: Pod
+metadata: {name: $1}
+spec:
+  containers:
+  - {name: a, image: $small, command: [sh, -c, "echo hello > /x/file; exec sleep 1000"],
+     volumeMounts: [{name: x, mountPath: /x}]}
+  volumes: [{name: x, hostPath: {path: "$2"$3}}]
+IN
+}
+with_folder plain "$in_engine/$name/plain" ''
+with_folder create "$in_engine/$name/create" ', type: DirectoryOrCreate'
+with_folder refused "$not_shared" ', type: DirectoryOrCreate'
+for pod in plain create; do
+  in_ours wait pod "$pod" --for condition=Ready --timeout 60s >/dev/null 2>&1 || true
+  for try in $(seq 10); do [ -s "$HOME/$name/$pod/file" ] && break; sleep 1; done
+  is "a folder that is not there yet is made ($pod)" \
+    "$(cat "$HOME/$name/$pod/file" 2>&1)" hello
+done
+reason='{.status.containerStatuses[0].state.waiting.message}'
+for try in $(seq 30); do
+  why=$(in_ours get pod refused -o jsonpath="$reason")
+  case $why in *'Shared folders'*) break ;; esac
+  sleep 1
+done
+case $why in
+  *'Shared folders'*) passed "one that is not shared is refused, with the reason" ;;
+  *) broke "one that is not shared: $why" ;;
+esac
+in_ours delete pod plain create refused --now >/dev/null
+
+# 6. Off, nothing of it is left, and what else runs goes on.
 docker run -d --name "$name" --restart no "$small" sleep 1000 >/dev/null
 docker_before=$(inside 'pidof dockerd')
 hidecore kubernetes off --yes >/dev/null
@@ -133,7 +174,7 @@ left=$(inside 'nsenter -t 1 -m -- /usr/sbin/iptables-save; ip link' |
   grep -cE 'KUBE-|FLANNEL|cni0|hidecore-k8s' || true)
 is "no rule and no link is left" "$left" 0
 
-# 6. On again, it is as it was.
+# 7. On again, it is as it was.
 hidecore kubernetes on >/dev/null
 in_ours wait pod server --for condition=Ready --timeout 180s >/dev/null 2>&1 || true
 is "on again, the pods come back" "$(in_ours get pod server -o jsonpath='{.status.phase}')" Running

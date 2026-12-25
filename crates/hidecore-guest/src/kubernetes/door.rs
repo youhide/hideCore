@@ -423,8 +423,9 @@ impl Door {
         std::fs::write(&self.brought, format!("{noted}{image}\n"))
     }
 
-    /// Why a container is not to be made: it wants a folder of the computer's that the engine
-    /// does not have. Docker would make an empty one.
+    /// Why a container is not to be made: it wants a folder of the computer's that is not
+    /// shared. Docker would make an empty one in the engine, and kubelet has if it was told to
+    /// (`DirectoryOrCreate`). In a shared folder what they make is the user's.
     fn refused(&self, request: &Request, body: &[u8]) -> Option<String> {
         if request.path != "/containers/create" {
             return None;
@@ -437,14 +438,16 @@ impl Door {
         let mounts = mounts.filter(|mount| mount["Type"] == "bind");
         let mounts = mounts.filter_map(|mount| mount["Source"].as_str());
         binds.chain(mounts).find_map(|folder| {
-            let is_the_computer_s = is_below(folder, &self.places);
-            (is_the_computer_s && self.engine.is_missing(folder)).then(|| {
-                format!(
-                    "{folder} is not there for containers. If it is on this computer, share it \
-                     or a folder that it is in: Settings, Shared folders. Then start hideCore \
-                     again"
-                )
-            })
+            let (path, place) = (Path::new(folder), place_of(folder, &self.places)?);
+            if !self.engine.is_its_own(path) {
+                return None;
+            }
+            // Or `docker run -v` would find it, and start with nothing in it.
+            self.engine.remove_empty(path, place);
+            Some(format!(
+                "{folder} is not there for containers. If it is on this computer, share it or a \
+                 folder that it is in: Settings, Shared folders. Then start hideCore again"
+            ))
         })
     }
 }
@@ -474,10 +477,13 @@ fn is_its_own(image: &str) -> bool {
     repository(image).starts_with("docker.io/rancher/")
 }
 
-fn is_below(folder: &str, places: &[String]) -> bool {
+/// The one of `places` that a folder is, or is in.
+fn place_of<'a>(folder: &str, places: &'a [String]) -> Option<&'a Path> {
     let folder = Path::new(folder);
     let is_plain = |part| matches!(part, Component::RootDir | Component::Normal(_));
-    folder.components().all(is_plain) && places.iter().any(|place| folder.starts_with(place))
+    let mut places = places.iter().map(Path::new);
+    let place = places.find(|place| folder.starts_with(place))?;
+    folder.components().all(is_plain).then_some(place)
 }
 
 /// The whole name of an image's repository, as Docker writes down where it pulled from.
@@ -596,11 +602,12 @@ mod tests {
     #[test]
     fn whose_a_folder_is() {
         let places = ["/Users".to_owned(), "/home/".to_owned()];
-        assert!(is_below("/Users/me/code", &places));
-        assert!(is_below("/home/me", &places));
-        assert!(!is_below("/Users2", &places));
-        assert!(!is_below("/var/lib/kubelet/pods/1", &places));
-        assert!(!is_below("/Users/../etc", &places));
+        let place = |folder| place_of(folder, &places).and_then(Path::to_str);
+        assert_eq!(place("/Users/me/code"), Some("/Users"));
+        assert_eq!(place("/home/me"), Some("/home/"));
+        assert_eq!(place("/Users2"), None);
+        assert_eq!(place("/var/lib/kubelet/pods/1"), None);
+        assert_eq!(place("/Users/../etc"), None);
     }
 
     /// A Docker that answers one request per connection, and counts.
@@ -631,8 +638,13 @@ mod tests {
     }
 
     fn door(folder: &Path, places: &[&str]) -> Arc<Door> {
-        std::fs::create_dir_all(folder.join("root/Users/me/shared")).unwrap();
-        let root = std::fs::File::open(folder.join("root")).unwrap();
+        std::fs::create_dir_all(folder.join("root/Users/me")).unwrap();
+        door_of(folder, &folder.join("root"), places)
+    }
+
+    /// With an engine whose system is at `root`.
+    fn door_of(folder: &Path, root: &Path, places: &[&str]) -> Arc<Door> {
+        let root = std::fs::File::open(root).unwrap();
         Arc::new(Door {
             docker: folder.join("docker"),
             engine: Engine {
@@ -735,6 +747,8 @@ mod tests {
             "HTTP/1.0 201 Created\r\n\r\n{}\n".into()
         })
         .await;
+        // What is mounted in the engine is a shared folder: here, those that Linux has.
+        let shared = door_of(folder.path(), Path::new("/"), &["/proc"]);
         let door = door(folder.path(), &["/Users"]);
         let make = |config: Value| {
             let body = json!({ "HostConfig": config }).to_string();
@@ -749,7 +763,6 @@ mod tests {
                 json!({"Mounts": [{"Type": "bind", "Source": "/Users/you"}]}),
                 true,
             ),
-            (json!({"Binds": ["/Users/me/shared:/x"]}), false),
             (json!({"Binds": ["/data:/x"]}), false),
             (
                 json!({"Mounts": [{"Type": "volume", "Source": "/Users/you"}]}),
@@ -759,6 +772,24 @@ mod tests {
             let said = say(&door, &make(config.clone()), 1).await;
             assert_eq!(said.contains("403 Forbidden"), refused, "{config}: {said}");
             assert_eq!(said.contains("Settings, Shared folders"), refused);
+        }
+        // Kubelet had made it, in the engine.
+        let users = folder.path().join("root/Users");
+        std::fs::create_dir_all(users.join("me/made/by/it")).unwrap();
+        std::fs::write(users.join("me/kept"), "it has something").unwrap();
+        let said = say(
+            &door,
+            &make(json!({"Binds": ["/Users/me/made/by/it:/x"]})),
+            1,
+        )
+        .await;
+        assert!(said.contains("Settings, Shared folders"), "{said}");
+        assert!(!users.join("me/made").exists() && users.join("me/kept").exists());
+        // Docker makes one that is not there yet, in a shared folder.
+        for there in ["/proc/self", "/proc/none/yet"] {
+            let binds = json!({"Binds": [format!("{there}:/x")]});
+            let said = say(&shared, &make(binds), 1).await;
+            assert!(said.contains("201 Created"), "{there}: {said}");
         }
     }
 }

@@ -73,8 +73,13 @@ k3s is given a socket of the agent's instead of Docker's. All goes through as it
   `Always`, with `Never` and after `kubectl rollout restart`. An image from `docker load` counts as
   one from here too.
 - **`hostPath` of a folder that is not shared.** It is refused with the words that `docker run -v`
-  has for it, and they are in `kubectl describe pod`. Without that the pod gets an empty folder. With
-  `type: Directory` kubelet looks first, and says in its own words that the folder does not exist.
+  has for it, and they are in `kubectl describe pod`. Without that the pod gets an empty folder. What
+  counts is whether anything is mounted on the way to it, not whether it is there: with
+  `type: DirectoryOrCreate` kubelet has made one by then, in the engine. The empty one goes again, or
+  `docker run -v` would find it. One that does not exist in a shared folder is made, by Docker or by
+  kubelet, as `docker run -v` does. With `type: Directory` kubelet looks first, and says in its own words
+  that it "is not a directory", also of one that does not exist: Docker is never asked, so there is no place for
+  ours.
 - **The list of containers and the look at an image,** from memory until Docker tells of an event.
   See 7.
 
@@ -376,8 +381,6 @@ containers of before, and none of the cluster's. Not tried: Windows, and the pas
    leaves a `dummy0` there, down and without an address, until WSL ends. Where nobody loaded `br_netfilter`
    before, the first network policy does, and the bridges of other distributions may then go through their
    `iptables`. That was not tried.
-8. **A `hostPath` that does not exist inside a shared folder** is refused with the words for a folder that is not
-   shared. `docker run -v` makes it.
 
 ## Tried since
 
