@@ -497,6 +497,10 @@ By the rules of [ADR 0021](0021-local-domains-are-names-under-localhost.md), wit
 - **The engine stopped 14 s after the cluster paused,** with nothing else in it. `kubectl` then asks for an engine that starts:
   it waits 10 s for each of five tries, says so for each, and gave up before the emulated computer was ready. A
   cluster on a computer of today's answered 11 s after the engine was asked to start.
+- **The same on the Intel Mac** (2026-12-25, with `after = "60s"`): all of the VM took 33.5% of a processor with an empty
+  cluster, and 1.7% once it was paused. The first `kubectl` took 0.14 s then. With the engine stopped too it took 7.5 to
+  9.9 s in five tries, and never said "TLS handshake timeout", which comes at 10 s. `scripts/check-kubernetes.sh` passed whole
+  with `PAUSES=1`.
 
 ## In which order
 
