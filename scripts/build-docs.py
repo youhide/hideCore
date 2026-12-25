@@ -42,6 +42,7 @@ GROUPS = [
         ("https", "Open the names of containers over HTTPS with a certificate of your own."),
         ("machines", "Make a Linux machine, open a shell, use ssh, and choose what it sees."),
         ("processors", "Run and build images for another processor."),
+        ("other-computers", "See and run the Docker of a server in the app, over SSH."),
     ]),
     ("Look after it", [
         ("settings", "Every setting of hideCore, in the app and in config.toml."),
