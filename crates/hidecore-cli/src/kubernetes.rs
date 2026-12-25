@@ -1,12 +1,15 @@
 //! `hidecore kubernetes` (ADR 0038).
 
 use std::io::{self, IsTerminal, Write};
+use std::time::{Duration, Instant};
 
 use clap::Subcommand;
 use hidecore_client::kubernetes::{self, before_delete, before_off};
-use hidecore_client::pods::answers;
+use hidecore_client::pods::{answers, is_answered};
 use hidecore_client::show::Size;
-use hidecore_core::kubernetes::{Kubernetes, NAME, State, VERSION};
+use hidecore_core::kubernetes::{Kubernetes, NAME, PortHere, State, VERSION};
+use hidecore_core::machine::Progress;
+use hidecore_core::model::EngineState;
 use hidecore_core::paths::Paths;
 
 use crate::machines::{Line, connect};
@@ -76,7 +79,8 @@ pub fn run(command: KubernetesCommand, paths: &Paths) -> io::Result<()> {
             on?;
             offer_kubectl(paths);
             // The other connection was the turning on's.
-            say(&kubernetes::look(&mut connect(paths)?)?);
+            wait_for_services(&kubernetes::look(&mut connect(paths)?)?);
+            say(&kubernetes::look(&mut connect(paths)?)?, true);
         }
         KubernetesCommand::Off { delete: true, yes } | KubernetesCommand::Delete { yes } => {
             let room = kubernetes::room(&mut client)?;
@@ -106,7 +110,10 @@ pub fn run(command: KubernetesCommand, paths: &Paths) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         KubernetesCommand::TakeBack => unreachable!("done above"),
         KubernetesCommand::Status => {
-            say(&now);
+            // To ask is to use it, which has one that is paused go on and keeps one without pods
+            // from pausing. There is nobody to answer in either.
+            let is_up = client.status()?.state == EngineState::Running;
+            say(&now, is_up && now.cluster.pods > 0);
             if let Some(room) = kubernetes::room(&mut client)? {
                 println!("It takes {} on the disk.", Size(room.all()));
                 if now.cluster.state == State::Off && !now.wanted {
@@ -121,7 +128,6 @@ pub fn run(command: KubernetesCommand, paths: &Paths) -> io::Result<()> {
 /// Fetches `kubectl` if the user has none. The cluster is on without it.
 fn offer_kubectl(paths: &Paths) {
     use hidecore_client::terminal::{self, Found};
-    use hidecore_core::machine::Progress;
 
     let mut line = Line::default();
     let mut begun = false;
@@ -146,7 +152,30 @@ fn offer_kubectl(paths: &Paths) {
     }
 }
 
-fn say(now: &Kubernetes) {
+fn name(port: &PortHere) -> String {
+    format!("{}/{}", port.namespace, port.name)
+}
+
+/// Waits a while for the services that were there already: their pods only start.
+fn wait_for_services(now: &Kubernetes) {
+    const PATIENCE: Duration = Duration::from_secs(30);
+    let began = Instant::now();
+    let mut line = Line::default();
+    for port in &now.ports {
+        let mut told = false;
+        while is_answered(port) == Some(false) && began.elapsed() < PATIENCE {
+            if !std::mem::replace(&mut told, true) {
+                let text = format!("Waiting for the service {}", name(port));
+                line.show(&Progress::Step { text });
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+    line.end();
+}
+
+/// With `asks` each service is asked whether it answers.
+fn say(now: &Kubernetes, asks: bool) {
     println!("Kubernetes ({VERSION}) is {}.", kubernetes::state(now));
     if let Some(trouble) = &now.trouble {
         println!("{trouble}");
@@ -157,9 +186,16 @@ fn say(now: &Kubernetes) {
         );
     }
     for port in &now.ports {
-        let service = format!("{}/{}", port.namespace, port.name);
+        let service = name(port);
         match answers(port) {
-            Ok(at) => println!("The service {service} answers at {at}."),
+            Ok(at) => match asks.then(|| is_answered(port)).flatten() {
+                Some(true) => println!("The service {service} answers at {at}."),
+                Some(false) => println!(
+                    "The service {service} has {at}, where nothing answers yet: no pod of it is \
+                     ready, or none listens there."
+                ),
+                None => println!("The service {service} has {at}."),
+            },
             Err(why) => println!("The service {service} is not on this computer. {why}"),
         }
     }
