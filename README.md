@@ -76,9 +76,11 @@ connection wakes it. On Linux there is no VM at all.
 <td width="50%" valign="top">
 
 ### 🐳 Compatible
-The real Docker Engine runs inside, so the `docker` CLI, Compose, buildx,
-IDEs and Testcontainers work unchanged. When a container is not enough,
-`hidecore machine create ubuntu` makes a Linux machine.
+The real Docker Engine runs inside, so the `docker` CLI, Compose, buildx
+and IDEs work unchanged. Tools that know no Docker contexts, such as
+Testcontainers, need [one line](docs/guide/containers.md#tools-that-do-not-know-docker-contexts).
+When a container is not enough, `hidecore machine create ubuntu` makes a Linux
+machine.
 
 </td>
 <td width="50%" valign="top">

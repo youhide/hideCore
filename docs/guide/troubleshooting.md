@@ -182,6 +182,21 @@ git reset --hard
   folder is, to begin with: nothing on `D:`.
 - It may be a [fast folder](files.md#fast-folders): containers have their own copy.
 
+## "Permission denied" in a project from a WSL distribution
+
+A container may read the project's files on a Windows drive, and not write them, not even as `root`. `ls -l` in it
+shows them as `nobody`'s.
+
+The files have a Linux owner, which another WSL distribution gave them: its `/etc/wsl.conf` has the option `metadata`,
+and what it writes into files counts for all distributions. Let everybody write them, in that distribution:
+
+```bash
+chmod -R a+rwX /mnt/c/Users/you/project
+```
+
+Files that are made there later need it again. In a distribution without the option, `chmod` says nothing and changes
+nothing.
+
 ## A port does not answer
 
 - `hidecore status` says if another program has it, or if Linux keeps it from you.
