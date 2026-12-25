@@ -365,15 +365,28 @@ async fn a_load_balancer_is_told_its_address() {
     let address = &change["status"]["loadBalancer"]["ingress"];
     assert_eq!(*address, json!([{ "hostname": "localhost" }]));
 
-    // Frozen, they are open still: a connection to one has the engine go on.
+    let services = api.engine.services();
+    let now = services.borrow().clone();
+    assert!(now.known && now.now);
+    assert_eq!(now.sites[0].namespace.as_deref(), Some("default"));
+
+    // Frozen, the services are there still: a connection to one has the engine go on.
     freeze(&api.engine).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!cluster.ways().borrow().is_empty());
+    assert!(services.borrow().now && !cluster.ways().borrow().is_empty());
 
+    api.engine.note_kubernetes(|now| now.wanted = true);
     api.engine
         .note_kubernetes(|now| now.cluster.state = State::Off);
     let mut ways = cluster.ways();
     ways.wait_for(Vec::is_empty).await.unwrap();
+    // As while it starts again. Once it is turned off nothing is left of them.
+    let now = services.borrow().clone();
+    assert!(!now.now && now.sites.len() == 1);
+    api.engine.note_kubernetes(|now| now.wanted = false);
+    let mut services = services;
+    let is_gone = |now: &crate::engine::Services| now.sites.is_empty() && !now.known;
+    services.wait_for(is_gone).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

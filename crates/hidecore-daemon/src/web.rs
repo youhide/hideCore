@@ -1,6 +1,7 @@
 //! The names under `hidecore.localhost` (ADR 0021): one listener for all of
-//! them on the loopback, which leads each connection to its container or Linux
-//! machine by the `Host` of its first request, and only passes bytes from there.
+//! them on the loopback, which leads each connection to its container, Linux
+//! machine or service of Kubernetes (ADR 0038, 14) by the `Host` of its first
+//! request, and only passes bytes from there.
 //!
 //! It shares its port with a container that publishes the same one, or a
 //! machine that listens on it: what is not for a name goes there.
@@ -14,6 +15,7 @@ use std::time::Duration;
 
 use hidecore_core::domains::{self, Place, Route, SUFFIX, Site, Up, address, secure_address};
 use hidecore_core::guest::{Exposure, STREAM_PORT, StreamTarget};
+use hidecore_core::kubernetes::State;
 use hidecore_core::model::EngineState;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -37,6 +39,9 @@ const HEAD: usize = 16 * 1024;
 
 /// How long after the VM starts a container may still be coming back.
 const SETTLE: Duration = Duration::from_secs(15);
+
+/// How long a request waits for Kubernetes to start. Then a page does.
+const STARTS: Duration = Duration::from_secs(5);
 
 /// What the guest last said runs.
 #[derive(Clone, Default)]
@@ -276,6 +281,8 @@ enum Found {
     Route(Route),
     /// Nothing that would run if the VM started.
     Asleep,
+    /// A service of Kubernetes, which is not on yet.
+    Starting,
 }
 
 impl Web {
@@ -344,12 +351,17 @@ impl Web {
         send(client, &page, only_head).await
     }
 
-    /// The containers that run, and every machine.
+    /// The containers that run, every machine, and the services of Kubernetes while it is to
+    /// be on.
     fn sites<B: Backend>(&self, picture: &Picture, engine: &Engine<B>) -> Vec<Site> {
         let machines = engine.machines();
         let machines = machines.borrow();
         let machines = machines.iter().map(Site::from);
-        picture.sites.iter().cloned().chain(machines).collect()
+        let mut sites: Vec<_> = picture.sites.iter().cloned().chain(machines).collect();
+        if engine.kubernetes().borrow().wanted {
+            sites.extend(engine.services().borrow().sites.iter().cloned());
+        }
+        sites
     }
 
     /// Finds where a name leads, waking the VM only for what would run then:
@@ -357,6 +369,8 @@ impl Web {
     async fn find<B: Backend>(&self, name: &str, engine: &Arc<Engine<B>>) -> io::Result<Found> {
         let mut pictures = self.picture.subscribe();
         let mut machines = engine.machines();
+        let mut services = engine.services();
+        let of_cluster = domains::is_of_cluster(name) && engine.kubernetes().borrow().wanted;
         let state = *engine.state().borrow();
         if matches!(state, EngineState::Stopped | EngineState::Stopping) {
             let picture = pictures.borrow().clone();
@@ -364,6 +378,9 @@ impl Web {
             match route {
                 Route::Index | Route::Resting { returns: false, .. } => {
                     return Ok(Found::Route(route));
+                }
+                Route::Nobody if of_cluster && !services.borrow().known => {
+                    drop(engine.machine().await?);
                 }
                 Route::Nobody if picture.known => return Ok(Found::Asleep),
                 _ => drop(engine.machine().await?),
@@ -373,20 +390,36 @@ impl Web {
         let begin = Instant::now();
         loop {
             let picture = pictures.borrow_and_update().clone();
-            let settled = picture.since.unwrap_or(begin) + SETTLE;
             machines.borrow_and_update();
+            let now = services.borrow_and_update().now;
             let route = domains::route(&self.sites(&picture, engine), name);
-            let sure = matches!(
-                route,
-                Route::To { .. } | Route::Index | Route::Resting { returns: false, .. }
-            );
-            if (sure && picture.since.is_some()) || Instant::now() >= settled {
+            let sure = match route {
+                Route::To {
+                    place: Place::Service(_),
+                    ..
+                } => now,
+                Route::To { .. } | Route::Index | Route::Resting { returns: false, .. } => true,
+                _ => of_cluster && now,
+            };
+            if sure && picture.since.is_some() {
                 return Ok(Found::Route(route));
+            }
+            let settled = if of_cluster && !now {
+                begin + STARTS
+            } else {
+                picture.since.unwrap_or(begin) + SETTLE
+            };
+            if Instant::now() >= settled {
+                return Ok(match of_cluster && !now {
+                    true => Found::Starting,
+                    false => Found::Route(route),
+                });
             }
             let changed = async {
                 tokio::select! {
                     changed = pictures.changed() => changed,
                     changed = machines.changed() => changed,
+                    changed = services.changed() => changed,
                 }
             };
             if let Ok(Err(_)) = timeout_at(settled, changed).await {
@@ -405,6 +438,10 @@ impl Web {
         let route = match self.find(name, engine).await? {
             Found::Route(route) => route,
             Found::Asleep => return Ok(Err(Page::asleep(name))),
+            Found::Starting => {
+                let state = engine.kubernetes().borrow().cluster.state.clone();
+                return Ok(Err(Page::starting(&state)));
+            }
         };
         Ok(Err(match route {
             Route::To { place, port } => return Ok(Ok((place, port))),
@@ -414,6 +451,7 @@ impl Web {
                 let is_one = machines.borrow().iter().any(|machine| machine.name == name);
                 Page::choose(name, &names, !is_one || engine.has_name(name), at)
             }
+            Route::NoPort(site) if domains::is_of_cluster(&site) => Page::no_port_in_cluster(name),
             Route::NoPort(site) => Page::no_port(name, &site),
             Route::Quiet(name) => {
                 let machines = engine.machines();
@@ -443,6 +481,10 @@ impl Web {
         let target = match place {
             Place::Container(id) => StreamTarget::Container { id, port },
             Place::Machine(machine) => StreamTarget::MachinePages { machine, port },
+            Place::Service(address) => match address.parse() {
+                Ok(address) => StreamTarget::Service { address, port },
+                Err(_) => return Ok(Err(format!("{address} is no address that it can have"))),
+            },
         };
         ports::ask_for(guest, target).await
     }
@@ -517,6 +559,39 @@ impl Page {
                  file:</p><pre>expose:\n  - \"3000\"</pre>",
                 escape(site)
             ),
+        }
+    }
+
+    fn no_port_in_cluster(name: &str) -> Self {
+        Self {
+            status: "502 Bad Gateway",
+            title: format!("{name} has no pages that hideCore knows of"),
+            body: format!(
+                "<p>For that the service needs an address in the cluster, and a TCP port that is \
+                 not one of a database or of TLS. Its label <code>{}</code> says which port is \
+                 meant.</p>",
+                domains::PORT_LABEL
+            ),
+        }
+    }
+
+    fn starting(state: &State) -> Self {
+        let (title, body) = match state {
+            State::Failed { why } => (
+                "Kubernetes did not start",
+                format!("<p>The reason: {}.</p>", escape(why.trim_end_matches('.'))),
+            ),
+            _ => (
+                "Kubernetes is starting",
+                "<meta http-equiv=\"refresh\" content=\"2\"><p>This page goes on by itself \
+                 once it is on.</p>"
+                    .to_owned(),
+            ),
+        };
+        Self {
+            status: "503 Service Unavailable",
+            title: title.to_owned(),
+            body,
         }
     }
 
@@ -662,7 +737,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::cluster::ways::Wanted;
-    use crate::engine::Machine;
+    use crate::engine::{Machine, Services};
 
     /// Windows asks its user when a program is to be reached from the network, and keeps a rule for
     /// each. The computers of a CI have nobody to ask.
@@ -793,6 +868,11 @@ pub(crate) mod tests {
                     let answer = encode(&AgentMessage::Done).unwrap();
                     stream.write_all(&answer).await?;
                     format!("{machine}:{port}")
+                }
+                StreamTarget::Service { address, port } => {
+                    let answer = encode(&AgentMessage::Done).unwrap();
+                    stream.write_all(&answer).await?;
+                    format!("{address}:{port}")
                 }
                 StreamTarget::MachinePort { machine, port, .. } => {
                     format!("listened on:{machine}:{port}")
@@ -1247,6 +1327,68 @@ pub(crate) mod tests {
         world.get("ubuntu.hidecore.localhost").await;
         world.get("dev.hidecore.localhost").await;
         assert_eq!(world.boots(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_service_of_kubernetes_has_a_name() {
+        let world = World::new(vec![site("web", 3000, false)]);
+        world.get("web.hidecore.localhost").await;
+        let services = |now| Services {
+            sites: vec![Site {
+                id: "10.43.0.9".into(),
+                name: "web".into(),
+                namespace: Some("default".into()),
+                ports: vec![80],
+                ..Site::default()
+            }],
+            known: true,
+            now,
+        };
+        let name = "web.default.k8s.hidecore.localhost";
+        let theirs = format!("10.43.0.9:80\n{}", request(name));
+        world.engine.note_services(|all| *all = services(true));
+        let off = world.get(name).await;
+        assert!(off.starts_with("HTTP/1.1 404 "), "it is off: {off}");
+        world.engine.note_kubernetes(|now| now.wanted = true);
+        assert_eq!(world.get(name).await, theirs);
+        let nobody = world.get("other.default.k8s.hidecore.localhost").await;
+        assert!(nobody.starts_with("HTTP/1.1 404 "), "{nobody}");
+        let index = world.get("hidecore.localhost").await;
+        assert!(index.contains(name), "{index}");
+
+        // While it starts a request waits, and then says so.
+        world.engine.note_services(|all| *all = services(false));
+        let page = world.get(name).await;
+        assert!(page.contains("Kubernetes is starting"), "{page}");
+        let (answer, ()) = tokio::join!(world.get(name), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            world.engine.note_services(|all| *all = services(true));
+        });
+        assert_eq!(answer, theirs);
+        let failed = State::Failed {
+            why: "no <room>.".into(),
+        };
+        world.engine.note_services(|all| *all = services(false));
+        world
+            .engine
+            .note_kubernetes(|now| now.cluster.state = failed);
+        let page = world.get(name).await;
+        assert!(page.contains("The reason: no &lt;room&gt;.</p>"), "{page}");
+
+        // It comes back with the engine, and so is a reason to start that.
+        world.engine.stop().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let nobody = world.get("other.default.k8s.hidecore.localhost").await;
+        assert!(nobody.contains("is stopped"), "{nobody}");
+        assert_eq!(world.boots(), 1);
+        let (answer, ()) = tokio::join!(world.get(name), async {
+            let mut state = world.engine.state();
+            let up = state.wait_for(|state| *state == EngineState::Running);
+            up.await.unwrap();
+            world.engine.note_services(|all| *all = services(true));
+        });
+        assert_eq!(answer, theirs);
+        assert_eq!(world.boots(), 2);
     }
 
     #[tokio::test(flavor = "multi_thread")]

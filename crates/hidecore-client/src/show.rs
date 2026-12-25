@@ -309,10 +309,14 @@ pub fn pods_up(snapshot: &Snapshot) -> usize {
 }
 
 /// The names of what runs, for the addresses.
-fn sites(snapshot: &Snapshot) -> Vec<Site> {
+pub(crate) fn sites(snapshot: &Snapshot) -> Vec<Site> {
     let up = snapshot.own().filter(|one| one.state.is_up());
     let machines = snapshot.machines.iter().map(Site::from);
-    up.map(Container::site).chain(machines).collect()
+    let services = domains::services_of(&snapshot.cluster.services);
+    up.map(Container::site)
+        .chain(machines)
+        .chain(services)
+        .collect()
 }
 
 /// Where a browser finds a container's pages, published or not. `None` for one
@@ -350,7 +354,7 @@ pub fn pages(container: &Container, snapshot: &Snapshot) -> Vec<String> {
 }
 
 /// The page at a name, the same over HTTPS and those at ports, each once.
-fn pages_of(
+pub(crate) fn pages_of(
     named: Option<String>,
     ports: impl Iterator<Item = String>,
     snapshot: &Snapshot,

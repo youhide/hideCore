@@ -380,6 +380,21 @@ async fn forward(
             AsyncWriteExt::write_all(&mut stream, &frame).await?;
             AsyncWriteExt::shutdown(&mut stream).await?;
         }
+        StreamTarget::Service { address, port } => {
+            let found = crate::kubernetes::connect(address, port).await;
+            let answer = match &found {
+                Ok(_) => AgentMessage::Done,
+                Err(error) => AgentMessage::Error {
+                    message: error.to_string(),
+                },
+            };
+            let frame = encode(&answer).map_err(std::io::Error::other)?;
+            AsyncWriteExt::write_all(&mut stream, &frame).await?;
+            AsyncWriteExt::flush(&mut stream).await?;
+            if let Ok(service) = found {
+                hidecore_stream::relay(service, early_first(early, stream)).await?;
+            }
+        }
         StreamTarget::UsbSerial { speed, name } => {
             let attached = tokio::task::spawn_blocking(move || usb::attach(speed, &name))
                 .await

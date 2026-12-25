@@ -1,10 +1,11 @@
-//! Which container or Linux machine a name under [`SUFFIX`] leads to, and which
-//! of its ports (ADRs 0021 and 0023, 5). The daemon routes by this and the app
-//! shows addresses by it.
+//! Which container, Linux machine or service of Kubernetes a name under [`SUFFIX`]
+//! leads to, and which of its ports (ADRs 0021, 0023, 5 and 0038, 14). The daemon
+//! routes by this and the app shows addresses by it.
 
 use serde::{Deserialize, Serialize};
 
 use crate::guest::Protocol;
+use crate::kubernetes::Service;
 use crate::machine::{Machine, Rest};
 
 /// What every name ends in. The system answers all of them with the loopback.
@@ -12,6 +13,9 @@ pub const SUFFIX: &str = "hidecore.localhost";
 
 /// The label that says which port has a container's pages, or `none`.
 pub const PORT_LABEL: &str = "hidecore.http.port";
+
+/// What the names of services end in, after their namespace.
+const CLUSTER: &str = "k8s";
 
 /// What Compose writes on a container: its project, and what it was made from.
 pub const PROJECT_LABEL: &str = "com.docker.compose.project";
@@ -41,10 +45,10 @@ pub fn is_web(port: u16) -> bool {
     !NOT_WEB.contains(&port)
 }
 
-/// A container or a machine, as far as its names go.
+/// A container, a machine or a service, as far as its names go.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Site {
-    /// Docker's, or a machine's name.
+    /// Docker's, a machine's name, or a service's address in the cluster.
     pub id: String,
     pub name: String,
     /// Its Compose project and service.
@@ -61,6 +65,9 @@ pub struct Site {
     /// For a machine, how it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<Up>,
+    /// For a service of Kubernetes, where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
 }
 
 /// Whether a machine runs. One that does not still has its name.
@@ -79,6 +86,8 @@ pub enum Place {
     Container(String),
     /// By its name.
     Machine(String),
+    /// By its address in the cluster.
+    Service(String),
 }
 
 /// Where its pages are.
@@ -112,11 +121,54 @@ impl From<&Machine> for Site {
     }
 }
 
+/// The user's services that may have a name. What is Kubernetes' own has none, nor has what
+/// is not in the cluster at all.
+pub fn services_of(services: &[Service]) -> impl Iterator<Item = Site> {
+    let named = |service: &&Service| !service.system && service.kind != "ExternalName";
+    services.iter().filter(named).map(|service| Site {
+        id: service.address.clone().unwrap_or_default(),
+        name: service.name.clone(),
+        namespace: Some(service.namespace.clone()),
+        created: service.created,
+        ports: tcp(service).map(|(port, _)| port).collect(),
+        label: said_by(service),
+        returns: true,
+        ..Site::default()
+    })
+}
+
+/// The ports that lead somewhere: without an address only the service's pods have any.
+fn tcp(service: &Service) -> impl Iterator<Item = (u16, Option<&str>)> {
+    let ports = service.ports.iter();
+    let ports = ports.filter(|port| port.protocol == "TCP" && service.address.is_some());
+    ports.map(|port| (port.port, port.name.as_deref()))
+}
+
+/// What a service says of its pages: by the label, or by what its ports are called. A number
+/// that it has no port for would lead out of the cluster.
+fn said_by(service: &Service) -> Option<String> {
+    let label = service.pages.as_deref().map(str::trim);
+    if label == Some("none") {
+        return service.pages.clone();
+    }
+    let labelled = label.and_then(|label| label.parse().ok());
+    let labelled = labelled.filter(|label| tcp(service).any(|(port, _)| port == *label));
+    let is_web = |name: &str| matches!(name, "http" | "web") || name.starts_with("http-");
+    let mut called = tcp(service).filter(|(_, name)| name.is_some_and(is_web));
+    let called = match (called.next(), called.next()) {
+        (Some((port, _)), None) => Some(port),
+        _ => None,
+    };
+    labelled.or(called).map(|port| port.to_string())
+}
+
 impl Site {
     fn place(&self) -> Place {
+        let id = self.id.clone();
         match self.machine {
-            None => Place::Container(self.id.clone()),
-            Some(_) => Place::Machine(self.id.clone()),
+            _ if self.namespace.is_some() => Place::Service(id),
+            None => Place::Container(id),
+            Some(_) => Place::Machine(id),
         }
     }
 
@@ -154,8 +206,11 @@ impl Site {
         }
     }
 
-    /// Its name without the suffix: under its project, if it is in one.
+    /// Its name without the suffix: under its project, if it is in one, or its namespace.
     fn own_name(&self) -> String {
+        if let Some(namespace) = &self.namespace {
+            return format!("{}.{}.{CLUSTER}", label(&self.name), label(namespace));
+        }
         match (&self.project, &self.service) {
             (Some(project), Some(service)) => format!("{}.{}", label(service), label(project)),
             _ => label(&self.name),
@@ -177,7 +232,7 @@ pub enum Route {
     },
     /// Several could be meant: their names, without the suffix.
     Choose(Vec<String>),
-    /// The container called this says nothing of a port with pages.
+    /// The container or service called this says nothing of a port with pages.
     NoPort(String),
     /// The machine called this runs, and listens on no port with pages.
     Quiet(String),
@@ -214,16 +269,29 @@ pub fn name_in(host: &str) -> Option<String> {
     Some(name.strip_suffix('.')?.replace('_', "-"))
 }
 
+/// Whether a name, without the suffix, is one that a service would have.
+pub fn is_of_cluster(name: &str) -> bool {
+    let parts: Vec<_> = name.split('.').collect();
+    matches!(parts[..], [_, _, CLUSTER] | [_, _, _, CLUSTER])
+}
+
 /// Where the name `name`, without the suffix, leads among the containers that
 /// run.
 pub fn route(sites: &[Site], name: &str) -> Route {
     if name.is_empty() {
         return Route::Index;
     }
-    let mut sites: Vec<_> = sites
-        .iter()
-        .filter(|site| site.pages() != Pages::Hidden)
-        .collect();
+    let sites = sites.iter().filter(|site| site.pages() != Pages::Hidden);
+    let (services, others): (Vec<_>, Vec<_>) = sites.partition(|site| site.namespace.is_some());
+    // The services last: one may be called as a port is, and its namespace as a service of a
+    // project that has the name of the cluster.
+    match route_among(others, name) {
+        Route::Nobody => route_among(services, name),
+        route => route,
+    }
+}
+
+fn route_among(mut sites: Vec<&Site>, name: &str) -> Route {
     // The oldest first: a name does not move when another container starts. The
     // machines after all of them.
     let order = |site: &Site| (site.machine.is_some(), site.created);
@@ -259,11 +327,19 @@ fn find(sites: &[&Site], parts: &[&str]) -> Option<Route> {
 }
 
 /// The container that `parts` names: a service in a project, or one by its
-/// own name.
+/// own name. Or a service of the cluster, in its namespace.
 fn one<'a>(sites: &[&'a Site], parts: &[&str]) -> Option<&'a Site> {
     match parts {
         [service, project] => sites.iter().find(|site| site.is(project, service)),
-        [name] => sites.iter().find(|site| label(&site.name) == *name),
+        [name] => sites
+            .iter()
+            .find(|site| site.namespace.is_none() && label(&site.name) == *name),
+        [_, _, CLUSTER] => {
+            let name = parts.join(".");
+            sites
+                .iter()
+                .find(|site| site.namespace.is_some() && site.own_name() == name)
+        }
         _ => None,
     }
     .copied()
@@ -406,6 +482,7 @@ fn address_at(scheme: &str, usual: u16, name: &str, port: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kubernetes::ServicePort;
 
     fn site(name: &str, ports: &[u16]) -> Site {
         Site {
@@ -604,6 +681,97 @@ mod tests {
         assert_eq!(name("dev").as_deref(), Some("dev"));
         assert_eq!(name("ubuntu"), None);
         assert_eq!(names(&sites), ["dev", "two", "web"]);
+    }
+
+    fn of_cluster(name: &str, ports: &[(u16, &str)]) -> Service {
+        let ports = ports.iter().map(|(port, name)| ServicePort {
+            name: (!name.is_empty()).then(|| (*name).to_owned()),
+            port: *port,
+            protocol: if *name == "dns" { "UDP" } else { "TCP" }.into(),
+            node_port: None,
+        });
+        Service {
+            id: name.into(),
+            namespace: "default".into(),
+            name: name.into(),
+            kind: "ClusterIP".into(),
+            system: false,
+            address: Some(format!("10.43.0.{}", name.len())),
+            ports: ports.collect(),
+            pages: None,
+            created: 0,
+        }
+    }
+
+    #[test]
+    fn a_service_of_the_cluster() {
+        let at = |address: &str, port| Route::To {
+            place: Place::Service(address.into()),
+            port,
+        };
+        let mut all = [
+            of_cluster("web", &[(3000, "")]),
+            of_cluster("shop", &[(9090, "http-web"), (8080, "reloader-web")]),
+            of_cluster("minio", &[(9000, "api"), (9001, "console"), (53, "dns")]),
+            of_cluster("cache1", &[(6379, "")]),
+            of_cluster("cluster", &[(80, "")]),
+        ];
+        let find = |all: &[Service], name: &str| {
+            let sites: Vec<_> = services_of(all).collect();
+            route(&sites, name)
+        };
+        assert_eq!(find(&all, "web.default.k8s"), at("10.43.0.3", 3000));
+        assert_eq!(find(&all, "3000.web.default.k8s"), at("10.43.0.3", 3000));
+        assert_eq!(find(&all, "shop.default.k8s"), at("10.43.0.4", 9090));
+        assert_eq!(find(&all, "8080.shop.default.k8s"), at("10.43.0.4", 8080));
+        let both = ["9000.minio.default.k8s", "9001.minio.default.k8s"];
+        let both = Route::Choose(both.map(str::to_owned).into());
+        assert_eq!(find(&all, "minio.default.k8s"), both);
+        let none = Route::NoPort("cache1.default.k8s".into());
+        assert_eq!(find(&all, "cache1.default.k8s"), none);
+        for nobody in ["web", "web.default", "default.k8s", "k8s", "web.other.k8s"] {
+            assert_eq!(find(&all, nobody), Route::Nobody, "{nobody}");
+        }
+        let sites: Vec<_> = services_of(&all).collect();
+        assert_eq!(names(&sites).len(), 4);
+        let name = name_of(&sites, &Place::Service("10.43.0.5".into()));
+        assert_eq!(name.as_deref(), Some("minio.default.k8s"));
+
+        // A label counts only for a port that there is.
+        for (label, port) in [("9001", 9001), ("22", 80)] {
+            let mut one = of_cluster("web", &[(80, ""), (9001, "")]);
+            one.pages = Some(label.into());
+            assert_eq!(find(&[one], "web.default.k8s"), at("10.43.0.3", port));
+        }
+        all[0].pages = Some("none".into());
+        all[1].address = None;
+        all[2].system = true;
+        all[4].kind = "ExternalName".into();
+        assert_eq!(find(&all, "web.default.k8s"), Route::Nobody);
+        let none = Route::NoPort("shop.default.k8s".into());
+        assert_eq!(find(&all, "shop.default.k8s"), none);
+        assert_eq!(find(&all, "minio.default.k8s"), Route::Nobody);
+        assert_eq!(find(&all, "cluster.default.k8s"), Route::Nobody);
+    }
+
+    #[test]
+    fn a_service_takes_no_name_from_a_container() {
+        let mut sites = vec![service("k8s", "default", &[80, 3000]), site("k8s", &[1234])];
+        let all = [
+            of_cluster("3000", &[(80, "")]),
+            of_cluster("4", &[(80, "")]),
+        ];
+        sites.extend(services_of(&all));
+        assert_eq!(route(&sites, "k8s"), to("k8s-default-1", 80));
+        assert_eq!(route(&sites, "3000.default.k8s"), to("k8s-default-1", 3000));
+        let its = Route::To {
+            place: Place::Service("10.43.0.1".into()),
+            port: 80,
+        };
+        assert_eq!(route(&sites, "4.default.k8s"), its);
+        assert_eq!(name_of(&sites, &Place::Service("10.43.0.4".into())), None);
+        assert!(is_of_cluster("web.default.k8s"));
+        assert!(!is_of_cluster("default.k8s"));
     }
 
     #[test]

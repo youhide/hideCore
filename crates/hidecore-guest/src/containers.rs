@@ -72,6 +72,7 @@ pub fn site(
             Some(RestartPolicyNameEnum::ALWAYS | RestartPolicyNameEnum::UNLESS_STOPPED)
         ),
         machine: None,
+        namespace: None,
     }
 }
 
@@ -194,6 +195,7 @@ mod tests {
                 label: Some("3000".into()),
                 returns: true,
                 machine: None,
+                namespace: None,
             }
         );
     }

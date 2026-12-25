@@ -11,6 +11,7 @@ pub mod launch;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
+use std::net::Ipv4Addr;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, Command, Stdio};
@@ -30,6 +31,7 @@ use hidecore_guest::copy;
 use hidecore_guest::images::Images;
 use rustix::fs::syncfs;
 use rustix::process::Signal;
+use tokio::net::TcpStream;
 use tokio::sync::{Mutex as Turn, watch};
 
 use crate::reaper::{Spawned, reaper, signal};
@@ -42,6 +44,12 @@ const NODE: &str = "hidecore";
 /// and the cluster would not come back.
 const ADDRESS: &str = "10.41.0.1";
 const LINK: &str = "hidecore-k8s";
+
+/// Where services have their addresses, unless k3s is told otherwise.
+const SERVICES: ([u8; 2], &str) = ([10, 43], "10.43.0.0/16");
+
+/// How long a service may take to accept a connection.
+const ANSWERS: Duration = Duration::from_secs(5);
 
 /// Docker's own folder of hideCore's, as Docker's environment has it.
 const HOME: &str = "/var/lib/hidecore";
@@ -98,6 +106,32 @@ fn program(version: &str) -> PathBuf {
 /// The same, as the agent has it.
 fn here(path: impl AsRef<Path>) -> PathBuf {
     environment::kept_here(path.as_ref())
+}
+
+/// Connects to a service by its address in the cluster, and to nothing else: the engine
+/// would find a way to any other address too.
+pub async fn connect(address: Ipv4Addr, port: u16) -> io::Result<TcpStream> {
+    let (start, range) = SERVICES;
+    if !address.octets().starts_with(&start) {
+        return Err(io::Error::other(format!(
+            "no service has the address {address}: theirs are in {range}"
+        )));
+    }
+    if !clean::is_linked() {
+        return Err(io::Error::other("Kubernetes is off"));
+    }
+    match tokio::time::timeout(ANSWERS, TcpStream::connect((address, port))).await {
+        Ok(Ok(stream)) => {
+            stream.set_nodelay(true)?;
+            Ok(stream)
+        }
+        // kube-proxy says so for a service without a pod.
+        Ok(Err(error)) if error.kind() == io::ErrorKind::ConnectionRefused => Err(
+            io::Error::other("no pod is ready for it, or nothing listens on that port in the pod"),
+        ),
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err(io::Error::other("it does not answer")),
+    }
 }
 
 #[derive(Default)]
@@ -841,6 +875,16 @@ async fn remove_containers() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_services_are_connected_to() {
+        for address in ["127.0.0.1", "10.42.0.7", "10.44.0.1", "192.168.0.1"] {
+            let refused = connect(address.parse().unwrap(), 80).await.unwrap_err();
+            assert!(refused.to_string().contains("no service"), "{refused}");
+        }
+        let off = connect(Ipv4Addr::new(10, 43, 0, 9), 80).await.unwrap_err();
+        assert_eq!(off.to_string(), "Kubernetes is off");
+    }
 
     #[test]
     fn what_is_mounted_in_a_folder_keeps_it() {

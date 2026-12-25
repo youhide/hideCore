@@ -15,6 +15,7 @@ use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use hidecore_client::shown;
 use hidecore_client::time::Time;
+use hidecore_core::domains::PORT_LABEL;
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, StreamTarget};
 use hidecore_core::kubernetes::{
     Contents, Credentials, Level, Owner, Pod, PodContainer, Service, ServicePort, State, is_system,
@@ -708,6 +709,7 @@ fn service(object: &Value, _: Option<&str>) -> Option<(String, Service)> {
         kind: text(&spec["type"]).unwrap_or_else(|| "ClusterIP".to_owned()),
         address: text(&spec["clusterIP"]).filter(|address| address != "None"),
         ports: ports.collect(),
+        pages: text(&about["labels"][PORT_LABEL]),
         // The way to the API itself is in the user's namespace, and is not theirs.
         system: is_system(&namespace) || (namespace == "default" && name == "kubernetes"),
         created: seconds(&about["creationTimestamp"]),
