@@ -1,7 +1,8 @@
 //! What the daemon reads of Docker's API on its way to the engine: which folders a
 //! container is to have, for one that is not shared to be refused ([`unshared`]), and on
 //! Windows the paths of this computer, which are others for the engine (ADR 0033, 5). What
-//! is translated, and how, is in [`hidecore_core::drives`].
+//! is translated, and how, is in [`hidecore_core::drives`]. There it also warns of a database
+//! in a folder that keeps no owners ([`owners`]).
 //!
 //! Each connection of a client has one to the engine, as without this. Any other request or
 //! answer goes through as it comes, piece by piece, and a connection that both sides turn
@@ -10,6 +11,7 @@
 //! [`unshared`]: crate::unshared
 
 mod ends;
+mod owners;
 
 use std::convert::Infallible;
 use std::io;
@@ -62,6 +64,8 @@ pub struct Reads {
     /// What it is asked by, once translated.
     pub name: Option<Name>,
     pub refuse: Option<Refuse>,
+    /// The fast folders, by their paths for the engine.
+    pub fast: Arc<[String]>,
 }
 
 impl Default for Reads {
@@ -71,6 +75,7 @@ impl Default for Reads {
             translate: cfg!(windows),
             name: None,
             refuse: None,
+            fast: Arc::default(),
         }
     }
 }
@@ -204,12 +209,14 @@ impl Through {
             .then(|| upgrade::on(&mut request));
         // The answer to it comes from here, once the engine asks for the rest.
         request.headers_mut().remove(header::EXPECT);
+        let mut warning = None;
         let request = match asks {
             Some(holds) => {
                 let (mut parts, body) = request.into_parts();
                 let body = match read(body).await {
                     Ok(Either::Right(body)) => {
                         let body = self.look(body, holds).await?;
+                        warning = self.warning(&body, holds);
                         sized(&mut parts.headers, &body);
                         whole(body)
                     }
@@ -245,16 +252,28 @@ impl Through {
             let close = HeaderValue::from_static("close");
             response.headers_mut().insert(header::CONNECTION, close);
         }
-        match answers.filter(|_| response.status().is_success()) {
-            Some(holds) => {
-                let (mut parts, body) = response.into_parts();
-                let body = body.collect().await.map_err(gone)?.to_bytes();
-                let body = translate(body, holds, drives::translate_answer);
-                sized(&mut parts.headers, &body);
-                Ok(Response::from_parts(parts, whole(body)))
-            }
-            None => Ok(response.map(|body| Either::Left(body.into()))),
+        if !response.status().is_success() || answers.is_none() && warning.is_none() {
+            return Ok(response.map(|body| Either::Left(body.into())));
         }
+        let (mut parts, body) = response.into_parts();
+        let mut body = body.collect().await.map_err(gone)?.to_bytes();
+        if let Some(holds) = answers {
+            body = translate(body, holds, drives::translate_answer);
+        }
+        if let Some(warning) = warning {
+            body = change(body, |answer| owners::add(answer, &warning));
+        }
+        sized(&mut parts.headers, &body);
+        Ok(Response::from_parts(parts, whole(body)))
+    }
+
+    /// What to say of the container that the body of a request is for.
+    fn warning(&self, body: &Bytes, holds: Holds) -> Option<String> {
+        if !self.reads.translate || holds != Holds::Container {
+            return None;
+        }
+        let request = serde_json::from_slice(body).ok()?;
+        owners::warning(&request, &self.reads.fast)
     }
 
     /// The body of a request as the engine is to have it, unless it is refused.
@@ -374,11 +393,16 @@ impl hyper::body::Body for Begun {
 
 /// The body translated, or the same bytes where there is nothing to.
 fn translate(body: Bytes, holds: Holds, how: impl Fn(&mut Value, Holds) -> bool) -> Bytes {
+    change(body, |value| how(value, holds))
+}
+
+/// The body changed, or the same bytes where `how` says that it did nothing.
+fn change(body: Bytes, how: impl FnOnce(&mut Value) -> bool) -> Bytes {
     // What is no JSON the engine says better.
     let Ok(mut value) = serde_json::from_slice(&body) else {
         return body;
     };
-    if how(&mut value, holds) {
+    if how(&mut value) {
         value.to_string().into()
     } else {
         body
@@ -416,6 +440,7 @@ mod tests {
             translate: true,
             name: Some(name),
             refuse: None,
+            fast: Arc::new(["/mnt/c/shop/fast".to_owned()]),
         };
         tokio::spawn(carry(ours, theirs, reads));
         (client, engine)
@@ -488,6 +513,89 @@ mod tests {
         let mount = serde_json::json!({ "Type": "bind", "Source": r"C:\shop" });
         assert_eq!(body, serde_json::json!({ "Mounts": [mount] }));
         assert!(!answered.to_lowercase().contains("chunked"));
+    }
+
+    /// The status line and headers of an answer, and its body, which is as long as they say.
+    async fn answered(client: &mut DuplexStream) -> (String, String) {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let read = timeout(SOON, client.read_u8()).await;
+            head.push(read.expect("nothing more came").unwrap());
+        }
+        let head = String::from_utf8(head).unwrap().to_lowercase();
+        assert!(!head.contains("transfer-encoding"), "{head}");
+        let length = head.split("content-length: ").nth(1).unwrap();
+        let length = length.split("\r\n").next().unwrap().parse().unwrap();
+        let mut body = vec![0; length];
+        let read = timeout(SOON, client.read_exact(&mut body)).await;
+        read.expect("it is not as long as it says").unwrap();
+        (head, String::from_utf8(body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_database_that_would_have_no_owner() {
+        let (mut client, mut engine) = between();
+        let bind = r#"{"HostConfig":{"Binds":["C:\\shop\\data:/var/lib/postgresql"]}}"#;
+        let fast = bind.replace("data:", "fast:");
+        let volume = r#"{"HostConfig":{"Binds":["data:/var/lib/postgresql"]}}"#;
+        let warns = |body: &str| {
+            let body: Value = serde_json::from_str(body).unwrap();
+            let warnings = body["Warnings"].as_array().unwrap();
+            let warning = warnings.last().unwrap().as_str().unwrap();
+            assert!(warning.contains(r"C:\shop\data"), "{warning}");
+            assert_eq!(body["Id"], "a");
+            warnings.len()
+        };
+        // All over one connection, so each answer has to be as long as it says.
+        for (warnings, count) in [("null", 1), ("[]", 1), (r#"["other"]"#, 2)] {
+            says(&mut client, &create(bind)).await;
+            hears(&mut engine, "]}}").await;
+            let body = format!(r#"{{"Id":"a","Warnings":{warnings}}}"#);
+            let length = body.len();
+            let head = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n";
+            says(
+                &mut engine,
+                &format!("{head}Content-Length: {length}\r\n\r\n{body}"),
+            )
+            .await;
+            let (head, body) = answered(&mut client).await;
+            assert!(head.starts_with("http/1.1 201 "), "{head}");
+            assert!(
+                head.contains("content-type: application/json\r\n"),
+                "{head}"
+            );
+            assert_eq!(warns(&body), count);
+        }
+        says(&mut client, &create(bind)).await;
+        hears(&mut engine, "]}}").await;
+        let head = "HTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let pieces = "8\r\n{\"Id\":\"a\r\n11\r\n\",\"Warnings\":null\r\n1\r\n}\r\n0\r\n\r\n";
+        says(&mut engine, &format!("{head}{pieces}")).await;
+        assert_eq!(warns(&answered(&mut client).await.1), 1);
+        // What is not as expected goes on byte for byte, and so does all without such a folder.
+        let made = r#"{"Warnings": [], "Id":"a"}"#;
+        for (ask, status, body) in [
+            (bind, "201 Created", r#"{"Id": "a"}"#),
+            (bind, "201 Created", r#"{"Id": "a", "Warnings": "x"}"#),
+            (bind, "201 Created", "{no}"),
+            (bind, "201 Created", ""),
+            (
+                bind,
+                "409 Conflict",
+                r#"{ "message": "the name is taken" }"#,
+            ),
+            (&*fast, "201 Created", made),
+            (volume, "201 Created", made),
+        ] {
+            says(&mut client, &create(ask)).await;
+            hears(&mut engine, "]}}").await;
+            let length = body.len();
+            let answer = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n{body}");
+            says(&mut engine, &answer).await;
+            let (head, heard) = answered(&mut client).await;
+            assert!(head.contains(&status.to_lowercase()), "{head}");
+            assert_eq!(heard, body);
+        }
     }
 
     #[tokio::test]
@@ -631,6 +739,7 @@ mod tests {
             translate: false,
             name: None,
             refuse: Some(refuse),
+            fast: Arc::default(),
         };
         tokio::spawn(carry(ours, theirs, reads));
         (client, engine)

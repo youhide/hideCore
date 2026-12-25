@@ -58,16 +58,22 @@ impl Host {
     }
 }
 
+/// The fast folders at their paths in the box. `missing` hears of the projects that are no
+/// folders.
+pub fn fast_folders(config: &Config, paths: &Paths, missing: impl Fn(&str)) -> Vec<String> {
+    let folders = config.hybrid_folders(paths, missing);
+    let folders = folders.iter();
+    folders
+        .filter_map(|folder| drives::into_box(folder))
+        .collect()
+}
+
 /// What the box is started with.
 fn start(config: &Config, paths: &Paths) -> Ask {
-    let hybrid = config.hybrid_folders(paths, |project| {
-        log!("hybrid folders of {project}: not a folder, left out");
-    });
     let mut boot = BootConfig {
-        hybrid: hybrid
-            .iter()
-            .filter_map(|folder| drives::into_box(folder))
-            .collect(),
+        hybrid: fast_folders(config, paths, |project| {
+            log!("hybrid folders of {project}: not a folder, left out");
+        }),
         trust: config.certificates.from_computer,
         ..BootConfig::default()
     };
