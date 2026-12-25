@@ -95,7 +95,7 @@ mod run {
         }
         Err(io::Error::other(format!(
             "this computer lacks what the window needs: {}. How to add it is under \"What Linux \
-             needs\" in https://youhide.github.io/hideCore/guide/install.html",
+             needs\" in https://hidecore.app/guide/install.html",
             missing.join(", ")
         )))
     }

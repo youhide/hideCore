@@ -124,7 +124,7 @@ actions!(
 #[action(namespace = hidecore, no_json)]
 struct ShowSection(usize);
 
-const GUIDE: &str = "https://youhide.github.io/hideCore/guide/";
+const GUIDE: &str = "https://hidecore.app/guide/";
 
 /// A shortcut with Command on macOS, and with Control elsewhere.
 macro_rules! command {
