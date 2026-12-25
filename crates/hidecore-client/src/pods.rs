@@ -179,11 +179,13 @@ pub fn is_answered(port: &PortHere) -> Option<bool> {
     let is_open = port.lost.is_none() && port.protocol == Protocol::Tcp;
     is_open.then(|| {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port.here));
-        let said = TcpStream::connect_timeout(&address, OPENS).and_then(|mut stream| {
-            stream.set_read_timeout(Some(OPENS))?;
-            stream.read(&mut [0])
-        });
-        match said {
+        // Windows tries a closed port for two seconds: a connection that is not there in time is
+        // no answer, unlike one on which nothing is said.
+        let Ok(mut stream) = TcpStream::connect_timeout(&address, OPENS) else {
+            return false;
+        };
+        let waits = stream.set_read_timeout(Some(OPENS));
+        match waits.and_then(|()| stream.read(&mut [0])) {
             Ok(read) => read > 0,
             // Most wait for who came to say something.
             Err(error) => matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
