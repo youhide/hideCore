@@ -12,6 +12,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use hidecore_desktop::handover;
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use wayland_client::Proxy;
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -343,6 +344,13 @@ fn files_for_nothing_are_not_kept() {
 
 #[test]
 fn nobody_has_all_the_memory_or_all_the_windows() {
+    // The files of all these programs are open here, too.
+    let most = getrlimit(Resource::Nofile).maximum;
+    let limit = Rlimit {
+        current: most,
+        maximum: most,
+    };
+    setrlimit(Resource::Nofile, limit).unwrap();
     let mut desk = Desk::with(1, |compositor, folder| {
         compositor.env("XKB_CONFIG_ROOT", folder.join("xkb"));
         // Half of it is for one.
