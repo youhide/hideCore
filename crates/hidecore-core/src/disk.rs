@@ -59,7 +59,10 @@ pub struct DiskUse {
 impl DiskUse {
     /// About how much can come back.
     pub fn spare(&self) -> u64 {
-        self.takes.saturating_sub(self.holds)
+        /// What ext4 writes for itself and does not count, most of it its journal. The file never
+        /// had less than that more than was in it.
+        const ITS_OWN: u64 = 1 << 30;
+        self.takes.saturating_sub(self.holds + ITS_OWN)
     }
 }
 

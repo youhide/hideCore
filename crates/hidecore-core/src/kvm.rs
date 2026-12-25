@@ -123,7 +123,7 @@ impl Lacks {
             }
             Self::Wsl => {
                 "The VM of WSL has no /dev/kvm. That takes Windows 11, a processor that can, and \
-                 no `nestedVirtualization=false` in .wslconfig."
+                 no nestedVirtualization=false in .wslconfig."
             }
             Self::Intel => {
                 "macOS does not let virtual machines run in another on a Mac with an Intel \

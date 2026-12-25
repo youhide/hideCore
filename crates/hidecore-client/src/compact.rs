@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn it_is_said_what_happens() {
         let two = disk(&[], &["Ubuntu", "Debian"]);
-        assert_eq!(spare(&two), "About 21.0 GB can go back to Windows.");
+        assert_eq!(spare(&two), "About 19.9 GB can go back to Windows.");
         let text = what_happens(&two, "Ctrl+C").join("\n");
         assert!(text.contains("and Ctrl+C leaves"), "{text}");
         assert!(
