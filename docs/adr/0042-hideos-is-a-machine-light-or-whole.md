@@ -1,6 +1,6 @@
 # 0042. hideOS is one more system for a machine, light or whole
 
-- **Status:** Proposed
+- **Status:** Accepted for the whole kind, on Macs with an Intel processor. The light kind is proposed
 - **Date:** 2026-12-24
 
 ## Context
@@ -74,6 +74,17 @@ its agent ([the spike](../spikes/m10-hideos.md)):
   charged 1 MB, against 12 and 7 MB with the image's own target.
 - **The read-only system works**, and so does the rule for `/etc`, with a script of ours in place of
   `merge_etc` and a changed copy in place of a second version.
+
+### Tried since, on a Mac
+
+Workstation on the Intel Mac, in a virtual machine of its own ([the spike](../spikes/m10-hideos.md)):
+
+- **It starts by itself from UEFI**, and is at its login in 3.4 s.
+- **It can be used without 3D.** At 1440×900 a key is answered in 14 ms and a window is dragged at 29 frames
+  a second. With every pixel of a Retina screen that is 44 ms and 18 frames.
+- **An idle desktop costs 2% of a processor**, but its login screen one or more, which hideOS has to look at.
+- **The firmware has neither Secure Boot nor a TPM.**
+- **The power button works in a session** and does nothing at the login.
 
 ### Not known
 
@@ -184,13 +195,13 @@ what was started with `nohup` or `setsid` stays.
 ### 5. Whole: a virtual machine beside the engine's
 
 What `hidecore-platform` has to learn, which has one kind of VM today, with a Linux kernel and no screen.
-This is by Apple's documentation as we know it, and not tried:
+Boot, disk, screen, keyboard and pointer were tried; the rest is by Apple's documentation as we know it:
 
 | | With Virtualization.framework |
 |---|---|
 | Boot | `VZEFIBootLoader`, with a file of its own for the firmware's variables (macOS 13) |
 | Disk | a sparse file of 64 GB unless chosen otherwise, which takes only what is in it |
-| Screen | `VZVirtioGraphicsDevice`, shown by `VZVirtualMachineView`, which follows the window's size |
+| Screen | `VZVirtioGraphicsDevice`, shown by `VZVirtualMachineView`. hideCore says the size: the window's in points, and every pixel only when the user asks for *Sharper, and slower* |
 | Keyboard, pointer, sound | the framework's USB keyboard and pointer, and Virtio sound |
 | Clipboard | `VZSpiceAgentPortAttachment`, which needs an agent in hideOS |
 | Folders | virtio-fs, mounted by hideOS. The caller's rights of [ADR 0024](0024-on-a-share-the-owner-is-whoever-asks.md) are a patch in our kernel and not in hideOS's |
@@ -205,13 +216,15 @@ This is by Apple's documentation as we know it, and not tried:
 - **Installed without questions**: hideOS gives a disk that is ready to start, or its installer takes its
   answers from hideCore: it asks nothing when it has them as arguments. The first start asks what a new
   computer asks (`hidesetup`).
-- **What it proves is less than on a computer.** As far as we know the framework's firmware checks no
-  signature and has no TPM for a Linux guest. Then the kernel image is not refused when it was changed
+- **What it proves is less than on a computer.** The framework's firmware checks no
+  signature and has no TPM. Then the kernel image is not refused when it was changed
   from outside, and the disk opens with a passphrase and not by itself. Inside, everything from the
   kernel on is as on a computer: the read-only system, the updates and the three tries. The app says that
   the Mac's owner can change it.
-- **The desktop is drawn by the processor**, as far as we know: the framework's graphics have no 3D for
-  Linux. Whether COSMIC is pleasant so on the Macs we have decides whether this is offered at all.
+- **The desktop is drawn by the processor**: the framework's graphics have no 3D for Linux. On the Intel Mac
+  that is good enough for windows, text and settings, and not meant for video or games. The form says so.
+- **Turning off** is the power button. If hideOS has not ended after a minute and a half, as at its login
+  screen today, the app asks before it cuts the power.
 
 *Considered:* QEMU, which has Secure Boot, a TPM and 3D. It is GPL, large, and slower to maintain, for a
 second virtual machine next to the one we have. *The desktop of a light machine in a window*, by the way
@@ -245,7 +258,8 @@ Each can end it or change it, and none needs code in the app:
 5. **The firmware's limits**: is a changed kernel image refused, is there a TPM?
 6. **The same on Apple silicon**, once there are images for it.
 
-1 to 3 were run on Linux and work, with what they changed above. In the VM they are still to do.
+1 to 3 were run on Linux and work, with what they changed above. In the VM they are still to do. 4 and 5 were
+run on the Intel Mac: Whole is offered there. 6 waits for images.
 
 1 to 3 lead to light machines, which are accepted after them, and 4 and 5 to whole ones, likewise. They do
 not wait for each other. What was run and seen is written in [spikes](../spikes/).

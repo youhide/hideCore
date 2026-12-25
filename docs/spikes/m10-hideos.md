@@ -128,3 +128,63 @@ there. That was not tried.
 - An update between two versions that were published.
 - `hidecore ssh`, the names of a machine, and its ports.
 - Containers inside such a machine.
+
+# Whole: hideOS in a window on a Mac
+
+Trials 4 and 5 of [ADR 0042](../adr/0042-hideos-is-a-machine-light-or-whole.md), run on 2026-12-24 on the Intel
+MacBook Pro of 2018 (i7-8750H, macOS 15) while other builds ran on it, so the times are rough. The disk was hideOS's
+Workstation (image version 120), installed into a raw file by hideOS's own recipe. The virtual machine had 4
+processors, 4 GB, UEFI, Virtio's disk, network, graphics and sound, and USB's keyboard and pointer
+([whole.swift](m10-hideos/whole.swift)).
+
+## It starts
+
+| After the start | |
+|---|---|
+| oxinit runs | 2.8 s |
+| the login's service is started, and hideOS calls the start good | 3.4 s |
+
+The firmware found the boot loader by itself. Network and names worked. The desktop came whole at the first login, with
+panel and dock, and its terminal (hideTerm) opened.
+
+## It is drawn by the processor, and can be used
+
+Virtio's graphics offer no 3D (`-virgl`), so Mesa's llvmpipe draws. The keys and the pointer came through the window's
+own view, and a program inside timed the frames ([feel.c](m10-hideos/feel.c)).
+
+| | 1440×900 | 2880×1800, scale 2 |
+|---|---|---|
+| A key to the next frame, median and 90% of 40 | 14 and 16 ms | 44 and 47 ms |
+| Moving the pointer | 53 frames/s | 51 frames/s |
+| Dragging a terminal's window | 29 frames/s | 18 frames/s |
+| Processors used with the terminal open and nothing done | 0.15 | 0.26 |
+| Processors used by an idle desktop | 0.02 | not measured |
+
+"The next frame" is the first one after the key. That it has the letter was not checked. It does not count the time
+that macOS takes to show it.
+
+**The login screen is dear**: with nobody at it, it used between 0.7 and 1.7 processors at 1440×900 and all four at
+2880×1800. That is hideOS's to look at.
+
+The VM's process had 1.6 GB at the login and 3.7 GB after some use. It does not get smaller again on this Mac.
+
+## The firmware proves nothing
+
+- "Secure boot disabled", and there is no `SecureBoot` variable at all. A changed kernel image was not tried: nothing is
+  there that could refuse it.
+- No TPM: a disk that is encrypted opens with a passphrase.
+
+## Ending it
+
+- The power button (`requestStop`) in a session: hideOS asks "Shut down now?", and does it by itself after a minute.
+- The same at the login screen: nothing happened in 15 seconds.
+- `poweroff` inside: the VM ended in a few seconds each time.
+
+## What it changes
+
+- The size of the screen has to be ours to choose. The view's own way (`automaticallyReconfiguresDisplay`) gives every
+  pixel of a Retina screen, which is three times slower for a key. COSMIC also keeps the size that it had last for a
+  screen, so a new size is not taken by itself.
+
+Not tried: Apple silicon, for which there is no hideOS yet; sound; the clipboard, for which hideOS has no agent; the
+Mac's folders; changing the window's size; video; a Mac that sleeps; how it feels to a person's hand.
