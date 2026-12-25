@@ -153,7 +153,11 @@ impl Place {
                 .and_then(|()| mount_bind(file, &place).map_err(io::Error::from));
             match given {
                 Ok(()) => drop(self.has.insert(name.clone(), file.clone())),
-                Err(error) => result = result.and(Err(error)),
+                Err(error) => {
+                    // Without the port it is an ordinary file, if it is there.
+                    let _ = fs::remove_file(place);
+                    result = result.and(Err(error));
+                }
             }
         }
         result

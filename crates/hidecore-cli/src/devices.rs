@@ -108,6 +108,7 @@ pub fn for_machine(
     let (links, not_given) = chosen(&usb::look(client)?, before, wanted)?;
     for id in not_given {
         usb::give(client, &id, true)?;
+        usb::settled(client, &id, true)?;
     }
     Ok(links)
 }

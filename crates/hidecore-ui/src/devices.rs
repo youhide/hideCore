@@ -125,9 +125,10 @@ impl HasFacts for Devices {
     fn to_copy(device: &Device, _: &Snapshot) -> Option<ToCopy> {
         Some(ToCopy {
             title: "Give it to a container or a machine",
-            about: "A Linux machine gets it on the machine's own page. For a container: its name in Linux stays the same each time that you plug it in. Name it with \
-                    docker run --device, or under devices in a Compose file. While a program there \
-                    has it open, none on this computer can."
+            about: "A Linux machine gets it on the machine's own page. For a container, name it \
+                    with docker run --device, or under devices in a Compose file. Its name in \
+                    Linux stays the same each time that you plug it in. While a program there has \
+                    it open, none on this computer can."
                 .to_owned(),
             texts: vec![device.there()?],
         })

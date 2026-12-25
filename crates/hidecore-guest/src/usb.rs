@@ -67,7 +67,7 @@ pub fn attach(speed: u32, name: &str) -> io::Result<(Device, UnixStream)> {
 }
 
 /// Waits until there is a port of this name, which every program can open.
-pub async fn is_there(name: &str) -> io::Result<()> {
+pub async fn comes(name: &str) -> io::Result<()> {
     if !is_a_name(name) {
         return Err(io::Error::other(format!("{name:?} is no name for a port")));
     }
@@ -130,10 +130,11 @@ impl Device {
                 return io::Error::other(format!("USB: Linux made no serial port of {link}"));
             }
         };
+        // The machines first: who waits for the name finds it with them too.
+        let name = self.link.file_name().unwrap_or_default().to_string_lossy();
+        let _there = devices::There::new(&name, Path::new("/dev").join(&file));
         match Link::new(&self.link, &file) {
             Ok(_link) => {
-                let name = self.link.file_name().unwrap_or_default().to_string_lossy();
-                let _there = devices::There::new(&name, Path::new("/dev").join(&file));
                 log!("USB: {file} is {link}");
                 std::future::pending().await
             }

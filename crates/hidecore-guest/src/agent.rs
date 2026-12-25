@@ -370,7 +370,7 @@ async fn forward(
             hidecore_stream::relay(tcp, early_first(early, stream)).await?;
         }
         StreamTarget::UsbThere { name } => {
-            let answer = match usb::is_there(&name).await {
+            let answer = match usb::comes(&name).await {
                 Ok(()) => AgentMessage::Done,
                 Err(error) => AgentMessage::Error {
                     message: error.to_string(),
