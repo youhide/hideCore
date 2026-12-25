@@ -180,10 +180,24 @@ It moves only then. If your system is set to less motion, it does not move at al
 
 ## Tools that do not know Docker contexts
 
-Some tools want the address of Docker's socket:
+Some tools want the address of Docker's socket: Docker's library for Node and Testcontainers, for example. On
+a Mac and on Linux:
 
 ```bash
 export DOCKER_HOST=unix://$HOME/.hidecore/run/docker.sock
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+$env:DOCKER_HOST = docker context inspect hidecore --format "{{.Endpoints.docker.Host}}"
+```
+
 The app has the address under **Settings**, **Docker**, with a button that copies it.
+
+**Testcontainers for Node on Windows** needs it written in another way, or it says `Could not find a working
+container runtime strategy`. After the line above:
+
+```powershell
+$env:DOCKER_HOST = $env:DOCKER_HOST.Replace("/./pipe/", "/.\pipe\")
+```
