@@ -319,7 +319,9 @@ impl Listeners {
                 .any(|other| other != way && same_number(&other.port, &way.port));
             let is_had = match way.whose {
                 Whose::Containers => false,
-                Whose::Service { .. } => ours,
+                // macOS would give us the loopback of a program that listens on every address:
+                // that program was there first, and nobody asked for its port by hand.
+                Whose::Service { .. } => ours || cfg!(target_os = "macos") && !is_free(way.port),
                 Whose::Machine(_) => ours || !is_free(way.port),
             };
             if !is_open && is_had {

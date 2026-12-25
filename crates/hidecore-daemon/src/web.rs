@@ -1053,6 +1053,7 @@ pub(crate) mod tests {
         let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port_of = |listener: &std::net::TcpListener| listener.local_addr().unwrap().port();
         let (theirs, own) = (port_of(&taken), port_of(&free));
+        let everywhere = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
         drop(free);
         let wanted = |service: &str, here: u16, node: Option<u16>| Wanted {
             port: PortHere {
@@ -1072,6 +1073,7 @@ pub(crate) mod tests {
             wanted("own", own, Some(30003)),
             wanted("unlucky", theirs, Some(30004)),
             wanted("without", 9, None),
+            wanted("everywhere", port_of(&everywhere), Some(30005)),
         ]);
         let mut kubernetes = world.engine.kubernetes();
         let mut until = async |wanted: &[(&str, Option<Lost>)]| {
@@ -1097,6 +1099,7 @@ pub(crate) mod tests {
             ("second", taken_by_another.clone()),
             ("own", None),
             ("unlucky", taken_by_another.clone()),
+            ("everywhere", taken_by_another.clone()),
         ])
         .await;
         let ports = world.engine.kubernetes().borrow().ports.clone();
