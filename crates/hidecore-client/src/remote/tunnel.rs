@@ -32,6 +32,11 @@ const FOUND: Duration = Duration::from_secs(40);
 const ANSWERS: Duration = Duration::from_secs(15);
 /// How long `ssh` may take to end by itself.
 const ENDS: Duration = Duration::from_millis(300);
+/// The same when hideCore ends, which has 200 ms for all it still does.
+const ENDS_SOON: Duration = Duration::from_millis(80);
+/// How long the folder may be in use after that, by a login that was under way.
+#[cfg(windows)]
+const LET_GO: Duration = Duration::from_secs(2);
 /// How often it is asked whether somebody still wants it.
 pub const LOOK: Duration = Duration::from_millis(50);
 
@@ -252,9 +257,20 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
-        #[cfg(windows)]
-        drop(self.here.take());
+        #[cfg(unix)]
         let _ = fs::remove_dir_all(&self.folder);
+        #[cfg(windows)]
+        {
+            drop(self.here.take());
+            // Each `ssh` works in it, and Windows removes no folder that a program works in.
+            let until = Instant::now() + LET_GO;
+            while fs::remove_dir_all(&self.folder).is_err()
+                && self.folder.exists()
+                && Instant::now() < until
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 }
 
@@ -339,6 +355,7 @@ pub struct Tunnel {
     /// While it logs in. It goes after `ssh`, which would take the end of a question for an
     /// empty answer, and send that to the server.
     desk: Option<Desk>,
+    patience: Duration,
 }
 
 /// What the other computer said of its Docker.
@@ -411,6 +428,7 @@ impl Tunnel {
             said: Arc::default(),
             there: There::default(),
             desk: Some(desk),
+            patience: ENDS,
         };
         let said = tunnel.said.clone();
         let hears = thread::spawn(move || hear(errors, &said));
@@ -508,6 +526,11 @@ impl Tunnel {
         &self.there
     }
 
+    /// Has it end sooner, for a program that ends.
+    pub fn hurry(&mut self) {
+        self.patience = ENDS_SOON;
+    }
+
     pub fn has_ended(&self) -> bool {
         self.ended.load(Ordering::SeqCst)
     }
@@ -527,7 +550,7 @@ impl Drop for Tunnel {
         // One that logs in does not look at that, and may go on to the next question.
         let patience = match self.desk {
             Some(_) => Duration::ZERO,
-            None => ENDS,
+            None => self.patience,
         };
         if !self.ssh.ends_within(patience) {
             self.ssh.end();
