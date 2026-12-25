@@ -18,13 +18,19 @@ const FIRST: u32 = 9600;
 /// The port of this file, `/dev/cu.usbserial-10`.
 pub struct Serial {
     file: PathBuf,
+    /// The speed that it is opened with.
+    first: u32,
     /// While it is open, to set it by, and how it is set.
     open: Option<(TTYPort, Settings)>,
 }
 
 impl Serial {
     pub fn new(file: PathBuf) -> Self {
-        Self { file, open: None }
+        Self {
+            file,
+            first: FIRST,
+            open: None,
+        }
     }
 }
 
@@ -48,7 +54,7 @@ impl Port for Serial {
                 Errno::BUSY => in_use(),
                 error => failed(&io::Error::from(error)),
             })?;
-        let port = serialport::new(self.file.to_string_lossy(), FIRST);
+        let port = serialport::new(self.file.to_string_lossy(), self.first);
         // For this one alone, or two programs would each get half of what comes.
         let port = TTYPort::open(&port).map_err(|error| match error.kind {
             ErrorKind::NoDevice => in_use(),
@@ -60,7 +66,7 @@ impl Port for Serial {
         };
         // A port that is opened has both lines up.
         let first = Settings {
-            speed: FIRST,
+            speed: self.first,
             dtr: true,
             rts: true,
             ..Settings::default()
@@ -238,18 +244,25 @@ mod tests {
 
     use super::*;
 
-    /// A terminal in the place of a port: it has a speed, and none of the lines.
+    /// On macOS a terminal takes no speed, and the port is opened as one that has none.
+    const HAS_SPEED: bool = cfg!(not(target_os = "macos"));
+
+    /// A terminal in the place of a port: it has none of the lines.
     #[tokio::test]
     async fn a_port_is_opened_set_and_let_go() {
         let (mut board, end) = TTYPort::pair().unwrap();
         let file = PathBuf::from(end.name().unwrap());
-        let mut port = Serial::new(file.clone());
+        let terminal = |file: &PathBuf| Serial {
+            first: if HAS_SPEED { FIRST } else { 0 },
+            ..Serial::new(file.clone())
+        };
+        let mut port = terminal(&file);
         let settings = Settings {
             speed: 115_200,
             ..Settings::default()
         };
         let mut line = port.open(&settings).unwrap();
-        assert_eq!(board.baud_rate().unwrap(), 115_200);
+        assert!(!HAS_SPEED || board.baud_rate().unwrap() == 115_200);
         line.write_all(b"hello").await.unwrap();
         let mut said = [0; 5];
         board.read_exact(&mut said).unwrap();
@@ -270,7 +283,7 @@ mod tests {
             speed: 9600,
             ..settings
         });
-        assert_eq!(board.baud_rate().unwrap(), 9600);
+        assert!(!HAS_SPEED || board.baud_rate().unwrap() == 9600);
         let odd = Settings {
             parity: Parity::Mark,
             ..settings
@@ -278,13 +291,13 @@ mod tests {
         assert!(port.set(&odd).is_err());
 
         // Nobody else has it meanwhile. Closed, it can be had again.
-        let refused = Serial::new(file.clone()).open(&settings).map(drop);
+        let refused = terminal(&file).open(&settings).map(drop);
         let refused = refused.unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::ResourceBusy, "{refused}");
         drop(line);
         port.close();
         let mut line = port.open(&settings).unwrap();
-        assert_eq!(board.baud_rate().unwrap(), 115_200);
+        assert!(!HAS_SPEED || board.baud_rate().unwrap() == 115_200);
 
         // Pulled out.
         drop(board);
