@@ -96,8 +96,58 @@ gets. Fedora 45, Linux 7.2, in an emulated computer, both ends in the same Linux
 | vsock (loopback) | `/dev/ttyACM0` | the same bytes | yes |
 
 It came to 0.3–0.4 MB/s with every instruction emulated, which says nothing about a Mac except that 921,600 baud is 0.09 MB/s.
-Neither our own kernel nor the Mac's half was tried: that the user may open `/dev/cu.…`, which speeds it takes, and
-how long one byte takes there and back.
+Then with our own kernel, which said the same: see below. The Mac's half was not tried: that the user may open
+`/dev/cu.…`, which speeds it takes, and how long one byte takes there and back.
+
+**With our own kernel [seen].** Linux 6.18.70 with `USB`, `USBIP_CORE`, `USBIP_VHCI_HCD` and `USB_ACM`, against the same kernel
+without them. `guest/check-docker.sh` and `guest/boot-test.sh` pass with it, on both processors.
+
+| | x86_64, without | with | ARM, without | with |
+|---|---|---|---|---|
+| The file | 7,005,184 bytes | + 139,264 | 10,539,016 bytes | + 200,704 |
+| From the start to the first program, median of 12 | 1.03 s | 1.03 s | 0.76 s | 0.80 s |
+| the same, fastest and slowest | 0.93–1.09 s | 0.94–1.15 s | 0.71–0.86 s | 0.70–0.93 s |
+| Memory that Linux has to give, of 2 GB | 2,042,860 kB | − 180 kB | 2,043,228 kB | − 192 kB |
+
+The starts were in QEMU with every instruction emulated, with and without in turn. What USB adds is less than one start differs
+from the next. How long it takes on a Mac is open.
+
+What more would cost, in the file for x86_64 and in the code and data for ARM, whose file grows in steps of 64 KB:
+
+| More | x86_64 | ARM |
+|---|---|---|
+| `USB_SERIAL`, which the four below need | 12,288 | 19,208 |
+| FTDI | 12,288 | 39,300 |
+| CP210x | 8,192 | 13,356 |
+| CH341 | 4,096 | 5,076 |
+| PL2303 | 8,192 | 13,508 |
+| All five | 40,960 | 90,448 |
+| A real controller (`USB_XHCI_HCD`, with `USB_PCI`) | 77,824 | 111,988 |
+
+The four are the usual adapters. None is needed for serial ports: towards Linux ours is a standard one, whatever is plugged into
+the computer. They and the controller are for whole devices on macOS 27, and none of them is too large for that.
+
+**A port that nobody reads [seen].** The made-up adapter, on the host's side of QEMU's vsock, with a second stream beside it that sends as
+much as it can. Four rounds on x86_64 and three on ARM, emulated:
+
+| The other stream meanwhile | x86_64 | ARM |
+|---|---|---|
+| The port is open and quiet | 123–148 MB/s | 132–143 |
+| The port is busy both ways, at 7–8 and 5–6 MB/s | 101–120 | 127–134 |
+| The adapter talks, and no program reads the port | 120–169 | 144–149 |
+| A program writes, and the adapter takes nothing | 126–161 | 137–143 |
+| The same, and nobody on the host reads the port's stream | 123–161 | 136–148 |
+
+- The other stream was never silent for more than 24 ms.
+- **What nobody reads stays with the adapter.** Linux asks a USB device for data. When no program read the port, it asked for 29 to
+  49 KB more, and then for nothing.
+- **What the adapter does not take is little:** Linux gave it 64 KB in 16 writes, and let the program wait. So the daemon can always
+  read the stream at once, as ADR 0019 wants it, and needs no more than that much memory for it.
+- One byte there and back took 0.9 ms on x86_64 and 1.3 to 2.1 ms on ARM. The port was there 0.4 to 0.5 s after the attach, and gone
+  0.02 s after the detach. All bytes were the same, also after each of the stops.
+
+QEMU's vsock does not have the fault that ADR 0019 is about, so this says what a port leaves in the queue, and not what
+Virtualization.framework does with it.
 
 ### Windows
 
@@ -203,8 +253,8 @@ The box gets new devices while it runs. Whether a container may open one is the 
 
 - Boards can be flashed from a container on any Mac that hideCore runs on, if step 2 holds on a real one.
 - An Intel Mac never gets more than serial ports, and no Mac gets cameras by this. The guide says so first.
-- The kernel grows by USB and its drivers, for those too who never use them. How much is to be measured, and a driver
-  that adds much is left out.
+- The kernel grows by USB, for those too who never use it: 0.14 MB of 7.0 on Intel, 0.2 of 10.5 on ARM, and under 0.2 MB of
+  memory. The drivers of the makers' adapters come with step 3, which is the first to need them.
 - The release needs a provisioning profile in the app from step 3 on, and it runs out one day: the release script has to check it.
   Development builds go without the entitlement, and so without step 3.
 - The made-up adapter reads what the VM sends. It is one more door from Linux to the Mac, and gets the limits and tests that
@@ -218,8 +268,9 @@ On the Intel Mac and on an M5, with a serial adapter and a board that can be spa
    adapters macOS shows there without a driver from their maker.
 2. Whether our kernel's `vhci_hcd` takes a vsock of Virtualization.framework, and does not hold up the VM's other
    connections ([ADR 0019](0019-every-stream-has-its-own-flow-control.md): a stream that nobody reads stops them all).
+   *In QEMU it does, and holds up nothing.*
 3. Flashing and reading back a board, at 115,200 and 921,600 baud, and restarting it by DTR and RTS.
-4. The kernel's size, its time to start and its memory, with USB and without.
+4. The time to start with USB and without, on a Mac. *The size and the memory are measured above.*
 
 On an M5 with macOS 27, with a signed build:
 
