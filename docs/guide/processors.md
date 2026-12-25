@@ -1,12 +1,13 @@
 # Images for another processor
 
 Images are made for Intel and AMD (`amd64`) or for ARM (`arm64`). Those for the other processor run too,
-slower: each of their programs is translated while it runs.
+slower: each of their programs is translated while it runs. Images for any other processor, such as
+`linux/arm/v7`, `linux/s390x` or `linux/riscv64`, do not run: they end with `exec format error`.
 
-There is nothing to install on a Mac, nor on Linux 6.7 or later, as in Debian 13, Ubuntu 24.04 and
+There is nothing to install on a Mac or on Windows, nor on Linux 6.7 or later, as in Debian 13, Ubuntu 24.04 and
 current Fedoras. `uname -r` says which Linux you have.
 
-On an older one, as in Debian 12, such a container ends at once with `exec format error`, until your
+On an older Linux, as in Debian 12, such a container ends at once with `exec format error`, until your
 computer has an emulator of its own:
 
 ```bash
