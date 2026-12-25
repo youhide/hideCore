@@ -41,7 +41,8 @@ same formula is used for a container's page, the list in Activity, the machines 
 the engine (`hidecore_core::costs::held`), on Docker's numbers and on the kernel's.
 
 **The VM's memory is split in parts that add up to its footprint:** the containers,
-the machines, Docker (the engine and what builds), Linux itself (what is left of the
+the machines, Docker (the engine and what builds), Kubernetes while it is on (what runs the
+cluster, its pods being containers), Linux itself (what is left of the
 used memory), the copies of files, all of them together and charged to nobody, and
 what is **not in use**: the footprint without all that Linux has in use now. The last
 one is what was freed and did not go back, and what the VM's process needs for

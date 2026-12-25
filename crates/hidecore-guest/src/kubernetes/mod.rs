@@ -85,7 +85,7 @@ fn cgroup() -> PathBuf {
 }
 
 /// Those that k3s may be in: its kubelet moves it into the second one.
-fn cgroups() -> [PathBuf; 2] {
+pub fn cgroups() -> [PathBuf; 2] {
     [cgroup(), Path::new(environment::CGROUPS).join("docker/k3s")]
 }
 

@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use hidecore_core::costs::{Cost, Inside, held};
 
-use crate::{environment, init, machine};
+use crate::{environment, init, kubernetes, machine};
 
 /// Looks once. The numbers are read one after the other, so they are not of the
 /// very same moment.
@@ -16,8 +16,9 @@ pub fn look() -> io::Result<Inside> {
     let kib = |name: &str| in_kib(&memory, name);
     let docker = Path::new(environment::CGROUPS).join("docker");
     let all = cost(&docker).unwrap_or_default();
-    // Docker makes this one for the containers.
-    let containers = cost(&docker.join("docker")).unwrap_or_default();
+    // Docker makes the first for the containers, and Kubernetes the second for those of pods.
+    let containers = together(["docker", "kubepods"].map(|name| docker.join(name)));
+    let kubernetes = together(kubernetes::cgroups());
     let mut machines = BTreeMap::new();
     for entry in fs::read_dir(machine::CGROUPS)
         .into_iter()
@@ -49,10 +50,20 @@ pub fn look() -> io::Result<Inside> {
         cache,
         containers,
         engine: Cost {
-            memory: all.memory.saturating_sub(containers.memory),
-            cpu: all.cpu.saturating_sub(containers.cpu),
+            memory: (all.memory).saturating_sub(containers.memory + kubernetes.memory),
+            cpu: all.cpu.saturating_sub(containers.cpu + kubernetes.cpu),
         },
+        kubernetes,
         machines,
+    })
+}
+
+/// What cgroups that are beside each other cost, those that are there.
+fn together<const N: usize>(cgroups: [PathBuf; N]) -> Cost {
+    let costs = cgroups.iter().filter_map(|cgroup| cost(cgroup));
+    costs.fold(Cost::default(), |all, one| Cost {
+        memory: all.memory + one.memory,
+        cpu: all.cpu + one.cpu,
     })
 }
 

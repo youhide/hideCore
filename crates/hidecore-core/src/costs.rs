@@ -36,8 +36,11 @@ pub struct Inside {
     /// Bytes with a copy of what is on a disk. The kernel takes them back when
     /// somebody needs them.
     pub cache: u64,
-    /// All containers together.
+    /// All containers together, those of pods too.
     pub containers: Cost,
+    /// What runs the cluster, without its pods.
+    #[serde(default)]
+    pub kubernetes: Cost,
     /// Docker's engine, with what runs builds.
     pub engine: Cost,
     /// The Linux machines that run, by name.
@@ -49,7 +52,8 @@ impl Inside {
     /// the others are counted.
     pub fn linux(&self) -> u64 {
         let machines: u64 = self.machines.values().map(|cost| cost.memory).sum();
-        let others = self.free + self.cache + self.containers.memory + self.engine.memory;
+        let docker = self.containers.memory + self.engine.memory;
+        let others = self.free + self.cache + docker + self.kubernetes.memory;
         self.total.saturating_sub(others + machines)
     }
 
@@ -99,7 +103,8 @@ mod tests {
             free: 400,
             cache: 200,
             containers: cost(100),
-            engine: cost(80),
+            engine: cost(50),
+            kubernetes: cost(30),
             machines: [("a".to_owned(), cost(50)), ("b".to_owned(), cost(20))].into(),
         };
         assert_eq!((inside.linux(), inside.used()), (150, 600));
