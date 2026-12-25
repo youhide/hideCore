@@ -18,16 +18,27 @@ use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
 
-use crate::app::App;
+use crate::app::{App, program};
+use crate::limits::{Share, throw_out};
 use crate::rect::Rect;
 
-/// What programs of a machine see of a folder that is the computer's, and what a program of the
-/// user's can answer for: it could keep us waiting for ever.
-const FUSE: i64 = 0x6573_5546;
+/// Where shared memory may be: in memory, which is where every toolkit has it, and on the guest's
+/// disk. Reading from anything else could wait for ever, or for as long as a program likes: a folder
+/// that is the computer's, most of `/proc`, and what a container lays over any of these.
+const PLACES: [i64; 3] = [
+    // tmpfs, and what `memfd_create` makes.
+    0x0102_1994,
+    // hugetlbfs.
+    0x9584_58f6,
+    // ext4.
+    0xef53,
+];
 
 pub struct Pool {
     file: OwnedFd,
     size: AtomicU64,
+    /// One of those that the program may have.
+    _share: Share,
 }
 
 /// A picture of a program's.
@@ -97,11 +108,11 @@ impl GlobalDispatch<WlShm, ()> for App {
 impl Dispatch<WlShm, ()> for App {
     fn request(
         _: &mut Self,
-        _: &Client,
+        client: &Client,
         shm: &WlShm,
         request: wl_shm::Request,
         (): &(),
-        _: &DisplayHandle,
+        display: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
         if let wl_shm::Request::CreatePool { id, fd, size } = request {
@@ -109,16 +120,23 @@ impl Dispatch<WlShm, ()> for App {
                 shm.post_error(wl_shm::Error::InvalidStride, "a pool of nothing");
                 return;
             };
+            program(client).taken.files.fetch_add(1, Ordering::Relaxed);
             let is_file = fstat(&fd)
                 .is_ok_and(|about| FileType::from_raw_mode(about.st_mode) == FileType::RegularFile);
-            let is_fuse = fstatfs(&fd).is_ok_and(|about| about.f_type == FUSE);
-            if !is_file || is_fuse {
-                shm.post_error(wl_shm::Error::InvalidFd, "not memory");
+            let is_place = |about: rustix::fs::StatFs| PLACES.contains(&about.f_type);
+            if !is_file || !fstatfs(&fd).is_ok_and(is_place) {
+                let error = "neither memory nor a file on the disk: memfd_create makes some";
+                shm.post_error(wl_shm::Error::InvalidFd, error);
                 return;
             }
+            let Some(share) = program(client).taken.pool() else {
+                throw_out(client, display, "too many pools of shared memory");
+                return;
+            };
             let pool = Pool {
                 file: fd,
                 size: size.into(),
+                _share: share,
             };
             init.init(id, Arc::new(pool));
         }

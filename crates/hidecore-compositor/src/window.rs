@@ -12,6 +12,7 @@ use smithay::utils::Serial;
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::ToplevelSurface;
 
+use crate::limits::Share;
 use crate::rect::Rect;
 use crate::surface::{self, Piece};
 
@@ -96,6 +97,8 @@ pub struct Window {
     dirty: Vec<bool>,
     /// The picture as the screen has it, or will with what is on its way.
     canvas: Vec<u8>,
+    /// For the canvas of this layout, or a larger one.
+    pub share: Option<[Share; 2]>,
     has: Option<(i32, i32, i32, bool)>,
     sending: Option<Sending>,
     number: u64,
@@ -126,6 +129,7 @@ impl Window {
             layout: Layout::default(),
             dirty: Vec::new(),
             canvas: Vec::new(),
+            share: None,
             has: None,
             sending: None,
             number: 0,
@@ -245,8 +249,7 @@ impl Window {
         }
         let whole = self.has.is_none_or(|had| (had.0, had.1) != (width, height));
         if whole {
-            self.canvas.clear();
-            self.canvas.resize(long(width) * long(height) * PIXEL, 0);
+            self.canvas = vec![0; long(width) * long(height) * PIXEL];
             self.dirty.fill(true);
         }
         let parts = self.compare(whole);
@@ -451,7 +454,7 @@ pub fn layout(surface: &WlSurface, geometry: Option<Rect>) -> Layout {
     if short(width) * short(height) > PIXELS {
         return Layout::default();
     }
-    let origin = (-geometry.x, -geometry.y);
+    let origin = (geometry.x.saturating_neg(), geometry.y.saturating_neg());
     Layout {
         width,
         height,

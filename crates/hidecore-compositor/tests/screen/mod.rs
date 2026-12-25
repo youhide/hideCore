@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -108,6 +108,14 @@ pub fn keyboard() -> Keyboard {
 impl Desk {
     /// With one screen of so many pixels for each point.
     pub fn new(scale: u32, linger: Duration) -> Self {
+        Self::with(scale, |compositor, folder| {
+            compositor.env("XKB_CONFIG_ROOT", folder.join("xkb"));
+            compositor.env("HIDECORE_LINGER", linger.as_millis().to_string());
+        })
+    }
+
+    /// With a compositor that is started as `prepare` says.
+    pub fn with(scale: u32, prepare: impl FnOnce(&mut Command, &Path)) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let (agent, input) = socketpair(
             AddressFamily::UNIX,
@@ -121,12 +129,10 @@ impl Desk {
         let beside = own.ancestors().nth(2).unwrap().join("hidecore-compositor");
         let program =
             option_env!("CARGO_BIN_EXE_hidecore-compositor").map_or(beside, PathBuf::from);
-        let compositor = Command::new(program)
-            .env("XKB_CONFIG_ROOT", folder.path().join("xkb"))
-            .env("HIDECORE_LINGER", linger.as_millis().to_string())
-            .stdin(Stdio::from(input))
-            .spawn()
-            .unwrap();
+        let mut compositor = Command::new(program);
+        compositor.stdin(Stdio::from(input));
+        prepare(&mut compositor, folder.path());
+        let compositor = compositor.spawn().unwrap();
         let listener = UnixListener::bind(folder.path().join("wayland-0")).unwrap();
         let what = Handover::Programs {
             machine: Some("work".to_owned()),

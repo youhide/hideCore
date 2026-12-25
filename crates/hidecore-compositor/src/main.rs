@@ -9,6 +9,12 @@
 #[cfg(target_os = "linux")]
 mod app;
 #[cfg(target_os = "linux")]
+mod confine;
+#[cfg(target_os = "linux")]
+mod limits;
+#[cfg(target_os = "linux")]
+mod line;
+#[cfg(target_os = "linux")]
 mod link;
 #[cfg(target_os = "linux")]
 mod rect;
@@ -25,7 +31,7 @@ mod xkb;
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
-    match serve::serve() {
+    match serve::serve(std::env::args().skip(1)) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("hidecore-compositor: {error}");

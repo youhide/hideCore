@@ -26,6 +26,14 @@ pub enum Handover {
     Gone { machine: Option<String> },
 }
 
+/// What the compositor says to the agent, over the same socket.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Connected {
+    pub machine: Option<String>,
+    /// How many of its programs are connected now.
+    pub programs: u32,
+}
+
 /// Longer than any of them.
 const LONGEST: usize = 4096;
 
@@ -42,6 +50,26 @@ pub fn send(to: impl AsFd, what: &Handover, socket: Option<&OwnedFd>) -> Result<
     let flags = SendFlags::NOSIGNAL;
     rustix::io::retry_on_intr(|| sendmsg(&to, &[IoSlice::new(&text)], &mut beside, flags))?;
     Ok(())
+}
+
+/// Does not wait: `AGAIN` if the agent has not read what was said before.
+pub fn report(to: impl AsFd, what: &Connected) -> Result<()> {
+    let text = serde_json::to_vec(what).expect("plain data");
+    let flags = SendFlags::NOSIGNAL | SendFlags::DONTWAIT;
+    rustix::io::retry_on_intr(|| rustix::net::send(&to, &text, flags))?;
+    Ok(())
+}
+
+/// What the compositor said. `None`: it has ended.
+pub fn heard(from: impl AsFd) -> Result<Option<Connected>> {
+    let mut text = [0; LONGEST];
+    let flags = RecvFlags::empty();
+    let (read, _) = rustix::io::retry_on_intr(|| rustix::net::recv(&from, &mut text, flags))?;
+    if read == 0 {
+        return Ok(None);
+    }
+    let what = serde_json::from_slice(&text[..read]);
+    what.map(Some).map_err(|_| rustix::io::Errno::PROTO)
 }
 
 /// `None`: the agent has ended.

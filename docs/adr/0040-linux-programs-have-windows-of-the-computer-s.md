@@ -182,8 +182,22 @@ sent.
 - **A program may draw again** once its picture is sent, as long as less than two are on their way. One that nobody sees
   draws no further than that. One whose drawing changed nothing goes on at the rate of the screen.
 - **Memory of a program is read as a file,** and never mapped: a program that shortens it while it is read ends itself
-  and nothing else. So Smithay's part for that is not used, and there is no `unsafe` of ours. Shared memory in a mounted
-  folder is refused, for reading it could wait for ever.
+  and nothing else. So Smithay's part for that is not used, and there is no `unsafe` of ours. It is read only from memory
+  (tmpfs, `memfd_create`, huge pages) and from the guest's ext4. Reading anything else could wait for ever: a folder that is
+  the Mac's, files of `/proc`, and overlayfs too, which a container can lay over any of them.
+- **It has little of its own.** It starts as root, and before it hears any program it is in an empty folder that is all
+  there is, in a network of its own with nothing in it, and then a user of its own for good, with no capability and
+  `no_new_privs`. The folder has the empty layout that the keyboard library asks for, and stays root's: it writes nowhere.
+- **No program ends it for the others,** or keeps it from them. What a program says goes through a line of ours before the
+  library has it (`line.rs`), 4 KB at a time and by turns with the others. The library would listen to one program for as long
+  as that talks, would end for all if one asks for something without a name, and would keep open every file that a program
+  sends. Who does the latter two is told so and thrown out.
+- **A program has so much and no more:** 1024 surfaces, 512 pools of shared memory, 128 windows, and an eighth of the VM's
+  memory for its pictures, counting what is kept of each window. All together have a quarter. Who wants more is thrown out,
+  and of windows the one too many is closed. Of 1024 connections half can be one machine's, or the containers'; more wait.
+- **What is not counted:** lists that a program makes longer and longer without a picture, as of regions, and several
+  connections of one program, each of which has its own share. If all the room is taken by some, the next one is turned away
+  who did nothing wrong. The agent holds all of the compositor to a limit of memory, and starts it again.
 - **Every machine's programs are in one compositor.** They see nothing of each other, but for what is copied, which
   goes from one to another as between two programs of the user's.
 - **Not in it yet:** menus, which are closed as they open, the clipboard of the Mac, input methods, pictures from a graphics

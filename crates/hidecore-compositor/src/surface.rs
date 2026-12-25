@@ -12,6 +12,7 @@ use smithay::wayland::compositor::{
     TraversalAction, with_surface_tree_downward, with_surface_tree_upward,
 };
 
+use crate::limits::{Room, Share, Taken};
 use crate::rect::Rect;
 use crate::shm::Shared;
 
@@ -28,6 +29,7 @@ pub struct Drawn {
     pub opaque: bool,
     /// Without room between the rows.
     pub pixels: Vec<u8>,
+    share: Option<[Share; 2]>,
 }
 
 impl Drawn {
@@ -61,19 +63,30 @@ pub fn drawn(data: &SurfaceData) -> MutexGuard<'_, Drawn> {
 }
 
 /// Reads what the surface and those on it have that is new.
-pub fn read(surface: &WlSurface) -> News {
+/// `None`: the program has no room for it, and was thrown out.
+pub fn read(surface: &WlSurface, taken: &Taken, room: &Room) -> Option<News> {
     let mut news = News::default();
+    let mut fits = true;
     with_surface_tree_upward(
         surface,
         (),
         |_, _, ()| TraversalAction::DoChildren(()),
-        |surface, data, ()| read_one(surface, data, &mut news),
+        |surface, data, ()| {
+            let share = |bytes| taken.picture(bytes, room);
+            fits = fits && read_one(surface, data, &mut news, share);
+        },
         |_, _, ()| true,
     );
-    news
+    fits.then_some(news)
 }
 
-fn read_one(surface: &WlSurface, data: &SurfaceData, news: &mut News) {
+/// `false`: there is no room for the picture.
+fn read_one(
+    surface: &WlSurface,
+    data: &SurfaceData,
+    news: &mut News,
+    share: impl FnOnce(usize) -> Option<[Share; 2]>,
+) -> bool {
     let mut state = data.cached_state.get::<SurfaceAttributes>();
     let state = state.current();
     news.callbacks.append(&mut state.frame_callbacks);
@@ -89,7 +102,7 @@ fn read_one(surface: &WlSurface, data: &SurfaceData, news: &mut News) {
         }
         Some(BufferAssignment::NewBuffer(buffer)) => {
             let Some(shared) = buffer.data::<Shared>() else {
-                return;
+                return true;
             };
             let [width, height] = [shared.width, shared.height]
                 .map(|side| i32::try_from(side).expect("a picture's side is short"));
@@ -97,10 +110,18 @@ fn read_one(surface: &WlSurface, data: &SurfaceData, news: &mut News) {
             let before = (drawn.width, drawn.height, drawn.opaque);
             if before != (width, height, shared.opaque) {
                 all = true;
-                (drawn.width, drawn.height, drawn.opaque) = (width, height, shared.opaque);
                 let size = shared.width as usize * shared.height as usize * PIXEL;
-                drawn.pixels.clear();
-                drawn.pixels.resize(size, 0);
+                // Gives back what it had first.
+                *drawn = Drawn {
+                    scale,
+                    ..Drawn::default()
+                };
+                drawn.share = share(size);
+                if drawn.share.is_none() {
+                    return false;
+                }
+                (drawn.width, drawn.height, drawn.opaque) = (width, height, shared.opaque);
+                drawn.pixels = vec![0; size];
             }
             let rects = if all {
                 vec![whole]
@@ -117,7 +138,7 @@ fn read_one(surface: &WlSurface, data: &SurfaceData, news: &mut News) {
                 if !shared.read(rect, &mut drawn.pixels) {
                     let error = "the picture's memory is shorter than was said";
                     buffer.post_error(wl_shm::Error::InvalidFd, error);
-                    return;
+                    return true;
                 }
                 news.drawn.push((surface.clone(), rect));
             }
@@ -128,6 +149,7 @@ fn read_one(surface: &WlSurface, data: &SurfaceData, news: &mut News) {
         let whole = Rect::new(0, 0, drawn.width, drawn.height);
         news.drawn.push((surface.clone(), whole));
     }
+    true
 }
 
 pub fn rect_of((x, y): (i32, i32), (width, height): (i32, i32)) -> Rect {
@@ -317,6 +339,7 @@ mod tests {
             scale,
             opaque: pixel[3] == 255,
             pixels: pixel.repeat(count),
+            share: None,
         }
     }
 
