@@ -142,8 +142,8 @@ An idle cluster is not idle: 13 to 14% of one processor of the cloud VM, where D
 
 While pods of the user's run, some 5% stay, beside what the pods do themselves. With all its memory k3s
 takes about 290 MB of its own, 455 to 475 MB with the pages of its program. Neither goes away when it
-is frozen, only when it is off. Both, and `GOMAXPROCS`, are to be measured on a Mac before the
-first release with it.
+is frozen, only when it is off. On the Intel Mac Activity shows 366 to 374 MB for what runs the
+cluster, over five minutes with no pods of the user's: that is what the app says before it is turned on.
 
 ### 8. The first start is whole, or begins anew
 
@@ -335,7 +335,12 @@ administrator's step (allowed by a rule, so nobody typed a password), the restar
 a service, the `port-forward` line that the page gives, off with the cluster deleted, by keyboard but for the last
 button, and the administrator's files taken back. On two emulated processors k3s was too slow for its own
 deadlines and did not come up in 12 minutes; on four it was on in 3 minutes and 20 seconds. Neither says anything of
-a real computer. Not tried: a Mac, Windows, and the password's own window.
+a real computer.
+
+On the Intel Mac, on 2026-12-25, through the app's own pages in a hideCore apart: on in about 25 seconds with
+the download, two pods of a deployment, one with two containers and their logs, one whose image does not
+exist, a service, Activity's sums, and off with the cluster deleted in 3 seconds. Afterwards Docker had the
+containers of before, and none of the cluster's. Not tried: Windows, and the password's own window.
 
 ## What is proposed, and was not tried
 

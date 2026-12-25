@@ -18,8 +18,8 @@ pub const DOWNLOADS: (u64, u64) = (93_000_000, 40_000_000);
 /// What the same takes on the disk.
 pub const ON_DISK: u64 = 450_000_000;
 
-/// The memory that k3s takes for itself, about.
-pub const MEMORY: u64 = 290_000_000;
+/// The memory that runs the cluster without pods of the user's, about: as Activity shows it.
+pub const MEMORY: u64 = 370_000_000;
 
 /// What is done to turn it on, in order, as
 /// [`Progress::Step`](crate::machine::Progress::Step) tells it. The first two only where k3s is
