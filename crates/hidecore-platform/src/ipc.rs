@@ -17,7 +17,7 @@ use unix as system;
 #[cfg(windows)]
 use crate::windows::pipe as system;
 
-pub use system::{BlockingStream, Listener, Stream, adopt, connect, forget};
+pub use system::{BlockingListener, BlockingStream, Listener, Stream, adopt, connect, forget};
 
 use std::io;
 

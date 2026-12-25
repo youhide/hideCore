@@ -307,3 +307,40 @@ fn the_end_right_behind_what_came_before_it() {
         drop(writing.join().unwrap());
     }
 }
+
+#[test]
+fn who_waits_can_listen_too() {
+    let path = place("waits");
+    let mut listener = BlockingListener::bind(&path).unwrap();
+    // Nobody else gets the name.
+    assert!(BlockingListener::bind(&path).is_err());
+    let answers = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let mut client = listener.accept().unwrap();
+            let mut said = String::new();
+            client.read_to_string(&mut said).unwrap();
+            client.write_all(said.to_uppercase().as_bytes()).unwrap();
+            client.shutdown(Shutdown::Write).unwrap();
+        }
+        listener
+    });
+    // Two that come together, and one after them.
+    let mut two: Vec<_> = (0..2)
+        .map(|_| BlockingStream::connect(&path).unwrap())
+        .collect();
+    let answer = |mut client: BlockingStream, word: &str| {
+        client.write_all(word.as_bytes()).unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    assert_eq!(answer(two.remove(0), "one"), "ONE");
+    assert_eq!(answer(two.remove(0), "two"), "TWO");
+    assert_eq!(
+        answer(BlockingStream::connect(&path).unwrap(), "three"),
+        "THREE"
+    );
+    drop(answers.join().unwrap());
+    forget(&path).unwrap();
+}

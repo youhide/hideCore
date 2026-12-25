@@ -62,10 +62,6 @@ fn name(typed: &str, address: &Address) -> String {
 
 impl Settings {
     pub(super) fn computers(&mut self, cx: &mut Context<Self>) -> Vec<Div> {
-        // Its way to the servers is not there yet.
-        if cfg!(windows) {
-            return Vec::new();
-        }
         let all = self.engines.read(cx).all().to_vec();
         let names = all.iter().map(|one| one.name.as_str());
         let words: Vec<_> = [TITLE, TEXT, "ssh remote server"]

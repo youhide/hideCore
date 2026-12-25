@@ -7,27 +7,24 @@
 //! does not know is always asked about, whatever the user's settings say.
 
 use std::fmt;
+use std::io;
 use std::path::PathBuf;
 
 use hidecore_core::paths::Paths;
 
-#[cfg(unix)]
 mod desk;
-#[cfg(unix)]
 mod keep;
+mod lines;
+mod program;
 mod question;
-#[cfg(unix)]
 mod tunnel;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "remote/tests.rs"]
 mod with_a_server;
 
-#[cfg(unix)]
 pub use desk::help;
-#[cfg(unix)]
 pub use keep::Remote;
 pub use question::{About, Answer, Key, LONGEST, Question};
-#[cfg(unix)]
 pub(crate) use tunnel::Place;
 
 /// Where the files of connections are, among them the sockets that lead to other computers.
@@ -162,6 +159,13 @@ impl fmt::Display for Address {
     }
 }
 
+/// One that nobody guesses.
+fn word() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 /// Not empty, and no option.
 fn begins_well(word: &str) -> bool {
     !word.is_empty() && !word.starts_with('-')
@@ -204,6 +208,10 @@ pub enum Stuck {
     /// Something will be asked, so that waits until the user connects. With why the last
     /// connection ended, if there was one.
     Asks(Option<String>),
+    /// The same, and it would be at every login, of which one is not enough here.
+    AsksEachTime,
+    /// The server has no `docker` command, which it needs here.
+    NoCommand,
     /// There is a socket, and the user may not open it.
     Denied(String),
     /// The server is there, and no Docker.
@@ -246,6 +254,15 @@ impl fmt::Display for Stuck {
                     "SSH has something to ask before it connects, so hideCore waits for you.",
                 )
             }
+            Self::AsksEachTime => f.write_str(
+                "SSH asks for something at each login to this computer, and on Windows hideCore \
+                 needs several. Have it use a key that asks nothing, or give the key to \
+                 Windows' SSH agent with ssh-add.",
+            ),
+            Self::NoCommand => f.write_str(
+                "On Windows hideCore needs the docker command on the server, and SSH finds none \
+                 there.",
+            ),
             Self::Denied(path) => write!(
                 f,
                 "Docker is there, and the user of this connection may not use it ({path})."

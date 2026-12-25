@@ -238,7 +238,20 @@ All seven steps are there. Where this says something else than the text above, t
   says so where there is none.
 - **Pulling and pushing give the server the login** that Docker has here for that registry, as Docker's own command
   does. The forms say so.
-- **Not on Windows.**
+- **On Windows each connection has an `ssh` of its own.** Windows' `ssh` listens on no socket and on no pipe, and shares no
+  connections. All it can forward is a port of this computer, which is open to every program and every user of it, and
+  whoever reaches this one is root on the server. So:
+  - hideCore listens itself, on a pipe with a name nobody guesses, which only the user opens. For each connection to it
+    an `ssh` runs `docker system dial-stdio` over there. Nothing listens on a port.
+  - *Logins are made ahead and used again.* A small `sh` script over there carries one connection after the other.
+    Two wait at least and six at most, and four log in at once. Only one that carried a question without a body (`GET`) is used
+    again: nothing of it can still be on the way. The script says where a connection ends with a random word that is new
+    each time.
+  - *The first `ssh` carries nothing.* It asks the questions, finds the engine, and tells when the server is gone.
+  - *Only an unknown server's key is asked about.* A password, a passphrase or a touch would be asked for at every login,
+    also when nobody is there. The app says so, and names Windows' SSH agent as the way out.
+  - *The server needs the `docker` command,* and is said not to have it. Podman's servers often do not.
+  - All programs of a connection are in one job, which Windows ends with the app, however that ends.
 
 ## What it needs of the shared files
 
@@ -260,6 +273,9 @@ All seven steps are there. Where this says something else than the text above, t
 
 - **An `ssh` with `docker system dial-stdio` for each request:** what Docker's command does. Over four
   times as slow at 100 ms, a login each time, and a code each time where one is asked for. It needs `docker` there.
+  Windows has it, with logins that are made ahead and used again.
+- **A port of this computer on Windows,** forwarded by `ssh`: one process, and passwords would work. Every user, every
+  program and every container that reaches the computer's own address would be root on the server.
 - **`dial-stdio` on a shared connection:** 368 against 259 ms, a process here and two there for each request, and
   `docker` there.
 - **A library, `russh`** (0.67.1, Apache-2.0): as fast for each request, 637 against 812 ms to connect, no process,
@@ -289,6 +305,7 @@ All seven steps are there. Where this says something else than the text above, t
 - `live.rs` no longer has one engine with one kind of state. That is the largest part of the work.
 - An agent that only a shell's startup file names is not known to an app that was not started there. A key in
   such an agent is then asked for by its passphrase. `IdentityAgent` in `~/.ssh/config` works in both.
-- **Windows** needs another way: its `ssh` shares no connections, and hideCore's sockets are not there yet.
+- **Windows** has a way of its own, with more processes and without passwords: see "As built". Its `ssh` before 8.4, as in
+  Windows 10, asks nothing: a new server has to be reached once from a terminal there.
 - To be checked on a Mac before it is accepted: `SSH_ASKPASS` from an app that Finder started, a hardware key's
   touch, sleep and a change of network.

@@ -23,10 +23,6 @@ impl Engines {
 
     /// Reads Docker's contexts again, away from the window.
     pub fn read(&mut self, cx: &mut Context<Self>) {
-        // Its way to the servers is not there yet.
-        if cfg!(windows) {
-            return;
-        }
         self.reading = Some(cx.spawn(async move |this, cx| {
             let all = cx.background_spawn(async {
                 let home = std::env::home_dir()?;

@@ -5,12 +5,9 @@
 //! the hideCore that started the `ssh`, through a socket in the folder of the connection,
 //! which only the user can open, and with a word that only this `ssh` was given.
 
-use std::fs::{self, File, Permissions};
+use std::ffi::OsString;
+use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::fd::AsFd;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -18,9 +15,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use hidecore_platform::ipc::{self, BlockingListener, BlockingStream};
 use zeroize::Zeroizing;
 
 use super::question::{About, Answer, LONGEST};
+use super::word;
 
 /// What the program is told in its environment: that it is for this, and whom to ask.
 const ASKS: &str = "HIDECORE_ASKS";
@@ -32,6 +31,8 @@ const HINT: &str = "SSH_ASKPASS_PROMPT";
 const MOST: u64 = 16 * 1024;
 /// How long whoever calls may take to say what they want.
 const SAYS: Duration = Duration::from_secs(5);
+/// How long it takes to see whether who asks is still there.
+const THERE: Duration = Duration::from_millis(1);
 /// Before an answer, so that an empty one is one.
 const ANSWERED: u8 = b'+';
 
@@ -49,20 +50,23 @@ impl Desk {
         path: &Path,
         ask: impl Fn(About, &dyn Fn() -> bool) -> Option<Answer> + Send + 'static,
     ) -> io::Result<Self> {
-        let listener = UnixListener::bind(path)?;
+        let mut listener = BlockingListener::bind(path)?;
         let desk = Self {
             path: path.to_owned(),
             word: word()?,
             closed: Arc::default(),
         };
-        fs::set_permissions(path, Permissions::from_mode(0o600))?;
         let (word, closed) = (desk.word.clone(), desk.closed.clone());
         thread::Builder::new()
             .name("questions".to_owned())
             .spawn(move || {
-                for client in listener.incoming() {
+                loop {
+                    let client = listener.accept();
                     if closed.load(Ordering::SeqCst) {
                         return;
+                    }
+                    if client.is_err() {
+                        thread::sleep(THERE);
                     }
                     // Who does not say what they want gets no answer, and has hung up.
                     let _ = client.and_then(|client| serve(client, &word, &closed, &ask));
@@ -84,19 +88,13 @@ impl Drop for Desk {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::SeqCst);
         // It waits for the next one.
-        let _ = UnixStream::connect(&self.path);
-        let _ = fs::remove_file(&self.path);
+        let _ = BlockingStream::connect(&self.path);
+        let _ = ipc::forget(&self.path);
     }
 }
 
-fn word() -> io::Result<String> {
-    let mut bytes = [0; 16];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
 fn serve(
-    client: UnixStream,
+    client: BlockingStream,
     word: &str,
     closed: &AtomicBool,
     ask: &impl Fn(About, &dyn Fn() -> bool) -> Option<Answer>,
@@ -119,13 +117,13 @@ fn serve(
     let Some(about) = About::read(part(), hint) else {
         return Ok(());
     };
-    client.set_nonblocking(true)?;
+    client.set_read_timeout(Some(THERE))?;
     let there = || {
-        let ended = !matches!((&client).read(&mut [0]), Err(error) if error.kind() == io::ErrorKind::WouldBlock);
+        let ended = !matches!((&client).read(&mut [0]), Err(error)
+            if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut));
         !ended && !closed.load(Ordering::SeqCst)
     };
     if let Some(answer) = ask(about, &there) {
-        client.set_nonblocking(false)?;
         client.set_write_timeout(Some(SAYS))?;
         (&client).write_all(&[ANSWERED])?;
         (&client).write_all(answer.bytes())?;
@@ -140,20 +138,31 @@ pub fn help() {
         let word = std::env::var_os(WORD).unwrap_or_default();
         let hint = std::env::var_os(HINT).unwrap_or_default();
         let question = std::env::args_os().nth(1).unwrap_or_default();
-        let parts = [word.as_bytes(), hint.as_bytes(), question.as_bytes()];
         // Without an answer, `ssh` has to be told so.
-        std::process::exit(i32::from(asks(Path::new(&path), parts).is_err()));
+        let asked = asks(Path::new(&path), [word, hint, question].map(bytes));
+        std::process::exit(i32::from(asked.is_err()));
     }
 }
 
-fn asks(path: &Path, parts: [&[u8]; 3]) -> io::Result<()> {
-    // Nobody else can have put a socket there.
-    let folder = fs::metadata(path.parent().unwrap_or(path))?;
-    let ours = rustix::process::geteuid().as_raw();
-    if folder.uid() != ours || folder.mode() & 0o077 != 0 {
-        return Err(io::Error::other("it is not only the user's"));
+fn bytes(text: OsString) -> Vec<u8> {
+    #[cfg(unix)]
+    return std::os::unix::ffi::OsStringExt::into_vec(text);
+    #[cfg(windows)]
+    text.to_string_lossy().into_owned().into_bytes()
+}
+
+fn asks(path: &Path, parts: [Vec<u8>; 3]) -> io::Result<()> {
+    // Nobody else can have put a socket there. Whose a pipe is is looked at as it is opened.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let folder = std::fs::metadata(path.parent().unwrap_or(path))?;
+        let ours = rustix::process::geteuid().as_raw();
+        if folder.uid() != ours || folder.mode() & 0o077 != 0 {
+            return Err(io::Error::other("it is not only the user's"));
+        }
     }
-    let mut app = UnixStream::connect(path)?;
+    let mut app = BlockingStream::connect(path)?;
     let mut question = parts.join(&b'\n');
     question.push(0);
     app.write_all(&question)?;
@@ -171,6 +180,10 @@ fn asks(path: &Path, parts: [&[u8]; 3]) -> io::Result<()> {
     }
     answer[length] = b'\n';
     // Rust's own output keeps what goes through it.
-    let mut output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
-    output.write_all(&answer[1..=length])
+    let output = io::stdout();
+    #[cfg(unix)]
+    let output = std::os::fd::AsFd::as_fd(&output).try_clone_to_owned()?;
+    #[cfg(windows)]
+    let output = std::os::windows::io::AsHandle::as_handle(&output).try_clone_to_owned()?;
+    File::from(output).write_all(&answer[1..=length])
 }

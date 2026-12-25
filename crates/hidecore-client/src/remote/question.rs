@@ -103,7 +103,7 @@ impl Key {
 }
 
 /// What the user answers. It is in memory once, and is wiped there.
-pub struct Answer(#[cfg_attr(windows, allow(dead_code))] Zeroizing<Vec<u8>>);
+pub struct Answer(Zeroizing<Vec<u8>>);
 
 impl Answer {
     /// That the server with that key is the right one.
@@ -118,7 +118,6 @@ impl Answer {
         Self(Zeroizing::new(line.to_vec()))
     }
 
-    #[cfg(unix)]
     pub(super) fn bytes(&self) -> &[u8] {
         &self.0
     }

@@ -35,8 +35,8 @@ use tokio::net::windows::named_pipe::NamedPipeServer;
 use tokio::task::JoinHandle;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_MORE_DATA, ERROR_NO_DATA,
-    ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ,
-    GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED,
+    GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
@@ -44,9 +44,9 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
-    CreateNamedPipeW, GetNamedPipeInfo, PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_MESSAGE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, SetNamedPipeHandleState,
-    WaitNamedPipeW,
+    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeInfo, PIPE_READMODE_MESSAGE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    SetNamedPipeHandleState, WaitNamedPipeW,
 };
 use windows_sys::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
 use windows_sys::core::BOOL;
@@ -695,6 +695,42 @@ impl Listener {
         let pipe = pipe.expect("it was just connected");
         let end = End::new(pipe.as_handle().try_clone_to_owned()?)?;
         Ok(Stream::new(pipe, Arc::new(end)))
+    }
+}
+
+/// Listens for whoever waits. Somebody who connects ends the wait.
+pub struct BlockingListener {
+    path: PathBuf,
+    /// The place for the next that connects. The name is free without any.
+    next: Option<End>,
+}
+
+impl BlockingListener {
+    /// Listens at `path`, and never beside another.
+    pub fn bind(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            path: path.to_owned(),
+            next: Some(End::new(create(path, true)?)?),
+        })
+    }
+
+    pub fn accept(&mut self) -> io::Result<BlockingStream> {
+        let place = || End::new(create(&self.path, false)?);
+        let next = match self.next.take() {
+            Some(next) => next,
+            None => place()?,
+        };
+        // SAFETY: it begins one call on the pipe, and needs no other memory.
+        let came = unsafe { next.carry(None, |pipe, call| ConnectNamedPipe(pipe, call)) };
+        // The next place before this one is taken away.
+        self.next = place().ok();
+        match came {
+            // Somebody came before anybody waited, and may have left again.
+            Err(error) if !matches!(code(&error), Some(ERROR_PIPE_CONNECTED | ERROR_NO_DATA)) => {
+                Err(error)
+            }
+            _ => Ok(BlockingStream(Arc::new(next))),
+        }
     }
 }
 

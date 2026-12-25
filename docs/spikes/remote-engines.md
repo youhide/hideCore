@@ -210,6 +210,37 @@ lists, with the app itself as the program that `ssh` calls. Both pages were look
 Not tried of the questions: the signed app opened by Finder, VoiceOver, a password followed by a one-time code, a hardware key's touch, the AppImage as
 the program that `ssh` calls, and other versions of OpenSSH.
 
+### An `ssh` for each connection, as on Windows
+
+On Linux the tests with a real `sshd` and Docker run both ways, except those about questions that this way
+does not ask. More for this one:
+
+- Forty questions one after the other needed at most four more logins, and twenty at once had each its own answer.
+- 12 MB went there and came back whole, with the byte that begins the end of a connection in every seventh place.
+- Each line of a log was there within half a second. Whoever left it ended it over there too.
+- With a password or a passphrase nothing was sent, and the state said why. Without `docker` over there, too.
+
+Then the same code built for Windows, with Microsoft's OpenSSH 10.0p2 (`ssh.exe`), in Wine 9 on Linux, against an `sshd`
+on the same computer. The program was in a folder with a space in its name:
+
+| | |
+|---|---|
+| First time, with the question about the key answered at once | 1.2 s |
+| Next time | 0.7 s |
+| 30 questions, one by one | 26 to 39 ms each |
+| 20 at once | 0.44 s |
+| 20 MB from there | 0.9 s |
+| 20 MB to there | 16 s |
+
+- `ssh.exe` alone needed 13 to 14 s for the same 20 MB, from a file and from a pipe, so that is its own time, or Wine's.
+- It asked through our program, and wrote `known_hosts`. A changed key was refused without a question.
+- With `sshd` killed, the app's side knew at once, tried again after 1, 2 and 4 s, and was back. `ssh.exe` said "Unknown error" for a
+  refused connection there, once out of two times.
+- With our program killed, all of its `ssh.exe` were gone. Its folder went with the next start.
+- Two tests of the pipes fail in Wine, which lets two programs take one name. Windows does not.
+
+A real Windows was not tried: its own `ssh.exe`, its agent, the app as the program that `ssh.exe` calls, sleep.
+
 ### Over a slow link
 
 `examples/far.rs` looks as the app does. The link had 50 ms each way and 20 Mbit/s, between two programs on one
