@@ -36,6 +36,10 @@ struct Shared {
 struct Now {
     state: State,
     closed: bool,
+    /// The program ends too, and waits for this.
+    hurries: bool,
+    /// Nothing of it is on this computer any more.
+    gone: bool,
     ended: bool,
     /// Somebody looks again: whether it is still there, or is by now.
     look: bool,
@@ -88,6 +92,8 @@ impl Remote {
             now: Mutex::new(Now {
                 state: State::Connecting,
                 closed: false,
+                hurries: false,
+                gone: false,
                 ended: false,
                 look: false,
                 again: false,
@@ -104,8 +110,23 @@ impl Remote {
         let keeps = shared.clone();
         thread::Builder::new()
             .name("remote".to_owned())
-            .spawn(move || keeps.keep(&address, &place))?;
+            .spawn(move || {
+                keeps.keep(&address, &place);
+                drop(place);
+                keeps.now().gone = true;
+                keeps.news.notify_all();
+            })?;
         Ok(Self { shared, docker })
+    }
+
+    /// Ends the connection because the program ends, which would leave the connection's files
+    /// behind if it did not wait for that.
+    pub fn end(&self) -> Ending {
+        let mut now = self.shared.now();
+        (now.closed, now.hurries) = (true, true);
+        drop(now);
+        self.shared.news.notify_all();
+        Ending(self.shared.clone())
     }
 
     /// Where the engine's socket is, on this computer, while it is connected.
@@ -150,6 +171,17 @@ impl Remote {
             .now()
             .reply(id, |login| login.ends = Some(Stuck::Closed));
         self.shared.news.notify_all();
+    }
+}
+
+/// A connection that ends.
+pub struct Ending(Arc<Shared>);
+
+impl Ending {
+    /// Whether nothing of it is left on this computer, waiting for that no longer than `limit`.
+    pub fn wait(&self, limit: Duration) -> bool {
+        let waited = (self.0.news).wait_timeout_while(self.0.now(), limit, |now| !now.gone);
+        waited.expect("never poisoned").0.gone
     }
 }
 
@@ -281,7 +313,7 @@ impl Shared {
                 tells.news.notify_all();
             };
             let trouble = match Tunnel::open(place, address, || self.wish(), ask, ended) {
-                Ok(tunnel) => {
+                Ok(mut tunnel) => {
                     {
                         let mut now = self.now();
                         now.there = tunnel.there().clone();
@@ -290,6 +322,9 @@ impl Shared {
                     }
                     self.set(State::Connected);
                     let Some(trouble) = self.stay(&tunnel, place) else {
+                        if self.now().hurries {
+                            tunnel.hurry();
+                        }
                         return;
                     };
                     if begun.elapsed() > LASTED {
@@ -349,5 +384,24 @@ impl Shared {
                 return Some(Trouble::Away(error.to_string()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_ends_with_it_can_wait_until_its_files_are_gone() {
+        let folder = tempfile::tempdir().unwrap();
+        let within = folder.path().join("remote");
+        // Nobody listens there. With or without an `ssh` here, there is no connection.
+        let address = Address::parse("ssh://127.0.0.1:1").unwrap();
+        let place = Place::by(&within, Vec::new()).unwrap();
+        let remote = Remote::at(address, place, |_| {}).unwrap();
+        assert_eq!(std::fs::read_dir(&within).unwrap().count(), 1);
+
+        assert!(remote.end().wait(Duration::from_secs(20)));
+        assert_eq!(std::fs::read_dir(&within).unwrap().count(), 0);
     }
 }

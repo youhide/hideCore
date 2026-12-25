@@ -51,7 +51,7 @@ use crate::model::{
     leave_projects,
 };
 use crate::remote::{Address, Answer, State as Connection};
-use crate::remote::{Place as Folder, Remote};
+use crate::remote::{Ending, Place as Folder, Remote};
 use crate::shell;
 use crate::time::Time;
 
@@ -392,6 +392,11 @@ impl Live {
         if let Some((remote, _)) = &self.remote {
             remote.look();
         }
+    }
+
+    /// Ends a connection to another computer because the program ends.
+    pub fn end(&self) -> Option<Ending> {
+        self.remote.as_ref().map(|(remote, _)| remote.end())
     }
 
     /// The user did something about a connection that waits for them.

@@ -23,7 +23,7 @@ mod tunnel;
 mod with_a_server;
 
 pub use desk::help;
-pub use keep::Remote;
+pub use keep::{Ending, Remote};
 pub use question::{About, Answer, Key, LONGEST, Question};
 pub(crate) use tunnel::Place;
 

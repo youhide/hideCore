@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
@@ -54,6 +55,9 @@ impl From<Action> for Deed {
         Self::Action(action)
     }
 }
+
+/// How long quitting waits for a connection to end. GPUI has 200 ms for all that quitting does.
+const LEAVES: Duration = Duration::from_millis(180);
 
 pub struct Store {
     live: Option<Live>,
@@ -116,6 +120,15 @@ impl Store {
     /// The Docker at `address`, for as long as this is there.
     pub fn far(name: &str, address: Address, cx: &mut Context<Self>) -> Self {
         quit::follow(cx.weak_entity(), cx);
+        cx.on_app_quit(|this, cx| {
+            let ending = this.live.as_ref().and_then(Live::end);
+            cx.background_spawn(async move {
+                if let Some(ending) = ending {
+                    ending.wait(LEAVES);
+                }
+            })
+        })
+        .detach();
         let (tell, told) = news();
         let live = Paths::current()
             .ok_or_else(|| io::Error::other("there is no home folder"))
