@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
+use hidecore_core::config::{FreezePolicy, IdleConfig};
 use hidecore_core::protocol::FrameDecoder;
 use hidecore_platform::ipc;
 use hyper::body::{Body, Frame};
@@ -350,6 +351,21 @@ async fn a_load_balancer_is_told_its_address() {
     assert_eq!(change["metadata"]["uid"], "9");
     let address = &change["status"]["loadBalancer"]["ingress"];
     assert_eq!(*address, json!([{ "hostname": "localhost" }]));
+
+    // Frozen, they are open still: a connection to one has the engine go on.
+    api.engine
+        .note_containers(1, crate::files::Mounts::default());
+    let idle = IdleConfig {
+        freeze: FreezePolicy::NoTraffic,
+        after: Duration::from_millis(1),
+    };
+    let watching = tokio::spawn(api.engine.clone().watch_idle(idle));
+    let mut state = api.engine.state();
+    let frozen = state.wait_for(|state| *state == EngineState::Frozen).await;
+    drop(frozen.unwrap());
+    watching.abort();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!cluster.ways().borrow().is_empty());
 
     api.engine
         .note_kubernetes(|now| now.cluster.state = State::Off);

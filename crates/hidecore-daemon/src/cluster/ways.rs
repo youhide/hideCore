@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hidecore_core::guest::Protocol;
-use hidecore_core::kubernetes::PortHere;
+use hidecore_core::kubernetes::{PortHere, State};
 use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -71,7 +71,7 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: Arc<Cluster>) {
     loop {
         state.borrow_and_update();
         kubernetes.borrow_and_update();
-        if !is_on(&engine) {
+        if !is_there(&engine) {
             cluster.ways.send_if_modified(|ways| {
                 let had = !ways.is_empty();
                 ways.clear();
@@ -83,8 +83,13 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: Arc<Cluster>) {
             }
             continue;
         }
+        // What is open leads there again once it goes on, which a connection sees to.
+        if !is_on(&engine) {
+            let _ = state.changed().await;
+            continue;
+        }
         let off = async {
-            while is_on(&engine) {
+            while is_there(&engine) {
                 tokio::select! {
                     _ = state.changed() => {}
                     _ = kubernetes.changed() => {}
@@ -103,6 +108,11 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: Arc<Cluster>) {
             tokio::time::sleep(AGAIN).await;
         }
     }
+}
+
+/// Whether the cluster is on, though the engine may be frozen with it.
+fn is_there<B: Backend>(engine: &Engine<B>) -> bool {
+    engine.state().borrow().is_up() && engine.kubernetes().borrow().cluster.state == State::On
 }
 
 /// Good when the API would rather be asked anew.
