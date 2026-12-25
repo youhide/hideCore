@@ -608,6 +608,11 @@ impl<K: Kind> List<K> {
             .enumerate()
             .map(|(place, &(column, _, width))| {
                 let cell = table::cell(width);
+                // Names of one origin, such as a deployment's pods, differ at the end.
+                let cell = match place {
+                    0 => cell.text_ellipsis_middle(),
+                    _ => cell,
+                };
                 let mut content = K::cell(item, column, snapshot, now);
                 // In the place of the state, or after the name.
                 if let (Some(doing), Cell::State(..)) = (busy, &content) {

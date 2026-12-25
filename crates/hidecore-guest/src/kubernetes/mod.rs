@@ -22,7 +22,8 @@ use bollard::query_parameters::{
     InspectImageOptions, ListContainersOptions, RemoveContainerOptions, RemoveImageOptions,
 };
 use hidecore_core::kubernetes::{
-    Cluster, Credentials, DOWNLOADING, IMAGE, POD_LABEL, Room, STARTING, State, UNPACKING, VERSION,
+    Cluster, Credentials, DOWNLOADING, DOWNLOADS, IMAGE, POD_LABEL, Room, STARTING, State,
+    UNPACKING, VERSION,
 };
 use hidecore_core::machine::Progress;
 use hidecore_guest::copy;
@@ -435,7 +436,11 @@ async fn prepare(tell: &mut impl FnMut(Progress)) -> io::Result<()> {
     step(tell, DOWNLOADING);
     let images = Images::of(&environment::engine()?);
     images
-        .pull(IMAGE, |done, total| tell(Progress::Bytes { done, total }))
+        .pull(IMAGE, |done, total| {
+            // Docker hears of the parts one by one, and first of one that is next to nothing.
+            let total = if total < DOWNLOADS.0 / 2 { 0 } else { total };
+            tell(Progress::Bytes { done, total });
+        })
         .await
         .map_err(|error| io::Error::other(format!("k3s could not be had: {error}")))?;
     step(tell, UNPACKING);
