@@ -5,9 +5,9 @@ use std::io;
 use clap::Subcommand;
 use hidecore_client::control::Client;
 use hidecore_client::usb;
-use hidecore_core::model::EngineState;
+use hidecore_core::model::Status;
 use hidecore_core::paths::Paths;
-use hidecore_core::usb::{Device, Usb};
+use hidecore_core::usb::{Device, NAMES, Usb};
 
 use crate::machines::connect;
 
@@ -41,7 +41,7 @@ pub fn run(command: DeviceCommand, paths: &Paths) -> io::Result<()> {
         }
         DeviceCommand::List => {
             let status = client.status()?;
-            list(&status.usb, status.state);
+            list(&status);
         }
         DeviceCommand::Give { device } => {
             let found = find(&usb::look(&mut client)?, &device)?;
@@ -65,7 +65,8 @@ pub fn run(command: DeviceCommand, paths: &Paths) -> io::Result<()> {
     Ok(())
 }
 
-fn list(now: &Usb, engine: EngineState) {
+fn list(status: &Status) {
+    let (now, engine) = (&status.usb, status.state);
     if !now.wanted {
         println!("Serial ports stay with this computer. To change that: hidecore device on");
         return;
@@ -77,11 +78,16 @@ fn list(now: &Usb, engine: EngineState) {
         let (state, _) = usb::state(device, Some(engine));
         println!("{}: {}", usb::name(device), first_small(state));
         let serial = Some(device.serial.clone()).filter(|serial| !serial.is_empty());
+        let machines = usb::machines(device, &status.machines).join(", ");
         let about = [
             ("this computer", device.file.clone()),
             ("Linux", device.there()),
             ("serial number", serial),
             ("ID", Some(device.id.clone())),
+            (
+                "for machines",
+                Some(machines).filter(|names| !names.is_empty()),
+            ),
             ("", usb::why(device, Some(engine))),
         ];
         for (name, text) in about {
@@ -145,10 +151,15 @@ fn find(now: &Usb, means: &str) -> io::Result<Device> {
         let off = "serial ports stay with this computer; to change that: hidecore device on";
         return Err(io::Error::other(off));
     }
+    // Its name in Linux, with the folder or without.
+    let means = means
+        .strip_prefix(NAMES)
+        .map_or(means, |name| name.trim_start_matches('/'));
     let is_it = |device: &&Device| {
         let file = device.file.as_deref();
         let short = file.and_then(|file| file.rsplit('/').next());
-        [Some(&*device.id), Some(&*device.serial), file, short].contains(&Some(means))
+        let link = device.link.as_deref();
+        [Some(&*device.id), Some(&*device.serial), link, file, short].contains(&Some(means))
     };
     let mut found = now.devices.iter().filter(is_it);
     match (found.next(), found.next()) {
@@ -172,7 +183,7 @@ mod tests {
     fn one_goes_by_each_of_its_names() {
         let device = |id: &str, serial: &str, file: &str| Device {
             id: id.into(),
-            link: Some(id.into()),
+            link: Some(format!("usb-{id}")),
             name: "Board".into(),
             maker: String::new(),
             serial: serial.into(),
@@ -188,7 +199,13 @@ mod tests {
             wanted: true,
             devices: vec![device("one", "A5", "cu.1"), device("two", "A5", "cu.2")],
         };
-        for name in ["one", "cu.1", "/dev/cu.1"] {
+        for name in [
+            "one",
+            "cu.1",
+            "/dev/cu.1",
+            "usb-one",
+            "/dev/serial/by-id/usb-one",
+        ] {
             assert_eq!(find(&now, name).unwrap().id, "one");
         }
         let error = |now: &Usb, name| find(now, name).unwrap_err().to_string();
@@ -204,7 +221,10 @@ mod tests {
         let choose = |now: &Usb, wanted: &[&str]| chosen(now, &names(&["away"]), &names(wanted));
         now.devices[1].given = true;
         let all = choose(&now, &["cu.1", "away", "two", "one"]).unwrap();
-        assert_eq!(all, (names(&["one", "away", "two"]), names(&["one"])));
+        assert_eq!(
+            all,
+            (names(&["usb-one", "away", "usb-two"]), names(&["one"]))
+        );
         assert!(choose(&now, &["other"]).is_err());
         now.devices[1].link = None;
         let error_of = choose(&now, &["two"]).unwrap_err().to_string();

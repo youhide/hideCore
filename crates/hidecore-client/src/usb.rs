@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::io;
 use std::time::{Duration, Instant};
 
+use hidecore_core::machine::Machine;
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::ClientMessage;
 use hidecore_core::usb::{At, Device, Usb};
@@ -93,6 +94,61 @@ pub fn why(device: &Device, engine: Option<EngineState>) -> Option<String> {
         _ => return None,
     };
     Some(text)
+}
+
+/// The Linux machines that it was chosen for, also while it is away.
+pub fn machines<'a>(device: &Device, machines: &'a [Machine]) -> Vec<&'a str> {
+    // Without a name in Linux it is not plugged in, and its ID is all there is to go by.
+    let link = device.link.as_ref().unwrap_or(&device.id);
+    let have = machines
+        .iter()
+        .filter(|one| one.choices.devices.contains(link));
+    have.map(|one| one.name.as_str()).collect()
+}
+
+/// One that a machine can have, or that was chosen for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    /// Its name in Linux.
+    pub link: String,
+    pub chosen: bool,
+    /// None for one that is not plugged in.
+    pub device: Option<Device>,
+}
+
+/// What there is to choose for a machine that has `chosen`: those that are plugged in, and after
+/// them its own that are not.
+pub fn choices(usb: &Usb, chosen: &[String]) -> Vec<Choice> {
+    let there = usb.devices.iter().filter_map(|device| {
+        let link = device.link.clone()?;
+        Some(Choice {
+            chosen: chosen.contains(&link),
+            link,
+            device: Some(device.clone()),
+        })
+    });
+    let mut all: Vec<_> = there.collect();
+    for link in chosen {
+        if all.iter().all(|one| one.link != *link) {
+            all.push(Choice {
+                link: link.clone(),
+                chosen: true,
+                device: None,
+            });
+        }
+    }
+    all
+}
+
+/// The IDs of those that Linux has to be given for a machine that had `before` and is to have
+/// `now`. One that the user took back since stays where it is.
+pub fn to_give(usb: &Usb, before: &[String], now: &[String]) -> Vec<String> {
+    let new = |device: &&Device| {
+        let link = device.link.as_ref();
+        !device.given && link.is_some_and(|link| now.contains(link) && !before.contains(link))
+    };
+    let new = usb.devices.iter().filter(new);
+    new.map(|device| device.id.clone()).collect()
 }
 
 /// The numbers of its maker and product, as `lsusb` has them.
@@ -204,6 +260,38 @@ mod tests {
         one.at = At::Here;
         one.file = None;
         assert_eq!(state(&one, up).0, "Not plugged in");
+    }
+
+    #[test]
+    fn a_machine_keeps_what_is_pulled_out() {
+        let (mine, other) = ("usb-Maker_Board_1-if00", "usb-Away-if00");
+        let mut usb = Usb {
+            can: true,
+            wanted: true,
+            devices: vec![device(false, At::Here)],
+        };
+        let names = |names: &[&str]| names.iter().map(|&one| one.to_owned()).collect::<Vec<_>>();
+        let shown = |usb: &Usb, chosen: &[&str]| {
+            let all = choices(usb, &names(chosen)).into_iter();
+            all.map(|one| (one.link, one.chosen, one.device.is_some()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&usb, &[]), [(mine.to_owned(), false, true)]);
+        let both = [
+            (mine.to_owned(), true, true),
+            (other.to_owned(), true, false),
+        ];
+        assert_eq!(shown(&usb, &[other, mine]), both);
+
+        // Chosen, it goes to Linux too, but not what was taken back since.
+        assert_eq!(to_give(&usb, &[], &names(&[mine])), [mine]);
+        assert!(to_give(&usb, &names(&[mine]), &names(&[mine, other])).is_empty());
+        usb.devices[0].given = true;
+        assert!(to_give(&usb, &[], &names(&[mine])).is_empty());
+
+        usb.devices[0].file = None;
+        usb.devices[0].link = None;
+        assert_eq!(shown(&usb, &[mine]), [(mine.to_owned(), true, false)]);
     }
 
     #[test]

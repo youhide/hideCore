@@ -10,11 +10,11 @@ use gpui::{
 use hidecore_client::files::Place;
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::show::Size;
-use hidecore_client::{machines, show, ssh};
+use hidecore_client::{machines, show, ssh, usb};
 use hidecore_core::machine::{Choices, Machine};
 use hidecore_core::paths::Paths;
 
-use crate::choices::{Changed, ChoicesEditor};
+use crate::choices::{Changed, ChoicesEditor, Give};
 use crate::extra::Does;
 use crate::files::Browser;
 use crate::icons::Icon;
@@ -47,7 +47,7 @@ pub struct MachinePane {
     problem: Option<SharedString>,
     /// Whether the user's `ssh` knows the machines, once that was looked up.
     ssh: Option<bool>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<PaneEvent> for MachinePane {}
@@ -66,6 +66,9 @@ impl Pane for MachinePane {
                     }
                 }),
                 cx.subscribe(&editor, |this, _, _: &Changed, cx| this.choose(cx)),
+                cx.subscribe(&editor, |this, _, Give(id): &Give, cx| {
+                    this.act(Action::GiveDevice(id.clone(), true), cx);
+                }),
             ],
             store,
             name: String::new(),
@@ -217,7 +220,10 @@ impl MachinePane {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let snapshot = self.store.read(cx).snapshot();
+        let snapshot = self.store.read(cx).snapshot().clone();
+        self.editor.update(cx, |editor, cx| {
+            editor.set_devices(&snapshot.usb, snapshot.engine, cx);
+        });
         let mut machines = snapshot.machines.iter();
         let machine = machines.find(|machine| machine.name == self.name).cloned();
         if machine == self.machine {
@@ -225,7 +231,7 @@ impl MachinePane {
         }
         if let Some(machine) = &machine {
             self.waits &= machine.running;
-            let (choices, config) = (machine.choices.clone(), config(snapshot));
+            let (choices, config) = (machine.choices.clone(), config(&snapshot));
             // What the user does next must not be undone by old news.
             let news = self.machine.as_ref().map(|before| &before.choices) != Some(&choices);
             if news {
@@ -247,6 +253,10 @@ impl MachinePane {
         let later =
             before.shares != choices.shares || before.virtual_machines != choices.virtual_machines;
         let waits = machine.running && later;
+        let usb = &self.store.read(cx).snapshot().usb;
+        for id in usb::to_give(usb, &before.devices, &choices.devices) {
+            self.act(Action::GiveDevice(id, true), cx);
+        }
         let done = self
             .store
             .read(cx)
