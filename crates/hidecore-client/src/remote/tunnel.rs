@@ -2,9 +2,8 @@
 
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -15,7 +14,11 @@ use hidecore_platform::files;
 use hidecore_platform::ipc::BlockingStream as Socket;
 
 use super::desk::Desk;
+use super::lines::Lines;
+use super::program::{Ends, Program};
 use super::question::{About, Answer};
+#[cfg(windows)]
+use super::word;
 use super::{Address, Stuck, is_plain_path};
 use crate::answer::{self, shown};
 
@@ -30,7 +33,7 @@ const ANSWERS: Duration = Duration::from_secs(15);
 /// How long `ssh` may take to end by itself.
 const ENDS: Duration = Duration::from_millis(300);
 /// How often it is asked whether somebody still wants it.
-const LOOK: Duration = Duration::from_millis(50);
+pub const LOOK: Duration = Duration::from_millis(50);
 
 /// The names in the folder of a connection. `ssh` runs there and gets them as they are:
 /// it would find something else in a path with a `%` or a `:`.
@@ -38,6 +41,8 @@ const CONTROL: &str = "./control";
 const DOCKER: &str = "./docker.sock";
 const SETTINGS: &str = "ssh_config";
 const QUESTIONS: &str = "questions";
+#[cfg(windows)]
+const HERE: &str = "here";
 
 /// What holds for every computer on the way. `ssh` goes by the first value it finds, so
 /// these come before the user's; and it hands the file to the `ssh` that it starts for a jump
@@ -66,13 +71,56 @@ LogLevel ERROR
 ";
 
 /// Where a connection keeps its files, and by what `ssh` goes.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Place {
     folder: PathBuf,
+    /// Where hideCore's own programs find the engine.
+    docker: PathBuf,
+    questions: PathBuf,
+    carries: Carries,
+    /// Held while it is in use, so that no other hideCore takes the folder for one that was left.
+    #[cfg(windows)]
+    here: Option<fs::File>,
     /// The user's settings, and the computer's.
     settings: Vec<PathBuf>,
     /// What `ssh` runs to ask something.
     helper: PathBuf,
+}
+
+/// How Docker's connections get to the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carries {
+    /// One `ssh` has all of them.
+    #[cfg_attr(windows, allow(dead_code))]
+    One,
+    /// Each has an `ssh` of its own: see [`super::lines`].
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    Each,
+}
+
+/// How `ssh` is started for the connections to one computer.
+#[derive(Clone, Debug)]
+pub struct Way {
+    folder: PathBuf,
+}
+
+impl Way {
+    fn command(&self) -> Command {
+        let mut command = Command::new("ssh");
+        command.current_dir(&self.folder).env("PATH", path());
+        command
+    }
+
+    /// One that goes to the server. What is left to say is which one.
+    pub fn login(&self) -> Command {
+        let mut ssh = self.command();
+        ssh.args(["-F", SETTINGS, "-T"])
+            // The user's for this server, for a person at a shell. A port that is taken
+            // would end ours.
+            .args(["-o", "ClearAllForwardings=yes"])
+            .args(["-o", "RemoteCommand=none", "-o", "RequestTTY=no"]);
+        ssh
+    }
 }
 
 /// How it is with who wants a connection, while it is being made.
@@ -101,7 +149,14 @@ impl Place {
     /// A new one, in the folder `within`, that goes by the user's settings.
     pub fn new(within: &Path) -> io::Result<Self> {
         let user = "~/.ssh/config".into();
-        Self::by(within, vec![user, "/etc/ssh/ssh_config".into()])
+        #[cfg(unix)]
+        let computer = "/etc/ssh/ssh_config".into();
+        #[cfg(windows)]
+        let computer = {
+            let data = std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
+            PathBuf::from(data).join(r"ssh\ssh_config")
+        };
+        Self::by(within, vec![user, computer])
     }
 
     pub fn by(within: &Path, settings: Vec<PathBuf>) -> io::Result<Self> {
@@ -111,8 +166,26 @@ impl Place {
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let folder = within.join(format!("{}-{number}", std::process::id()));
         files::new_private_folder(&folder)?;
+        #[cfg(unix)]
+        let (docker, questions) = (folder.join("docker.sock"), folder.join(QUESTIONS));
+        // Pipes are in no folder. Who else is on this computer does not guess the name, and may
+        // not open one.
+        #[cfg(windows)]
+        let (docker, questions) = {
+            let pipe = format!(r"\\.\pipe\hidecore-remote-{}", word()?);
+            (pipe.clone().into(), format!("{pipe}-{QUESTIONS}").into())
+        };
         Ok(Self {
+            #[cfg(windows)]
+            here: Some(hold(&folder.join(HERE))?),
             folder,
+            docker,
+            questions,
+            carries: if cfg!(windows) {
+                Carries::Each
+            } else {
+                Carries::One
+            },
             settings,
             helper: ourselves()?,
         })
@@ -125,15 +198,29 @@ impl Place {
         self
     }
 
-    /// The engine's socket while there is a connection.
-    pub fn docker(&self) -> PathBuf {
-        self.folder.join("docker.sock")
+    /// As on Windows.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn with_one_each(mut self) -> Self {
+        self.carries = Carries::Each;
+        self
     }
 
-    fn command(&self) -> Command {
-        let mut command = Command::new("ssh");
-        command.current_dir(&self.folder).env("PATH", path());
-        command
+    /// The engine's socket while there is a connection.
+    pub fn docker(&self) -> PathBuf {
+        self.docker.clone()
+    }
+
+    /// One where nobody listens.
+    pub fn nobody(&self) -> PathBuf {
+        let mut path = self.docker.clone().into_os_string();
+        path.push("-none");
+        path.into()
+    }
+
+    fn way(&self) -> Way {
+        Way {
+            folder: self.folder.clone(),
+        }
     }
 
     /// What an earlier connection left, and the settings.
@@ -146,8 +233,15 @@ impl Place {
         }
         let mut text = ALWAYS.to_owned();
         for file in &self.settings {
+            let file = file.to_str().map(|file| {
+                // `ssh` takes both signs on Windows, and one of them for its own between quotes.
+                if cfg!(windows) {
+                    file.replace('\\', "/")
+                } else {
+                    file.to_owned()
+                }
+            });
             let file = file
-                .to_str()
                 .filter(|file| !file.contains(['"', '\n']))
                 .ok_or_else(|| io::Error::other("the folder of SSH's settings has an odd name"))?;
             text.push_str(&format!("Include \"{file}\"\n"));
@@ -158,6 +252,8 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        drop(self.here.take());
         let _ = fs::remove_dir_all(&self.folder);
     }
 }
@@ -175,15 +271,23 @@ fn ourselves() -> io::Result<PathBuf> {
 fn path() -> std::ffi::OsString {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut folders: Vec<_> = std::env::split_paths(&path).collect();
-    for usual in ["/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/local/bin"] {
-        if !folders.iter().any(|folder| folder == Path::new(usual)) {
-            folders.push(usual.into());
+    #[cfg(unix)]
+    let usual = ["/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
+    #[cfg(windows)]
+    let usual: Vec<PathBuf> = std::env::var_os("SystemRoot")
+        .map(|system| PathBuf::from(system).join(r"System32\OpenSSH"))
+        .into_iter()
+        .collect();
+    for usual in usual {
+        if !folders.contains(&usual) {
+            folders.push(usual);
         }
     }
     std::env::join_paths(folders).unwrap_or(path)
 }
 
 /// Removes what programs left that were killed.
+#[cfg(unix)]
 fn sweep(within: &Path) {
     for folder in fs::read_dir(within).into_iter().flatten().flatten() {
         let name = folder.file_name();
@@ -199,9 +303,34 @@ fn sweep(within: &Path) {
     }
 }
 
+/// A file that nobody else opens or removes while this is there.
+#[cfg(windows)]
+fn hold(path: &Path) -> io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = fs::OpenOptions::new();
+    options
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(path)
+}
+
+/// Removes what programs left that were killed. The file that each holds goes first, which
+/// fails as long as it is held.
+#[cfg(windows)]
+fn sweep(within: &Path) {
+    for folder in fs::read_dir(within).into_iter().flatten().flatten() {
+        if fs::remove_file(folder.path().join(HERE)).is_ok() {
+            let _ = fs::remove_dir_all(folder.path());
+        }
+    }
+}
+
 /// Ends with this.
 pub struct Tunnel {
-    ssh: Child,
+    /// Before the first `ssh`, whose end is that of the connection.
+    lines: Option<Lines>,
+    ssh: Program,
     /// The other computer waits for its end.
     hold: Option<ChildStdin>,
     ended: Arc<AtomicBool>,
@@ -232,46 +361,61 @@ impl Tunnel {
         ended: impl FnOnce() + Send + 'static,
     ) -> Result<Self, Trouble> {
         place.prepare()?;
-        let desk = Desk::open(&place.folder.join(QUESTIONS), ask)?;
-        let mut ssh = place.command();
-        desk.serve(&mut ssh, &place.helper);
-        let mut ssh = ssh
-            // With what it starts for the way, it is ended together.
-            .process_group(0)
-            .args(["-F", SETTINGS, "-T"])
-            // The user's for this server, for a person at a shell. A port that is taken
-            // would end ours.
-            .args(["-o", "ClearAllForwardings=yes"])
-            .args(["-o", "RemoteCommand=none", "-o", "RequestTTY=no"])
-            .args(["-o", "ControlMaster=yes", "-o"])
-            .arg(format!("ControlPath={CONTROL}"))
-            .args(address.arguments())
-            .arg("sh")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => {
-                    Trouble::Stuck(Stuck::Other("There is no ssh on this computer.".to_owned()))
+        let way = place.way();
+        // Each login would ask it again, also when nobody is there.
+        let asks_each_time = Arc::new(AtomicBool::new(false));
+        let ask = {
+            let (carries, asks_each_time) = (place.carries, asks_each_time.clone());
+            move |about: About, is_asked: &dyn Fn() -> bool| {
+                if carries == Carries::Each && !matches!(about, About::Key(_)) {
+                    asks_each_time.store(true, Ordering::SeqCst);
+                    // The end of the question would be an empty answer.
+                    while is_asked() {
+                        thread::sleep(LOOK);
+                    }
+                    return None;
                 }
-                _ => error.into(),
-            })?;
-        let (hold, output, errors) = (ssh.stdin.take(), ssh.stdout.take(), ssh.stderr.take());
+                ask(about, is_asked)
+            }
+        };
+        let wish = || match wish() {
+            Wish::Goes | Wish::Asks if asks_each_time.load(Ordering::SeqCst) => {
+                Wish::Ends(Trouble::Stuck(Stuck::AsksEachTime))
+            }
+            wish => wish,
+        };
+        let desk = Desk::open(&place.questions, ask)?;
+        let mut ssh = way.login();
+        desk.serve(&mut ssh, &place.helper);
+        if place.carries == Carries::One {
+            ssh.args(["-o", "ControlMaster=yes", "-o"])
+                .arg(format!("ControlPath={CONTROL}"));
+        }
+        ssh.args(address.arguments()).arg("sh");
+        let (ssh, ends) = Program::start(&mut ssh).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => {
+                Trouble::Stuck(Stuck::Other("There is no ssh on this computer.".to_owned()))
+            }
+            _ => error.into(),
+        })?;
+        let Ends {
+            input: hold,
+            output,
+            errors,
+        } = ends;
         let mut tunnel = Self {
+            lines: None,
             ssh,
-            hold,
+            hold: Some(hold),
             ended: Arc::default(),
             said: Arc::default(),
             there: There::default(),
             desk: Some(desk),
         };
         let said = tunnel.said.clone();
-        let errors = errors.expect("piped");
         let hears = thread::spawn(move || hear(errors, &said));
         let (tell, told) = mpsc::channel();
         let over = tunnel.ended.clone();
-        let output = output.expect("piped");
         thread::spawn(move || {
             // A login may say something first, and the lines have an end.
             for line in answer::lines(BufReader::new(output)).map_while(Result::ok) {
@@ -330,18 +474,12 @@ impl Tunnel {
             Some(("denied", path)) => return Err(Trouble::Stuck(Stuck::Denied(shown(path)))),
             _ => return Err(Trouble::Stuck(Stuck::NoDocker)),
         };
-        // By our socket alone, and no settings: the user's forwards would be asked for too.
-        let forward = place
-            .command()
-            .env("SSH_ASKPASS_REQUIRE", "never")
-            .args(["-F", "none", "-S", CONTROL, "-O", "forward", "-L"])
-            .arg(format!("{DOCKER}:{socket}"))
-            .args(["--", "x"])
-            .stdin(Stdio::null())
-            .output()?;
-        if !forward.status.success() {
-            let said = shown(String::from_utf8_lossy(&forward.stderr).trim());
-            return Err(Trouble::Away(format!("SSH did not forward Docker: {said}")));
+        match place.carries {
+            Carries::One => forward(&way, &socket)?,
+            Carries::Each => {
+                let lines = Lines::open(&place.docker, &way, address, &socket, &wish)?;
+                tunnel.lines = Some(lines);
+            }
         }
         if let Err(error) = ping(&place.docker(), ANSWERS) {
             if tunnel.has_ended() {
@@ -384,27 +522,39 @@ impl Tunnel {
 
 impl Drop for Tunnel {
     fn drop(&mut self) {
+        self.lines = None;
         self.hold = None;
         // One that logs in does not look at that, and may go on to the next question.
         let patience = match self.desk {
             Some(_) => Duration::ZERO,
             None => ENDS,
         };
-        let until = Instant::now() + patience;
-        while Instant::now() < until {
-            if !matches!(self.ssh.try_wait(), Ok(None)) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(5));
+        if !self.ssh.ends_within(patience) {
+            self.ssh.end();
         }
-        let group = rustix::process::Pid::from_child(&self.ssh);
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-        let _ = self.ssh.wait();
     }
 }
 
+/// Has the `ssh` that is there take connections for the engine at `socket`.
+fn forward(way: &Way, socket: &str) -> Result<(), Trouble> {
+    // By our socket alone, and no settings: the user's forwards would be asked for too.
+    let forward = way
+        .command()
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .args(["-F", "none", "-S", CONTROL, "-O", "forward", "-L"])
+        .arg(format!("{DOCKER}:{socket}"))
+        .args(["--", "x"])
+        .stdin(Stdio::null())
+        .output()?;
+    if !forward.status.success() {
+        let said = shown(String::from_utf8_lossy(&forward.stderr).trim());
+        return Err(Trouble::Away(format!("SSH did not forward Docker: {said}")));
+    }
+    Ok(())
+}
+
 /// Keeps the last that `ssh` says, and reads all of it.
-fn hear(mut errors: impl Read, said: &Mutex<Vec<u8>>) {
+pub fn hear(mut errors: impl Read, said: &Mutex<Vec<u8>>) {
     const MOST: usize = 4096;
     let mut piece = [0; 1024];
     while let Ok(read @ 1..) = errors.read(&mut piece) {
@@ -416,7 +566,7 @@ fn hear(mut errors: impl Read, said: &Mutex<Vec<u8>>) {
 }
 
 /// What the words of `ssh` mean. Those it has none of are no reason to try again.
-fn reason(said: &str) -> Trouble {
+pub fn reason(said: &str) -> Trouble {
     let last = said.lines().map(str::trim).rfind(|line| !line.is_empty());
     let last = shown(last.unwrap_or("nothing"));
     let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
@@ -444,6 +594,9 @@ fn reason(said: &str) -> Trouble {
         "Broken pipe",
         "not responding",
         "Software caused connection abort",
+        // On Windows it may know no words for why.
+        "ssh: connect to host ",
+        "kex_exchange_identification: read",
     ];
     if said.trim().is_empty() || has(&network) {
         return Trouble::Away(last);
@@ -460,5 +613,31 @@ pub fn ping(socket: &Path, limit: Duration) -> io::Result<()> {
     match &answer {
         b"HTTP/1.1 200" => Ok(()),
         other => Err(io::Error::other(shown(&String::from_utf8_lossy(other)))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_may_be_over_soon_is_tried_again() {
+        for said in [
+            "",
+            "ssh: connect to host nas port 22: Connection refused",
+            "ssh: connect to host nas port 22: Unknown error",
+            "kex_exchange_identification: read: Connection reset by peer",
+        ] {
+            assert!(matches!(reason(said), Trouble::Away(_)), "{said}");
+        }
+        for said in [
+            "Bad owner or permissions on C:\\Users\\ana/.ssh/config",
+            "kex_exchange_identification: banner line contains invalid characters",
+        ] {
+            assert!(
+                matches!(reason(said), Trouble::Stuck(Stuck::Other(_))),
+                "{said}"
+            );
+        }
     }
 }

@@ -19,6 +19,7 @@ required-features = ["testing"]
 name = "asks"
 
 [dependencies]
+getrandom.workspace = true
 hidecore-core.workspace = true
 hidecore-grpc.workspace = true
 hidecore-platform.workspace = true
@@ -53,6 +54,7 @@ tempfile = { workspace = true, optional = true }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 bollard.workspace = true
 hidecore-guest.workspace = true
+tar.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]

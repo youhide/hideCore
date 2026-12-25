@@ -184,7 +184,8 @@ Off until the user adds a server ([ADR 0039](adr/0039-remote-engines-through-the
 
 - **Whoever has a server's Docker socket is root there.** While the app shows a server, that socket is forwarded
   to one on this computer: 0600, in a folder of the user's alone, and gone when the connection ends. Every
-  program of the user can reach it then, as it can use the user's `ssh`.
+  program of the user can reach it then, as it can use the user's `ssh`. On Windows it is a pipe that only the user can
+  open, not from the network, under a random name. No port is opened for it on any system.
 - The way is the user's own `ssh`, with their keys and their `known_hosts`. hideCore keeps no key and no
   password, writes nothing in `~/.ssh`, and listens on no network.
 - **A server that `ssh` does not know is a question,** with its name and its key's fingerprint, also when the user's

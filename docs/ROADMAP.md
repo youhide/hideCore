@@ -406,11 +406,12 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)).
 - [ ] Remote engines over SSH, in the app and through a context of their own
       ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). hideOS's computers (M10)
-      need them. *It is there, on macOS and Linux: add a server in Settings, choose it in the
+      need them. *It is there: add a server in Settings, choose it in the
       sidebar, see its lists, details, logs and builds, do there what Docker alone is needed for,
       see what its containers use, open a shell in one, and answer what SSH asks. Tried on Linux
       against a real `sshd` and Docker on the same computer, also with a delay of 100 ms. SSH's
-      questions were tried on a Mac too. Missing: Windows.*
+      questions were tried on a Mac too. Windows has a way of its own, tried so far with
+      Microsoft's `ssh.exe` in Wine. Missing: a real Windows.*
 - [ ] Windows of graphical Linux programs, shown on the host
       ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)).
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full

@@ -49,7 +49,6 @@ use crate::model::{
     leave_projects,
 };
 use crate::remote::{Address, Answer, State as Connection};
-#[cfg(unix)]
 use crate::remote::{Place as Folder, Remote};
 use crate::shell;
 use crate::time::Time;
@@ -92,7 +91,6 @@ impl fmt::Debug for Held {
 pub struct Known(Option<Arc<Mutex<Option<Engine>>>>);
 
 impl Known {
-    #[cfg(unix)]
     fn new() -> Self {
         Self(Some(Arc::default()))
     }
@@ -297,7 +295,6 @@ impl Action {
 pub struct Live {
     shared: Arc<Shared>,
     /// The connection to another computer, and what it was made to.
-    #[cfg(unix)]
     remote: Option<(Arc<Remote>, Address)>,
 }
 
@@ -327,14 +324,12 @@ impl Live {
         shared.follow("builds", Shared::follow_builds);
         Self {
             shared,
-            #[cfg(unix)]
             remote: None,
         }
     }
 
     /// The same for the engine at `address`, which the user calls `name`. The files of the
     /// connection are in the folder `within`.
-    #[cfg(unix)]
     pub fn far(
         name: &str,
         address: Address,
@@ -344,7 +339,6 @@ impl Live {
         Self::far_at(name, address, Remote::place(within)?, changed)
     }
 
-    #[cfg(unix)]
     pub(crate) fn far_at(
         name: &str,
         address: Address,
@@ -353,7 +347,7 @@ impl Live {
     ) -> io::Result<Self> {
         let sockets = Sockets {
             // Nobody listens there.
-            control: place.docker().with_file_name("none"),
+            control: place.nobody(),
             watch: place.docker(),
             docker: place.docker(),
             held: Held::default(),
@@ -382,21 +376,8 @@ impl Live {
         })
     }
 
-    #[cfg(windows)]
-    pub fn far(
-        _: &str,
-        _: Address,
-        _: &Path,
-        _: impl Fn() + Send + Sync + 'static,
-    ) -> io::Result<Self> {
-        Err(io::Error::other(
-            "hideCore does not reach other computers from Windows yet",
-        ))
-    }
-
     /// Somebody looks: the connection to another computer has to be there, or is tried now.
     pub fn look(&self) {
-        #[cfg(unix)]
         if let Some((remote, _)) = &self.remote {
             remote.look();
         }
@@ -404,19 +385,13 @@ impl Live {
 
     /// The user did something about a connection that waits for them.
     pub fn try_again(&self) {
-        #[cfg(unix)]
         if let Some((remote, _)) = &self.remote {
             remote.again();
         }
     }
 
     /// What the user says to a question of the connection's. With `None` they give it up.
-    #[cfg_attr(
-        windows,
-        expect(unused_variables, reason = "nothing connects there yet")
-    )]
     pub fn answer(&self, id: u64, answer: Option<Answer>) {
-        #[cfg(unix)]
         if let Some((remote, _)) = &self.remote {
             match answer {
                 Some(answer) => remote.answer(id, answer),
@@ -461,7 +436,6 @@ impl Live {
         }
     }
 
-    #[cfg(unix)]
     fn shell_there(&self, computer: String, name: String) -> io::Result<shell::Place> {
         let (remote, address) = self.remote.as_ref().ok_or(io::ErrorKind::NotConnected)?;
         let there = remote.there();
@@ -482,11 +456,6 @@ impl Live {
             name,
             shell: "sh",
         }))
-    }
-
-    #[cfg(windows)]
-    fn shell_there(&self, _: String, _: String) -> io::Result<shell::Place> {
-        Err(io::ErrorKind::Unsupported.into())
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -524,7 +493,6 @@ impl Live {
     /// another computer stays for as long as they do.
     pub fn sockets(&self) -> Sockets {
         let sockets = self.shared.sockets.clone();
-        #[cfg(unix)]
         if let Some((remote, _)) = &self.remote {
             let held = Held(Some(remote.clone()));
             return Sockets { held, ..sockets };
@@ -984,7 +952,6 @@ impl Shared {
     }
 
     /// Another computer is reached now, or no longer.
-    #[cfg(unix)]
     fn set_connection(&self, connection: Connection) {
         let is_there = connection == Connection::Connected;
         if !is_there {

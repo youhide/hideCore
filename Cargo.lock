@@ -3025,6 +3025,7 @@ name = "hidecore-client"
 version = "0.6.1"
 dependencies = [
  "bollard",
+ "getrandom 0.4.4",
  "hidecore-client",
  "hidecore-core",
  "hidecore-grpc",
@@ -3037,6 +3038,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tempfile",
  "tokio",
  "toml_edit 0.25.22+spec-1.1.0",

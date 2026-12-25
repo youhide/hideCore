@@ -5,8 +5,8 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -29,6 +29,8 @@ struct Server {
     folder: tempfile::TempDir,
     sshd: Option<Child>,
     port: u16,
+    /// Whether each connection has an `ssh` of its own, as on Windows.
+    each: bool,
 }
 
 fn run(program: &str, arguments: &[&str]) {
@@ -59,6 +61,7 @@ impl Server {
             folder,
             sshd: None,
             port,
+            each: false,
         };
         for key in ["host", "user"] {
             let file = server.path(key);
@@ -147,14 +150,24 @@ impl Server {
         sshd.wait().unwrap();
     }
 
+    fn one_each(mut self) -> Self {
+        self.each = true;
+        self
+    }
+
+    fn place(&self) -> Place {
+        let settings = vec![self.path("ssh_config").into()];
+        let place = Place::by(&self.folder.path().join("run"), settings).unwrap();
+        match self.each {
+            true => place.with_one_each(),
+            false => place,
+        }
+    }
+
     fn connect(&self, address: &str) -> (Remote, Receiver<State>) {
-        let place = Place::by(
-            &self.folder.path().join("run"),
-            vec![self.path("ssh_config").into()],
-        );
         let (tell, told) = mpsc::channel();
         let address = Address::parse(address).unwrap();
-        let place = place.unwrap().helped_by(helper());
+        let place = self.place().helped_by(helper());
         let remote = Remote::at(address, place, move |state| {
             let _ = tell.send(state);
         });
@@ -163,10 +176,8 @@ impl Server {
 
     /// The Docker behind the socket at `path`, followed as the app does.
     fn live(&self, path: &str) -> Live {
-        let folder = self.folder.path().join("run");
-        let place = Place::by(&folder, vec![self.path("ssh_config").into()]);
         let address = Address::parse(&format!("ssh://far{path}")).unwrap();
-        Live::far_at("nas", address, place.unwrap(), || {}).unwrap()
+        Live::far_at("nas", address, self.place(), || {}).unwrap()
     }
 
     /// The first state that is not only on its way.
@@ -220,8 +231,12 @@ fn eventually(what: &str, is: impl Fn() -> bool) {
 #[test]
 #[ignore = "needs root, sshd and dockerd"]
 fn docker_answers_through_it_and_is_there_again() {
+    docker_answers(Server::start(""));
+    docker_answers(Server::start("").one_each());
+}
+
+fn docker_answers(mut server: Server) {
     let docker = Daemon::start(&[]);
-    let mut server = Server::start("");
     let address = format!("ssh://far{}", docker.socket().display());
     let (remote, told) = server.connect(&address);
     assert_eq!(settled(&told), State::Connected);
@@ -414,9 +429,13 @@ fn an_engine_that_falls_silent_is_noticed() {
 #[test]
 #[ignore = "needs root, sshd and dockerd"]
 fn the_lists_stay_when_the_server_goes() {
+    lists_stay(Server::start(""));
+    lists_stay(Server::start("").one_each());
+}
+
+fn lists_stay(mut server: Server) {
     let docker = Daemon::start(&[]);
     docker.docker(&["volume", "create", "kept"]);
-    let mut server = Server::start("");
     let live = server.live(&docker.socket().display().to_string());
     let volumes = |live: &Live| {
         let volumes = &live.snapshot().volumes;
@@ -450,6 +469,11 @@ fn the_lists_stay_when_the_server_goes() {
 #[test]
 #[ignore = "needs root, sshd and dockerd"]
 fn what_containers_use_on_a_server() {
+    containers_use(Server::start(""));
+    containers_use(Server::start("").one_each());
+}
+
+fn containers_use(mut server: Server) {
     let docker = Daemon::start(&[]);
     docker.have(BUSYBOX);
     for number in 0..10 {
@@ -458,7 +482,6 @@ fn what_containers_use_on_a_server() {
             "run", "--detach", "--name", &name, "--init", BUSYBOX, "sleep", "1000",
         ]);
     }
-    let mut server = Server::start("");
     let live = server.live(&docker.socket().display().to_string());
     let (tell, told) = mpsc::channel();
     let looking = live.activity(move |sample| tell.send(sample).unwrap());
@@ -571,18 +594,18 @@ fn a_lost_connection_is_named() {
 #[test]
 #[ignore = "needs root, sshd and dockerd"]
 fn what_is_asked_for_a_computer_is_done_there() {
+    is_done_there(Server::start(""));
+    is_done_there(Server::start("").one_each());
+}
+
+fn is_done_there(mut server: Server) {
     let docker = Daemon::start(&[]);
     for name in ["one", "two", "three", "four"] {
         docker.docker(&["volume", "create", name]);
     }
-    let mut server = Server::start("");
-    let place = Place::by(
-        &server.folder.path().join("run"),
-        vec![server.path("ssh_config").into()],
-    );
     let address = format!("ssh://far{}", docker.socket().display());
     let address = Address::parse(&address).unwrap();
-    let live = Live::far_at("nas", address, place.unwrap(), || {}).unwrap();
+    let live = Live::far_at("nas", address, server.place(), || {}).unwrap();
     let connection = |live: &Live| live.snapshot().far.unwrap().connection;
     // Before it is there, nothing is asked, and nothing waits to be.
     let early = ask(&live, Action::RemoveVolume("one".to_owned())).unwrap_err();
@@ -624,13 +647,9 @@ fn what_is_asked_for_a_computer_is_done_there() {
     eventually("nothing is left", || server.left().is_empty());
 
     // An answer that was lost is not asked for again, and nobody says that nothing was done.
-    let place = Place::by(
-        &server.folder.path().join("run"),
-        vec![server.path("ssh_config").into()],
-    );
     let address = format!("ssh://far{}", docker.socket().display());
     let address = Address::parse(&address).unwrap();
-    let live = Live::far_at("nas", address, place.unwrap(), || {}).unwrap();
+    let live = Live::far_at("nas", address, server.place(), || {}).unwrap();
     eventually("it is there again", || {
         connection(&live) == State::Connected
     });
@@ -1007,4 +1026,193 @@ fn what_is_closed_sends_no_password() {
     thread::sleep(Duration::from_secs(1));
     let log = server.log();
     assert_eq!(log.matches("Failed password").count(), 1, "{log}");
+}
+
+/// What `socket` answers to a question with a `body`, all of it.
+fn http(socket: &Path, head: &str, body: &[u8]) -> Vec<u8> {
+    let mut stream = UnixStream::connect(socket).unwrap();
+    let head = format!(
+        "{head} HTTP/1.1\r\nHost: docker\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(body).unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    answer
+}
+
+/// The first number of a line of `/proc/uptime`, which is the same in a container.
+fn seconds(line: &str) -> f64 {
+    line.split(' ').next().unwrap().parse().unwrap()
+}
+
+fn up() -> f64 {
+    seconds(&fs::read_to_string("/proc/uptime").unwrap())
+}
+
+/// The programs of the servers that carry a connection now.
+fn carried() -> usize {
+    let is_one = |(_, said): &(PathBuf, String)| said.contains("dial-stdio");
+    programs().iter().filter(|one| is_one(one)).count()
+}
+
+#[test]
+#[ignore = "needs root, sshd and dockerd"]
+fn an_ssh_for_each_connection_is_used_again() {
+    let docker = Daemon::start(&[]);
+    docker.have(BUSYBOX);
+    let server = Server::start("").one_each();
+    let (remote, told) = server.connect(&format!("ssh://far{}", docker.socket().display()));
+    assert_eq!(settled(&told), State::Connected);
+    let ours = remote.docker();
+    let logins = || server.log().matches("Accepted publickey").count();
+
+    // One after the other, they share those that are there.
+    eventually("some are ready", || logins() >= 4);
+    thread::sleep(Duration::from_secs(1));
+    let before = logins();
+    for _ in 0..40 {
+        let answer = http(ours, "GET /_ping", b"");
+        assert!(answer.starts_with(b"HTTP/1.1 200") && answer.ends_with(b"OK"));
+    }
+    assert!(logins() <= before + 4, "{before}, then {}", logins());
+
+    // Many at once get as many as they need, and all have their own answers.
+    let all: Vec<_> = (0..20)
+        .map(|number| {
+            let ours = ours.to_owned();
+            thread::spawn(move || {
+                let head = format!("GET /containers/no-{number}/json");
+                let answer = String::from_utf8(http(&ours, &head, b"")).unwrap();
+                assert!(answer.contains(&format!("no-{number}\"")), "{answer}");
+            })
+        })
+        .collect();
+    all.into_iter().for_each(|one| one.join().unwrap());
+
+    // A body and an answer of some size, both whole. The word that ends a connection begins
+    // with a byte that is in there often.
+    let bytes: Vec<u8> = (0..12_000_000u32)
+        .map(|at| match at % 7 {
+            0 => 0xff,
+            _ => (at.wrapping_mul(2_654_435_761) >> 13) as u8,
+        })
+        .collect();
+    let mut tar = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(bytes.len() as u64);
+    header.set_mode(0o644);
+    tar.append_data(&mut header, "bytes", &bytes[..]).unwrap();
+    let tar = tar.into_inner().unwrap();
+    let made = http(ours, "POST /images/create?fromSrc=-&repo=bytes", &tar);
+    assert!(String::from_utf8_lossy(&made).contains("sha256:"));
+    let id = docker.docker(&["create", "bytes", "x"]);
+    let head = format!("GET /containers/{}/archive?path=/bytes", id.trim());
+    let got = http(ours, &head, b"");
+    assert!(got.windows(4096).any(|part| part == &bytes[..4096]));
+    assert!(
+        got.windows(4096)
+            .any(|part| part == &bytes[bytes.len() - 4096..])
+    );
+    assert!(got.len() > bytes.len());
+
+    // A log is there as soon as it is said, and whoever leaves it ends it over there.
+    docker.docker(&[
+        "run",
+        "--detach",
+        "--name",
+        "says",
+        "--init",
+        BUSYBOX,
+        "sh",
+        "-c",
+        "while :; do echo at $(cat /proc/uptime); sleep 1; done",
+    ]);
+    let quiet = carried();
+    let mut log = UnixStream::connect(ours).unwrap();
+    log.write_all(
+        b"GET /containers/says/logs?follow=1&stdout=1&tail=0 HTTP/1.1\r\nHost: docker\r\n\r\n",
+    )
+    .unwrap();
+    let mut said = Vec::new();
+    let mut late = Vec::new();
+    while late.len() < 3 {
+        let mut piece = [0; 4096];
+        let read = log.read(&mut piece).unwrap();
+        said.extend_from_slice(&piece[..read]);
+        let text = String::from_utf8_lossy(&piece[..read]).into_owned();
+        if let Some(line) = text.lines().find(|line| line.contains("at ")) {
+            late.push(up() - seconds(line.split_once("at ").unwrap().1));
+        }
+    }
+    assert!(late.iter().all(|late| *late < 0.5), "{late:?}");
+    assert_eq!(carried(), quiet + 1);
+    drop(log);
+    eventually("nobody reads it there", || carried() == quiet);
+
+    // All of them end with it, also one that is in use.
+    let mut events = UnixStream::connect(ours).unwrap();
+    events
+        .write_all(b"GET /events HTTP/1.1\r\nHost: docker\r\n\r\n")
+        .unwrap();
+    let _ = events.read(&mut [0; 512]).unwrap();
+    drop(remote);
+    let mut rest = Vec::new();
+    let _ = events.read_to_end(&mut rest);
+    eventually("nothing is left", || server.left().is_empty());
+    eventually("nothing runs there", || carried() == 0);
+}
+
+#[test]
+#[ignore = "needs root, sshd and dockerd"]
+fn what_each_login_would_ask_is_not_asked_once() {
+    let docker = Daemon::start(&[]);
+    let address = format!("ssh://far{}", docker.socket().display());
+    let server = Server::start("PasswordAuthentication yes\nPermitRootLogin yes\nLogLevel VERBOSE")
+        .one_each();
+    // Its key is asked about as ever, and only once.
+    fs::write(server.path("known_hosts"), "").unwrap();
+    let asked = server.asks(&address);
+    let question = asked.question();
+    assert!(matches!(question.about, About::Key(_)), "{question:?}");
+    asked.remote.answer(question.id, Answer::yes());
+    assert_eq!(settled(&asked.told), State::Connected);
+    drop(asked);
+
+    // A password, and a passphrase.
+    let key = fs::read(server.path("user.pub")).unwrap();
+    fs::write(server.path("user.pub"), "").unwrap();
+    let each = State::Stuck(Stuck::AsksEachTime);
+    assert_eq!(server.comes_to(&address), each);
+    assert!(
+        !server.log().contains("Failed password"),
+        "{}",
+        server.log()
+    );
+    fs::write(server.path("user.pub"), key).unwrap();
+    server.lock("a passphrase");
+    assert_eq!(server.comes_to(&address), each);
+}
+
+#[test]
+#[ignore = "needs root and sshd"]
+fn a_server_without_the_command_is_named() {
+    let folder = tempfile::tempdir().unwrap();
+    for tool in ["sh", "id", "cat"] {
+        let tools = [Path::new("/usr/bin"), Path::new("/bin")];
+        let tool = tools
+            .iter()
+            .map(|one| one.join(tool))
+            .find(|one| one.exists())
+            .unwrap();
+        let name = folder.path().join(tool.file_name().unwrap());
+        std::os::unix::fs::symlink(tool, name).unwrap();
+    }
+    let only = format!("ForceCommand PATH={} sh", folder.path().display());
+    let server = Server::start(&only).one_each();
+    let socket = server.path("docker.sock");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    let stuck = server.comes_to(&format!("ssh://far{socket}"));
+    assert_eq!(stuck, State::Stuck(Stuck::NoCommand));
 }

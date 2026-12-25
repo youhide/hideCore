@@ -156,7 +156,6 @@ fn has_a_screen() -> bool {
 
 fn main() {
     // For what `ssh` asks it runs this program, and that is no app.
-    #[cfg(unix)]
     hidecore_client::remote::help();
     env_logger::init();
     #[cfg(target_os = "linux")]

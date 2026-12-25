@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener as StdListener;
 use std::path::Path;
 
 use tokio::net::UnixListener;
@@ -30,6 +31,22 @@ impl Listener {
 
     pub async fn accept(&mut self) -> io::Result<Stream> {
         Ok(self.0.accept().await?.0)
+    }
+}
+
+/// Listens for whoever waits. Somebody who connects ends the wait.
+pub struct BlockingListener(StdListener);
+
+impl BlockingListener {
+    /// Listens at `path`, where nothing may be, in a folder that only the user enters.
+    pub fn bind(path: &Path) -> io::Result<Self> {
+        let listener = StdListener::bind(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        Ok(Self(listener))
+    }
+
+    pub fn accept(&mut self) -> io::Result<BlockingStream> {
+        Ok(self.0.accept()?.0)
     }
 }
 
