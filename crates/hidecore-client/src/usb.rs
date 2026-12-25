@@ -65,7 +65,7 @@ pub fn in_linux(usb: &Usb) -> impl Iterator<Item = &Device> {
 /// Who has it, in a few words.
 pub fn state(device: &Device, engine: Option<EngineState>) -> (&'static str, Mood) {
     match device.at {
-        At::Linux { open: true, .. } => ("In use in Linux", Mood::Good),
+        At::Linux { open: true } => ("In use in Linux", Mood::Good),
         At::Linux { .. } => ("In Linux", Mood::Good),
         At::Here if device.file.is_none() => ("Not plugged in", Mood::Quiet),
         At::Here if !device.given => (HERE, Mood::Quiet),
@@ -161,6 +161,7 @@ mod tests {
     fn device(given: bool, at: At) -> Device {
         Device {
             id: "usb-Maker_Board_1-if00".into(),
+            link: Some("usb-Maker_Board_1-if00".into()),
             name: "Board".into(),
             maker: "Maker".into(),
             serial: "1".into(),
@@ -176,10 +177,7 @@ mod tests {
     #[test]
     fn it_says_who_has_it() {
         let up = Some(EngineState::Running);
-        let there = |open| At::Linux {
-            name: "usb-Maker_Board_1-if00".into(),
-            open,
-        };
+        let there = |open| At::Linux { open };
         assert_eq!(state(&device(false, At::Here), up).0, HERE);
         assert_eq!(state(&device(true, there(false)), up).0, "In Linux");
         assert_eq!(state(&device(true, there(true)), up).0, "In use in Linux");

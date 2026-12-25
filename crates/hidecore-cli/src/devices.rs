@@ -3,6 +3,7 @@
 use std::io;
 
 use clap::Subcommand;
+use hidecore_client::control::Client;
 use hidecore_client::usb;
 use hidecore_core::model::EngineState;
 use hidecore_core::paths::Paths;
@@ -91,6 +92,47 @@ fn list(now: &Usb, engine: EngineState) {
     }
 }
 
+/// The names in Linux of those that a machine is to have, instead of `before`. They are given to
+/// Linux with that.
+pub fn for_machine(
+    client: &mut Client,
+    before: &[String],
+    wanted: &[String],
+) -> io::Result<Vec<String>> {
+    let (links, not_given) = chosen(&usb::look(client)?, before, wanted)?;
+    for id in not_given {
+        usb::give(client, &id, true)?;
+    }
+    Ok(links)
+}
+
+/// Their names in Linux, and the IDs of those that Linux is not given yet.
+fn chosen(
+    now: &Usb,
+    before: &[String],
+    wanted: &[String],
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    let (mut links, mut not_given) = (Vec::new(), Vec::new());
+    for means in wanted {
+        // One that it has is kept, also while it is away.
+        let (link, id) = if before.contains(means) {
+            (means.clone(), None)
+        } else {
+            let found = find(now, means)?;
+            let away = || io::Error::other(format!("{means} is not plugged in"));
+            (
+                found.link.ok_or_else(away)?,
+                (!found.given).then_some(found.id),
+            )
+        };
+        if !links.contains(&link) {
+            links.push(link);
+            not_given.extend(id);
+        }
+    }
+    Ok((links, not_given))
+}
+
 /// As it is within a sentence.
 fn first_small(text: &str) -> String {
     let (first, rest) = text.split_at(1);
@@ -130,6 +172,7 @@ mod tests {
     fn one_goes_by_each_of_its_names() {
         let device = |id: &str, serial: &str, file: &str| Device {
             id: id.into(),
+            link: Some(id.into()),
             name: "Board".into(),
             maker: String::new(),
             serial: serial.into(),
@@ -151,6 +194,22 @@ mod tests {
         let error = |now: &Usb, name| find(now, name).unwrap_err().to_string();
         assert!(error(&now, "A5").starts_with("more than one"));
         assert!(error(&now, "cu").starts_with("nothing is"));
+
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|&name| name.into())
+                .collect::<Vec<String>>()
+        };
+        let choose = |now: &Usb, wanted: &[&str]| chosen(now, &names(&["away"]), &names(wanted));
+        now.devices[1].given = true;
+        let all = choose(&now, &["cu.1", "away", "two", "one"]).unwrap();
+        assert_eq!(all, (names(&["one", "away", "two"]), names(&["one"])));
+        assert!(choose(&now, &["other"]).is_err());
+        now.devices[1].link = None;
+        let error_of = choose(&now, &["two"]).unwrap_err().to_string();
+        assert_eq!(error_of, "two is not plugged in");
+
         now.wanted = false;
         assert!(error(&now, "one").contains("hidecore device on"));
     }

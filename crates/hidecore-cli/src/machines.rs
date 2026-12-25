@@ -19,6 +19,9 @@ use hidecore_core::machine::{
 use hidecore_core::paths::Paths;
 #[cfg(target_os = "linux")]
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
+use hidecore_core::usb::NAMES;
+
+use crate::devices;
 
 #[derive(Subcommand)]
 pub enum MachineCommand {
@@ -65,7 +68,9 @@ pub enum MachineCommand {
         /// run commands on this computer, as you. ports: on or off. windows: on or off, whether
         /// its programs can open windows on this computer's desktop, on Linux. virtual-machines:
         /// on or off, whether it gets /dev/kvm; for when it starts next. shares: default, none,
-        /// or its own folders, each PATH or PATH:ro; for when it starts next.
+        /// or its own folders, each PATH or PATH:ro; for when it starts next. devices: none, or
+        /// the serial ports that it gets while they are plugged in, as `hidecore device list`
+        /// calls them; one that this computer still has goes to Linux.
         #[arg(required = true)]
         value: Vec<String>,
     },
@@ -163,6 +168,7 @@ pub enum What {
     #[value(alias = "mac-commands")]
     Commands,
     VirtualMachines,
+    Devices,
 }
 
 /// Makes a whole computer with hideOS, and opens its window.
@@ -213,6 +219,7 @@ fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> i
         }
         (What::Shares, ["default"]) => choices.shares = None,
         (What::Commands, _) => return Err(io::Error::other("commands: on or off")),
+        (What::Devices, _) => return Err(io::Error::other("devices: none, or their names")),
         (What::Shares, ["none"]) => choices.shares = Some(Vec::new()),
         (What::Shares, folders) => {
             let folders = folders.iter().map(|folder| machines::share(folder, home));
@@ -271,6 +278,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 // One without folders is to be apart from this computer.
                 windows: !no_windows && !no_share,
                 virtual_machines,
+                devices: Vec::new(),
             };
             let new = machines::new(&name, distro.as_deref(), choices, home)?;
             #[cfg(target_os = "linux")]
@@ -351,10 +359,22 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             }
             let before = machine.choices.virtual_machines;
             let mut choices = machine.choices;
-            choose(&mut choices, what, &value, home)?;
+            match (what, &*value) {
+                (What::Devices, [none]) if none == "none" => choices.devices.clear(),
+                (What::Devices, _) => {
+                    choices.devices = devices::for_machine(&mut client, &choices.devices, &value)?;
+                }
+                _ => choose(&mut choices, what, &value, home)?,
+            }
+            let devices = choices.devices.clone();
             let changes = choices.virtual_machines != before;
             machines::choose(&mut client, &name, choices)?;
             match what {
+                What::Devices => {
+                    for name in devices {
+                        println!("{NAMES}/{name}");
+                    }
+                }
                 What::Shares if machine.running => {
                     println!("{name} has its folders as they were until it starts again.");
                 }

@@ -143,6 +143,7 @@ mod tests {
     fn it_is_given_and_taken_back_by_its_id() {
         let mut device = Device {
             id: "usb-Maker_Board_1-if00 cu.usbserial-1".into(),
+            link: Some("usb-Maker_Board_1-if00".into()),
             name: "Board".into(),
             maker: "Maker".into(),
             serial: String::new(),
@@ -163,10 +164,7 @@ mod tests {
             "it has no name there"
         );
         device.given = true;
-        device.at = At::Linux {
-            name: "usb-Maker_Board_1-if00".into(),
-            open: false,
-        };
+        device.at = At::Linux { open: false };
         assert_eq!(asked(&device), (device.id.clone(), false));
         let there = "/dev/serial/by-id/usb-Maker_Board_1-if00";
         assert_eq!(

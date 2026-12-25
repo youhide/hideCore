@@ -226,6 +226,9 @@ pub struct Choices {
     /// Whether it gets `/dev/kvm`, to run virtual machines of its own (ADR 0041). It counts
     /// from its next start.
     pub virtual_machines: bool,
+    /// The serial ports that it gets while Linux has them, by their
+    /// [names there](crate::usb::Device::link) (ADR 0046).
+    pub devices: Vec<String>,
 }
 
 impl Choices {
@@ -246,6 +249,7 @@ impl Default for Choices {
             keep_running: None,
             windows: false,
             virtual_machines: false,
+            devices: Vec::new(),
         }
     }
 }

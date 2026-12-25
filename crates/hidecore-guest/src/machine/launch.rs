@@ -20,6 +20,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use hidecore_core::desktop::{For, PLACE};
 use hidecore_core::machine::Share;
+use hidecore_core::usb::NAMES;
 use hidecore_guest::root::Root;
 use rustix::fs::{CWD, Mode, OFlags, open};
 use rustix::mount::{
@@ -37,7 +38,7 @@ use serde::{Deserialize, Serialize};
 
 use super::gifts::{Gift, Table};
 use super::net::{Address, allow_ping, interface};
-use super::{CGROUPS, HELPERS, PATH, STATE, asks, ssh};
+use super::{CGROUPS, HELPERS, PATH, STATE, asks, devices, ssh};
 use crate::init::{AGENT, HOST, NETWORK, WINDOWS, boxed, mount_fs};
 use crate::{seal, sys};
 use hidecore_guest::ids::{self, Ids};
@@ -197,6 +198,10 @@ fn give(launch: &Launch) -> io::Result<()> {
     if asks.is_dir() {
         table.add(&asks, asks::FOLDER, true)?;
         table.add(Path::new(AGENT), asks::TOOL, true)?;
+    }
+    let devices = devices::folder(&launch.name);
+    if devices.is_dir() {
+        table.add_what_changes(&devices, NAMES)?;
     }
     if Path::new(WINDOWS).is_dir() {
         // Whether the socket is in there is the user's choice, at any time.

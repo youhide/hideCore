@@ -37,6 +37,26 @@ pub struct Gift {
     pub target: String,
 }
 
+/// What a machine may do in a folder that it gets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Limit {
+    None,
+    /// It changes nothing, in any mount of it.
+    ReadOnly,
+    /// It changes nothing in the folder itself, and sees what the VM mounts there later.
+    Follows,
+}
+
+impl Limit {
+    fn read_only(read_only: bool) -> Self {
+        if read_only {
+            Self::ReadOnly
+        } else {
+            Self::None
+        }
+    }
+}
+
 /// The folder where gifts wait.
 pub struct Table {
     folder: PathBuf,
@@ -127,11 +147,19 @@ impl Table {
     /// Adds a folder of the VM's own, or a file.
     pub fn add(&mut self, source: &Path, target: &str, read_only: bool) -> io::Result<()> {
         let source = open(source, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?;
-        self.put(&source, target, read_only)?;
+        self.put(&source, target, Limit::read_only(read_only))?;
         Ok(())
     }
 
-    fn put(&mut self, source: &OwnedFd, target: &str, read_only: bool) -> io::Result<PathBuf> {
+    /// Adds a folder of the VM's own in which files are mounted, and taken away again, while the
+    /// machine runs. The machine changes nothing in the folder; each file is as it is.
+    pub fn add_what_changes(&mut self, source: &Path, target: &str) -> io::Result<()> {
+        let source = open(source, FOLDER, Mode::empty())?;
+        self.put(&source, target, Limit::Follows)?;
+        Ok(())
+    }
+
+    fn put(&mut self, source: &OwnedFd, target: &str, limit: Limit) -> io::Result<PathBuf> {
         let place = self.folder.join(self.gifts.len().to_string());
         if FileType::from_raw_mode(fstat(source)?.st_mode).is_dir() {
             fs::create_dir(&place)?;
@@ -139,7 +167,7 @@ impl Table {
             fs::write(&place, "")?;
         }
         let on = open(&place, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?;
-        attach(source, &on, read_only)?;
+        attach(source, &on, limit)?;
         self.gifts.push(Gift {
             place: place.clone(),
             target: target.to_owned(),
@@ -195,12 +223,16 @@ impl Table {
             if given.iter().any(has_it) {
                 continue;
             }
-            let place = self.put(&found.folder, &share.path, share.read_only)?;
+            let place = self.put(
+                &found.folder,
+                &share.path,
+                Limit::read_only(share.read_only),
+            )?;
             let place = Root::at(&place)?;
             let on = |way: &Path| place.open(&format!("/{}", text(way)?), FOLDER, Mode::empty());
             for (inner, folder) in &given {
                 if let Some(way) = folder.way_from(found) {
-                    attach(&folder.folder, &on(way)?, inner.read_only)?;
+                    attach(&folder.folder, &on(way)?, Limit::read_only(inner.read_only))?;
                 }
             }
             for hidden in &covered {
@@ -216,7 +248,7 @@ impl Table {
 }
 
 /// Mounts `source`, with what is mounted in it, on the folder `on`.
-fn attach(source: &OwnedFd, on: &OwnedFd, read_only: bool) -> io::Result<()> {
+fn attach(source: &OwnedFd, on: &OwnedFd, limit: Limit) -> io::Result<()> {
     let tree = open_tree(
         source,
         "",
@@ -225,8 +257,10 @@ fn attach(source: &OwnedFd, on: &OwnedFd, read_only: bool) -> io::Result<()> {
             | OpenTreeFlags::AT_RECURSIVE
             | OpenTreeFlags::AT_EMPTY_PATH,
     )?;
-    if read_only {
-        sys::read_only(tree.as_fd())?;
+    match limit {
+        Limit::None => {}
+        Limit::ReadOnly => sys::read_only(tree.as_fd())?,
+        Limit::Follows => sys::read_only_itself(tree.as_fd())?,
     }
     Ok(move_mount(
         &tree,

@@ -32,10 +32,12 @@ use tokio::sync::watch;
 use crate::environment;
 use crate::init::{AGENT, DATA, WINDOWS, boxed};
 use crate::reaper::{reaper, signal};
+use crate::usb;
 use launch::{AGAIN, Launch};
 use system::Init;
 
 pub mod asks;
+pub mod devices;
 mod gifts;
 pub mod jobs;
 pub mod launch;
@@ -562,6 +564,9 @@ impl Machines {
         let choices = kept.later.lock().expect("never poisoned").choices.clone();
         let virtual_machines = choices.virtual_machines;
         let own = choices.shares;
+        if usb::is_there() {
+            devices::choose(name, &choices.devices)?;
+        }
         let shares = own.unwrap_or_else(|| given.shares.clone());
         if virtual_machines && !Path::new(kvm::DEVICE).exists() {
             log!("machine {name}: there is no {} to give it", kvm::DEVICE);
@@ -709,6 +714,9 @@ impl Machines {
     /// Changes what was chosen for a machine.
     pub fn choose(&self, name: &str, choices: Choices) -> io::Result<()> {
         let kept = self.get(name)?;
+        if usb::is_there() {
+            devices::choose(name, &choices.devices)?;
+        }
         kept.change(|later| later.choices = choices)?;
         kept.seen.lock().expect("never poisoned").look_again();
         self.tell();
@@ -773,6 +781,7 @@ impl Machines {
         let place = deleted(name);
         fs::rename(folder().join(name), &place)?;
         remove_windows(name);
+        devices::forget(name);
         self.kept.lock().expect("never poisoned").remove(name);
         drop(run);
         self.tell();
