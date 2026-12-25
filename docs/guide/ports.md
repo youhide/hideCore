@@ -8,7 +8,7 @@ docker run -d -p 8080:80 nginx
 
 It answers at `http://localhost:8080`, only on this computer. TCP and UDP both work.
 
-The services of [Kubernetes](kubernetes.md#open-it-in-the-browser) can have ports here too.
+The services of [Kubernetes](kubernetes.md#reach-it-on-a-port) can have ports here too.
 
 To let the rest of your network in, say so:
 
@@ -39,6 +39,7 @@ port 3000.
 | `http://web.shop.hidecore.localhost` | the service `web` of the project `shop` |
 | `http://shop.hidecore.localhost` | the project `shop`, if one service has pages. With several, a page to choose from |
 | `http://ubuntu.hidecore.localhost` | the [Linux machine](machines.md) `ubuntu` |
+| `http://web.default.k8s.hidecore.localhost` | the [Kubernetes](kubernetes.md#open-it-in-the-browser) service `web` in the namespace `default` |
 | `http://hidecore.localhost` | the list of all that has a name now |
 
 A `_` or a dot in a container's name is a `-` here.

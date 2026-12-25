@@ -46,13 +46,41 @@ exist yet is made, as with `docker run -v`. If containers cannot have it, `kubec
 
 ## Open it in the browser
 
-Give the deployment a service with a port of its own on your computer:
+Give the deployment a service. If its program listens on port 3000:
 
 ```bash
-kubectl expose deployment app --type LoadBalancer --port 8080 --target-port 80
+kubectl expose deployment app --port 80 --target-port 3000
 ```
 
-It answers at `http://localhost:8080`. A service of the type `NodePort` answers at `localhost` too, on the port
+Its pages are at `http://app.default.k8s.hidecore.localhost`: every service of yours has a name, made of its own
+and its namespace, with nothing to forward or publish. *Services* in the app shows the address and opens it.
+
+- **Which port:** the one called `http` or `web`, or else 80, then 8080, then the only one. If hideCore
+  cannot tell, the page at that name lists the ports, each with an address of its own. To say it yourself:
+
+  ```bash
+  kubectl label service app hidecore.http.port=9090
+  ```
+
+  With `none` in place of the number the service has no name.
+- **While Kubernetes starts,** the page says so, and goes on to the service by itself once it is on. If no
+  pod of the service is ready yet, it says that: load it again a moment later.
+- **Which have none:** Kubernetes' own services and those of the type `ExternalName`. A service without an
+  address in the cluster (`clusterIP: None`) gets a page that says why it cannot be opened. Databases, and
+  services that speak only TLS themselves, have no pages: give them a port, as below.
+
+They are names as those of containers: [Names](ports.md#names) says which port they are on, where they work and
+how to turn them off, and [Local HTTPS](https.md) puts them on `https://`.
+
+## Reach it on a port
+
+For a database, or a program that wants a port and no name, make the service a load balancer:
+
+```bash
+kubectl expose deployment db --type LoadBalancer --port 5432
+```
+
+It answers at `localhost:5432`. A service of the type `NodePort` answers at `localhost` too, on the port
 that Kubernetes picked for it. Both are only on this computer: nothing in the cluster is opened to your network.
 
 If something else has the port, *Services* and `hidecore kubernetes status` say so, and `kubectl get svc` shows the
