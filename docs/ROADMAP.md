@@ -131,7 +131,7 @@ Prove the hard parts before building on them.
       ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). *Tested on
       Linux with a pretended app, and on a Mac from one signed version to the next,
       with containers running. GitHub's part was a server on the same Mac.*
-- [x] [Website](https://youhide.github.io/hideCore/), in hideTerm's style, published
+- [x] [Website](https://hidecore.app/), in hideTerm's style, published
       whenever `site/` changes.
 
 ## M4: the desktop app, and the first build on the M5

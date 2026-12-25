@@ -10,7 +10,7 @@ Docker containers and Linux machines on macOS, Linux and Windows: fast to
 start, light when idle, free and open source. Written in Rust, as a sibling of
 [hideTerm](https://github.com/youhide/hideTerm).
 
-**[Website](https://youhide.github.io/hideCore/)** · **[Guide](docs/guide/index.md)** · **[Architecture](docs/ARCHITECTURE.md)** · **[Roadmap](docs/ROADMAP.md)** · **[Benchmarks](docs/BENCHMARKS.md)** · **[Decisions](docs/adr/README.md)**
+**[Website](https://hidecore.app/)** · **[Guide](docs/guide/index.md)** · **[Architecture](docs/ARCHITECTURE.md)** · **[Roadmap](docs/ROADMAP.md)** · **[Benchmarks](docs/BENCHMARKS.md)** · **[Decisions](docs/adr/README.md)**
 
 [![CI](https://github.com/youhide/hideCore/actions/workflows/ci.yml/badge.svg)](https://github.com/youhide/hideCore/actions/workflows/ci.yml)
 [![Guest](https://github.com/youhide/hideCore/actions/workflows/guest.yml/badge.svg)](https://github.com/youhide/hideCore/actions/workflows/guest.yml)
