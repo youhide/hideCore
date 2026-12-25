@@ -6,6 +6,9 @@ computer.
 
 ## Turn it on
 
+In the app: **Settings**, **Kubernetes**. It says first what it downloads and what it takes, and then shows each
+step. *Pods* and *Services* are in the sidebar from then on. In a terminal:
+
 ```bash
 hidecore kubernetes on
 ```
@@ -38,22 +41,45 @@ kubectl create deployment app --image app
 Build it again under the same name, and `kubectl rollout restart deployment app` runs the new one. An image
 that is not on your computer comes from its registry, as anywhere.
 
-A pod can have a folder of your computer's (`hostPath`) if [containers can have it](files.md). If not,
-`kubectl describe pod` says why.
+A pod can have a folder of your computer's (`hostPath`) if [containers can have it](files.md). One that does not
+exist yet is made, as with `docker run -v`. If containers cannot have it, `kubectl describe pod` says why.
+
+## Open it in the browser
+
+Give the deployment a service with a port of its own on your computer:
+
+```bash
+kubectl expose deployment app --type LoadBalancer --port 8080 --target-port 80
+```
+
+It answers at `http://localhost:8080`. A service of the type `NodePort` answers at `localhost` too, on the port
+that Kubernetes picked for it. Both are only on this computer: nothing in the cluster is opened to your network.
+
+If something else has the port, *Services* and `hidecore kubernetes status` say so, and `kubectl get svc` shows the
+load balancer as `<pending>`. It opens as soon as the port is free. On Linux, see
+[ports below 1024](ports.md#when-a-port-is-taken).
+
+For any other service, its page in the app has the `kubectl port-forward` command ready to copy.
 
 ## See how it is
+
+*Pods* shows what runs: the containers of each pod, their logs and a shell in them. You can delete a pod
+there. *Services* shows where each service answers, and opens it in the browser. *Containers* leaves the pods'
+containers out, and *Activity* counts them. In a terminal:
 
 ```bash
 hidecore kubernetes status
 ```
 
-It says whether it is on, how many pods of yours run, and how much room it takes on the disk. The pods'
-containers are in `docker ps` too: leave them to Kubernetes.
+It says whether it is on, how many pods of yours run, where the services answer, and how much room it takes on the
+disk. The pods' containers are in `docker ps` too: leave them to Kubernetes.
 
 While it is on it takes some memory and processor time, also with no pods of yours, and hideCore does not go
 to sleep. Turn it off when you do not need it.
 
 ## Turn it off
+
+In **Settings**, **Kubernetes**, or in a terminal:
 
 ```bash
 hidecore kubernetes off
@@ -63,6 +89,8 @@ Its pods stop, and nothing of it runs. The cluster is kept, with its volumes, an
 it on. Your `~/.kube/config` is as it was before.
 
 ## Delete the cluster
+
+The app offers it where you turn Kubernetes off. In a terminal:
 
 ```bash
 hidecore kubernetes off --delete
