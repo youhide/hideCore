@@ -7,12 +7,14 @@ pictures are the site's.
 
 Usage: scripts/build-docs.py SITE
 SITE is a copy of site/: the guide goes to SITE/guide/. A link or an anchor that
-leads nowhere, in any page of SITE, fails.
+leads nowhere, in any page of SITE, fails. SITE/sitemap.xml and SITE/llms.txt list
+the pages, for search engines and for the tools that read a site for a language model.
 Needs what scripts/docs-requirements.txt names:
 pip install --require-hashes -r scripts/docs-requirements.txt
 """
 
 import html
+import json
 import re
 import sys
 from html.parser import HTMLParser
@@ -23,35 +25,37 @@ import markdown
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "docs" / "guide"
+ADDRESS = "https://hidecore.app/"
 GITHUB = "https://github.com/youhide/hideCore"
 SPONSOR = "https://github.com/sponsors/youhide"
 
-# (page, what a search engine says of it), by group
+# (page, its title in a search, what a search says of it), by group. The page's own
+# heading is short, as the reader already is in the guide: a search has no such context.
 GROUPS = [
     ("Begin", [
-        ("index", "Open hideCore, send Docker commands to it, and run a container and a Compose project."),
-        ("install", "Install hideCore on macOS, Debian, Ubuntu, Fedora and other Linux systems."),
-        ("moving", "Copy images and volumes from another Docker engine, or run hideCore next to it."),
+        ("index", "First steps with Docker in hideCore", "Open hideCore, send Docker commands to it, and run a container and a Compose project on macOS, Windows or Linux."),
+        ("install", "Install hideCore on macOS, Windows and Linux", "Install hideCore with Homebrew, a .dmg, the Windows installer, a .deb, an .rpm or an AppImage, and what each system needs."),
+        ("moving", "Move Docker images and volumes from another engine", "Copy images and volumes from another Docker engine into hideCore, or run both side by side with Docker contexts."),
     ]),
     ("Use", [
-        ("containers", "Run containers and Compose projects, look into them, change them and stop them."),
-        ("images-volumes", "Pull, tag and push images, make, copy and move volumes, and get the space back."),
-        ("builds", "Build a folder with a Dockerfile, build it again, and clear the cache."),
-        ("files", "Mount folders, reload on save, and keep generated folders fast."),
-        ("ports", "Publish ports, and open containers by name without one."),
-        ("https", "Open the names of containers over HTTPS with a certificate of your own."),
-        ("machines", "Make a Linux machine, open a shell, use ssh, and choose what it sees."),
-        ("devices", "Flash a board or read a serial port from a container or a Linux machine on a Mac."),
-        ("kubernetes", "Run a small Kubernetes cluster on the same Docker, and turn it off again."),
-        ("processors", "Run and build images for another processor."),
-        ("other-computers", "See and run the Docker of a server in the app, over SSH."),
+        ("containers", "Run Docker containers and Compose projects in an app", "Run containers and Compose projects, read their logs, open a shell, change them and stop them, without a terminal."),
+        ("images-volumes", "Manage Docker images, volumes and networks", "Pull, tag and push Docker images, make, copy and move volumes, and get the disk space back."),
+        ("builds", "Build Docker images and clear the build cache", "Build a folder with a Dockerfile, see each step, build it again, and clear the build cache."),
+        ("files", "Docker bind mounts, hot reload and fast node_modules", "Mount folders in containers, reload on save without polling, and keep node_modules and other generated folders fast."),
+        ("ports", "Docker ports, and containers by name on localhost", "Publish container ports, and open containers by name under localhost without publishing one."),
+        ("https", "Local HTTPS for Docker containers", "Open containers over HTTPS on localhost with a certificate authority of your own."),
+        ("machines", "Linux machines on macOS, Windows and Linux", "Make an Ubuntu, Debian, Fedora, Arch or Alpine machine, open a shell, use ssh, and choose what it sees."),
+        ("devices", "Use a serial port or USB board in Docker on a Mac", "Flash a board or read a USB serial adapter from a container or a Linux machine on a Mac."),
+        ("kubernetes", "Run a local Kubernetes cluster", "Run a small Kubernetes cluster on the same Docker as your containers, use images without a registry, and turn it off again."),
+        ("processors", "Run and build arm64 and amd64 Docker images", "Run and build Docker images for another processor: arm64 on Intel and AMD, amd64 on ARM."),
+        ("other-computers", "Manage Docker on a remote server over SSH", "See and run the containers, images, volumes and logs of a server in the app, over SSH, with no port to open."),
     ]),
     ("Look after it", [
-        ("settings", "Every setting of hideCore, in the app and in config.toml."),
-        ("command-line", "What the hidecore command does."),
-        ("updates", "How hideCore finds a new version, and how to install it."),
-        ("removing", "Remove hideCore, and what stays on the computer."),
-        ("troubleshooting", "What to do when hideCore, a container or a port does not work."),
+        ("settings", "Settings: memory, processors, disk and sleep", "Every setting of hideCore, in the app and in config.toml: processors, memory, disk, sleep and shared folders."),
+        ("command-line", "The hidecore command line", "What the hidecore command does: status, machines, shells, Kubernetes, moving from another engine, and more."),
+        ("updates", "Update hideCore", "How hideCore finds a new version, and how to install it on macOS, Windows and Linux."),
+        ("removing", "Uninstall hideCore and delete its data", "Remove hideCore from macOS, Windows or Linux, and what stays on the computer until you delete it."),
+        ("troubleshooting", "Fix Docker, container and port problems", "What to do when hideCore does not start, docker does not find the engine, or a container, a port or a folder does not work."),
     ]),
 ]
 PAGES = [page for _, pages in GROUPS for page in pages]
@@ -91,7 +95,7 @@ def sidebar(current: str, pages: dict) -> str:
     out = []
     for group, members in GROUPS:
         out.append(f'<h2 id="group-{slug(group)}">{group}</h2><ul aria-labelledby="group-{slug(group)}">')
-        for page, _ in members:
+        for page, *_ in members:
             title, _, sections = pages[page]
             here = page == current
             out.append(f'<li><a href="{page}.html"{" aria-current=page" if here else ""}>{title}</a>')
@@ -150,18 +154,69 @@ def broken(site: Path) -> list[str]:
     return wrong
 
 
+def address(page: str) -> str:
+    """Where a page of the guide is, by the one address that search engines keep."""
+    return f"{ADDRESS}guide/" + ("" if page == "index" else f"{page}.html")
+
+
+def facts(page: str, name: str, about: str) -> str:
+    """What the page is, for search engines: https://schema.org in JSON."""
+    trail = [("hideCore", ADDRESS), ("Guide", address("index"))]
+    if page != "index":
+        trail.append((name, address(page)))
+    graph = [
+        {
+            "@type": "TechArticle",
+            "headline": name,
+            "description": about,
+            "url": address(page),
+            "inLanguage": "en",
+            "about": {"@id": f"{ADDRESS}#app"},
+            "image": f"{ADDRESS}assets/projects.png",
+            "author": {"@type": "Person", "name": "youHide", "url": "https://github.com/youhide"},
+        },
+        {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": at, "name": words, "item": item}
+                for at, (words, item) in enumerate(trail, 1)
+            ],
+        },
+    ]
+    text = json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False)
+    return text.replace("<", "\\u003c")
+
+
+def lists(site: Path) -> None:
+    """The site's pages, for search engines and for language models."""
+    urls = [ADDRESS] + [address(page) for page, *_ in PAGES]
+    rows = "".join(f"  <url><loc>{html.escape(url)}</loc></url>\n" for url in urls)
+    (site / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{rows}</urlset>\n',
+        encoding="utf-8",
+    )
+    out = [(ROOT / "scripts" / "docs-llms.txt").read_text(encoding="utf-8").rstrip()]
+    for group, members in GROUPS:
+        out.append(f"\n## Guide: {group.lower()}\n")
+        out += [f"- [{name}]({address(page)}): {about}" for page, name, about in members]
+    (site / "llms.txt").write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
 def build(site: Path) -> None:
-    listed, there = {page for page, _ in PAGES}, {file.stem for file in SOURCE.glob("*.md")}
+    listed, there = {page for page, *_ in PAGES}, {file.stem for file in SOURCE.glob("*.md")}
     if listed != there:
         sys.exit(f"docs/guide/ and GROUPS differ: {', '.join(sorted(listed ^ there))}")
     out = site / "guide"
     out.mkdir(exist_ok=True)
     template = (ROOT / "scripts" / "docs-page.html").read_text(encoding="utf-8")
-    pages = {page: convert(page) for page, _ in PAGES}
-    for index, (page, about) in enumerate(PAGES):
-        title, content, _ = pages[page]
+    pages = {page: convert(page) for page, *_ in PAGES}
+    for index, (page, name, about) in enumerate(PAGES):
+        content = pages[page][1]
         values = {
-            "title": title,
+            "title": html.escape(name),
+            "address": address(page),
+            "facts": facts(page, name, about),
             "about": html.escape(about),
             "page": page,
             "sidebar": sidebar(page, pages),
@@ -172,6 +227,7 @@ def build(site: Path) -> None:
         }
         text = re.sub(r"\{\{(\w+)\}\}", lambda found: values[found[1]], template)
         (out / f"{page}.html").write_text(text, encoding="utf-8")
+    lists(site)
     if wrong := broken(site):
         sys.exit("\n".join(wrong))
     print(f"{len(PAGES)} pages in {out}")

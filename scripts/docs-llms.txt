@@ -1,0 +1,17 @@
+# hideCore
+
+> hideCore is a free, open source app that runs Docker containers and Linux machines on macOS, Windows and Linux. It runs the real Docker Engine, so docker, Compose and buildx work unchanged. It is written in Rust and licensed MIT or Apache-2.0.
+
+- On a Mac, one small VM through Apple's Virtualization.framework. macOS 13 or later, Apple silicon and Intel.
+- On Windows, WSL 2. Windows 11 on an Intel or AMD processor.
+- On Linux, the computer's own kernel, with no VM. Packages: .deb, .rpm and AppImage.
+- After five minutes with no use and no running container, the VM stops and gives its memory back. The next docker command starts it again.
+- Linux machines: Ubuntu, Debian, Fedora, Arch and Alpine, with their own init system, reached by ssh.
+- Kubernetes: a cluster of one node on the same Docker, off until it is turned on.
+- No account, no cloud service and no telemetry. It asks GitHub for new versions.
+- Install on a Mac: brew install --cask youhide/tap/hidecore
+
+## Project
+
+- [Website](https://hidecore.app/): what it does, and downloads for each system
+- [Source code](https://github.com/youhide/hideCore): the repository, its issues and its releases

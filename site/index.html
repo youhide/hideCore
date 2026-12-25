@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>hideCore: Docker containers and Linux machines, natively</title>
-  <meta name="description" content="A native home for Docker containers and Linux machines, written in Rust. The real Docker Engine, asleep when nobody uses it. Free and open source, for macOS, Windows and Linux.">
+  <title>hideCore: open source Docker app for Mac, Windows and Linux</title>
+  <meta name="description" content="Run Docker containers, Compose projects and Linux machines in a native app. The real Docker Engine, asleep when nobody uses it. Free and open source.">
+  <link rel="canonical" href="https://hidecore.app/">
   <meta name="theme-color" content="#16171f">
   <meta property="og:title" content="hideCore">
   <meta property="og:description" content="Run everything. Natively. Docker containers and Linux machines, written in Rust, free and open source.">
@@ -12,6 +13,8 @@
   <meta property="og:image" content="https://hidecore.app/assets/projects.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="779">
+  <meta property="og:image:alt" content="The hideCore window, with a Compose project open beside the list">
+  <meta property="og:site_name" content="hideCore">
   <meta property="og:url" content="https://hidecore.app/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="tile-32.png" type="image/png" sizes="32x32">
@@ -21,6 +24,39 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <noscript><style>.reveal { opacity: 1; transform: none; }</style></noscript>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://hidecore.app/#site",
+        "name": "hideCore",
+        "url": "https://hidecore.app/",
+        "inLanguage": "en"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://hidecore.app/#app",
+        "name": "hideCore",
+        "url": "https://hidecore.app/",
+        "description": "A free, open source app that runs Docker containers and Linux machines on macOS, Windows and Linux, with the real Docker Engine.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS 13 or later, Windows 11, Linux",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "license": "https://github.com/youhide/hideCore#license",
+        "downloadUrl": "https://hidecore.app/#download",
+        "releaseNotes": "https://github.com/youhide/hideCore/releases",
+        "softwareHelp": { "@type": "CreativeWork", "url": "https://hidecore.app/guide/" },
+        "screenshot": "https://hidecore.app/assets/projects.png",
+        "image": "https://hidecore.app/tile-180.png",
+        "sameAs": ["https://github.com/youhide/hideCore"],
+        "author": { "@type": "Person", "name": "youHide", "url": "https://github.com/youhide" }
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
   <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -242,6 +278,21 @@
         </a>
       </div>
       <p class="fine center">macOS with Homebrew: <code>brew install --cask youhide/tap/hidecore</code> · Other Linux: an <a href="https://github.com/youhide/hideCore/releases/latest/download/hidecore.x86_64.rpm">.rpm</a> for Fedora, or the <a href="https://github.com/youhide/hideCore/releases/latest/download/hideCore-x86_64.AppImage">AppImage</a> · <a href="guide/install.html#what-linux-needs">What Linux needs</a> · <a href="guide/install.html#on-windows">What Windows needs</a> · <a href="https://github.com/youhide/hideCore/releases">ARM packages, checksums and all releases</a></p>
+    </section>
+
+    <section id="questions" class="section">
+      <div class="head reveal">
+        <p class="kicker">Questions</p>
+        <h2>Before you install it.</h2>
+      </div>
+      <div class="faq">
+        <article class="reveal"><h3>What is hideCore?</h3><p>A free, open source app that runs Docker containers and Linux machines on macOS, Windows and Linux. It runs the real Docker Engine, so <code>docker</code>, Compose and buildx work as they do anywhere else.</p></article>
+        <article class="reveal"><h3>Do I need Docker Desktop, or Docker at all?</h3><p>No. hideCore brings the Docker Engine, and the <code>docker</code> command with Compose and buildx where there is none. If you already have an engine, you can <a href="guide/moving.html">copy its images and volumes, or keep both</a>.</p></article>
+        <article class="reveal"><h3>Is it free at work too?</h3><p>Yes. The license is MIT or Apache-2.0, as you choose, for a person and for a company of any size. There is no paid version and no account.</p></article>
+        <article class="reveal"><h3>Does it run on Apple silicon?</h3><p>Yes, and on Intel Macs, with the same download, from macOS 13 on. It is newer on Apple silicon, and <a href="https://github.com/youhide/hideCore/issues">reports are welcome</a>.</p></article>
+        <article class="reveal"><h3>What does it cost my Mac when nothing runs?</h3><p>After five minutes with no use and no running container, its VM stops and the memory goes back to macOS. The next <code>docker</code> command starts it again. <a href="guide/settings.html#when-nothing-uses-it">You choose when</a>.</p></article>
+        <article class="reveal"><h3>Is there Kubernetes?</h3><p>Yes, a <a href="guide/kubernetes.html">cluster of one node</a> on the same Docker, off until you turn it on. An image you just built runs in a pod, with no registry.</p></article>
+      </div>
     </section>
 
     <section class="section source reveal">
