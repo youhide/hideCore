@@ -489,6 +489,11 @@ fn it_has_nothing_of_its_own() {
         good.program.talk();
     }
     good.goes_on(&mut desk);
+    // Nor is there a file for a program that is old enough to want one of its own.
+    let mut old = Program::knows(&desk.display(), 5);
+    old.talk();
+    assert_eq!(old.heard.layouts.len(), 1);
+    drop(old);
     let own = |name: &str| format!("/proc/{}/{name}", desk.compositor.id());
     for task in std::fs::read_dir(own("task")).unwrap() {
         let status = std::fs::read_to_string(task.unwrap().path().join("status")).unwrap();

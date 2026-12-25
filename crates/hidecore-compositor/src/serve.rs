@@ -104,6 +104,7 @@ struct Ready {
     screen: PollFlags,
     connections: Vec<(ClientId, Does)>,
     doors: Vec<usize>,
+    clipboard: Vec<bool>,
 }
 
 impl Server {
@@ -113,6 +114,7 @@ impl Server {
         let _ = self.display.flush_clients();
         let ready = self.wait(ends)?;
         self.app.tick();
+        self.app.clipboard.serve(&ready.clipboard);
         if ready.agent && !self.take()? {
             return Ok(false);
         }
@@ -126,6 +128,7 @@ impl Server {
                 Does::Listen => self.answer(&id),
             }
         }
+        self.app.copies();
         if ready.screen.contains(PollFlags::OUT) {
             self.with_screen(Link::write);
         }
@@ -337,7 +340,12 @@ impl Server {
             open.iter()
                 .map(|(_, door)| PollFd::new(&door.socket, PollFlags::IN)),
         );
-        let until = [ends, self.app.tick].into_iter().flatten().min();
+        let before_clipboard = all.len();
+        all.extend(self.app.clipboard.files());
+        let until = [ends, self.app.tick, self.app.clipboard.until()]
+            .into_iter()
+            .flatten()
+            .min();
         let left = until.map(|until| until.saturating_duration_since(Instant::now()));
         let left = left.and_then(|left| Timespec::try_from(left).ok());
         match poll(&mut all, left.as_ref()) {
@@ -345,6 +353,7 @@ impl Server {
             Err(error) => return Err(error.to_string()),
         }
         let is_ready = |one: &PollFd| !one.revents().is_empty();
+        let (all, clipboard) = all.split_at(before_clipboard);
         let (connections, doors) = all[own..].split_at(lines.len());
         let connections = connections.iter().zip(&lines);
         let doors = doors.iter().zip(&open);
@@ -362,6 +371,7 @@ impl Server {
                 .filter(|(one, _)| is_ready(one))
                 .map(|(_, (place, _))| *place)
                 .collect(),
+            clipboard: clipboard.iter().map(is_ready).collect(),
         })
     }
 }

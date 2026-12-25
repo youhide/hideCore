@@ -4,6 +4,7 @@
 //! the compositor in the VM said, and what the user does comes back as the messages that the
 //! compositor knows. Pictures are drawn into a [`Surface`] elsewhere, and only shown here.
 
+mod clipboard;
 mod cursor;
 mod keyboard;
 mod surface;
@@ -15,19 +16,25 @@ use std::rc::Rc;
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
-use hidecore_desktop::{FromScreen, Held, Keyboard, Locks, Screen, Size, Window, Wish};
+use hidecore_desktop::wire::BYTES;
+use hidecore_desktop::{
+    CLIPBOARD, FromScreen, Held, Keyboard, Locks, Place, Screen, Size, Window, Wish,
+};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
-    NSApplicationTerminateReply, NSEvent, NSEventMask, NSEventModifierFlags, NSMenu, NSMenuItem,
-    NSScreen, NSTextInputContextKeyboardSelectionDidChangeNotification,
+    NSApplicationTerminateReply, NSEvent, NSEventMask, NSEventModifierFlags, NSMenu,
+    NSMenuDidBeginTrackingNotification, NSMenuItem, NSScreen,
+    NSTextInputContextKeyboardSelectionDidChangeNotification,
 };
 use objc2_foundation::{
     NSAppleEventDescriptor, NSAppleEventManager, NSNotification, NSNotificationCenter, NSString,
 };
 
+pub use clipboard::Text;
+use clipboard::{Clipboard, beep};
 pub use cursor::Cursor;
 pub use surface::{Shown, Surface};
 use window::View;
@@ -44,6 +51,12 @@ pub enum Order {
     Gone(u32),
     Cursor(u32, Cursor),
     Wish(u32, Wish),
+    /// A program copied this.
+    Copied(Text),
+    /// A program copied something that the Mac does not get.
+    NotCopied,
+    /// A program pastes. The answer has this number.
+    Paste(u64),
 }
 
 /// A whole one.
@@ -60,6 +73,8 @@ pub struct Picture {
     pub opaque: bool,
     /// The [`FromScreen::Configure`] that it answers.
     pub answers: u64,
+    /// Only a menu has one, and always.
+    pub place: Option<Place>,
 }
 
 /// The windows of this process, for its other threads.
@@ -83,20 +98,71 @@ thread_local! {
     static SHARED: RefCell<Option<Rc<Shared>>> = const { RefCell::new(None) };
 }
 
+type Says = dyn Fn(FromScreen, &[u8]);
+
 /// What all windows have in common.
 struct Shared {
-    on: Box<dyn Fn(FromScreen)>,
+    on: Box<Says>,
     main: MainThreadMarker,
     windows: RefCell<HashMap<u32, Retained<View>>>,
     focus: Cell<Option<u32>>,
     /// The keys that the window with the focus was told are down.
     held: RefCell<BTreeSet<u32>>,
     keyboard: RefCell<Keyboard>,
+    clipboard: Clipboard,
 }
 
 impl Shared {
     fn say(&self, message: FromScreen) {
-        (self.on)(message);
+        (self.on)(message, &[]);
+    }
+
+    /// To be called before anything that a program may take for "paste".
+    fn looks_at_clipboard(&self) {
+        if let Some(has_text) = self.clipboard.news() {
+            self.say(FromScreen::Clipboard { has_text });
+        }
+    }
+
+    /// Only a program that the user is at gets anything.
+    fn pastes(&self, number: u64) {
+        let text = self.focus.get().and_then(|_| self.clipboard.text());
+        let mut text = text.unwrap_or_default();
+        if text.len() > CLIPBOARD {
+            text.clear();
+            beep();
+        }
+        let mut left = text.as_bytes();
+        loop {
+            let (piece, rest) = left.split_at(left.len().min(BYTES));
+            let last = rest.is_empty();
+            (self.on)(FromScreen::Pasted { number, last }, piece);
+            if last {
+                return;
+            }
+            left = rest;
+        }
+    }
+
+    /// The user turned to something that no program hears of. All that is open for a short while goes.
+    fn closes_menus(&self) {
+        let windows = self.windows.borrow();
+        let is_menu = |view: &View| view.is_menu();
+        for (window, view) in windows.iter().filter(|(_, view)| is_menu(view)) {
+            // Those that were opened from others go with them.
+            let parent = view.parent();
+            if !parent.is_some_and(|parent| windows.get(&parent).is_some_and(|view| is_menu(view)))
+            {
+                self.say(FromScreen::Close { window: *window });
+            }
+        }
+    }
+
+    /// Those on this window, once it is elsewhere or of another size.
+    fn menus_of(&self, number: u32) -> Vec<Retained<View>> {
+        let windows = self.windows.borrow();
+        let of = |view: &&Retained<View>| view.is_menu() && view.parent() == Some(number);
+        windows.values().filter(of).cloned().collect()
     }
 
     fn window(&self, number: u32) -> Option<Retained<View>> {
@@ -136,6 +202,9 @@ impl Shared {
                     view.grant(wish);
                 }
             }
+            Order::Copied(text) => self.clipboard.takes(&text),
+            Order::NotCopied => beep(),
+            Order::Paste(number) => self.pastes(number),
         }
     }
 
@@ -157,6 +226,9 @@ impl Shared {
     fn focus(&self, window: Option<u32>) {
         // The user may have chosen another layout in another program.
         self.reads_keyboard();
+        if window.is_some() {
+            self.looks_at_clipboard();
+        }
         self.focus.set(window);
         let mut held = self.held.borrow_mut();
         held.clear();
@@ -306,6 +378,9 @@ define_class!(
             if !screens.is_empty() {
                 self.ivars().say(FromScreen::Screens { screens });
             }
+            for view in self.ivars().windows.borrow().values() {
+                view.says_room();
+            }
         }
     }
 
@@ -313,6 +388,12 @@ define_class!(
         #[unsafe(method(hasOtherKeyboard:))]
         fn has_other_keyboard(&self, _: &NSNotification) {
             self.ivars().reads_keyboard();
+        }
+
+        /// The Mac's own menus, from the bar at the top.
+        #[unsafe(method(opensMenu:))]
+        fn opens_menu(&self, _: &NSNotification) {
+            self.ivars().closes_menus();
         }
 
         #[unsafe(method(closeAll:))]
@@ -331,7 +412,10 @@ impl Delegate {
 
     fn close_all(&self) {
         let shared = self.ivars();
-        let mut windows: Vec<_> = shared.windows.borrow().keys().copied().collect();
+        shared.closes_menus();
+        let windows = shared.windows.borrow();
+        let windows = windows.iter().filter(|(_, view)| !view.is_menu());
+        let mut windows: Vec<_> = windows.map(|(number, _)| *number).collect();
         windows.sort_unstable();
         for window in windows {
             shared.say(FromScreen::Close { window });
@@ -340,10 +424,10 @@ impl Delegate {
 }
 
 /// Shows windows until the process ends. `on` hears of all that the user does with them, on the main
-/// thread, beginning with the [`FromScreen::Hello`].
+/// thread, beginning with the [`FromScreen::Hello`]. The bytes are those that follow the message.
 ///
 /// It must be called on the main thread, once. It only returns if there is nothing to show them on.
-pub fn run(on: impl Fn(FromScreen) + 'static) -> Result<()> {
+pub fn run(on: impl Fn(FromScreen, &[u8]) + 'static) -> Result<()> {
     let main = MainThreadMarker::new().ok_or("windows need the main thread")?;
     let app = NSApplication::sharedApplication(main);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
@@ -359,18 +443,23 @@ pub fn run(on: impl Fn(FromScreen) + 'static) -> Result<()> {
         focus: Cell::default(),
         held: RefCell::default(),
         keyboard: RefCell::new(keyboard.clone()),
+        clipboard: Clipboard::default(),
     });
     let delegate = Delegate::new(shared.clone(), main);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     app.setMainMenu(Some(&menu(&delegate, main)));
-    // SAFETY: the delegate has that method, and lives as long as the process: `app.run` stays.
+    // SAFETY: the delegate has those methods, and lives as long as the process: `app.run` stays.
     unsafe {
-        NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
-            &delegate,
-            sel!(hasOtherKeyboard:),
-            Some(NSTextInputContextKeyboardSelectionDidChangeNotification),
-            None,
-        );
+        let center = NSNotificationCenter::defaultCenter();
+        for (method, what) in [
+            (
+                sel!(hasOtherKeyboard:),
+                NSTextInputContextKeyboardSelectionDidChangeNotification,
+            ),
+            (sel!(opensMenu:), NSMenuDidBeginTrackingNotification),
+        ] {
+            center.addObserver_selector_name_object(&delegate, method, Some(what), None);
+        }
     }
     let _monitor = watch_command(shared.clone());
     shared.say(FromScreen::Hello {

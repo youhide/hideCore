@@ -133,7 +133,7 @@ sent.
 - **One stream for all windows.** A message is short, 256 KB of a picture at the most, and those of several windows
   come in turns. So a letter waits for one message of its neighbor's and not for the page, and all that is said
   about windows comes in one order.
-- **A message** is two lengths, a head in JSON and bytes. Only pictures have bytes.
+- **A message** is two lengths, a head in JSON and bytes. Only pictures and copied text have bytes.
 - **The first one has the version** and comes from the Mac, with its screens and its keyboard. Both programs come from one
   release, so another version than one's own is not spoken: each says its own, and the stream ends.
 - **Windows belong to the compositor.** A stream that is new gets all that are there, each with its whole picture. So
@@ -141,10 +141,12 @@ sent.
 
 | From the VM | |
 |---|---|
-| `window`, `gone` | A window with its machine, program, title, parent, least and largest size, and whether it draws a title bar of its own: all of it, whenever something of it changes |
-| `picture`, `parts`, `complete` | The size and scale of the next picture, the rectangles that differ, packed with LZ4 or not, and that it is whole. It says which `configure` it answers |
+| `window`, `gone` | A window with its machine, program, title, parent, least and largest size, whether it draws a title bar of its own, and whether it is a menu: all of it, whenever something of it changes |
+| `picture`, `parts`, `complete` | The size and scale of the next picture, the rectangles that differ, packed with LZ4 or not, and that it is whole. It says which `configure` it answers, and of a menu where it lies on its parent |
 | `cursor` | The pointer over a window: a name, a picture, or none |
 | `wish` | The program wants to be moved or resized by the mouse, minimized, maximized or fullscreen |
+| `copied`, `not copied` | Text that a program copied, in pieces, or that there was too much of it, or it came too slowly |
+| `paste` | A program with the keys wants the text that the Mac has |
 
 | From the Mac | |
 |---|---|
@@ -153,7 +155,9 @@ sent.
 | `taken` | A picture is on the screen. Without it no third one comes, and the program is not asked to draw |
 | `focus`, `key` | Who gets the keys, with what is down at that moment; a key by its place, as Linux numbers it |
 | `pointer` | Where the mouse is, its buttons, and scrolling, from a wheel or a trackpad |
-| `close` | The user closes the window |
+| `close` | The user closes the window, or a menu and all that opened from it |
+| `room` | How far the screen goes around a window, for its menus |
+| `clipboard`, `pasted` | Whether the Mac has text to paste, without the text; the text, in pieces, once it was asked for |
 
 - **A refresh of the screen takes one picture,** the newest. A window that nobody sees takes none.
 - **The Mac's keys.** ⌘ and Control are Ctrl, the right Option is AltGr and the left one Alt. ⌘H, ⌘M and ⌘\` stay the
@@ -164,9 +168,40 @@ sent.
 - **One color is one pixel.** Most tiles of a window are, and LZ4 is slow at them on the Mac.
 - **The Mac believes nothing.** The crate refuses pictures and messages that are too large or that point outside, and
   the stream ends then.
-- **Later, each with a new version:** menus, as a window with a parent and a place, whose pictures, pointer and keys are those of
-  any window; the clipboard, as what is offered, asked for and given; writing with an input method, as Japanese needs
-  it.
+- **Later, with a new version:** writing with an input method, as Japanese needs it.
+
+**Menus**, and all else that a program opens over its window: lists to choose from, hints.
+
+- **A menu is a window** with a parent and a place on it. Its pictures and its pointer are those of any window. On the
+  Mac it has no frame, moves with its parent, and never gets the keys.
+- **The compositor places it,** as the program said: beside what was clicked, and turned over, moved or made smaller where
+  the screen ends. The Mac says for each window how far its screen goes around it, without the menu bar and the Dock, and
+  says so again when the window moves. The place comes with the picture, so both change at once.
+- **The keys go to the newest menu that asked for them,** and back to the one before when it closes. Escape is a key like
+  any other: the program closes its menu.
+- **A click elsewhere closes them:** in the same program that program does it, and in any other window, on a title bar, on
+  the menu bar or in another of the Mac's programs we do. They close too when their window loses the keys. A menu of
+  a menu closes with it.
+- **Only a program that the user is at opens one that takes the keys:** one that has them already, or that the mouse is over. Any
+  other's is closed at once.
+- **Limits:** a menu counts as one of the program's 128 windows, and 16 can be open one from the other. Nothing lies
+  further than 65,536 points from its parent.
+
+**The clipboard** has text and nothing else, 16 MB at the most, in both directions.
+
+- **From the Mac to a program:** the Mac says that it has text, when a window gets the keys and before each shortcut and
+  click. The text itself goes over only when a program that has the keys asks for it, so when somebody pastes. A program without
+  the keys does not even hear that there is any.
+- **From a program to the Mac:** what a program copies while it has the keys goes over at once, since the program may end
+  before anybody pastes it. It can still be pasted after that. If it is no text the Mac keeps what it had. If it is
+  more than 16 MB it does as well, and beeps.
+- **From one program to another** it goes without the Mac, with all its kinds, pictures too, while the one that copied is there.
+- **Nobody waits for ever.** A program has ten seconds to give or take each piece. It has 8 pastes under way, and all have
+  32. The compositor writes only into pipes and sockets, never into a file that a program names.
+- **What is copied is never in a log.**
+- **Without a window there is no pasting.** `wl-copy` and `wl-paste` open one of a single point for a moment, as on other
+  desktops that have no other way for them. A way around the keys would be one for every program in the background.
+- **Not in it:** pictures and files, dragging and dropping, and the second clipboard of the middle button.
 
 **The compositor** is the program `hidecore-compositor`.
 
@@ -218,8 +253,9 @@ sent.
   Linux ends it, and starts it again.
 - **Every machine's programs are in one compositor.** They see nothing of each other, but for what is copied, which
   goes from one to another as between two programs of the user's.
-- **Not in it yet:** menus, which are closed as they open, the clipboard of the Mac, input methods, pictures from a graphics
-  processor, and scales that are no whole number.
+- **Programs with an old keyboard interface,** as all of GTK 3, get the layout from us (`keys.rs`). The library would write
+  a file for each of them, and has no place to.
+- **Not in it yet:** input methods, pictures from a graphics processor, and scales that are no whole number.
 
 Measured with real programs and a client that has no screen, on the cloud computer and without a VM between them, each with
 900 x 600 points at two pixels a point, 44 letters typed one by one, middle and slowest:
@@ -233,6 +269,14 @@ Measured with real programs and a client that has no screen, on the cloud comput
 Most of that time is the program's own. The slowest ones are letters with which it drew more than the letter, such as its
 title. The compositor had 23 MB of memory. A letter in one window while another one sent pictures of 2560 x 1440 pixels
 that cannot be packed, one after the other, took 1.8 ms, and 13 ms at the worst.
+
+Menus and the clipboard were tried in the guest's own image in QEMU, in an Alpine machine, on a client without a screen that says what
+the Mac would: with Mousepad (GTK 3), foot, `wl-copy` and `wl-paste`. A menu, one that opened from it, and the one of the right
+button had the right pictures and places, were turned over at the end of the screen, and closed by Escape, by a click in the same
+window and in another program's, and when the keys went. Text with accents went from the Mac by the shortcut
+and by the menu, to the Mac also from a program that ended, and between programs; 3 MB went, 17 MB did not. `wl-paste`
+without the keys got nothing. The Mac's part was only compiled and checked on Linux. Menus of GTK 4 and Qt were not tried, nor
+whether macOS asks the user before hideCore may paste.
 
 ### 6. X11 programs
 
@@ -301,5 +345,5 @@ program as more than a window. Second, after Wayland works.
    is there. `cargo run --release -p hidecore-screen --example try` tries it on a Mac without a compositor, with
    simulated keys and clicks. The compositor is there as well, the agent starts it, and the daemon starts the Mac's
    program. A terminal in an Alpine machine and one in a container, also as a user without any capability, had their windows
-   on a client without a screen, from the guest's own image in QEMU. Next is the first one on a Mac. Then menus, the
-   clipboard and X11.
+   on a client without a screen, from the guest's own image in QEMU. Menus and text on the clipboard are there. Next is
+   the first window on a Mac, and then X11.

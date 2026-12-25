@@ -122,10 +122,11 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# It says that no size is negative, and has them from programs that may say so: a release has no
-# such check, and our tests are for what a release does.
+# It says that no size is negative and that no sum of two is too large, and has them from programs
+# that may say so: a release has no such check, and our tests are for what a release does.
 [profile.dev.package.smithay]
 debug-assertions = false
+overflow-checks = false
 
 [profile.release]
 lto = "thin"
