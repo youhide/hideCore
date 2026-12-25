@@ -408,8 +408,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] Kubernetes (k3s) as an environment, off until asked for
       ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)). *On, off and delete are there, in
       the command line and in the app's Settings, and the app has the pages Pods and Services.
-      A load balancer and a node port answer on this computer's loopback. Missing: services by name, and
-      the app's part tried on Windows.*
+      A load balancer and a node port answer on this computer's loopback, and every service with pages has
+      a name under `k8s.hidecore.localhost`, tried on Fedora only. Missing: the app's part tried on Windows.*
 - [ ] Remote engines over SSH, in the app and through a context of their own
       ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). hideOS's computers (M10)
       need them. *It is there: add a server in Settings, choose it in the

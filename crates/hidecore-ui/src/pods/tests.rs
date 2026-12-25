@@ -197,6 +197,7 @@ fn a_service_says_how_to_reach_it() {
             protocol: "TCP".into(),
             node_port: None,
         }],
+        pages: None,
         created: 0,
     };
     let mut now = snapshot(Contents {
@@ -212,6 +213,23 @@ fn a_service_says_how_to_reach_it() {
         ]
     );
     assert!(Services::here(&service, &now).is_none());
+
+    // By its name it needs none in its details.
+    now.domains = Some(80);
+    let address = Services::address(&service, &now);
+    let page = "http://web.default.k8s.hidecore.localhost";
+    assert_eq!(address.as_deref(), Some(page));
+    assert!(Services::to_copy(&service, &now).is_none());
+    assert_eq!(
+        labels(Services::extras(&service, &now)),
+        [
+            "Open in the Browser",
+            "Copy Its Address",
+            "Copy the Command for Port 8080",
+            "Copy Its Name in the Cluster"
+        ]
+    );
+    now.domains = None;
 
     // One that has its port here needs no command.
     now.kubernetes.ports = vec![PortHere {

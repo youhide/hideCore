@@ -373,17 +373,47 @@ a node port, UDP both ways, and all of `scripts/check-kubernetes.sh`, also with 
 Windows let two programs have one port, one of them on the loopback only: a service does not take it from a program that has it
 on every address, and had it four seconds after that one ended. Not tried: Windows, and port 80 on a Mac.
 
-## What is proposed, and was not tried
+### 14. A service has a name
 
-- **Names:** `SERVICE.NAMESPACE.k8s.hidecore.localhost`, by the rules of
-  [ADR 0021](0021-local-domains-are-names-under-localhost.md). No Ingress controller of
-  ours: who needs one installs it, as a `LoadBalancer` service.
+By the rules of [ADR 0021](0021-local-domains-are-names-under-localhost.md), with what is said here.
+
+- **`SERVICE.NAMESPACE.k8s.hidecore.localhost`,** also in the namespace `default`: one form, in the order that the
+  cluster's own names have. A short one for `default` would change what it means when a project gets the
+  same name.
+- **Nobody loses a name to it.** Names of containers, projects and machines have one part or two, and a third only as the
+  number of a port in front. That is the one place where they meet: Kubernetes may allow a service called `3000`, and a
+  project called `k8s` may have a service `default`. A container goes first then, and a machine, and the service last. A project or a
+  machine called `k8s` keeps that name, and `k8s` alone and `NAMESPACE.k8s` lead nowhere.
+- **Which services:** all of the user's that have an address in the cluster, so `ClusterIP` too: that is what most are,
+  and the reason for names. Not what is Kubernetes' own (12). One without an address (`clusterIP: None`) or an
+  `ExternalName` gets a page that says why, or no name.
+- **Which port:** the first that applies:
+  1. the label `hidecore.http.port` on the service, if it has such a port; `none` gives it no name;
+  2. the only TCP port called `http`, `web` or `http-…`, as many manifests have it;
+  3. as for a container: 80, 8080, or the only one that is not of a well-known database, queue or TLS.
+
+  Otherwise it is a page with a link to each, such as `9090.SERVICE.NAMESPACE.k8s`.
+- **The way:** the daemon asks the agent for the address and port that the service has in the cluster, and kube-proxy chooses the
+  pod, for each connection. The agent connects to nothing outside of `10.43.0.0/16`, whoever asks. A service that has no pod ready says so.
+- **What is for a service stays in the engine.** Linux knows no way to `10.43.0.0/16` but kube-proxy's rules. Without one of
+  them, for a port that a service does not have or while Kubernetes starts, a request took the default route, to whoever has that address in
+  the user's network. So the range has a route to the node's own link (3), which leads nowhere. That holds for containers and pods too.
+- **HTTP on the names' port and HTTPS on theirs,** as for containers. The daemon ends TLS, so a service that speaks only TLS
+  itself has no page.
+- **It is there while Kubernetes is on.** Turned off, its names lead nowhere, at once, and the list of names has none of them.
+  While it starts, and after the engine slept, a request for one waits a moment, and then says that Kubernetes is
+  starting, in a page that loads itself again until it is on. A request wakes a stopped engine for a service that was there:
+  its pods come back with the cluster.
+- **What it opens:** every program on this computer reaches such a service, as it does a container by its name. In the cluster the
+  request comes from the node, which a network policy does not keep out. `domains.enabled = false` turns all names off.
+- **The daemon knows the services already** (13), so nothing more is asked of the cluster.
+- **No Ingress controller of ours:** who needs one installs it, as a `LoadBalancer` service. Its own host names do not end in
+  ours, so what comes to port 80 for them goes to it.
 
 ## What it needs of the rest
 
 - **Guest protocol:** turn on, off and delete, with progress for the download; the
-  cluster's state in the feed; its services with their ports; the kubeconfig's contents; a
-  stream to a service's address.
+  cluster's state in the feed; the kubeconfig's contents; a stream to a service's address.
 - **`config.toml`:** whether it is on, and the port of its API on the host.
 - **Agent:** the socket of 4, the mark of 8, freezing and waking, `/var/lib/kubelet` and k3s's folder in
   the docker environment, and pods left out of `ports.rs`' names.
@@ -400,7 +430,7 @@ on every address, and had it four seconds after that one ended. Not tried: Windo
 4. **What counts as nothing of the user's** (7) was tried with an empty cluster only. The agent has to
    learn of the first object before it freezes, and what waits for a time, such as a CronJob, keeps
    it awake.
-5. **Ingress on port 80** beside our names, and images for the other architecture in pods.
+5. **Images for the other architecture** in pods.
 6. **`gateway-api-crd`,** a manifest of k3s's own, fails to apply at each start. Nothing else suffers.
 
 7. **On Windows all WSL distributions share one kernel,** and most of their network. The cluster's `dummy` module
@@ -416,6 +446,12 @@ on every address, and had it four seconds after that one ended. Not tried: Windo
   same to the byte.
 - **`kubectl port-forward` failed everywhere** until the engine had `socat`, which cri-dockerd runs for it. The
   check has it now.
+- **Names of services (14)** on Fedora 45 with k3s 1.37.4, Kubernetes' own rules in `iptables`: twelve kinds of service, one
+  called `3000` among them, each did as said above. So did HTTPS with a certificate of the user's, Kubernetes off and on, and
+  the page of the app. While the engine started, an early trial's request for a service got its answer from outside of the
+  engine: that is what the route is for, and after it none did. A paused engine went on for a
+  request, by a name or on a load balancer's port, which took 0.15 s; before, it closed those ports as it paused. Not tried: a Mac,
+  Windows, and a computer whose own network has `10.43.0.0/16`.
 
 ## In which order
 
@@ -424,7 +460,7 @@ Each step usable:
 1. On, off and delete from the command line, with the kubeconfig, the socket of 4 and the mark of 8. The
    kernel's options before it.
 2. Freezing.
-3. Services on the host's ports. *Done (13).* And by name.
+3. Services on the host's ports. *Done (13).* And by name. *Done (14).*
 4. The app's pages. *Done (12), before 3.*
 5. Linux, with the question of 9.
 6. Windows, once it was seen there.

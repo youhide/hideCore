@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 
+use hidecore_core::domains::{self, Place, Route};
 use hidecore_core::guest::Protocol;
 use hidecore_core::kubernetes::{
     Level, NAME, Owner, Pod, PodContainer, PortHere, Service, ServicePort,
@@ -9,7 +10,7 @@ use hidecore_core::kubernetes::{
 use hidecore_core::model::{Lost, LostPort};
 
 use crate::live::Snapshot;
-use crate::show::{Mood, finds, natural, page_at, sort, why_lost};
+use crate::show::{Mood, finds, natural, page_at, pages_of, sites, sort, why_lost};
 
 /// A column to order pods by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +174,29 @@ pub fn page(port: &PortHere) -> Option<String> {
     is_open.then(|| page_at(port.here, port.port))
 }
 
+/// Where a browser finds a service's pages by its name. `None` for one without any.
+pub fn address(service: &Service, snapshot: &Snapshot) -> Option<String> {
+    let (name, _) = named(service, snapshot)?;
+    Some(domains::address(&name, snapshot.domains?))
+}
+
+/// The name of a service, and the port that it leads to. Without one it is a page that asks.
+fn named(service: &Service, snapshot: &Snapshot) -> Option<(String, Option<u16>)> {
+    let sites = sites(snapshot);
+    let name = domains::name_of(&sites, &Place::Service(service.address.clone()?))?;
+    let port = match domains::route(&sites, &name) {
+        Route::To { port, .. } => Some(port),
+        _ => None,
+    };
+    Some((name, port))
+}
+
+/// All that a browser can open of a service: by its name, and on its ports here.
+pub fn pages(service: &Service, snapshot: &Snapshot) -> Vec<String> {
+    let ports = ports_here(service, snapshot).filter_map(page);
+    pages_of(address(service, snapshot), ports, snapshot)
+}
+
 pub fn port(port: &ServicePort) -> String {
     match port.protocol.as_str() {
         "TCP" => port.port.to_string(),
@@ -224,10 +248,20 @@ pub fn spaced(kind: &str) -> String {
     words
 }
 
-/// How to reach the ports of a service that do not answer on this computer by themselves: a port
-/// here, and the command that has it answer there for as long as it runs. One that another program
-/// has is not offered again. Nothing for what the command cannot do.
-pub fn ways(service: &Service, snapshot: &Snapshot) -> Vec<(u16, String)> {
+/// How a port of a service comes to this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Way {
+    /// It is the one that the service's name leads to.
+    pub is_named: bool,
+    /// Where it answers here for as long as the command runs.
+    pub here: u16,
+    pub command: String,
+}
+
+/// How to reach the TCP ports of a service that do not answer on this computer's `localhost` by
+/// themselves. One that another program has is not offered again. Nothing for what the command
+/// cannot do.
+pub fn ways(service: &Service, snapshot: &Snapshot) -> Vec<Way> {
     // The API gives no other names, and a shell reads these.
     let is_plain = |name: &str| {
         let mut letters = name.chars();
@@ -246,6 +280,7 @@ pub fn ways(service: &Service, snapshot: &Snapshot) -> Vec<(u16, String)> {
         let mut here = ports_here(service, snapshot);
         here.any(|here| here.here == port && here.lost.is_some())
     };
+    let named = snapshot.domains.and_then(|_| named(service, snapshot)?.1);
     let ports = service.ports.iter();
     let tcp = ports.filter(|port| port.protocol == "TCP" && !answers(port));
     tcp.map(|port| {
@@ -259,7 +294,11 @@ pub fn ways(service: &Service, snapshot: &Snapshot) -> Vec<(u16, String)> {
             "kubectl --context {NAME} -n {} port-forward service/{} {here}:{}",
             service.namespace, service.name, port.port
         );
-        (here, command)
+        Way {
+            is_named: named == Some(port.port),
+            here,
+            command,
+        }
     })
     .collect()
 }
@@ -311,6 +350,7 @@ mod tests {
                     node_port: None,
                 })
                 .collect(),
+            pages: None,
             created: 0,
         }
     }
@@ -353,12 +393,14 @@ mod tests {
         let nothing = Snapshot::default();
         assert_eq!(ports(&one, &nothing), "80, 53/udp, 8443");
         let forward = "kubectl --context hidecore -n default port-forward service/web";
+        let way = |here, ports: &str| Way {
+            is_named: false,
+            here,
+            command: format!("{forward} {ports}"),
+        };
         assert_eq!(
             ways(&one, &nothing),
-            [
-                (8080, format!("{forward} 8080:80")),
-                (8443, format!("{forward} 8443:8443")),
-            ]
+            [way(8080, "8080:80"), way(8443, "8443:8443")]
         );
         for name in ["", "-x", "a;b", "$(x)", "a b", "a\nb"] {
             let odd = service(name, &[(80, "TCP")]);
@@ -406,8 +448,39 @@ mod tests {
         assert!(answers[1].as_ref().unwrap_err().contains("port 53/udp"));
         assert!(answers[2].as_ref().unwrap_err().contains("is taken"));
         // The command is for what does not answer by itself.
-        let ways = ways(&one, &snapshot).into_iter().map(|(here, _)| here);
+        let ways = ways(&one, &snapshot).into_iter().map(|way| way.here);
         assert_eq!(ways.collect::<Vec<_>>(), [18443, 8009]);
+    }
+
+    #[test]
+    fn a_service_has_a_page_by_its_name() {
+        let web = service("web", &[(80, "TCP"), (5432, "TCP")]);
+        let several = Service {
+            address: Some("10.43.0.8".into()),
+            ..service("several", &[(3000, "TCP"), (3001, "TCP")])
+        };
+        let mut snapshot = Snapshot {
+            cluster: Arc::new(Contents {
+                known: true,
+                services: vec![web.clone(), several.clone()],
+                ..Contents::default()
+            }),
+            domains: Some(7080),
+            ..Snapshot::default()
+        };
+        let page = "http://web.default.k8s.hidecore.localhost:7080";
+        assert_eq!(address(&web, &snapshot).as_deref(), Some(page));
+        assert_eq!(pages(&web, &snapshot), [page]);
+        let named = |one, snapshot: &_| -> Vec<_> {
+            let ways = ways(one, snapshot).into_iter();
+            ways.map(|way| (way.here, way.is_named)).collect()
+        };
+        assert_eq!(named(&web, &snapshot), [(8080, true), (5432, false)]);
+        assert!(address(&several, &snapshot).unwrap().contains("//several."));
+        assert_eq!(named(&several, &snapshot), [(3000, false), (3001, false)]);
+        snapshot.domains = None;
+        assert_eq!(address(&web, &snapshot), None);
+        assert_eq!(named(&web, &snapshot), [(8080, false), (5432, false)]);
     }
 
     #[test]

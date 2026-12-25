@@ -105,6 +105,16 @@ pub trait Machine: Send + Sync + 'static {
     fn usage(&self) -> Option<VmUsage>;
 }
 
+/// The services of Kubernetes that have names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Services {
+    pub sites: Vec<Site>,
+    /// The cluster said so since it was turned on.
+    pub known: bool,
+    /// It is on, and they are there. Not so while it starts again: those of before come back.
+    pub now: bool,
+}
+
 /// Whether what changed in the machines is somebody's use of them.
 fn is_use(before: &[machine::Machine], now: &[machine::Machine]) -> bool {
     before.len() != now.len()
@@ -160,6 +170,8 @@ pub struct Engine<B: Backend> {
     held: AtomicBool,
     /// The containers that run, for the names they have.
     sites: std::sync::Mutex<Vec<Site>>,
+    /// What has a name in the cluster.
+    services: watch::Sender<Services>,
     /// Held to write while a machine is put to sleep, and to read while a
     /// session begins in one.
     pub(crate) sleep: RwLock<()>,
@@ -206,6 +218,7 @@ impl<B: Backend> Engine<B> {
             room: watch::Sender::default(),
             held: AtomicBool::new(false),
             sites: Default::default(),
+            services: watch::Sender::default(),
             sleep: RwLock::default(),
             domains: OnceLock::new(),
             https: OnceLock::new(),
@@ -623,6 +636,19 @@ impl<B: Backend> Engine<B> {
 
     pub fn note_sites(&self, sites: Vec<Site>) {
         *self.sites.lock().expect("never poisoned") = sites;
+    }
+
+    pub fn note_services(&self, change: impl FnOnce(&mut Services)) {
+        self.services.send_if_modified(|services| {
+            let before = services.clone();
+            change(services);
+            *services != before
+        });
+    }
+
+    /// Follows them.
+    pub fn services(&self) -> watch::Receiver<Services> {
+        self.services.subscribe()
     }
 
     /// Whether a container or a project has a name under `hidecore.localhost`

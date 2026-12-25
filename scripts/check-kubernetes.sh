@@ -4,7 +4,7 @@
 # has to run with Kubernetes on. The check turns it off and on again, so not on a cluster
 # that somebody works in. What it makes it removes.
 # Needs docker, hidecore, kubectl and curl.
-# Usage: scripts/check-kubernetes.sh
+# Usage: [NAMES_PORT=80] scripts/check-kubernetes.sh
 set -eu
 registry=${REGISTRY:-public.ecr.aws/docker/library}
 small=$registry/alpine:3
@@ -112,6 +112,22 @@ done
 is "and on this computer through kubectl port-forward" \
   "$(curl -s -m 10 "http://127.0.0.1:$port" || cat "$forward")" hello
 kill "$forwards" 2>/dev/null || true
+# And by its name, on the port of the names.
+for names in ${NAMES_PORT:-80 7080}; do
+  curl -s -m 5 "http://hidecore.localhost:$names" 2>/dev/null | grep -q "server.$name.k8s" && break
+done
+by_name() { curl -s -m 15 "http://$1.$name.k8s.hidecore.localhost:$names" || echo nothing; }
+is "and on this computer by its name" "$(by_name server)" hello
+in_ours create service clusterip empty --tcp 80 >/dev/null
+sleep 2
+case $(by_name empty) in
+  *'no pod is ready'*) passed "one without a pod says so" ;;
+  *) broke "one without a pod: $(by_name empty)" ;;
+esac
+# What no rule of the cluster's takes stays in the engine: here a port that it does not have.
+cluster_ip=$(in_ours get service server -o jsonpath='{.spec.clusterIP}')
+is "what is for a service does not leave the engine" \
+  "$(inside "ip route get $cluster_ip" | grep -c 'dev hidecore-k8s')" 1
 # A load balancer has its own port on this computer, says so, and so does a node port.
 in_ours expose pod server --name balanced --type LoadBalancer --port 18480 --target-port 80 >/dev/null
 in_ours expose pod server --name on-node --type NodePort --port 80 >/dev/null
@@ -196,6 +212,10 @@ in_ours delete pod plain create refused --now --ignore-not-found >/dev/null
 docker run -d --name "$name" --restart no "$small" sleep 1000 >/dev/null
 docker_before=$(inside 'pidof dockerd')
 hidecore kubernetes off --yes >/dev/null
+case $(by_name server) in
+  hello | *starting*) broke "off, a service has its name still" ;;
+  *) passed "off, no service has a name" ;;
+esac
 is "Docker goes on" "$(inside 'pidof dockerd')" "$docker_before"
 is "and so do its containers" "$(docker inspect -f '{{.State.Running}}' "$name")" true
 is "no pod is left" "$(docker ps -aq --filter label=io.kubernetes.pod.uid | wc -l | tr -d ' ')" 0
@@ -208,5 +228,11 @@ is "no rule and no link is left" "$left" 0
 hidecore kubernetes on >/dev/null
 in_ours wait pod server --for condition=Ready --timeout 180s >/dev/null 2>&1 || true
 is "on again, the pods come back" "$(in_ours get pod server -o jsonpath='{.status.phase}')" Running
+for try in $(seq 30); do
+  answer=$(by_name server)
+  [ "$answer" = hello ] && break
+  sleep 1
+done
+is "and the service answers by its name" "$answer" hello
 
 exit "$failed"

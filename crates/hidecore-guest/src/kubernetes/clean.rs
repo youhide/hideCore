@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use super::{ADDRESS, LINK};
+use super::{ADDRESS, LINK, SERVICES};
 use crate::reaper::reaper;
 
 /// The kernel's settings that k3s and its kubelet change, and to what. `None`: that depends on
@@ -75,7 +75,15 @@ pub fn make_link() -> io::Result<()> {
         ip(&["link", "add", LINK, "type", "dummy"])?;
     }
     ip(&["addr", "replace", &format!("{ADDRESS}/32"), "dev", LINK])?;
-    ip(&["link", "set", LINK, "up"])
+    ip(&["link", "set", LINK, "up"])?;
+    // What Kubernetes' own rules do not take ends here. By the default route it would leave
+    // the engine, for whoever has that address in the user's network.
+    ip(&["route", "replace", SERVICES.1, "dev", LINK])
+}
+
+/// Whether there is a cluster's network.
+pub fn is_linked() -> bool {
+    Path::new("/sys/class/net").join(LINK).exists()
 }
 
 fn run(command: &mut Command) -> io::Result<()> {

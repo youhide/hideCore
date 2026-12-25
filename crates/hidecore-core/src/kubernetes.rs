@@ -234,6 +234,9 @@ pub struct Service {
     /// Where the cluster's pods reach it. `None` for one that has no address of its own.
     pub address: Option<String>,
     pub ports: Vec<ServicePort>,
+    /// The value of [`PORT_LABEL`](crate::domains::PORT_LABEL).
+    #[serde(default)]
+    pub pages: Option<String>,
     /// Seconds since the Unix epoch.
     pub created: i64,
 }

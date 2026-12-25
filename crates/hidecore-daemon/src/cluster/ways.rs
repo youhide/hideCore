@@ -1,13 +1,14 @@
 //! The ports of services on this computer (ADR 0038): a load balancer has its own ports here,
 //! and any other service the ones that each node has for it. [`crate::ports`] listens on them,
 //! on the loopback only, and this says which there are, and to the cluster that a load
-//! balancer has an address.
+//! balancer has an address. And their names, which [`crate::web`] answers.
 
 use std::collections::BTreeSet;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hidecore_core::domains;
 use hidecore_core::guest::Protocol;
 use hidecore_core::kubernetes::{PortHere, State};
 use hyper::{Method, StatusCode};
@@ -17,7 +18,7 @@ use tokio::sync::watch;
 use super::{
     Api, Cluster, List, Named, Service, Way, each, is_on, path_to, refusal, service, text,
 };
-use crate::engine::{Backend, Engine};
+use crate::engine::{Backend, Engine, Services};
 
 /// How long after the API did not answer it is asked again.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -72,6 +73,14 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: Arc<Cluster>) {
         state.borrow_and_update();
         kubernetes.borrow_and_update();
         if !is_there(&engine) {
+            let wanted = engine.kubernetes().borrow().wanted;
+            engine.note_services(|services| {
+                services.now = false;
+                // They come back with the cluster, unless it was turned off.
+                if !wanted {
+                    *services = Services::default();
+                }
+            });
             cluster.ways.send_if_modified(|ways| {
                 let had = !ways.is_empty();
                 ways.clear();
@@ -125,6 +134,14 @@ async fn follow<B: Backend>(
     let mut services = List::ask(engine, &way, "/api/v1/services", balanced).await?;
     loop {
         let all = services.all();
+        let named: Vec<_> = all.iter().map(|one| one.service.clone()).collect();
+        engine.note_services(|services| {
+            *services = Services {
+                sites: domains::services_of(&named).collect(),
+                known: true,
+                now: true,
+            };
+        });
         let wanted = wanted(all.iter().map(|one| &one.service).collect());
         ways.send_if_modified(|ways| {
             let changed = *ways != wanted;
@@ -250,6 +267,7 @@ mod tests {
             system: false,
             address: None,
             ports: ports.collect(),
+            pages: None,
             created,
         }
     }

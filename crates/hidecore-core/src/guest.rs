@@ -17,6 +17,7 @@
 //! testing how the guest behaves under load.
 
 use std::fmt;
+use std::net::Ipv4Addr;
 
 use serde::{Deserialize, Serialize};
 
@@ -93,6 +94,9 @@ pub enum StreamTarget {
     Kubernetes { places: Vec<String> },
     /// The cluster's API, once it answers: the agent waits for one that is starting.
     KubernetesApi,
+    /// A TCP port of a service in the cluster, by the address that it has there. The agent
+    /// says first whether something answers, as for [`Self::Container`].
+    Service { address: Ipv4Addr, port: u16 },
     /// A USB serial adapter that the host makes up (ADR 0046). The agent says first, with
     /// [`AgentMessage::Done`] or an error, whether the kernel takes it; then the stream is what
     /// the two say to each other, in USB/IP, until either side ends it. `speed` is as the kernel

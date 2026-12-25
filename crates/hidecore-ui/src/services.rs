@@ -78,16 +78,21 @@ impl Kind for Services {
     }
 
     fn extras(service: &Service, snapshot: &Snapshot) -> Vec<Extra> {
-        let pages: Vec<_> = pods::ports_here(service, snapshot)
-            .filter_map(pods::page)
-            .collect();
+        let pages = pods::pages(service, snapshot);
         let pages = (!pages.is_empty()).then(|| open_pages(pages).into());
+        let address = pods::address(service, snapshot);
+        let address = address.map(|url| Offer::copy("Copy Its Address", url).into());
         let ways = pods::ways(service, snapshot).into_iter();
-        let ways = ways.map(|(here, command)| {
-            Offer::copy(format!("Copy the Command for Port {here}"), command).into()
+        let ways = ways.map(|way| {
+            Offer::copy(
+                format!("Copy the Command for Port {}", way.here),
+                way.command,
+            )
+            .into()
         });
         let inside = Offer::copy("Copy Its Name in the Cluster", name_inside(service)).into();
-        pages.into_iter().chain(ways).chain([inside]).collect()
+        let first = pages.into_iter().chain(address);
+        first.chain(ways).chain([inside]).collect()
     }
 
     fn action(_: Verb, _: &Service) -> Deed {
@@ -133,6 +138,10 @@ impl HasFacts for Services {
         ]
     }
 
+    fn address(service: &Service, snapshot: &Snapshot) -> Option<String> {
+        pods::address(service, snapshot)
+    }
+
     fn here(service: &Service, snapshot: &Snapshot) -> Option<Here> {
         let mut here = Here {
             at: Vec::new(),
@@ -149,15 +158,17 @@ impl HasFacts for Services {
     }
 
     fn to_copy(service: &Service, snapshot: &Snapshot) -> Option<ToCopy> {
-        let ways = pods::ways(service, snapshot);
-        let (first, _) = ways.first()?;
+        // Its name needs none.
+        let mut ways = pods::ways(service, snapshot);
+        ways.retain(|way| !way.is_named);
+        let first = ways.first()?.here;
         Some(ToCopy {
             title: "Reach it from this computer",
             about: format!(
                 "Run this in a terminal: it answers on localhost:{first} for as long as the \
                  command runs.",
             ),
-            texts: ways.into_iter().map(|(_, command)| command).collect(),
+            texts: ways.into_iter().map(|way| way.command).collect(),
         })
     }
 }

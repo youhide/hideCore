@@ -163,6 +163,7 @@ impl Container {
             // Only the daemon asks.
             returns: false,
             machine: None,
+            namespace: None,
         }
     }
 

@@ -272,9 +272,15 @@ pub fn address(url: String, snapshot: &Snapshot, colors: Colors) -> Div {
     let secure = show::over_https(&url, snapshot);
     let secure = secure.map(|url| div().flex().child(link(url.clone(), url, colors)));
     let text = url.trim_start_matches("http://").to_owned();
-    let link = link(text, url, colors);
+    let label = format!("Copy {text}");
+    let link = link(text, url.clone(), colors);
+    let copy = icon_button("copy-address", Icon::Copy, label, colors)
+        .flex_none()
+        .on_click(move |_: &ClickEvent, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+        });
     group("Address", colors)
-        .child(div().flex().child(link))
+        .child(div().flex().items_center().gap_2().child(link).child(copy))
         .children(secure)
 }
 
@@ -563,6 +569,10 @@ pub trait HasFacts: Kind {
     fn to_copy(_: &Self::Item, _: &Snapshot) -> Option<ToCopy> {
         None
     }
+    /// Where its pages are by its name, for what has any.
+    fn address(_: &Self::Item, _: &Snapshot) -> Option<String> {
+        None
+    }
     /// Where it answers on this computer, for what does.
     fn here(_: &Self::Item, _: &Snapshot) -> Option<Here> {
         None
@@ -661,9 +671,10 @@ impl<K: HasFacts> Render for FactsPane<K> {
                     .map(|(name, value)| pair(name, value, colors));
                 group(title, colors).children(pairs)
             });
+        let named = K::address(&item, snapshot).map(|url| address(url, snapshot, colors));
         let here = K::here(&item, snapshot).map(|here| here.render(colors));
         let copies = K::to_copy(&item, snapshot).map(|copies| copies.render(colors));
-        let first = here.into_iter().chain(copies);
+        let first = named.into_iter().chain(here).chain(copies);
         let groups = first.chain(groups).collect();
         // Files are read by the agent, which is only in our own engine.
         let place = K::place(&item).filter(|_| self.store.read(cx).elsewhere().is_none());
