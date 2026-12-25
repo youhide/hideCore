@@ -319,10 +319,9 @@ impl Listeners {
                 .any(|other| other != way && same_number(&other.port, &way.port));
             let is_had = match way.whose {
                 Whose::Containers => false,
-                // macOS would give us the loopback of a program that listens on every address:
-                // that program was there first, and nobody asked for its port by hand.
-                Whose::Service { .. } => ours || cfg!(target_os = "macos") && !is_free(way.port),
-                Whose::Machine(_) => ours || !is_free(way.port),
+                // macOS and Windows would give us the loopback of a program that listens on every
+                // address: that program was there first, and nobody asked for its port by hand.
+                Whose::Service { .. } | Whose::Machine(_) => ours || !is_free(way.port),
             };
             if !is_open && is_had {
                 if !again {
@@ -490,7 +489,7 @@ pub fn is_unused(port: u16) -> bool {
 }
 
 /// Whether nothing on this computer has a port. Of two sockets that listen, one
-/// on every address and one on the loopback, macOS lets both be, and gives the
+/// on every address and one on the loopback, macOS and Windows let both be, and give the
 /// connections to the second: so both have to be asked for before.
 fn is_free(port: PublishedPort) -> bool {
     let kind = match port.protocol {

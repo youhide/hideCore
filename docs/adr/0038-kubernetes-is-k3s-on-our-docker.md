@@ -369,8 +369,8 @@ published, went back to `<pending>` and said why, and had it again within ten se
 for port 80, which Linux keeps from its users.
 
 On the Intel Mac, on 2026-12-25: a load balancer over IPv4 and IPv6 and not on the Mac's address in its network,
-a node port, UDP both ways, and all of `scripts/check-kubernetes.sh`, also with `/Users` not shared. macOS lets
-two programs have one port, one of them on the loopback only: a service does not take it from a program that has it
+a node port, UDP both ways, and all of `scripts/check-kubernetes.sh`, also with `/Users` not shared. macOS and
+Windows let two programs have one port, one of them on the loopback only: a service does not take it from a program that has it
 on every address, and had it four seconds after that one ended. Not tried: Windows, and port 80 on a Mac.
 
 ## What is proposed, and was not tried
