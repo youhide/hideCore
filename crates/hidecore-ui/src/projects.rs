@@ -152,6 +152,7 @@ impl Kind for Projects {
             Verb::Stop => Action::StopProject(name),
             Verb::Restart => Action::RestartProject(name),
             Verb::Delete => Action::RemoveProject(name),
+            Verb::Give | Verb::TakeBack => unreachable!("only devices are given"),
         };
         action.into()
     }

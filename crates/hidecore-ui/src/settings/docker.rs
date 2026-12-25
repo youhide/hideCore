@@ -203,7 +203,7 @@ impl Settings {
         .detach();
     }
 
-    fn ask(&mut self, action: Action, cx: &mut Context<Self>) {
+    pub(super) fn ask(&mut self, action: Action, cx: &mut Context<Self>) {
         self.problem = None;
         let done = self.store.read(cx).act(action);
         cx.spawn(async move |this, cx| {

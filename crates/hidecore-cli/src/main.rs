@@ -17,6 +17,8 @@
 //!                     a shell or a program in one
 //! hidecore kubernetes on | off | delete | status
 //!                     a cluster of one node
+//! hidecore device on | off | list | give | take
+//!                     serial ports of this computer, for Linux
 //! hidecore ssh setup  ssh NAME.hidecore, and what goes over it
 //! ```
 
@@ -30,6 +32,7 @@ macro_rules! println {
 
 #[cfg(windows)]
 mod compact;
+mod devices;
 mod engine;
 #[cfg(target_os = "linux")]
 mod keyring;
@@ -180,6 +183,9 @@ enum Command {
     /// A Kubernetes cluster of one node, on hideCore's Docker.
     #[command(subcommand)]
     Kubernetes(kubernetes::KubernetesCommand),
+    /// Serial ports of this computer, for Linux.
+    #[command(subcommand)]
+    Device(devices::DeviceCommand),
     /// Linux machines for `ssh`, `scp`, `git` and editors: ssh ubuntu.hidecore.
     #[command(subcommand)]
     Ssh(machines::SshCommand),
@@ -213,6 +219,7 @@ fn run(command: Command) -> std::io::Result<ExitCode> {
     match command {
         Command::Machine(command) => machines::run(command, &paths, home)?,
         Command::Kubernetes(command) => kubernetes::run(command, &paths)?,
+        Command::Device(command) => devices::run(command, &paths)?,
         Command::Ssh(command) => machines::ssh(command, &paths, home)?,
         Command::SshProxy { machine } => machines::ssh_proxy(machine, &paths)?,
         Command::Shell {

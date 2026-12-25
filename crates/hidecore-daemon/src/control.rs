@@ -196,6 +196,10 @@ async fn session<B: Backend>(
                     id,
                 } => result(cluster::delete_pod(engine, &namespace, &name, &id).await),
                 ClientMessage::DeleteKubernetes => result(kubernetes::delete(engine, here).await),
+                ClientMessage::WantUsb { on } => result(here.usb.want(engine, on).await),
+                ClientMessage::GiveDevice { id, given } => {
+                    result(here.usb.give(engine, id, given).await)
+                }
                 ClientMessage::Disk => match compact::disk_use(engine).await {
                     Ok(disk) => ServerMessage::Disk(disk),
                     Err(error) => result(Err(error)),
@@ -229,6 +233,7 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
     let mut no_windows = engine.no_windows();
     let mut room = engine.room();
     let mut kubernetes = engine.kubernetes();
+    let mut usb = engine.usb();
     let mut aside = engine.aside();
     let mut waits = engine.waits();
     // Without any, the end of the channel is not to be mistaken for news.
@@ -243,6 +248,7 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
         no_windows.borrow_and_update();
         room.borrow_and_update();
         kubernetes.borrow_and_update();
+        usb.borrow_and_update();
         aside.borrow_and_update();
         waits.borrow_and_update();
         computers.borrow_and_update();
@@ -274,6 +280,11 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
                 }
             }
             changed = kubernetes.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            changed = usb.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }
@@ -393,7 +404,9 @@ mod tests {
 
     /// For what has nothing to do with Kubernetes.
     fn nowhere() -> Here {
-        Here::new(Paths::for_home(std::path::Path::new("/nonexistent")), None)
+        let paths = Paths::for_home(std::path::Path::new("/nonexistent"));
+        let usb = Arc::new(crate::usb::Ports::new(paths.clone(), Default::default()));
+        Here::new(paths, None, usb)
     }
 
     /// Asks one thing on a connection of its own.

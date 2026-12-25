@@ -22,6 +22,7 @@ use self::computers::{Docker, Elsewhere};
 use crate::activity::Activity;
 use crate::builds::Builds;
 use crate::containers::Containers;
+use crate::devices::Devices;
 use crate::engine;
 use crate::engines::Engines;
 use crate::icons::{Icon, icon};
@@ -74,6 +75,7 @@ pub enum Section {
     Pods,
     Services,
     Machines,
+    Devices,
     Activity,
     Settings,
 }
@@ -81,6 +83,9 @@ pub enum Section {
 impl Section {
     /// Those that are only there while Kubernetes is on.
     const OF_THE_CLUSTER: [Self; 2] = [Self::Pods, Self::Services];
+
+    /// Those that are only there while something is turned on.
+    const SOMETIMES: [Self; 3] = [Self::Pods, Self::Services, Self::Devices];
 
     /// The sidebar's groups, in order.
     const GROUPS: [(&str, &[Self]); 4] = [
@@ -96,7 +101,7 @@ impl Section {
             ],
         ),
         ("Kubernetes", &Self::OF_THE_CLUSTER),
-        ("Linux", &[Self::Machines]),
+        ("Linux", &[Self::Machines, Self::Devices]),
         ("General", &[Self::Activity, Self::Settings]),
     ];
 
@@ -106,8 +111,8 @@ impl Section {
         let sections = Self::GROUPS.iter().flat_map(|(_, sections)| *sections);
         sections
             .copied()
-            .filter(|section| *section != Self::Settings && !section.is_of_the_cluster())
-            .chain(Self::OF_THE_CLUSTER)
+            .filter(|section| *section != Self::Settings && !Self::SOMETIMES.contains(section))
+            .chain(Self::SOMETIMES)
             .enumerate()
     }
 
@@ -131,6 +136,7 @@ impl Section {
             Self::Pods => "Pods",
             Self::Services => "Services",
             Self::Machines => "Machines",
+            Self::Devices => "Devices",
             Self::Activity => "Activity",
             Self::Settings => "Settings",
         }
@@ -147,6 +153,7 @@ impl Section {
             Self::Pods => Icon::Pod,
             Self::Services => Icon::Service,
             Self::Machines => Icon::Machine,
+            Self::Devices => Icon::Device,
             Self::Activity => Icon::Activity,
             Self::Settings => Icon::Settings,
         }
@@ -163,8 +170,27 @@ impl Section {
             Self::Pods => "Search pods",
             Self::Services => "Search services",
             Self::Machines => "Search machines",
+            Self::Devices => "Search devices",
             Self::Activity => "Search activity",
             Self::Settings => crate::settings::SEARCH_HINT,
+        }
+    }
+}
+
+/// What is turned on of that which has sections of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sometimes {
+    cluster: bool,
+    devices: bool,
+}
+
+impl Sometimes {
+    /// Whether a section can be turned to now.
+    pub fn has(self, section: Section) -> bool {
+        match section {
+            Section::Pods | Section::Services => self.cluster,
+            Section::Devices => self.devices,
+            _ => true,
         }
     }
 }
@@ -189,8 +215,9 @@ pub struct MainWindow {
     machines: Entity<List<Machines>>,
     pods: Entity<List<Pods>>,
     services: Entity<List<Services>>,
-    /// Whether Kubernetes is on, and so its pages are there.
-    has_cluster: bool,
+    devices: Entity<List<Devices>>,
+    /// Which of the pages are there that are not always.
+    there: Sometimes,
     /// Whether the user can see the window.
     is_seen: bool,
     activity: Entity<Activity>,
@@ -306,6 +333,7 @@ impl MainWindow {
         let machines = cx.new(|cx| List::new(store.clone(), cx));
         let pods = cx.new(|cx| List::new(store.clone(), cx));
         let services = cx.new(|cx| List::new(store.clone(), cx));
+        let devices = cx.new(|cx| List::new(store.clone(), cx));
         let activity = cx.new(|cx| Activity::new(store.clone(), window, cx));
         let updates = cx.new(|cx| Updates::new(store.clone(), cx));
         let welcome = cx.new(|cx| Welcome::new(store.clone(), cx));
@@ -316,6 +344,7 @@ impl MainWindow {
             Self::follow(&machines, cx),
             Self::follow(&pods, cx),
             Self::follow(&services, cx),
+            Self::follow(&devices, cx),
         ];
         let mut this = Self {
             section,
@@ -376,7 +405,7 @@ impl MainWindow {
                     if store.read(cx).snapshot().room == RoomLeft::Enough {
                         this.read_room = RoomLeft::Enough;
                     }
-                    this.cluster_changed(cx);
+                    this.sections_changed(cx);
                     cx.notify();
                 }),
                 // Its line shows how giving space back goes.
@@ -409,7 +438,8 @@ impl MainWindow {
             machines,
             pods,
             services,
-            has_cluster: false,
+            there: Sometimes::default(),
+            devices,
             is_seen: false,
             activity,
             settings,
@@ -457,6 +487,7 @@ impl MainWindow {
     fn list_of<'a>(&'a self, docker: &'a Docker, section: Section) -> Option<&'a dyn Page> {
         match section {
             Section::Machines => Some(&self.machines),
+            Section::Devices => Some(&self.devices),
             Section::Pods => Some(&self.pods),
             Section::Services => Some(&self.services),
             _ => docker.page(section),
@@ -477,7 +508,7 @@ impl MainWindow {
         cx.set_global(Colors::chosen(window, cx));
         window.set_window_title(self.section.title());
         self.sidebar.fit(window.viewport_size().width.as_f32());
-        crate::set_menus(self.sidebar.shows(), self.has_cluster, cx);
+        crate::set_menus(self.sidebar.shows(), self.there, cx);
         window.focus(&self.focus_handle, cx);
         let visible = window.visibility().is_visible();
         self.activity
@@ -549,7 +580,7 @@ impl MainWindow {
 
     fn sidebar_changed(&mut self, cx: &mut Context<Self>) {
         self.show_section.set(true);
-        crate::set_menus(self.sidebar.shows(), self.has_cluster, cx);
+        crate::set_menus(self.sidebar.shows(), self.there, cx);
         cx.notify();
     }
 
@@ -586,15 +617,21 @@ impl MainWindow {
 
     /// Whether a section can be turned to now.
     fn is_there(&self, section: Section) -> bool {
-        self.has_cluster || !section.is_of_the_cluster()
+        self.there.has(section)
     }
 
-    /// Kubernetes may have been turned on or off.
-    fn cluster_changed(&mut self, cx: &mut Context<Self>) {
+    /// Kubernetes may have been turned on or off, or devices for Linux.
+    fn sections_changed(&mut self, cx: &mut Context<Self>) {
         let now = self.here.store.read(cx).snapshot();
         // Without a daemon nobody knows, and the pages say why.
-        let has = now.kubernetes.wanted || now.engine.is_none() && self.has_cluster;
-        if std::mem::replace(&mut self.has_cluster, has) == has {
+        let has = match now.engine {
+            Some(_) => Sometimes {
+                cluster: now.kubernetes.wanted,
+                devices: now.usb.wanted,
+            },
+            None => self.there,
+        };
+        if std::mem::replace(&mut self.there, has) == has {
             return;
         }
         crate::set_menus(self.sidebar.shows(), has, cx);
@@ -669,7 +706,7 @@ impl MainWindow {
                 let container = snapshot.container(id);
                 let pod = container.and_then(|one| snapshot.pod_of(one));
                 let pod = pod.map(|pod| ListEvent::Pod(pod.id.to_owned()));
-                if let Some(pod) = pod.filter(|_| self.has_cluster) {
+                if let Some(pod) = pod.filter(|_| self.there.cluster) {
                     return self.go_to(&pod, window, cx);
                 }
                 self.select(Section::Containers, cx);
@@ -679,7 +716,7 @@ impl MainWindow {
                 });
             }
             ListEvent::Pod(id) => {
-                if self.has_cluster {
+                if self.there.cluster {
                     self.select(Section::Pods, cx);
                     self.pods
                         .update(cx, |pods, cx| pods.select(id.clone(), window, cx));
@@ -796,10 +833,10 @@ impl MainWindow {
         let width = self.layout.sidebar_in(width);
         let computers = self.render_computers(cx);
         let is_far = self.shown_elsewhere().is_some();
-        let has_cluster = self.has_cluster;
+        let there = self.there;
         let is_there = move |section: &Section| {
             let here = !is_far || section.is_docker() || *section == Section::Settings;
-            here && (has_cluster || !section.is_of_the_cluster())
+            here && there.has(*section)
         };
         let groups = Section::GROUPS.into_iter();
         let groups = groups.filter(|(_, sections)| sections.iter().any(is_there));

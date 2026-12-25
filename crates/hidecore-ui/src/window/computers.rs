@@ -76,6 +76,7 @@ impl Docker {
             Section::Pods
             | Section::Services
             | Section::Machines
+            | Section::Devices
             | Section::Activity
             | Section::Settings => return None,
         })

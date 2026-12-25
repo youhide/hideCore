@@ -95,5 +95,5 @@ for _ in $(seq 120); do
   sleep 1
 done
 HIDECORE_TEST_VSOCK=$work/vsock cargo test --quiet --manifest-path "$manifest" \
-  -p hidecore-daemon usb::guest_tests -- --ignored || failed "the test failed"
+  -p hidecore-daemon usb::guest_tests -- --ignored --test-threads 1 || failed "the test failed"
 echo "all is well"

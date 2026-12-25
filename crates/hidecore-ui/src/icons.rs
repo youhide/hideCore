@@ -53,6 +53,7 @@ icons! {
     Close => "close",
     Container => "container",
     Copy => "copy",
+    Device => "device",
     File => "file",
     Edit => "edit",
     Folder => "folder",

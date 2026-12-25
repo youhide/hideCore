@@ -23,7 +23,7 @@ use toml::de::{DeTable, DeValue};
 pub const WRONG_EXIT: u8 = 78;
 
 /// Every setting, by its place in the file. What is below one belongs to it.
-pub const SETTINGS: [&str; 25] = [
+pub const SETTINGS: [&str; 27] = [
     "vm.cpus",
     "vm.memory",
     "vm.disk",
@@ -42,6 +42,8 @@ pub const SETTINGS: [&str; 25] = [
     "machines.sleep",
     "kubernetes.enabled",
     "kubernetes.port",
+    "usb.enabled",
+    "usb.given",
     "desktop.windows",
     "desktop.without_limits",
     "updates.check",
@@ -63,6 +65,7 @@ pub struct Config {
     pub certificates: CertificatesConfig,
     pub machines: MachinesConfig,
     pub kubernetes: KubernetesConfig,
+    pub usb: UsbConfig,
     pub desktop: DesktopConfig,
     pub updates: UpdatesConfig,
     pub app: AppConfig,
@@ -312,6 +315,17 @@ pub struct KubernetesConfig {
     pub enabled: bool,
     /// The loopback port of its API. `None`: 6443, or another one when that cannot be had.
     pub port: Option<u16>,
+}
+
+/// What is plugged into this computer, for Linux (ADR 0046). It does nothing where Linux has it
+/// anyway, or cannot have it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UsbConfig {
+    /// Without it nobody looks at what is plugged in.
+    pub enabled: bool,
+    /// The [IDs](crate::usb::Device::id) of what goes to Linux whenever it is plugged in.
+    pub given: Vec<String>,
 }
 
 /// Generated folders that containers keep on the VM's disk, at native speed,
@@ -957,6 +971,8 @@ mod tests {
         // After 0.6.0
         "[kubernetes]\nenabled = true\nport = 6443\n",
         "[desktop]\nwindows = false\nwithout_limits = true\n",
+        // After 0.7.0
+        "[usb]\nenabled = true\ngiven = [\"usb-FTDI_FT232R_USB_UART_A5-if00-port0\"]\n",
     ];
 
     #[test]
@@ -1001,7 +1017,7 @@ mod tests {
             }
         }
         assert_eq!(
-            found, 37,
+            found, 40,
             "how many there are, or the errors list them no more"
         );
     }

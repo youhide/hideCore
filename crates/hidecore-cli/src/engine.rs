@@ -24,7 +24,7 @@ use hidecore_client::context;
 use hidecore_client::migrate::{Side, find_source};
 use hidecore_client::show::{Size, trusted, why_lost};
 use hidecore_client::terminal::Found;
-use hidecore_client::{computers, kubeconfig, kubernetes};
+use hidecore_client::{computers, kubeconfig, kubernetes, usb};
 
 use crate::migrate;
 use crate::{Command, service, tools};
@@ -93,6 +93,7 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
         }
         Command::Machine(_)
         | Command::Kubernetes(_)
+        | Command::Device(_)
         | Command::Shell { .. }
         | Command::Ssh(_)
         | Command::SshProxy { .. } => unreachable!("run before"),
@@ -295,6 +296,12 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
         if let Some(trouble) = &kubernetes.trouble {
             println!("  {trouble}");
         }
+    }
+    for device in usb::in_linux(&status.usb) {
+        println!(
+            "{} is in Linux, and hideCore does not go to sleep meanwhile.",
+            usb::name(device)
+        );
     }
     if status.kvm_refuses {
         println!("{}", kvm::REFUSED);

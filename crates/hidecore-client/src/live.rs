@@ -33,6 +33,7 @@ use hidecore_core::model::{EngineState, Https, LostPort};
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_core::room::RoomLeft;
+use hidecore_core::usb::Usb;
 use serde_json::{Value, json};
 
 use crate::activity::{self, Looker, Looking, Sample, Stop};
@@ -56,6 +57,7 @@ use crate::remote::{Address, Answer, State as Connection};
 use crate::remote::{Ending, Place as Folder, Remote};
 use crate::shell;
 use crate::time::Time;
+use crate::usb;
 
 /// How long to wait before connecting again, at first and at most.
 const RETRY: (Duration, Duration) = (Duration::from_millis(200), Duration::from_secs(3));
@@ -211,6 +213,8 @@ pub struct Snapshot {
     pub compacting: bool,
     /// Whether Kubernetes is on, and how it goes.
     pub kubernetes: Kubernetes,
+    /// What is plugged into this computer, for Linux.
+    pub usb: Usb,
     /// What this computer does not let the engine have, as [`Status`] has it.
     pub lacking: Arc<Vec<String>>,
     /// What runs in the cluster, while [`Live::watch_cluster`] says that somebody looks.
@@ -290,6 +294,10 @@ pub enum Action {
     TurnOffKubernetes,
     /// The same, and deletes the cluster.
     DeleteKubernetes,
+    /// Whether this computer's serial ports can go to Linux at all.
+    WantUsb(bool),
+    /// Gives the one with this ID to Linux, or takes it back.
+    GiveDevice(String, bool),
     /// Deletes this very pod, and none that has its name by now.
     DeletePod {
         namespace: String,
@@ -331,6 +339,8 @@ impl Action {
             | Self::DeleteComputer(_)
             | Self::TurnOffKubernetes
             | Self::DeleteKubernetes
+            | Self::WantUsb(_)
+            | Self::GiveDevice(..)
             | Self::DeletePod { .. } => false,
         }
     }
@@ -1054,6 +1064,7 @@ impl Shared {
                             || snapshot.config != status.config
                             || snapshot.compacting != status.compacting
                             || snapshot.kubernetes != status.kubernetes
+                            || snapshot.usb != status.usb
                             || *snapshot.lacking != status.lacking
                             || *snapshot.machines != status.machines
                             || *snapshot.computers != status.computers;
@@ -1067,6 +1078,7 @@ impl Shared {
                         snapshot.config = status.config;
                         snapshot.compacting = status.compacting;
                         snapshot.kubernetes = status.kubernetes;
+                        snapshot.usb = status.usb;
                         snapshot.lacking = Arc::new(status.lacking);
                         changed
                     });
@@ -1671,6 +1683,10 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         Action::DeleteComputer(name) => return machine(&|client| computers::delete(client, name)),
         Action::TurnOffKubernetes => return machine(&kubernetes::turn_off),
         Action::DeleteKubernetes => return machine(&kubernetes::delete),
+        Action::WantUsb(on) => return machine(&|client| usb::want(client, *on)),
+        Action::GiveDevice(id, given) => {
+            return machine(&|client| usb::give(client, id, *given));
+        }
         Action::DeletePod {
             namespace,
             name,
@@ -1700,6 +1716,8 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         | Action::DeleteComputer(_)
         | Action::TurnOffKubernetes
         | Action::DeleteKubernetes
+        | Action::WantUsb(_)
+        | Action::GiveDevice(..)
         | Action::DeletePod { .. } => {
             unreachable!("done above")
         }

@@ -29,6 +29,7 @@ impl MadeUp {
             maker: "hideCore".to_owned(),
             name: "Made-up serial port".to_owned(),
             serial: format!("{self:?}").to_lowercase(),
+            interface: 0,
         }
     }
 }

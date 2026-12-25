@@ -27,6 +27,7 @@ use crate::engine::{Backend, Engine};
 use crate::host::HOST;
 use crate::machines;
 use crate::ports;
+use crate::usb::Ports;
 
 /// Who listens for the API, and at which port.
 type Listening = Option<(u16, JoinHandle<()>)>;
@@ -52,6 +53,8 @@ pub struct Here {
     port: Option<u16>,
     /// What runs in it, for who looks.
     pub cluster: Arc<Cluster>,
+    /// What of this computer's is plugged in and goes to Linux.
+    pub usb: Arc<Ports>,
     /// Turning on and off go one after the other. What is in it listens for the API.
     turn: Mutex<Listening>,
     /// How often it was to be off: turning on takes minutes, and ends at the next one.
@@ -59,12 +62,13 @@ pub struct Here {
 }
 
 impl Here {
-    pub fn new(paths: Paths, port: Option<u16>) -> Self {
+    pub fn new(paths: Paths, port: Option<u16>, usb: Arc<Ports>) -> Self {
         Self {
             kubeconfig: kubeconfig::usual(&paths.expand("~")),
             paths,
             port,
             cluster: Arc::default(),
+            usb,
             turn: Mutex::default(),
             offs: watch::Sender::default(),
         }
@@ -425,7 +429,9 @@ mod tests {
     }
 
     fn here(home: &Path, port: u16) -> Here {
-        Here::new(Paths::for_home(home), Some(port))
+        let paths = Paths::for_home(home);
+        let usb = Arc::new(Ports::new(paths.clone(), Default::default()));
+        Here::new(paths, Some(port), usb)
     }
 
     fn text(file: &Path) -> String {

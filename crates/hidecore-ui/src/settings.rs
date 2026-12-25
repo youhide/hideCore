@@ -39,6 +39,7 @@ mod compact;
 mod computers;
 mod docker;
 mod kubernetes;
+mod usb;
 
 use compact::Compact;
 use computers::Adding;
@@ -1508,6 +1509,7 @@ impl Render for Settings {
                     ),
                     ("Docker", self.docker(cx)),
                     ("Kubernetes", self.kubernetes_rows(cx)),
+                    ("Devices", self.usb_rows(cx)),
                     ("Other computers", self.computers(cx)),
                     ("When idle", self.idle(&config, cx)),
                     ("Network", {

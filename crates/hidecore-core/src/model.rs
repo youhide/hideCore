@@ -10,6 +10,7 @@ use crate::guest::Protocol;
 use crate::kubernetes::Kubernetes;
 use crate::machine::Machine;
 use crate::room::RoomLeft;
+use crate::usb::Usb;
 
 /// Where the engine host (the VM on macOS) is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +112,8 @@ pub struct Status {
     pub vm: Option<VmUsage>,
     #[serde(default)]
     pub kubernetes: Kubernetes,
+    #[serde(default)]
+    pub usb: Usb,
 }
 
 /// The certificates that were added to this computer, and that the engine has too.
