@@ -345,7 +345,6 @@ pub async fn delete<B: Backend>(engine: &Arc<Engine<B>>, here: &Here) -> io::Res
     // It is on the engine's disk.
     engine.machine().await?;
     off(engine, here, &mut turn, HostMessage::DeleteKubernetes).await?;
-    #[cfg(unix)]
     hidecore_client::terminal::withdraw_kubectl(&here.paths.data_dir)?;
     remove_file(&room_file(&here.paths))
 }

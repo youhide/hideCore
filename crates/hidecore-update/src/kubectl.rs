@@ -36,7 +36,7 @@ pub fn offer(data_dir: &Path, home: &Path, tell: &mut dyn FnMut(u64, u64)) -> io
 }
 
 fn fetch(package: &Package, data_dir: &Path, tell: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
-    let file = terminal::folder(data_dir).join("kubectl");
+    let file = terminal::kubectl(data_dir);
     if file.exists() && checksum(&file)? == package.sha256 {
         return Ok(());
     }
@@ -53,9 +53,19 @@ fn fetch(package: &Package, data_dir: &Path, tell: &mut dyn FnMut(u64, u64)) -> 
         &mut |done| tell(done, total),
     )
     .and_then(|()| {
+        #[cfg(unix)]
         fs::set_permissions(&new, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
         flush(&new)?;
-        fs::rename(&new, &file)
+        // An old one may run.
+        #[cfg(windows)]
+        fs::rename(&file, file.with_extension("old")).or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound => Ok(()),
+            _ => Err(error),
+        })?;
+        fs::rename(&new, &file)?;
+        // One that runs stays until the cluster goes.
+        let _ = fs::remove_file(file.with_extension("old"));
+        Ok(())
     });
     if fetched.is_err() {
         let _ = fs::remove_file(&new);
@@ -74,7 +84,7 @@ mod tests {
     fn only_the_one_that_is_known_is_kept() {
         let server = Server::start();
         let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("bin/kubectl");
+        let file = terminal::kubectl(folder.path());
         let program = b"a program".to_vec();
         let hash = Sha256::digest(&program);
         let package = Package {

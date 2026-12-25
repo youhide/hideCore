@@ -300,7 +300,12 @@ hideCore's folder.
   with our key in it. Written by us instead: our three entries only, the file checked before and after,
   0600, and not touched when it cannot be read. Renewed at each start: the certificate lasts a year.
 - **`kubectl`** is fetched if the user's terminals find none: some 60 MB from `dl.k8s.io`, by its SHA-256,
-  into hideCore's own folder. Too much to put in the app for those who never ask.
+  into hideCore's own folder. Too much to put in the app for those who never ask. It goes with the cluster.
+  On Windows it is beside `hidecore.exe` in the installed app: that folder is at the end of the user's `PATH`
+  already ([ADR 0030](0030-docker-commands-go-to-hidecore.md)), which so has no new entry, and another `kubectl` in it
+  comes first. The app's removal takes it along, also where the cluster stays: an app that is installed
+  later fetches it when Kubernetes is turned on again. One that runs cannot be deleted on Windows: it is
+  renamed, and deleted the next time. Its tests ran on Wine; no Windows has tried it yet.
 
 ### 12. What the app shows
 

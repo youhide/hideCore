@@ -290,7 +290,6 @@ pub fn room_file(paths: &Paths) -> PathBuf {
 /// Forgets a cluster whose disk is gone: Kubernetes is off, as at first.
 pub fn forget(paths: &Paths) -> io::Result<()> {
     remove_file(&room_file(paths))?;
-    #[cfg(unix)]
     crate::terminal::withdraw_kubectl(&paths.data_dir)?;
     // One that cannot be read is told of at the next start.
     if config::check(paths).is_ok_and(|(config, _)| config.kubernetes.enabled) {

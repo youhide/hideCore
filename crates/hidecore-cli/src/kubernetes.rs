@@ -74,7 +74,6 @@ pub fn run(command: KubernetesCommand, paths: &Paths) -> io::Result<()> {
             let on = kubernetes::turn_on(&mut client, |progress| line.show(&progress));
             line.end();
             on?;
-            #[cfg(unix)]
             offer_kubectl(paths);
             // The other connection was the turning on's.
             say(&kubernetes::look(&mut connect(paths)?)?);
@@ -120,9 +119,8 @@ pub fn run(command: KubernetesCommand, paths: &Paths) -> io::Result<()> {
 }
 
 /// Fetches `kubectl` if the user has none. The cluster is on without it.
-#[cfg(unix)]
 fn offer_kubectl(paths: &Paths) {
-    use hidecore_client::terminal::{Found, folder};
+    use hidecore_client::terminal::{self, Found};
     use hidecore_core::machine::Progress;
 
     let mut line = Line::default();
@@ -137,7 +135,7 @@ fn offer_kubectl(paths: &Paths) {
         line.show(&Progress::Bytes { done, total });
     });
     line.end();
-    let ours = folder(&paths.data_dir).join("kubectl");
+    let ours = terminal::kubectl(&paths.data_dir);
     match found {
         Ok(Found::Ours { new: true }) => {
             println!("Terminals that you open from now on have kubectl.");

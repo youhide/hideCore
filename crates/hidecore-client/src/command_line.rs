@@ -79,7 +79,7 @@ fn own_folder() -> Option<PathBuf> {
 }
 
 /// As the installer puts them: this program in `bin`, Docker's in `docker\\bin`.
-fn in_app(program: &Path) -> Option<PathBuf> {
+pub(crate) fn in_app(program: &Path) -> Option<PathBuf> {
     let folder = program.parent()?.parent()?.join("docker").join("bin");
     folder.is_dir().then_some(folder)
 }
