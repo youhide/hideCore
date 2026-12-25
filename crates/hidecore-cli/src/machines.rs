@@ -1,6 +1,7 @@
 //! `hidecore machine` and `hidecore shell`.
 
 use std::io::{self, IsTerminal, Write};
+use std::num::NonZero;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -167,7 +168,8 @@ pub enum What {
 /// Takes one choice as the command line has it.
 /// Makes a whole computer with hideOS, and opens its window.
 fn create_computer(client: &mut Client, paths: &Paths, name: &str) -> io::Result<()> {
-    let choices = computers::choices(hidecore_platform::detect().cpus);
+    let cpus = std::thread::available_parallelism().map_or(1, NonZero::get);
+    let choices = computers::choices(cpus);
     let new = computers::new(name, choices)?;
     println!("{}", computers::takes(new.kept.choices.memory));
     let mut line = Line::default();
