@@ -111,6 +111,7 @@ pub enum Part {
     Containers,
     Machines,
     Engine,
+    Kubernetes,
     Linux,
     Copies,
     Spare,
@@ -122,6 +123,7 @@ impl Part {
             Self::Containers => "Containers",
             Self::Machines => "Machines",
             Self::Engine => "Docker",
+            Self::Kubernetes => "Kubernetes",
             Self::Linux => "Linux",
             Self::Copies => "Copies of files",
             Self::Spare => "Not in use",
@@ -132,6 +134,7 @@ impl Part {
         match self {
             Self::Containers | Self::Machines => "What they hold while they run",
             Self::Engine => "The engine, and builds that run",
+            Self::Kubernetes => "What runs the cluster, without its pods",
             Self::Linux => "The system itself",
             Self::Copies => "Dropped when memory is short",
             Self::Spare => "Used before, kept until the VM stops",
@@ -216,6 +219,7 @@ pub fn parts(inside: &Inside, vm: Option<u64>) -> Vec<(Part, u64)> {
         (Part::Containers, inside.containers.memory),
         (Part::Machines, machines),
         (Part::Engine, inside.engine.memory),
+        (Part::Kubernetes, inside.kubernetes.memory),
         (Part::Linux, inside.linux()),
         (Part::Copies, inside.cache),
         (Part::Spare, spare),
@@ -542,6 +546,7 @@ mod tests {
                 cache: 100,
                 containers: cost(0, 0),
                 engine: cost(120, cpu),
+                kubernetes: cost(40, 0),
                 machines: [("dev".to_owned(), cost(80, cpu / 2))].into(),
             }),
         };
@@ -556,7 +561,8 @@ mod tests {
         let expected = [
             (Part::Machines, 80),
             (Part::Engine, 120),
-            (Part::Linux, 100),
+            (Part::Kubernetes, 40),
+            (Part::Linux, 60),
             (Part::Copies, 100),
             (Part::Spare, 300),
         ];

@@ -320,7 +320,8 @@ hideCore's folder.
 - **What is Kubernetes' own is only looked at:** the pods and services of `kube-system`, `kube-public` and
   `kube-node-lease`, and the service `kubernetes`.
 - **Pods' containers are not in Containers, Projects or the menu bar's item.** Activity has one line for each
-  pod, with what its containers use together. On another computer (ADR 0039), where there are no pages for
+  pod, with what its containers use together, they count among the containers, and what runs the cluster is a
+  part of its own under "Where the memory goes". On another computer (ADR 0039), where there are no pages for
   pods, they are containers as any other.
 - **A service says how to reach it:** the `kubectl port-forward` for each of its TCP ports, ready to copy,
   until its ports are on this computer.
@@ -328,6 +329,13 @@ hideCore's folder.
 Tried on Linux with the app, the daemon's own code and a real k3s 1.37.4 on a Docker beside them: the lists
 as pods came, failed, ended and were made anew, the logs of a pod with two containers, a shell, deleting a
 pod, off and on. The engine was a stand-in there, so its steps were not k3s's own.
+
+Then whole, on a Fedora 45 in an emulated computer, with the real engine: on from Settings with the
+administrator's step (allowed by a rule, so nobody typed a password), the restart, the downloads, pods and
+a service, the `port-forward` line that the page gives, off with the cluster deleted, by keyboard but for the last
+button, and the administrator's files taken back. On two emulated processors k3s was too slow for its own
+deadlines and did not come up in 12 minutes; on four it was on in 3 minutes and 20 seconds. Neither says anything of
+a real computer. Not tried: a Mac, Windows, and the password's own window.
 
 ## What is proposed, and was not tried
 
