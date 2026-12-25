@@ -158,6 +158,24 @@ If you said no, allow it in System Settings, Privacy & Security, Files and Folde
 Its image is for another processor, and your Linux is older than 6.7. One package helps: see
 [images for another processor](processors.md).
 
+## A script is there, and "no such file or directory"
+
+`exec /run.sh: no such file or directory` for a file that is there: it has Windows' line endings, and Linux
+takes their extra character for a part of the name `sh`. Git for Windows puts them in when it checks a project out. For the
+same reason `git status` in a container may say that every file has changed. This line in the project's
+`.gitattributes` keeps Linux' endings on every computer:
+
+```text
+* text=auto eol=lf
+```
+
+Then check the project out again, on Windows. This throws away what you have not committed, so commit first:
+
+```powershell
+git rm --cached -r . -q
+git reset --hard
+```
+
 ## A mounted folder is empty, or not found
 
 - The folder may not be [shared](files.md#which-folders-can-be-mounted). Add it in Settings. On Windows only your user
