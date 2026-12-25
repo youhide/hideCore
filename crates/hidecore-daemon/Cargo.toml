@@ -19,6 +19,7 @@ hidecore-core.workspace = true
 hidecore-platform.workspace = true
 hidecore-session.workspace = true
 hidecore-stream.workspace = true
+hidecore-usb.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }

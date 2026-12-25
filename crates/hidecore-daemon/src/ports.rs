@@ -30,7 +30,7 @@ use hidecore_core::guest::{
 };
 use hidecore_core::machine::Machine;
 use hidecore_core::model::{EngineState, Lost, LostPort};
-use hidecore_core::protocol::encode;
+use hidecore_core::protocol::{FrameDecoder, encode};
 use socket2::{Domain, Socket, Type};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -509,6 +509,36 @@ pub async fn carry<B: Backend>(
         .write_all(&encode(&target).map_err(io::Error::other)?)
         .await?;
     finished(hidecore_stream::relay(with_early(early, client), guest).await)
+}
+
+/// Asks the agent for a stream of which it says first whether there is one. The guest's end of a
+/// tunnel ([`hidecore_stream`]), or why not.
+pub async fn ask_for(
+    mut guest: impl AsyncRead + AsyncWrite + Unpin,
+    target: StreamTarget,
+) -> io::Result<Result<impl AsyncRead + AsyncWrite + Unpin, String>> {
+    guest
+        .write_all(&encode(&target).map_err(io::Error::other)?)
+        .await?;
+    let mut decoder = FrameDecoder::new();
+    let mut buffer = [0; 4096];
+    let answer = loop {
+        if let Some(answer) = decoder.next_message().map_err(io::Error::other)? {
+            break answer;
+        }
+        match guest.read(&mut buffer).await? {
+            0 => {
+                break AgentMessage::Error {
+                    message: "hideCore stopped".into(),
+                };
+            }
+            read => decoder.push(&buffer[..read]),
+        }
+    };
+    Ok(match answer {
+        AgentMessage::Error { message } => Err(message),
+        _ => Ok(with_early(decoder.into_remaining(), guest)),
+    })
 }
 
 /// A stream with bytes put back that were read from it.

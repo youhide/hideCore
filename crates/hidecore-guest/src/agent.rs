@@ -34,7 +34,7 @@ use crate::machine::jobs::Asker;
 use crate::machine::{self, All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
 use crate::{
-    binfmt, costs, environment, events, hold, init, limits, network, ports, replaced, trust,
+    binfmt, costs, environment, events, hold, init, limits, network, ports, replaced, trust, usb,
 };
 
 /// How long a connection to the cluster's API waits for one that is starting.
@@ -368,6 +368,27 @@ async fn forward(
             let tcp = tokio::net::TcpStream::connect(("127.0.0.1", API_PORT)).await?;
             tcp.set_nodelay(true)?;
             hidecore_stream::relay(tcp, early_first(early, stream)).await?;
+        }
+        StreamTarget::UsbSerial { speed, name } => {
+            let attached = tokio::task::spawn_blocking(move || usb::attach(speed, &name))
+                .await
+                .map_err(std::io::Error::other)?;
+            let answer = match &attached {
+                Ok(_) => AgentMessage::Done,
+                Err(error) => AgentMessage::Error {
+                    message: error.to_string(),
+                },
+            };
+            let frame = encode(&answer).map_err(std::io::Error::other)?;
+            AsyncWriteExt::write_all(&mut stream, &frame).await?;
+            AsyncWriteExt::flush(&mut stream).await?;
+            if let Ok((device, ours)) = attached {
+                // Whichever ends first: the kernel lets go of the device as our end is closed.
+                tokio::select! {
+                    ended = hidecore_stream::relay(ours, early_first(early, stream)) => ended?,
+                    error = device.keep_name() => return Err(error),
+                }
+            }
         }
     }
     Ok(())

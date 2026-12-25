@@ -606,3 +606,24 @@ fn made_up_ports_go_by_their_names() {
     }
     assert!("Echo ".parse::<MadeUp>().is_err());
 }
+
+#[test]
+fn it_is_named_as_linux_names_such_adapters() {
+    let link = |maker: &str, name: &str, serial: &str| {
+        let identity = Identity {
+            vendor: 1,
+            product: 2,
+            maker: maker.to_owned(),
+            name: name.to_owned(),
+            serial: serial.to_owned(),
+        };
+        identity.link()
+    };
+    let arduino = link("Arduino (www.arduino.cc)", "0043", "7543");
+    assert_eq!(arduino, "usb-Arduino__www.arduino.cc__0043_7543-if00");
+    assert_eq!(
+        link(" FTDI ", "FT232R  USB UART", "A5/../0"),
+        "usb-FTDI_FT232R_USB_UART_A5_.._0-if00"
+    );
+    assert_eq!(link("Maker", "", ""), "usb-Maker-if00");
+}
