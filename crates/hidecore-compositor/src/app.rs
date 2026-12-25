@@ -1,8 +1,6 @@
 //! The state of it all, and what programs ask of it.
 
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use hidecore_desktop::picture::{self, PIXEL};
@@ -50,6 +48,7 @@ use smithay::{
     delegate_seat, delegate_xdg_decoration, delegate_xdg_shell,
 };
 
+use crate::limits::{OWN_WINDOWS, Room, Taken, throw_out};
 use crate::surface;
 use crate::window::{self, Window};
 use crate::xkb;
@@ -75,32 +74,28 @@ pub struct App {
     waiting: Vec<WlCallback>,
     pub tick: Option<Instant>,
     started: Instant,
-    /// Programs that are connected.
-    pub programs: Arc<AtomicUsize>,
+    room: Room,
 }
 
 /// What is kept of each program.
 pub struct Program {
     machine: Option<String>,
     state: CompositorClientState,
-    programs: Arc<AtomicUsize>,
+    pub taken: Taken,
 }
 
 impl Program {
-    pub fn new(machine: Option<String>, programs: &Arc<AtomicUsize>) -> Self {
-        programs.fetch_add(1, Ordering::Relaxed);
+    pub fn new(machine: Option<String>) -> Self {
         Self {
             machine,
             state: CompositorClientState::default(),
-            programs: programs.clone(),
+            taken: Taken::default(),
         }
     }
 }
 
-impl Drop for Program {
-    fn drop(&mut self) {
-        self.programs.fetch_sub(1, Ordering::Relaxed);
-    }
+pub fn program(client: &Client) -> &Program {
+    client.get_data().expect("each is made with one")
 }
 
 impl ClientData for Program {
@@ -110,7 +105,7 @@ impl ClientData for Program {
 
 impl App {
     /// `layouts` is the folder that `XKB_CONFIG_ROOT` names.
-    pub fn new(display: &DisplayHandle, layouts: &Path) -> Result<Self, String> {
+    pub fn new(display: &DisplayHandle, layouts: &Path, room: Room) -> Result<Self, String> {
         let failed = |error: &dyn std::fmt::Display| format!("the keyboard: {error}");
         xkb::write_empty(layouts).map_err(|error| failed(&error))?;
         let mut seats = SeatState::new();
@@ -151,7 +146,7 @@ impl App {
             waiting: Vec::new(),
             tick: None,
             started: Instant::now(),
-            programs: Arc::default(),
+            room,
         })
     }
 
@@ -278,6 +273,7 @@ impl App {
         window.wishes.clear();
         window.layout = window::Layout::default();
         window.is_ready = false;
+        window.share = None;
         window.facts.window = self.last + 1;
         if known {
             self.gone.push(number);
@@ -465,8 +461,7 @@ impl CompositorHandler for App {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        let program = client.get_data::<Program>();
-        &program.expect("each is made with one").state
+        &program(client).state
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -474,7 +469,15 @@ impl CompositorHandler for App {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
-        let news = surface::read(&root);
+        let Some(client) = surface.client() else {
+            return;
+        };
+        let taken = &program(&client).taken;
+        const FULL: &str = "no room for its pictures";
+        let Some(news) = surface::read(&root, taken, &self.room) else {
+            throw_out(&client, &self.display, FULL);
+            return;
+        };
         if matches!(&self.cursor, CursorImageStatus::Surface(cursor) if *cursor == root) {
             self.draw_on_later(news.callbacks);
             if !news.drawn.is_empty() {
@@ -507,6 +510,16 @@ impl CompositorHandler for App {
         let layout = window::layout(&root, geometry);
         let window = &mut self.windows[position];
         let was_shown = window.is_shown();
+        if (layout.width, layout.height) != (window.layout.width, window.layout.height) {
+            let long = |side: i32| usize::try_from(side).unwrap_or(0);
+            window.share = None;
+            window.share =
+                taken.picture(long(layout.width) * long(layout.height) * PIXEL, &self.room);
+            if window.share.is_none() {
+                throw_out(&client, &self.display, FULL);
+                return;
+            }
+        }
         window.commit(layout, &news.drawn);
         window.callbacks.extend(news.callbacks);
         if !window.is_shown() {
@@ -516,6 +529,19 @@ impl CompositorHandler for App {
                 toplevel.reset_initial_configure_sent();
                 self.end(position);
             }
+        }
+    }
+
+    fn new_surface(&mut self, surface: &WlSurface) {
+        let Some(client) = surface.client() else {
+            return;
+        };
+        match program(&client).taken.surface() {
+            // It goes with the surface.
+            Some(share) => with_states(surface, |data| {
+                data.data_map.insert_if_missing_threadsafe(|| share);
+            }),
+            None => throw_out(&client, &self.display, "too many surfaces"),
         }
     }
 
@@ -550,11 +576,13 @@ impl XdgShellHandler for App {
     }
 
     fn new_toplevel(&mut self, toplevel: ToplevelSurface) {
-        if self.windows.len() >= WINDOWS {
+        let client = toplevel.wl_surface().client();
+        let own = self.windows.iter();
+        let own = own.filter(|window| window.surface().client() == client);
+        if self.windows.len() >= WINDOWS || own.count() >= OWN_WINDOWS {
             toplevel.send_close();
             return;
         }
-        let client = toplevel.wl_surface().client();
         let program = client.as_ref().and_then(Client::get_data::<Program>);
         self.last += 1;
         let facts = Facts {

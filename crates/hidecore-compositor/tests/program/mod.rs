@@ -133,6 +133,13 @@ impl Program {
         own
     }
 
+    /// One that nothing is asked of.
+    pub fn toplevel(&self) -> xdg_toplevel::XdgToplevel {
+        let shell = self.heard.shell.as_ref().unwrap();
+        let shell = shell.get_xdg_surface(&self.surface(), &self.handle, ());
+        shell.get_toplevel(&self.handle, ())
+    }
+
     pub fn ack(&mut self, own: &Own) {
         for serial in self.heard.asked.drain(..) {
             own.shell.ack_configure(serial);
@@ -255,10 +262,25 @@ macro_rules! hears {
 }
 
 hears!(wl_callback::WlCallback, wl_callback::Event::Done { .. }, heard => heard.frames += 1);
-hears!(wl_buffer::WlBuffer, wl_buffer::Event::Release, heard => heard.released += 1);
 hears!(xdg_surface::XdgSurface, xdg_surface::Event::Configure { serial }, heard => heard.asked.push(serial));
 hears!(xdg_popup::XdgPopup, xdg_popup::Event::PopupDone, heard => heard.popup_is_done = true);
 hears!(wl_surface::WlSurface, wl_surface::Event::PreferredBufferScale { factor }, heard => heard.scale = factor);
+
+impl Dispatch<wl_buffer::WlBuffer, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        buffer: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            heard.released += 1;
+            buffer.destroy();
+        }
+    }
+}
 
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Heard {
     fn event(

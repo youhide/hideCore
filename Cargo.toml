@@ -122,6 +122,11 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# It says that no size is negative, and has them from programs that may say so: a release has no
+# such check, and our tests are for what a release does.
+[profile.dev.package.smithay]
+debug-assertions = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
