@@ -37,9 +37,26 @@ pub enum KubernetesCommand {
     },
     /// Whether it is on, and how to reach it.
     Status,
+    /// Has this computer let the engine have it, which may ask for the password. Turning it on
+    /// does the same: this is for the app, which asks the user itself.
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    Allow {
+        /// Do not ask before the engine starts again.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Takes that back once the cluster is gone.
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    TakeBack,
 }
 
 pub fn run(command: KubernetesCommand, paths: &Paths) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if let KubernetesCommand::TakeBack = command {
+        return crate::service::take_back_from_root();
+    }
     let mut client = connect(paths)?;
     let now = kubernetes::look(&mut client)?;
     match command {
@@ -80,6 +97,14 @@ pub fn run(command: KubernetesCommand, paths: &Paths) -> io::Result<()> {
             kubernetes::turn_off(&mut client)?;
             println!("Kubernetes is off.");
         }
+        #[cfg(target_os = "linux")]
+        KubernetesCommand::Allow { yes } => {
+            if !crate::service::allow_kubernetes(&mut client, paths, yes)? {
+                println!("Nothing changed.");
+            }
+        }
+        #[cfg(target_os = "linux")]
+        KubernetesCommand::TakeBack => unreachable!("done above"),
         KubernetesCommand::Status => {
             say(&now);
             if let Some(room) = kubernetes::room(&mut client)? {

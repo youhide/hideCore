@@ -43,6 +43,7 @@ mod new_project;
 mod new_volume;
 mod pane;
 mod placement;
+mod pods;
 mod project_forms;
 mod projects;
 mod prompt;
@@ -50,6 +51,7 @@ mod quit;
 mod remembered;
 mod rename;
 mod scroll_bar;
+mod services;
 mod settings;
 mod shown;
 mod sidebar;
@@ -278,13 +280,14 @@ fn in_front(cx: &mut App, act: fn(&mut Window)) {
 }
 
 /// The menu bar, which names what the sidebar does next.
-fn set_menus(sidebar_shows: bool, cx: &mut App) {
+fn set_menus(sidebar_shows: bool, has_cluster: bool, cx: &mut App) {
     let sidebar = if sidebar_shows {
         "Hide Sidebar"
     } else {
         "Show Sidebar"
     };
     let sections = window::Section::numbered()
+        .filter(|(_, section)| has_cluster || !section.is_of_the_cluster())
         .map(|(at, section)| MenuItem::action(section.title(), ShowSection(at)));
     cx.set_menus([
         Menu::new("hideCore").items([

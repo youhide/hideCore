@@ -17,7 +17,7 @@ use hidecore_core::disk::{self, DiskUse};
 use hidecore_core::machine::Progress;
 
 use super::Settings;
-use crate::daemon;
+use crate::daemon::ended as sentence;
 use crate::form::switch;
 use crate::icons::Icon;
 use crate::pane::group;
@@ -233,7 +233,7 @@ impl Compact {
     fn tell(&self, cx: &mut Context<Self>) {
         let ends_with_the_app = self.can_cancel();
         self.store.update(cx, |store, cx| {
-            store.gives_space_back(ends_with_the_app, cx)
+            store.ends_with_the_app("Giving space back to Windows", ends_with_the_app, cx)
         });
         cx.notify();
     }
@@ -367,20 +367,10 @@ impl Compact {
 }
 
 /// A step's title, after something else.
-fn lower(title: &str) -> String {
+pub(super) fn lower(title: &str) -> String {
     let mut letters = title.chars();
     let first = letters.next().map(|first| first.to_lowercase().to_string());
     first.unwrap_or_default() + letters.as_str()
-}
-
-/// An error as a text of its own.
-fn sentence(error: &str) -> String {
-    let text = daemon::sentence(error);
-    if text.ends_with(['.', '!', '?']) {
-        text
-    } else {
-        text + "."
-    }
 }
 
 impl Render for Compact {
@@ -514,7 +504,7 @@ impl Settings {
 
     /// Puts the page about it over the settings.
     pub(super) fn show_compact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.compacts = true;
+        self.over = Some(super::Over::Compact);
         self.compact.update(cx, |page, cx| page.focus(window, cx));
         cx.notify();
     }

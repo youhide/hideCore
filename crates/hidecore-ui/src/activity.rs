@@ -94,6 +94,8 @@ impl Measure {
 enum What {
     /// By ID.
     Container(String),
+    /// All of its containers, by its ID.
+    Pod(String),
     /// By name.
     Machine(String),
 }
@@ -103,6 +105,7 @@ impl What {
     fn show(&self) -> ListEvent {
         match self {
             Self::Container(id) => ListEvent::Container(id.clone()),
+            Self::Pod(id) => ListEvent::Pod(id.clone()),
             Self::Machine(name) => ListEvent::Machine(name.clone()),
         }
     }
@@ -297,9 +300,16 @@ impl Activity {
             return;
         }
         let snapshot = self.store.read(cx).snapshot();
+        let pods = activity::pods(snapshot, &self.sample.loads).into_iter();
+        let pods = pods
+            .filter(|pod| show::finds(&self.filter, std::slice::from_ref(&pod.name)))
+            .map(|pod| Row {
+                what: What::Pod(pod.id),
+                name: pod.name,
+                load: pod.load,
+            });
         let containers = snapshot
-            .containers
-            .iter()
+            .own()
             .filter(|container| container.state.is_up())
             .filter(|container| {
                 show::finds(
@@ -326,7 +336,7 @@ impl Activity {
                     ..Load::default()
                 }),
             });
-        let mut rows: Vec<_> = containers.chain(machines).collect();
+        let mut rows: Vec<_> = containers.chain(pods).chain(machines).collect();
         let (column, descending) = self.sort;
         // They come by name, which decides between equals.
         rows.sort_by(|one, other| {
@@ -551,6 +561,7 @@ impl Activity {
         let selected = self.selected.as_ref() == Some(&what);
         let (glyph, kind) = match what {
             What::Container(_) => (Icon::Container, "container"),
+            What::Pod(_) => (Icon::Pod, "pod"),
             What::Machine(_) => (Icon::Machine, "machine"),
         };
         let mut label = Vec::new();

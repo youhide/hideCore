@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use crate::control::Client;
 use crate::docker::Engine;
+use crate::live::Snapshot;
 use crate::model::{array, memory_held};
 use crate::time::Time;
 
@@ -47,6 +48,17 @@ pub struct Load {
     /// Bytes a second, from and to the disk.
     pub read: f64,
     pub written: f64,
+}
+
+impl Load {
+    fn add(&mut self, other: &Self) {
+        self.cpus += other.cpus;
+        self.memory += other.memory;
+        self.received += other.received;
+        self.sent += other.sent;
+        self.read += other.read;
+        self.written += other.written;
+    }
 }
 
 /// One look.
@@ -148,12 +160,7 @@ impl Sample {
     pub fn total(&self) -> Load {
         let mut total = Load::default();
         for load in self.loads.values() {
-            total.cpus += load.cpus;
-            total.memory += load.memory;
-            total.received += load.received;
-            total.sent += load.sent;
-            total.read += load.read;
-            total.written += load.written;
+            total.add(load);
         }
         // Of the same moment as the other parts.
         if let Some(inside) = &self.inside {
@@ -169,6 +176,35 @@ impl Sample {
             .as_ref()
             .map_or_else(Vec::new, |inside| parts(inside, vm))
     }
+}
+
+/// A pod that runs, with what its containers use together.
+pub struct PodLoad {
+    pub id: String,
+    pub name: String,
+    /// `None` until one of them was looked at twice.
+    pub load: Option<Load>,
+}
+
+/// The pods of this computer's cluster. Their containers are of no use one by one: one of
+/// them has the network of all.
+pub fn pods(snapshot: &Snapshot, loads: &BTreeMap<String, Load>) -> Vec<PodLoad> {
+    let mut pods: BTreeMap<&str, PodLoad> = BTreeMap::new();
+    let up = snapshot.containers.iter();
+    for container in up.filter(|one| one.state.is_up()) {
+        let Some(pod) = snapshot.pod_of(container) else {
+            continue;
+        };
+        let all = pods.entry(pod.id).or_insert_with(|| PodLoad {
+            id: pod.id.to_owned(),
+            name: pod.name.to_owned(),
+            load: None,
+        });
+        if let Some(load) = loads.get(&container.id) {
+            all.load.get_or_insert_default().add(load);
+        }
+    }
+    pods.into_values().collect()
 }
 
 /// What the VM's memory goes to. With the bytes that the VM takes of the host,

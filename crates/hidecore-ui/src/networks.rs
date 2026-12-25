@@ -101,7 +101,8 @@ impl Kind for Networks {
             let offers = containers.into_iter().map(|one| Extra::Item(offer(one)));
             offers.collect::<Vec<_>>()
         };
-        let all = snapshot.containers.iter();
+        // Kubernetes sees to the networks of pods.
+        let all = snapshot.own();
         let (inside, outside): (Vec<_>, Vec<_>) = all.partition(is_in);
         let others = outside.into_iter().filter(|one| !is_alone(one)).collect();
         let connect = of(others, &|one| {

@@ -8,8 +8,9 @@ use std::fmt;
 use hidecore_core::computer::{self, Computer};
 use hidecore_core::domains::{self, Place, Route, Site};
 use hidecore_core::guest::Protocol;
+use hidecore_core::kubernetes::State;
 use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
-use hidecore_core::model::{Certificates, Https, Lost, LostPort};
+use hidecore_core::model::{Certificates, EngineState, Https, Lost, LostPort};
 use jiff::{Timestamp, ZonedDateTime};
 
 pub use crate::answer::marked;
@@ -260,12 +261,17 @@ pub fn published(container: &Container, lost_ports: &[LostPort]) -> String {
 /// What stops with the VM: `web, db and a build`. `None` when nothing runs.
 pub fn what_stops(snapshot: &Snapshot) -> Option<String> {
     const NAMED: usize = 6;
-    let up = snapshot.containers.iter().filter(|one| one.state.is_up());
+    let up = snapshot.own().filter(|one| one.state.is_up());
     let mut stops: Vec<_> = up.map(|container| container.name.clone()).collect();
     stops.sort_by(|one, other| natural(one, other));
     if stops.len() > NAMED {
         let more = stops.split_off(NAMED - 1).len();
         stops.push(format!("{more} more containers"));
+    }
+    match pods_up(snapshot) {
+        0 => {}
+        1 => stops.push("a pod".to_owned()),
+        count => stops.push(format!("{count} pods")),
     }
     let machines = snapshot.machines.iter().filter(|machine| machine.running);
     stops.extend(machines.map(|machine| format!("the machine {}", machine.name)));
@@ -285,9 +291,18 @@ pub fn what_stops(snapshot: &Snapshot) -> Option<String> {
     })
 }
 
+/// How many pods of the user's run.
+pub fn pods_up(snapshot: &Snapshot) -> usize {
+    let is_up = snapshot.engine.is_some_and(EngineState::is_up);
+    if !is_up || snapshot.kubernetes.cluster.state != State::On {
+        return 0;
+    }
+    snapshot.kubernetes.cluster.pods as usize
+}
+
 /// The names of what runs, for the addresses.
 fn sites(snapshot: &Snapshot) -> Vec<Site> {
-    let up = snapshot.containers.iter().filter(|one| one.state.is_up());
+    let up = snapshot.own().filter(|one| one.state.is_up());
     let machines = snapshot.machines.iter().map(Site::from);
     up.map(Container::site).chain(machines).collect()
 }
@@ -717,7 +732,7 @@ impl<T> Used<T> {
         let by = containers
             .iter()
             .filter(|container| uses(container, &item))
-            .map(|container| container.name.clone())
+            .map(|container| container.title().to_owned())
             .collect();
         Self { item, by }
     }

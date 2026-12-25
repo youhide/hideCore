@@ -38,10 +38,12 @@ use crate::widgets::{
 mod compact;
 mod computers;
 mod docker;
+mod kubernetes;
 
 use compact::Compact;
 use computers::Adding;
 use docker::Known;
+use kubernetes::Kubernetes;
 
 const REVEAL: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
@@ -135,10 +137,18 @@ pub struct Settings {
     /// Over the settings while it is open.
     acknowledgements: Option<(Entity<Acknowledgements>, Subscription)>,
     compact: Entity<Compact>,
-    /// Whether that is over the settings.
-    compacts: bool,
+    kubernetes: Entity<Kubernetes>,
+    /// Which of those is over the settings.
+    over: Option<Over>,
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 7],
+}
+
+/// Something long that has a page of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Over {
+    Compact,
+    Kubernetes,
 }
 
 /// Whether the engine runs in a VM of hideCore's own.
@@ -162,6 +172,7 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> Self {
         let compact = cx.new(|cx| Compact::new(store.clone(), cx));
+        let kubernetes = cx.new(|cx| Kubernetes::new(store.clone(), cx));
         let mut this = Self {
             paths: Paths::current(),
             config: None,
@@ -188,14 +199,23 @@ impl Settings {
             updates,
             acknowledgements: None,
             compact: compact.clone(),
-            compacts: false,
+            kubernetes: kubernetes.clone(),
+            over: None,
             scroll: ScrollHandle::new(),
             _subscriptions: [
                 cx.observe(&compact, |_, _, cx| cx.notify()),
                 cx.subscribe(&compact, |this: &mut Self, _, _: &compact::Closed, cx| {
-                    this.compacts = false;
+                    this.over = None;
                     cx.notify();
                 }),
+                cx.observe(&kubernetes, |_, _, cx| cx.notify()),
+                cx.subscribe(
+                    &kubernetes,
+                    |this: &mut Self, _, _: &kubernetes::Closed, cx| {
+                        this.over = None;
+                        cx.notify();
+                    },
+                ),
                 cx.observe(&engines, |_, _, cx| cx.notify()),
                 cx.observe(store, |this: &mut Self, store, cx| {
                     let start = store.read(cx).start().clone();
@@ -242,25 +262,31 @@ impl Settings {
     pub fn scroll(&self, cx: &App) -> Option<ScrollHandle> {
         match &self.acknowledgements {
             Some(_) => None,
-            None if self.compacts => Some(self.compact.read(cx).scroll().clone()),
-            None => Some(self.scroll.clone()),
+            None => Some(match self.over {
+                Some(Over::Compact) => self.compact.read(cx).scroll().clone(),
+                Some(Over::Kubernetes) => self.kubernetes.read(cx).scroll().clone(),
+                None => self.scroll.clone(),
+            }),
         }
     }
 
-    /// How giving space back goes, or what came of it, while the page about it is not to be
-    /// seen: the settings are not, unless they are `open`.
+    /// How something long goes, or what came of it, while the page about it is not to be seen: the settings are not, unless they are `open`.
     pub fn away(&self, open: bool, cx: &App) -> Option<(String, Tone)> {
         if open && self.acknowledgements.is_none() {
             // The page or its row says it.
             return None;
         }
-        self.compact.read(cx).line()
+        let kubernetes = || self.kubernetes.read(cx).line();
+        self.compact.read(cx).line().or_else(kubernetes)
     }
 
     /// Shows the page about that, once the settings are open.
     pub fn show_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.acknowledgements = None;
-        self.show_compact(window, cx);
+        match self.compact.read(cx).line() {
+            Some(_) => self.show_compact(window, cx),
+            None => self.show_kubernetes(None, window, cx),
+        }
     }
 
     pub fn set_filter(&mut self, filter: &str, cx: &mut Context<Self>) {
@@ -270,14 +296,20 @@ impl Settings {
             page.update(cx, |page, cx| page.set_filter(filter, cx));
         }
         // The search is about the settings.
-        self.compacts &= filter.is_empty();
+        self.over = self.over.filter(|_| filter.is_empty());
         cx.notify();
     }
 
     /// The section was chosen in the sidebar.
     pub fn opened(&mut self, cx: &mut Context<Self>) {
         self.acknowledgements = None;
-        self.compacts = self.compact.read(cx).is_open();
+        self.over = if self.compact.read(cx).is_open() {
+            Some(Over::Compact)
+        } else {
+            let is_open = self.kubernetes.read(cx).is_open();
+            is_open.then_some(Over::Kubernetes)
+        };
+        self.kubernetes.update(cx, Kubernetes::look_at_room);
         self.compact.update(cx, Compact::forget);
         scroll_bar::to_top(&self.scroll);
         self.look_at_computers(cx);
@@ -1459,8 +1491,10 @@ impl Render for Settings {
         if let Some((page, _)) = &self.acknowledgements {
             return page.clone().into_any_element();
         }
-        if self.compacts {
-            return self.compact.clone().into_any_element();
+        match self.over {
+            Some(Over::Compact) => return self.compact.clone().into_any_element(),
+            Some(Over::Kubernetes) => return self.kubernetes.clone().into_any_element(),
+            None => {}
         }
         let colors = Colors::get(cx);
         let (notice, groups) = match self.config.clone() {
@@ -1472,6 +1506,7 @@ impl Render for Settings {
                         self.machine(&config, cx),
                     ),
                     ("Docker", self.docker(cx)),
+                    ("Kubernetes", self.kubernetes_rows(cx)),
                     ("Other computers", self.computers(cx)),
                     ("When idle", self.idle(&config, cx)),
                     ("Network", {

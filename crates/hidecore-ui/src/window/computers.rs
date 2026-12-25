@@ -73,7 +73,11 @@ impl Docker {
             Section::Volumes => &self.volumes,
             Section::Networks => &self.networks,
             Section::Builds => &self.builds,
-            Section::Machines | Section::Activity | Section::Settings => return None,
+            Section::Pods
+            | Section::Services
+            | Section::Machines
+            | Section::Activity
+            | Section::Settings => return None,
         })
     }
 
@@ -220,6 +224,8 @@ impl MainWindow {
     /// Whether the user can see the window. Another computer's connection does not stay
     /// for long when nobody does.
     pub(super) fn window_shows(&mut self, shows: bool, cx: &mut Context<Self>) {
+        self.is_seen = shows;
+        self.follow_cluster(cx);
         let Some(there) = &mut self.elsewhere else {
             return;
         };

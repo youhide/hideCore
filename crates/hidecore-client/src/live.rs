@@ -27,10 +27,11 @@ use hidecore_core::computer::{self, Computer, NewComputer, Order};
 use hidecore_core::config::Config;
 use hidecore_core::desktop::NoWindows;
 use hidecore_core::disk::{Compacted, DiskUse};
+use hidecore_core::kubernetes::{Contents, Kubernetes, Room};
 use hidecore_core::machine::{Choices, Machine, NewMachine, Progress as MachineProgress};
 use hidecore_core::model::{EngineState, Https, LostPort};
 use hidecore_core::paths::Paths;
-use hidecore_core::protocol::ClientMessage;
+use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_core::room::RoomLeft;
 use serde_json::{Value, json};
 
@@ -44,11 +45,12 @@ use crate::config;
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
 use crate::files::{self, Copied, Entry, Files, Name, Place, Shown};
+use crate::kubernetes;
 use crate::logs::{Lines, LogLine};
 use crate::machines;
 use crate::model::{
-    Condition, Container, ContainerState, Details, Image, Network, Project, Usage, Volume, array,
-    leave_projects,
+    Condition, Container, ContainerState, Details, Image, InPod, Network, Project, Usage, Volume,
+    array, leave_projects,
 };
 use crate::remote::{Address, Answer, State as Connection};
 use crate::remote::{Ending, Place as Folder, Remote};
@@ -207,6 +209,12 @@ pub struct Snapshot {
     pub config: Option<String>,
     /// The engine is away because its disk gives space back, whoever asked for that.
     pub compacting: bool,
+    /// Whether Kubernetes is on, and how it goes.
+    pub kubernetes: Kubernetes,
+    /// What this computer does not let the engine have, as [`Status`] has it.
+    pub lacking: Arc<Vec<String>>,
+    /// What runs in the cluster, while [`Live::watch_cluster`] says that somebody looks.
+    pub cluster: Arc<Contents>,
 }
 
 /// How many of each kind there are, where that is more than its list has.
@@ -221,6 +229,18 @@ pub struct All {
 impl Snapshot {
     pub fn container(&self, id: &str) -> Option<&Container> {
         self.containers.iter().find(|container| container.id == id)
+    }
+
+    /// The pod of this computer's cluster that a container is of. That of another computer
+    /// has no pages: its containers are shown as any.
+    pub fn pod_of<'a>(&self, container: &'a Container) -> Option<InPod<'a>> {
+        container.pod().filter(|_| self.far.is_none())
+    }
+
+    /// The containers that are the user's: those of pods are Kubernetes'.
+    pub fn own(&self) -> impl Iterator<Item = &Container> {
+        let all = self.containers.iter();
+        all.filter(|one| self.pod_of(one).is_none())
     }
 }
 
@@ -266,6 +286,16 @@ pub enum Action {
     OrderComputer(String, Order),
     SetComputer(String, computer::Choices),
     DeleteComputer(String),
+    /// Turns Kubernetes off. The cluster is kept.
+    TurnOffKubernetes,
+    /// The same, and deletes the cluster.
+    DeleteKubernetes,
+    /// Deletes this very pod, and none that has its name by now.
+    DeletePod {
+        namespace: String,
+        name: String,
+        id: String,
+    },
 }
 
 impl Action {
@@ -298,7 +328,10 @@ impl Action {
             | Self::ForgetSnapshot(..)
             | Self::OrderComputer(..)
             | Self::SetComputer(..)
-            | Self::DeleteComputer(_) => false,
+            | Self::DeleteComputer(_)
+            | Self::TurnOffKubernetes
+            | Self::DeleteKubernetes
+            | Self::DeletePod { .. } => false,
         }
     }
 }
@@ -325,6 +358,9 @@ struct State {
     control: Option<Stopper>,
     events: Option<Stopper>,
     builds: Option<Stopper>,
+    cluster: Option<Stopper>,
+    /// Whether somebody looks at what runs in the cluster.
+    watches_cluster: bool,
 }
 
 impl Live {
@@ -333,6 +369,7 @@ impl Live {
         shared.follow("daemon", Shared::follow_daemon);
         shared.follow("docker", Shared::follow_docker);
         shared.follow("builds", Shared::follow_builds);
+        shared.follow("cluster", Shared::follow_cluster);
         Self {
             shared,
             remote: None,
@@ -676,6 +713,41 @@ impl Live {
         }
     }
 
+    /// Whether to keep [`Snapshot::cluster`] up to date. Kubernetes is only asked while
+    /// somebody looks.
+    pub fn watch_cluster(&self, watch: bool) {
+        let mut state = self.shared.state();
+        if std::mem::replace(&mut state.watches_cluster, watch) != watch {
+            state.cluster = None;
+            self.shared.news.notify_all();
+        }
+    }
+
+    /// Turns Kubernetes on, and tells how it goes. Dropping the [`TurningOn`] gives it up.
+    pub fn turn_on_kubernetes(&self, mut on: impl FnMut(TurnOn) + Send + 'static) -> TurningOn {
+        let following = Arc::new(Mutex::new(Following::default()));
+        let control = self.shared.sockets.control.clone();
+        let asking = following.clone();
+        spawn("kubernetes", move || {
+            let result = connect_until(&control, &asking).and_then(|mut client| {
+                kubernetes::turn_on(&mut client, |progress| on(TurnOn::Going(progress)))
+            });
+            on(TurnOn::Ended(result));
+        });
+        TurningOn {
+            _stop: Copying { following },
+        }
+    }
+
+    /// Asks what the cluster takes on the disk, if there is one, on a thread of its own, then
+    /// calls `done` there. The engine is not woken for it.
+    pub fn cluster_room(&self, done: impl FnOnce(io::Result<Option<Room>>) + Send + 'static) {
+        let control = self.shared.sockets.control.clone();
+        spawn("room", move || {
+            done(connect(&control).and_then(|mut client| kubernetes::room(&mut client)));
+        });
+    }
+
     /// Asks what the engine's disk takes and holds, on a thread of its own, then calls `done`
     /// there. This wakes the engine.
     pub fn disk_use(&self, done: impl FnOnce(io::Result<DiskUse>) + Send + 'static) {
@@ -839,6 +911,7 @@ impl Drop for Live {
         state.control = None;
         state.events = None;
         state.builds = None;
+        state.cluster = None;
         self.shared.news.notify_all();
     }
 }
@@ -918,8 +991,12 @@ impl Shared {
 
     /// Waits until `ready`, or for `timeout`. False once this is closed.
     fn wait(&self, timeout: Option<Duration>, ready: impl Fn(&Snapshot) -> bool) -> bool {
+        self.wait_until(timeout, |state| ready(&state.snapshot))
+    }
+
+    fn wait_until(&self, timeout: Option<Duration>, ready: impl Fn(&State) -> bool) -> bool {
         let state = self.state();
-        let waiting = |state: &mut State| !state.closed && !ready(&state.snapshot);
+        let waiting = |state: &mut State| !state.closed && !ready(state);
         let state = match timeout {
             Some(timeout) => {
                 self.news
@@ -976,6 +1053,8 @@ impl Shared {
                             || snapshot.room != status.room
                             || snapshot.config != status.config
                             || snapshot.compacting != status.compacting
+                            || snapshot.kubernetes != status.kubernetes
+                            || *snapshot.lacking != status.lacking
                             || *snapshot.machines != status.machines
                             || *snapshot.computers != status.computers;
                         snapshot.machines = Arc::new(status.machines);
@@ -987,6 +1066,8 @@ impl Shared {
                         snapshot.room = status.room;
                         snapshot.config = status.config;
                         snapshot.compacting = status.compacting;
+                        snapshot.kubernetes = status.kubernetes;
+                        snapshot.lacking = Arc::new(status.lacking);
                         changed
                     });
                     self.set_engine(Some(status.state), status.waits);
@@ -1086,6 +1167,55 @@ impl Shared {
                 return;
             }
         }
+    }
+
+    /// Keeps what runs in the cluster up to date while somebody looks.
+    fn follow_cluster(&self) {
+        let wanted = |state: &State| state.watches_cluster && state.snapshot.engine.is_some();
+        while self.wait_until(None, wanted) {
+            let ended = self.cluster_session();
+            self.state().cluster = None;
+            // What was seen last may have gone since.
+            let problem = ended.err().map(|error| error.to_string());
+            self.see_cluster(Contents {
+                problem: problem.filter(|_| wanted(&self.state())),
+                ..Contents::default()
+            });
+            if !self.wait_until(Some(RETRY.1), |state| !wanted(state)) {
+                return;
+            }
+        }
+    }
+
+    fn cluster_session(&self) -> io::Result<()> {
+        let mut client = connect(&self.sockets.control)?;
+        {
+            let mut state = self.state();
+            if state.closed || !state.watches_cluster {
+                return Ok(());
+            }
+            state.cluster = Some(client.stopper()?);
+        }
+        let version = client.version().to_owned();
+        let mut answer = client.ask(&ClientMessage::WatchKubernetes);
+        loop {
+            match answer {
+                Ok(ServerMessage::Cluster(contents)) => self.see_cluster(contents),
+                Ok(_) => return Err(io::Error::other("an unexpected answer")),
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+                // One from before an update knows nothing of this.
+                Err(error) => return Err(Client::outdated(&version).unwrap_or(error)),
+            }
+            answer = client.next_message();
+        }
+    }
+
+    fn see_cluster(&self, contents: Contents) {
+        self.update(|snapshot| {
+            let changed = *snapshot.cluster != contents;
+            snapshot.cluster = Arc::new(contents);
+            changed
+        });
     }
 
     fn builds_session(&self) -> io::Result<()> {
@@ -1539,6 +1669,13 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
             return machine(&|client| computers::choose(client, name, choices.clone()));
         }
         Action::DeleteComputer(name) => return machine(&|client| computers::delete(client, name)),
+        Action::TurnOffKubernetes => return machine(&kubernetes::turn_off),
+        Action::DeleteKubernetes => return machine(&kubernetes::delete),
+        Action::DeletePod {
+            namespace,
+            name,
+            id,
+        } => return machine(&|client| kubernetes::delete_pod(client, namespace, name, id)),
         _ => {}
     }
     let engine = sockets.engine()?;
@@ -1560,7 +1697,10 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         | Action::ForgetSnapshot(..)
         | Action::OrderComputer(..)
         | Action::SetComputer(..)
-        | Action::DeleteComputer(_) => {
+        | Action::DeleteComputer(_)
+        | Action::TurnOffKubernetes
+        | Action::DeleteKubernetes
+        | Action::DeletePod { .. } => {
             unreachable!("done above")
         }
         Action::StartContainer(id) => container(id, "start"),
@@ -1890,6 +2030,18 @@ pub struct Making {
 pub enum Compaction {
     Going(MachineProgress),
     Ended(io::Result<Compacted>),
+}
+
+/// How turning Kubernetes on goes.
+#[derive(Debug)]
+pub enum TurnOn {
+    Going(MachineProgress),
+    Ended(io::Result<()>),
+}
+
+/// Kubernetes being turned on: see [`Live::turn_on_kubernetes`].
+pub struct TurningOn {
+    _stop: Copying,
 }
 
 /// Space being given back: see [`Live::compact`].

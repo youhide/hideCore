@@ -21,7 +21,9 @@ use bollard::Docker;
 use bollard::query_parameters::{
     InspectImageOptions, ListContainersOptions, RemoveContainerOptions, RemoveImageOptions,
 };
-use hidecore_core::kubernetes::{Cluster, Credentials, IMAGE, POD_LABEL, Room, State, VERSION};
+use hidecore_core::kubernetes::{
+    Cluster, Credentials, DOWNLOADING, IMAGE, POD_LABEL, Room, STARTING, State, UNPACKING, VERSION,
+};
 use hidecore_core::machine::Progress;
 use hidecore_guest::copy;
 use hidecore_guest::images::Images;
@@ -173,7 +175,7 @@ impl Kubernetes {
                 settings,
             });
         }
-        step(&mut tell, "Starting Kubernetes");
+        step(&mut tell, STARTING);
         let started = tokio::select! {
             started = state.wait_for(|cluster| cluster.state != State::Starting) => {
                 match &started.map_err(io::Error::other)?.state {
@@ -430,13 +432,13 @@ async fn prepare(tell: &mut impl FnMut(Progress)) -> io::Result<()> {
     if there.exists() {
         return Ok(());
     }
-    step(tell, "Downloading Kubernetes");
+    step(tell, DOWNLOADING);
     let images = Images::of(&environment::engine()?);
     images
         .pull(IMAGE, |done, total| tell(Progress::Bytes { done, total }))
         .await
         .map_err(|error| io::Error::other(format!("k3s could not be had: {error}")))?;
-    step(tell, "Unpacking it");
+    step(tell, UNPACKING);
     let files = images.open(IMAGE).await?;
     let root = files.root.try_clone()?;
     let copied = blocking(move || {

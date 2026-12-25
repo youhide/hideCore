@@ -46,6 +46,25 @@ pub trait Form: Render + EventEmitter<FormEvent> + Sized {
     }
 }
 
+/// For a page that makes nothing.
+pub struct NoForm;
+
+impl EventEmitter<FormEvent> for NoForm {}
+
+impl Form for NoForm {
+    fn new(_: Entity<Store>, _: &mut Window, _: &mut Context<Self>) -> Self {
+        Self
+    }
+
+    fn focus(&self, _: &mut Window, _: &mut Context<Self>) {}
+}
+
+impl Render for NoForm {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
 /// A form about an item, whatever is in it, for a list to have beside it.
 pub struct AnyForm {
     view: AnyView,

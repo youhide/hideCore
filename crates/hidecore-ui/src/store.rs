@@ -1,7 +1,7 @@
 //! The live picture, as GPUI entities follow it: [`Store`] notifies whoever
 //! observes it when there is news.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
 use std::sync::Mutex;
@@ -15,6 +15,7 @@ use hidecore_client::live::{Action, Far, Live, Snapshot, Sockets};
 use hidecore_client::remote::{self, Address, Answer, State, Stuck};
 use hidecore_client::shell::Place;
 use hidecore_core::disk::DiskUse;
+use hidecore_core::kubernetes::Room;
 use hidecore_core::paths::Paths;
 
 use crate::asked::Asked;
@@ -78,8 +79,8 @@ pub struct Store {
     /// Work under way, or that failed and was not dismissed, by the kind whose page
     /// shows it.
     works: Vec<(&'static str, Entity<Work>)>,
-    /// Space is being given back to Windows, and that would end with the app.
-    gives_space_back: bool,
+    /// What the settings have under way that would end with the app.
+    ends_with_the_app: BTreeSet<&'static str>,
     _news: Task<()>,
 }
 
@@ -112,7 +113,7 @@ impl Store {
             unfinished: None,
             doing: HashMap::new(),
             works: Vec::new(),
-            gives_space_back: false,
+            ends_with_the_app: BTreeSet::new(),
             _news: Self::follow_news(told, cx),
         }
     }
@@ -159,7 +160,7 @@ impl Store {
             unfinished: None,
             doing: HashMap::new(),
             works: Vec::new(),
-            gives_space_back: false,
+            ends_with_the_app: BTreeSet::new(),
             _news: Self::follow_news(told, cx),
         }
     }
@@ -246,7 +247,7 @@ impl Store {
             unfinished: None,
             doing: HashMap::new(),
             works: Vec::new(),
-            gives_space_back: false,
+            ends_with_the_app: BTreeSet::new(),
             _news: Task::ready(()),
         }
     }
@@ -436,7 +437,7 @@ impl Store {
     pub fn is_busy(&self, cx: &App) -> bool {
         let mut works = self.works.iter();
         !self.doing.is_empty()
-            || self.gives_space_back
+            || !self.ends_with_the_app.is_empty()
             || works.any(|(_, work)| !work.read(cx).is_over())
     }
 
@@ -445,16 +446,18 @@ impl Store {
         let works = self.works.iter().map(|(_, work)| work.read(cx));
         let going = works.filter(|work| !work.is_over());
         let mut going: Vec<_> = going.map(|work| work.doing().to_string()).collect();
-        if self.gives_space_back {
-            going.push("Giving space back to Windows".to_owned());
-        }
+        let others = self.ends_with_the_app.iter();
+        going.extend(others.map(|what| (*what).to_owned()));
         going
     }
 
-    /// Says whether that is under way, and would end with the app. Later it goes on without.
-    pub fn gives_space_back(&mut self, ends_with_the_app: bool, cx: &mut Context<Self>) {
-        if self.gives_space_back != ends_with_the_app {
-            self.gives_space_back = ends_with_the_app;
+    /// Says whether something of the settings is under way that would end with the app.
+    pub fn ends_with_the_app(&mut self, what: &'static str, ends: bool, cx: &mut Context<Self>) {
+        let changed = match ends {
+            true => self.ends_with_the_app.insert(what),
+            false => self.ends_with_the_app.remove(what),
+        };
+        if changed {
             cx.notify();
         }
     }
@@ -538,6 +541,15 @@ impl Store {
         let (tell, done) = answer();
         if let Some(live) = &self.live {
             live.disk_use(tell);
+        }
+        done
+    }
+
+    /// What the cluster takes on the disk, if there is one. This does not wake the engine.
+    pub fn cluster_room(&self) -> impl Future<Output = io::Result<Option<Room>>> + 'static {
+        let (tell, done) = answer();
+        if let Some(live) = &self.live {
+            live.cluster_room(tell);
         }
         done
     }
