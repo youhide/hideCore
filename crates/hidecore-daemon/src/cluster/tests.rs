@@ -91,6 +91,19 @@ fn a_pod(name: &str, id: &str) -> Value {
     })
 }
 
+async fn freeze(engine: &World) {
+    engine.note_containers(1, crate::files::Mounts::default());
+    let idle = IdleConfig {
+        freeze: FreezePolicy::NoTraffic,
+        after: Duration::from_millis(1),
+    };
+    let watching = tokio::spawn(engine.clone().watch_idle(idle));
+    let mut state = engine.state();
+    let frozen = state.wait_for(|state| *state == EngineState::Frozen).await;
+    drop(frozen.unwrap());
+    watching.abort();
+}
+
 fn a_load_balancer() -> Value {
     json!({
         "metadata": { "uid": "9", "name": "web", "namespace": "default" },
@@ -353,17 +366,7 @@ async fn a_load_balancer_is_told_its_address() {
     assert_eq!(*address, json!([{ "hostname": "localhost" }]));
 
     // Frozen, they are open still: a connection to one has the engine go on.
-    api.engine
-        .note_containers(1, crate::files::Mounts::default());
-    let idle = IdleConfig {
-        freeze: FreezePolicy::NoTraffic,
-        after: Duration::from_millis(1),
-    };
-    let watching = tokio::spawn(api.engine.clone().watch_idle(idle));
-    let mut state = api.engine.state();
-    let frozen = state.wait_for(|state| *state == EngineState::Frozen).await;
-    drop(frozen.unwrap());
-    watching.abort();
+    freeze(&api.engine).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!cluster.ways().borrow().is_empty());
 
@@ -371,6 +374,20 @@ async fn a_load_balancer_is_told_its_address() {
         .note_kubernetes(|now| now.cluster.state = State::Off);
     let mut ways = cluster.ways();
     ways.wait_for(Vec::is_empty).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frozen_engine_goes_on_for_who_looks() {
+    let api = FakeApi::new().await;
+    freeze(&api.engine).await;
+    let cluster = Arc::new(Cluster::default());
+    let mut client = Client::new(&api.engine, &cluster);
+    client.until(|now| now.known).await;
+    // What is seen stays while it freezes again.
+    freeze(&api.engine).await;
+    let deleted = delete_pod(&api.engine, "default", "other", "1").await;
+    deleted.unwrap();
+    assert_eq!(*api.engine.state().borrow(), EngineState::Running);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -148,6 +148,7 @@ pub async fn delete_pod<B: Backend>(
 ) -> io::Result<()> {
     let path = path_to(namespace, "pods", name)?;
     let _activity = engine.activity();
+    wake(engine).await?;
     if !is_on(engine) {
         return Err(io::Error::other("Kubernetes is not on"));
     }
@@ -186,6 +187,14 @@ fn is_on<B: Backend>(engine: &Engine<B>) -> bool {
         && engine.kubernetes().borrow().cluster.state == State::On
 }
 
+/// Has a frozen engine go on, for somebody who wants to see what is in the cluster, or change it.
+async fn wake<B: Backend>(engine: &Engine<B>) -> io::Result<()> {
+    if *engine.state().borrow() == EngineState::Frozen {
+        engine.connect_up(AGENT_PORT).await?;
+    }
+    Ok(())
+}
+
 /// Keeps `cluster` as the API says, for as long as this is not aborted.
 async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: std::sync::Weak<Cluster>) {
     let (mut state, mut kubernetes) = (engine.state(), engine.kubernetes());
@@ -198,6 +207,9 @@ async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: std::sync::Weak<Clust
             });
         }
     };
+    if let Err(error) = wake(&engine).await {
+        log!("the engine does not go on for Kubernetes' pages: {error}");
+    }
     loop {
         state.borrow_and_update();
         kubernetes.borrow_and_update();
