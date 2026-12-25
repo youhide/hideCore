@@ -98,7 +98,8 @@ display server beside our distribution, which takes memory also while nobody has
 - **It has no `wp_security_context_v1`,** so nothing tells it that a program is to get less. The two protocols of its own
   that were tried, `weston_rdprail_shell` and `weston_screenshooter`, it refuses to programs by itself.
 
-On Linux and macOS the setting is there too, and on: nothing runs for it until a program opens a window.
+On Linux the setting is there too, and on: nothing runs for it until a program opens a window. On macOS it is off until
+5 is whole.
 
 ### 5. On macOS: a compositor in the VM, and a small program that shows its windows
 
