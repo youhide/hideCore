@@ -258,6 +258,9 @@ else than the user, and WSL's distributions belong to a user.
     and waits for that 5 s at most. 392 folders took 0.6 s one after the other **[seen]**; it reads eight at a time now.
   - A new folder is held before anybody hears of it. Deleted ones are let go, and all of them when no container mounts them any more.
   - Not `node_modules` and `.git`, and no more than 10,000 in all, which the log says when it happens.
+    No more are read than can be held: of a folder with 40,000 below it that takes 1 s, where reading all took 16 s **[seen]**.
+  - Nobody else waits for that. Every container's start asks, also of one that mounts nothing of the computer's, and
+    file events of all projects come by here.
   - **A folder that a container makes itself is not heard** until its watcher starts again: it is watched before it can be held.
   - **In machines only the top of a watched folder is heard.** A machine has the whole home, and its watches are seen
     once they are there. Who needs more has the files in the machine, where they are faster, too.
