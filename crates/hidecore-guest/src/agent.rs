@@ -369,6 +369,17 @@ async fn forward(
             tcp.set_nodelay(true)?;
             hidecore_stream::relay(tcp, early_first(early, stream)).await?;
         }
+        StreamTarget::UsbThere { name } => {
+            let answer = match usb::is_there(&name).await {
+                Ok(()) => AgentMessage::Done,
+                Err(error) => AgentMessage::Error {
+                    message: error.to_string(),
+                },
+            };
+            let frame = encode(&answer).map_err(std::io::Error::other)?;
+            AsyncWriteExt::write_all(&mut stream, &frame).await?;
+            AsyncWriteExt::shutdown(&mut stream).await?;
+        }
         StreamTarget::UsbSerial { speed, name } => {
             let attached = tokio::task::spawn_blocking(move || usb::attach(speed, &name))
                 .await

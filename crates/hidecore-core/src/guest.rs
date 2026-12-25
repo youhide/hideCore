@@ -98,6 +98,10 @@ pub enum StreamTarget {
     /// the two say to each other, in USB/IP, until either side ends it. `speed` is as the kernel
     /// numbers it, and `name` is what the adapter has below `/dev/serial/by-id`.
     UsbSerial { speed: u32, name: String },
+    /// Whether a program can open the adapter of this name. The kernel first asks it over its own
+    /// stream what it is, so the agent waits for that, not for long. It says
+    /// [`AgentMessage::Done`] or an error, and the stream ends.
+    UsbThere { name: String },
 }
 
 /// The largest datagram a UDP stream carries: IPv4's limit.

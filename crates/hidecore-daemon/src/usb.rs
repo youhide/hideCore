@@ -6,11 +6,13 @@
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::convert::Infallible;
 use std::io;
 #[cfg(target_os = "macos")]
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hidecore_client::config;
@@ -379,11 +381,14 @@ async fn give<B: Backend, P: Port>(
     let Some(guest) = engine.connect_running(STREAM_PORT).await? else {
         return Ok(());
     };
+    // It may be before this hears that Linux has the port.
+    let opened = Arc::new(AtomicBool::new(false));
     let port = Watched {
         port,
         tell: {
-            let (engine, id) = (engine.clone(), one.id.clone());
+            let (engine, id, opened) = (engine.clone(), one.id.clone(), opened.clone());
             move |is_open| {
+                opened.store(is_open, Ordering::Relaxed);
                 note(&engine, &id, |device| {
                     if let At::Linux { open, .. } = &mut device.at {
                         *open = is_open;
@@ -395,17 +400,30 @@ async fn give<B: Backend, P: Port>(
             }
         },
     };
-    let mut activity = None;
-    let there = || {
-        activity = Some(engine.activity());
-        note(engine, &one.id, |device| {
-            device.at = At::Linux {
-                name: one.link.clone(),
-                open: false,
-            };
-        });
+    let there = async {
+        let _activity = engine.activity();
+        if is_there(engine, &one.link).await {
+            note(engine, &one.id, |device| {
+                device.at = At::Linux {
+                    name: one.link.clone(),
+                    open: opened.load(Ordering::Relaxed),
+                };
+            });
+        }
+        std::future::pending().await
     };
     across(guest, &one.who, &one.link, port, there).await
+}
+
+/// Waits until a program in Linux can open the port of this name. Where none comes, the agent ends
+/// the adapter's own stream, and says why there.
+async fn is_there<B: Backend>(engine: &Engine<B>, link: &str) -> bool {
+    let Ok(Some(guest)) = engine.connect_running(STREAM_PORT).await else {
+        return false;
+    };
+    let name = link.to_owned();
+    let answer = ports::ask_for(guest, StreamTarget::UsbThere { name }).await;
+    matches!(answer, Ok(Ok(_)))
 }
 
 /// A port, and who wants to know whether a program in Linux has it open.
@@ -437,13 +455,14 @@ impl<P: Port, T: FnMut(bool) + Send + 'static> Port for Watched<P, T> {
     }
 }
 
-/// The same over a connection to the guest's agent. `there` hears when Linux has it.
+/// The same over a connection to the guest's agent. `meanwhile`
+/// begins when Linux takes it.
 async fn across(
     guest: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     who: &Identity,
     link: &str,
     port: impl Port,
-    there: impl FnOnce(),
+    meanwhile: impl Future<Output = Infallible>,
 ) -> io::Result<()> {
     let target = StreamTarget::UsbSerial {
         speed: SPEED,
@@ -452,12 +471,17 @@ async fn across(
     let tunnel = ports::ask_for(guest, target)
         .await?
         .map_err(io::Error::other)?;
-    there();
     let (ours, theirs) = tokio::io::duplex(BETWEEN);
     // Whichever ends first ends the other, by what it leaves closed.
-    let (carried, served) = tokio::join!(hidecore_stream::relay(theirs, tunnel), async {
-        serve(ours, who, port).await
-    });
+    let both = async {
+        tokio::join!(hidecore_stream::relay(theirs, tunnel), async {
+            serve(ours, who, port).await
+        })
+    };
+    let (carried, served) = tokio::select! {
+        ended = both => ended,
+        never = meanwhile => match never {},
+    };
     served.and(ports::finished(carried))
 }
 
@@ -632,9 +656,9 @@ mod tests {
         let who = MadeUp::Echo.identity();
         let link = who.link();
         let (given, _) = tokio::join!(
-            across(ours, &who, &link, MadeUp::Echo, || panic!(
-                "it is not there"
-            )),
+            across(ours, &who, &link, MadeUp::Echo, async {
+                panic!("it is not there")
+            }),
             asked(agent, AgentMessage::Error { message })
         );
         assert_eq!(given.unwrap_err().to_string(), "no USB");
@@ -645,7 +669,14 @@ mod tests {
         let (ours, agent) = duplex(4096);
         let given = tokio::spawn(async move {
             let who = MadeUp::Echo.identity();
-            across(ours, &who, &who.link(), MadeUp::Echo, || {}).await
+            across(
+                ours,
+                &who,
+                &who.link(),
+                MadeUp::Echo,
+                std::future::pending(),
+            )
+            .await
         });
         let agent = asked(agent, AgentMessage::Done).await;
         let (mut linux, kernel) = duplex(4096);
@@ -740,7 +771,7 @@ mod guest_tests {
         let guest = connect(STREAM_PORT).await;
         tokio::spawn(async move {
             let who = port.identity();
-            across(guest, &who, &who.link(), port, || {}).await
+            across(guest, &who, &who.link(), port, std::future::pending()).await
         })
     }
 
@@ -874,7 +905,7 @@ mod guest_tests {
             tokio::spawn(async move {
                 let guest = connect(STREAM_PORT).await;
                 let port = serial::Serial::new(file);
-                across(guest, &who, &link, port, || {}).await
+                across(guest, &who, &link, port, std::future::pending()).await
             })
         };
         let port = give(file.clone());

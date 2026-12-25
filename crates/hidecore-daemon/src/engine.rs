@@ -1305,6 +1305,10 @@ pub(crate) mod tests {
                 Ok(Some(
                     StreamTarget::Docker | StreamTarget::Files { .. } | StreamTarget::Volume { .. },
                 )) => break,
+                Ok(Some(StreamTarget::UsbThere { .. })) => {
+                    let _ = stream.write_all(&encode(&AgentMessage::Done).expect("encodes"));
+                    return;
+                }
                 // It never looks at the adapter.
                 Ok(Some(StreamTarget::UsbSerial { .. })) => {
                     let _ = stream.write_all(&encode(&AgentMessage::Done).expect("encodes"));

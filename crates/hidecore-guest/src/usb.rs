@@ -25,6 +25,9 @@ const FREE: &str = "004";
 /// Until the kernel knows a new device. It takes half a second.
 const PATIENCE: Duration = Duration::from_secs(20);
 
+/// How often it is looked for meanwhile.
+const OFTEN: Duration = Duration::from_millis(50);
+
 /// One device that was attached.
 pub struct Device {
     port: u32,
@@ -55,6 +58,21 @@ pub fn attach(speed: u32, name: &str) -> io::Result<(Device, UnixStream)> {
     fs::write(controller.join("attach"), line)?;
     let link = Path::new(NAMES).join(name);
     Ok((Device { port, link }, ours))
+}
+
+/// Waits until there is a port of this name, which every program can open.
+pub async fn is_there(name: &str) -> io::Result<()> {
+    if !is_a_name(name) {
+        return Err(io::Error::other(format!("{name:?} is no name for a port")));
+    }
+    let link = Path::new(NAMES).join(name);
+    let looking = async {
+        while !link.is_symlink() {
+            tokio::time::sleep(OFTEN).await;
+        }
+    };
+    let late = |_| io::Error::other(format!("USB: Linux made no serial port of {name}"));
+    tokio::time::timeout(PATIENCE, looking).await.map_err(late)
 }
 
 /// Whether it may name a file there.
@@ -96,7 +114,7 @@ impl Device {
                         }
                     }
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                tokio::time::sleep(OFTEN).await;
             }
         };
         let file = match tokio::time::timeout(PATIENCE, looking).await {

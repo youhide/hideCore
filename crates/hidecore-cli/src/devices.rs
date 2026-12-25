@@ -49,10 +49,15 @@ pub fn run(command: DeviceCommand, paths: &Paths) -> io::Result<()> {
                 "{} goes to Linux whenever it is plugged in.",
                 usb::name(&found)
             );
+            let now = usb::settled(&mut client, &found.id, true)?;
+            if let Some(there) = now.as_ref().and_then(Device::there) {
+                println!("There it is {there}");
+            }
         }
         DeviceCommand::Take { device } => {
             let found = find(&usb::look(&mut client)?, &device)?;
             usb::give(&mut client, &found.id, false)?;
+            usb::settled(&mut client, &found.id, false)?;
             println!("{} is this computer's again.", usb::name(&found));
         }
     }

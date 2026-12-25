@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::io;
+use std::time::{Duration, Instant};
 
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::ClientMessage;
@@ -18,6 +19,10 @@ const HERE: &str = if cfg!(target_os = "macos") {
     "On this computer"
 };
 
+/// How long Linux may take to have one, and how often it is looked at meanwhile.
+const PATIENCE: Duration = Duration::from_secs(10);
+const OFTEN: Duration = Duration::from_millis(50);
+
 /// Whether serial ports can go to Linux at all.
 pub fn want(client: &mut Client, on: bool) -> io::Result<()> {
     client.done(&ClientMessage::WantUsb { on })
@@ -29,6 +34,23 @@ pub fn give(client: &mut Client, id: &str, given: bool) -> io::Result<()> {
         id: id.to_owned(),
         given,
     })
+}
+
+/// Waits until it is as [`give`] asked, so that a container can have the port right after, or a
+/// program of this computer. Not for long, and not for one that is unplugged or a Linux that does not
+/// run. Returns the device as it is then.
+pub fn settled(client: &mut Client, id: &str, given: bool) -> io::Result<Option<Device>> {
+    let end = Instant::now() + PATIENCE;
+    loop {
+        let status = client.status()?;
+        let device = status.usb.devices.into_iter().find(|one| one.id == id);
+        let is_going =
+            |one: &Device| one.given != given || state(one, Some(status.state)).1 == Mood::Going;
+        if !device.as_ref().is_some_and(is_going) || Instant::now() > end {
+            return Ok(device);
+        }
+        std::thread::sleep(OFTEN);
+    }
 }
 
 pub fn look(client: &mut Client) -> io::Result<Usb> {
