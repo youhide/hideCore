@@ -462,7 +462,8 @@ By the rules of [ADR 0021](0021-local-domains-are-names-under-localhost.md), wit
 3. **What to do when the node's address (3) is one of the user's networks'.** It is `10.41.0.1`, and pods
    and services have `10.42.0.0/16` and `10.43.0.0/16`.
 4. **Images for the other architecture** in pods.
-5. **`gateway-api-crd`,** a manifest of k3s's own, fails to apply at each start. Nothing else suffers.
+5. **`gateway-api-crd`,** a manifest of k3s's own, fails to apply at each start, and is tried again for as long as
+   the cluster runs: 28 times in a trial of a few hours. Nothing else suffers.
 6. **On Windows all WSL distributions share one kernel,** and most of their network. The cluster's `dummy` module
    leaves a `dummy0` there, down and without an address, until WSL ends. Where nobody loaded `br_netfilter`
    before, the first network policy does, and the bridges of other distributions may then go through their
@@ -509,6 +510,12 @@ By the rules of [ADR 0021](0021-local-domains-are-names-under-localhost.md), wit
   all 137 requests got `200`. The node still says `NotReady` for some ten seconds, which is the kubelet's own word until it has
   looked at its containers once. No pod left a service for that, except one for two seconds in two of the trials, whose
   own readiness probe ran out of time on this slow computer. No pod was replaced or started again.
+
+- **A cluster frozen for 2 hours and 15 minutes on Windows 11** (2026-12-25, `freeze = "no-traffic"`), with one nginx pod
+  that has probes. Nothing woke it in that time. All 160 requests of the 40 seconds after it got their answer, half of
+  them on a load balancer's port and half by name: the first ones in 80 and 78 ms, those in the middle in 2.4 and 2.6 ms. No
+  pod was replaced or started again, and the clock was right within 1 ms a minute later. The node said `NotReady` for ten
+  seconds. That was one pause and one service, on a computer that did not sleep.
 
 ## In which order
 
