@@ -16,6 +16,7 @@ ours = [
     "lib/apk/",
     "usr/lib/apk/",
     "sbin/hidecore-guest",
+    "usr/bin/hidecore-compositor",
     "usr/lib/os-release",
 ]
 
@@ -76,7 +77,7 @@ alpine = ["compiler-rt"]
 
 # Rust's musl targets bring their own.
 [[linked]]
-files = ["hidecore-guest"]
+files = ["hidecore-guest", "hidecore-compositor"]
 name = "musl in Rust"
 version = "1.2.5"
 license = "MIT"
@@ -84,6 +85,12 @@ from = "https://musl.libc.org"
 sources = [
     { url = "https://snapshot.debian.org/archive/debian/20261220T000000Z/pool/main/m/musl/musl_1.2.5.orig.tar.gz", sha256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4" },
 ]
+
+# For the layouts of keyboards. Alpine builds it.
+[[linked]]
+files = ["hidecore-compositor"]
+name = "libxkbcommon"
+alpine = true
 
 # Alpine's static QEMU, with what glib needs. musl is in the image anyway.
 [[linked]]
