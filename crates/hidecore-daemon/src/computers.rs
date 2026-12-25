@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -470,18 +470,19 @@ fn how_it_ended(file: &Path) -> Option<String> {
     }
 }
 
+/// Where an app inside of hideCore's has its program.
+pub fn program_of(app: &str, program: &str) -> io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let here = exe.parent().unwrap_or(Path::new("/"));
+    let inside = here.join(format!("../Helpers/{app}.app/Contents/MacOS/{program}"));
+    // Of a build that is in no app, beside this one.
+    Ok(inside.canonicalize().unwrap_or_else(|_| here.join(program)))
+}
+
 /// Starts the program, an app of its own inside of hideCore's. Not through `open`: macOS would
 /// then take it for another app than hideCore, and ask the user again for each folder.
 fn launch(home: &Path, name: &str) -> io::Result<()> {
-    let exe = std::env::current_exe()?;
-    let here = exe.parent().unwrap_or(Path::new("/"));
-    let inside = here.join("../Helpers/hideCore Computer.app/Contents/MacOS/hidecore-computer");
-    let program = match inside.canonicalize() {
-        Ok(program) => program,
-        // Of a build that is in no app.
-        Err(_) => here.join("hidecore-computer"),
-    };
-    let mut command = Command::new(program);
+    let mut command = Command::new(program_of("hideCore Computer", "hidecore-computer")?);
     command.arg(name).arg("--home").arg(home);
     // launchd ends what is in the daemon's own group together with it.
     #[cfg(unix)]

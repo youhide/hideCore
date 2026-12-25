@@ -138,7 +138,7 @@ async fn follow<B: Backend>(
                 folders,
                 machines: all,
                 kubernetes,
-                windows: _,
+                windows,
             }) => {
                 if kubernetes.paused && !engine.kubernetes().borrow().cluster.paused {
                     engine.note_still_pods(running);
@@ -151,6 +151,7 @@ async fn follow<B: Backend>(
                     tokio::spawn(start_kept(engine, machines.clone(), host));
                 }
                 engine.note_containers(running, Mounts { mounted, folders });
+                engine.note_windows(Some(windows));
                 // While it stops, its containers do too: the last picture
                 // before that says what comes back.
                 if let Some(web) = &listeners.web

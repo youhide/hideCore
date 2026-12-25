@@ -37,6 +37,8 @@ mod machines;
 mod os;
 mod ports;
 mod returns;
+#[cfg(target_os = "macos")]
+mod screen;
 mod ssh;
 mod trust;
 mod unshared;
@@ -242,6 +244,10 @@ mod run {
         }
         #[cfg(target_os = "linux")]
         crate::desktop::keep(&engine, &config.desktop);
+        #[cfg(target_os = "macos")]
+        if config.desktop.windows {
+            tokio::spawn(crate::screen::keep(engine.clone(), crate::screen::start));
+        }
         tokio::spawn(commands::answer(engine.clone(), for_machines.clone()));
         tokio::spawn(ssh::keep(engine.clone(), for_machines.clone()));
         let web = config

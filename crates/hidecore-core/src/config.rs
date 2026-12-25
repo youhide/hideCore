@@ -182,18 +182,19 @@ impl Default for CertificatesConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct DesktopConfig {
     /// Whether machines and containers can open windows. Which of them do is chosen for each.
-    /// On Windows it starts a display server of WSL's, which takes memory by itself.
+    /// On Windows it starts a display server of WSL's, which takes memory by itself. On a Mac this
+    /// is not whole yet (ADR 0040, 5).
     pub windows: bool,
     /// Also on a desktop that then gives them the screen and the keyboard.
     pub without_limits: bool,
 }
 
-// On Windows alone it is what could be derived.
+// Everywhere but on Linux it is what could be derived.
 #[allow(clippy::derivable_impls)]
 impl Default for DesktopConfig {
     fn default() -> Self {
         Self {
-            windows: cfg!(not(windows)),
+            windows: cfg!(target_os = "linux"),
             without_limits: false,
         }
     }

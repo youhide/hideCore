@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::config::{FreezePolicy, IdleConfig};
 use hidecore_core::costs::Costs;
-use hidecore_core::desktop::NoWindows;
+use hidecore_core::desktop::{NoWindows, Windows};
 use hidecore_core::disk::STAYS;
 use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
@@ -115,6 +115,10 @@ pub struct Services {
     pub now: bool,
 }
 
+fn programs(windows: &Option<Windows>) -> u32 {
+    windows.as_ref().map_or(0, |windows| windows.programs)
+}
+
 /// Whether what changed in the machines is somebody's use of them.
 fn is_use(before: &[machine::Machine], now: &[machine::Machine]) -> bool {
     before.len() != now.len()
@@ -165,6 +169,8 @@ pub struct Engine<B: Backend> {
     /// The containers' ports that could not be opened here.
     lost_ports: watch::Sender<Vec<LostPort>>,
     no_windows: watch::Sender<Option<NoWindows>>,
+    /// What the guest's own compositor says, as the feed last did. `None` without a guest.
+    windows: watch::Sender<Option<Windows>>,
     room: watch::Sender<RoomLeft>,
     /// It is frozen for want of room, and not because nothing used it.
     held: AtomicBool,
@@ -215,6 +221,7 @@ impl<B: Backend> Engine<B> {
             machines: watch::Sender::new(Vec::new()),
             lost_ports: watch::Sender::new(Vec::new()),
             no_windows: watch::Sender::default(),
+            windows: watch::Sender::new(None),
             room: watch::Sender::default(),
             held: AtomicBool::new(false),
             sites: Default::default(),
@@ -718,7 +725,7 @@ impl<B: Backend> Engine<B> {
     }
 
     /// Notes why Linux programs cannot open windows here, if they cannot.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn note_no_windows(&self, why: Option<NoWindows>) {
         self.no_windows.send_if_modified(|current| {
             let new = *current != why;
@@ -729,6 +736,27 @@ impl<B: Backend> Engine<B> {
 
     pub fn no_windows(&self) -> watch::Receiver<Option<NoWindows>> {
         self.no_windows.subscribe()
+    }
+
+    /// The programs that have windows through the guest's own compositor (ADR 0040, 5). While
+    /// there is one, the engine is in use.
+    pub fn note_windows(&self, windows: Option<Windows>) {
+        let mut used = false;
+        self.windows.send_if_modified(|current| {
+            used = programs(current) != programs(&windows);
+            let changed = *current != windows;
+            *current = windows;
+            changed
+        });
+        if used {
+            self.touch();
+        }
+    }
+
+    /// Follows them.
+    #[cfg(target_os = "macos")]
+    pub fn windows(&self) -> watch::Receiver<Option<Windows>> {
+        self.windows.subscribe()
     }
 
     /// Follows what is left on this computer's disk.
@@ -811,6 +839,7 @@ impl<B: Backend> Engine<B> {
     /// Nothing runs in a VM that is not there. The machines still are.
     fn forget_containers(&self) {
         self.note_containers(0, Mounts::default());
+        self.note_windows(None);
         self.note_kubernetes(|now| {
             (now.cluster.state, now.cluster.pods, now.cluster.paused) = Default::default()
         });
@@ -857,9 +886,9 @@ impl<B: Backend> Engine<B> {
     }
 
     /// How long nothing has used the engine; `None` while a connection is
-    /// open.
+    /// open, or a window.
     pub(crate) fn quiet_for(&self) -> Option<Duration> {
-        if self.active.load(Ordering::SeqCst) > 0 {
+        if self.active.load(Ordering::SeqCst) > 0 || programs(&self.windows.borrow()) > 0 {
             return None;
         }
         Some(self.used.lock().expect("never poisoned").elapsed())
@@ -1383,7 +1412,7 @@ pub(crate) mod tests {
                 Ok(Some(StreamTarget::KubernetesApi { .. })) => {
                     return lead(stream, decoder.into_remaining(), cluster);
                 }
-                Ok(Some(StreamTarget::Session { .. })) => {
+                Ok(Some(StreamTarget::Session { .. } | StreamTarget::Desktop)) => {
                     let _ = stream.write_all(&encode(&AgentMessage::Done).expect("encodes"));
                     break;
                 }
