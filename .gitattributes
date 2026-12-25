@@ -1,0 +1,3 @@
+# Scripts run on Linux, also those that a program built on Windows carries: with Windows'
+# line ends no shell reads them.
+*.sh text eol=lf
