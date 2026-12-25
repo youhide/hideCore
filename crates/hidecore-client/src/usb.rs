@@ -60,9 +60,9 @@ pub fn why(device: &Device, engine: Option<EngineState>) -> Option<String> {
             "Linux has it again as soon as it is plugged in.".to_owned()
         }
         (At::Here, Some(why)) if device.given => {
-            let (first, rest) = why.trim_end_matches('.').split_at(1);
-            let first = first.to_uppercase();
-            format!("{first}{rest}. hideCore tries again by itself.")
+            let mut rest = why.trim_end_matches('.').chars();
+            let first = rest.next().unwrap_or('?').to_uppercase();
+            format!("{first}{}. hideCore tries again by itself.", rest.as_str())
         }
         (At::Here, None) if device.given && !engine.is_some_and(EngineState::is_up) => {
             "Linux has it when hideCore runs the next time.".to_owned()
