@@ -18,7 +18,8 @@ commit. Major decisions, and the reasons for them, live in the
 | Linux machines, `ssh` into them, their commands on the host, and snapshots and copies of them | Snapshots in a moment on a Mac, and of volumes ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)) |
 | Kubernetes on the same Docker, from the command line and in the app, with its services on this computer's ports ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)) | Its services by name |
 | The Docker of a server, in the app, over the user's own `ssh` ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)) | The user's other computers ([ADR 0045](adr/0045-the-user-s-other-computers.md)) |
-| Windows of Linux programs on a Linux desktop, and `/dev/kvm` in machines on Linux and Windows | The same windows on macOS and Windows, `/dev/kvm` on Macs with an M3 or newer, and USB |
+| Windows of Linux programs on a Linux desktop, and `/dev/kvm` in machines on Linux and Windows | The same windows on macOS and Windows, `/dev/kvm` on Macs with an M3 or newer |
+| Serial ports of the Mac in containers and machines, off until asked for ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)) | Other USB devices, and Windows |
 | hideOS as a computer in a window, on Intel Macs, not offered until hideOS publishes its installer ([ADR 0042](adr/0042-hideos-is-a-machine-light-or-whole.md)) | hideOS as a light machine |
 | Names under `localhost`, and HTTPS with a certificate of the user's | HTTPS with a CA of hideCore's own; container IPs, and the privileged helper they need |
 | What each container and machine costs | |

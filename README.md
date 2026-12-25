@@ -106,8 +106,11 @@ No account, no cloud, no telemetry.
 - **Your computer's commands from a machine.** Off, and turned on for one machine at a
   time: `mac open report.pdf` on a Mac, `host-exec` on Windows and Linux. Web pages open in
   your own browser either way.
-- **Kubernetes when you ask.** `hidecore kubernetes on` runs a small cluster on the same Docker, so an
-  image you just built runs in a pod without a registry. Off, nothing of it runs.
+- **Kubernetes when you ask.** One switch runs a small cluster on the same Docker, so an image you just
+  built runs in a pod without a registry. The app shows its pods and services, with their logs and a shell, and
+  a service answers on `localhost`. Off, nothing of it runs.
+- **Boards and serial adapters.** On a Mac, give a board's serial port to Linux, and flash or read it from a
+  container or a machine. Off until you turn it on, and tried with made-up ports so far, not with a real board.
 - **Docker on your servers.** Add one that you reach by SSH, and see and run its containers, images and
   volumes in the same app.
 - **A way back.** Take a snapshot of a machine before you change it, go back to it, or make a second
@@ -125,7 +128,7 @@ No account, no cloud, no telemetry.
 - **A shell in one click.** The app opens a shell in any container or machine, in
   your terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-Planned: containers reachable by IP, USB devices, builds on your other computers and
+Planned: containers reachable by IP, other USB devices, builds on your other computers and
 [hideOS](https://github.com/youhide/hideOS) in a window. The [roadmap](docs/ROADMAP.md) has the order.
 
 ## Platforms

@@ -79,6 +79,7 @@
           <button role="tab" id="tab-images" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="images" data-alt="The images, with their tags, sizes and age, and which are in use">Images</button>
           <button role="tab" id="tab-volumes" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="volumes" data-alt="The volumes, with their sizes and who uses them">Volumes</button>
           <button role="tab" id="tab-builds" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="builds" data-alt="The builds, and one of them open, with its steps">Builds</button>
+          <button role="tab" id="tab-pods" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="pods" data-alt="The pods of a Kubernetes cluster, and one of them open, with its containers and what made it">Pods</button>
           <button role="tab" id="tab-machines" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="machines" data-alt="Two Linux machines, Ubuntu and Fedora, and the settings of one of them">Machines</button>
           <button role="tab" id="tab-activity" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="activity" data-alt="What each container and machine uses of the processor, the memory, the disk and the network, with curves of the last minutes">Activity</button>
           <button role="tab" id="tab-settings" aria-controls="tour" aria-selected="false" tabindex="-1" data-shot="settings" data-alt="The settings: processors, memory, disk, sleep and shared folders">Settings</button>
@@ -142,7 +143,7 @@
         <article class="card reveal">
           <div class="copy">
             <h3>Kubernetes, when you ask for it</h3>
-            <p><code>hidecore kubernetes on</code> runs a small cluster on the same Docker, so an image you just built runs in a pod without a registry. Turned off, nothing of it runs, and your cluster waits for the next time.</p>
+            <p>One switch runs a small cluster on the same Docker, so an image you just built runs in a pod without a registry. Its pods and services are in the app, with their logs and a shell, and a service answers on <code>localhost</code>. Turned off, nothing of it runs, and your cluster waits for the next time.</p>
           </div>
         </article>
         <article class="card reveal">
@@ -164,6 +165,7 @@
         <li><b>A way back</b>: take a snapshot of a machine before you change it, go back to it, or make a second machine of it.</li>
         <li><b>Windows of Linux programs</b> open on your desktop, from a machine or a container, on Linux.</li>
         <li><b>Virtual machines in a machine</b>, such as Android's emulator, on Linux and Windows, once you turn it on for one.</li>
+        <li><b>Boards and serial adapters</b>: on a Mac, give a serial port to a container or a machine, to flash or read a board. Off until you turn it on.</li>
         <li><b>Your computer’s commands from a machine</b>, off until you turn them on for one. Web pages open in your own browser either way.</li>
         <li><b>Published ports</b>, TCP and UDP, and those a machine listens on, answer on your computer's <code>localhost</code>.</li>
         <li><b>Bind mounts</b> from your home, other disks and the temporary folders.</li>
@@ -189,7 +191,7 @@
         <li class="reveal"><span class="tag">Next</span><h3>Editors in a machine</h3><p>VS Code, Zed and JetBrains' IDEs working in a Linux machine over <code>ssh</code>, checked one by one.</p></li>
         <li class="reveal"><span class="tag">Next</span><h3>hideOS in a window</h3><p>A whole <a href="https://youhide.github.io/hideOS/">hideOS</a> desktop as one more machine, made from the app, on Intel Macs first.</p></li>
         <li class="reveal"><span class="tag">Later</span><h3>Your other computers</h3><p>hideCores on the same network that find each other, so a heavy build runs on the one that is free. Off until you turn it on.</p></li>
-        <li class="reveal"><span class="tag">Later</span><h3>More of the hardware</h3><p>USB devices, and virtual machines at full speed on an M3 or newer.</p></li>
+        <li class="reveal"><span class="tag">Later</span><h3>More of the hardware</h3><p>USB devices other than serial ports, and virtual machines at full speed on an M3 or newer.</p></li>
       </ol>
     </section>
 
