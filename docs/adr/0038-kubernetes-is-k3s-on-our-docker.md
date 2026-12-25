@@ -138,7 +138,7 @@ An idle cluster is not idle: 13 to 14% of one processor of the cloud VM, where D
   cluster's API wakes it.
 - **It wakes at once.** After one, ten and fifteen minutes `kubectl` had its answer in 0.3 to 0.8 s,
   and a new pod ran after 1.4 to 1.6 s, on the cloud VM. No pod was replaced and none started again.
-  The node says `NotReady` for a moment after a long sleep, and nothing comes of it.
+  The node says `NotReady` for a moment after a long sleep. Nothing may come of it: see "Tried since".
 - **One setting is not to be touched:** with the node's state told once a minute instead of the
   default, the first new pod after ten minutes waited 61 s.
 
@@ -501,6 +501,14 @@ By the rules of [ADR 0021](0021-local-domains-are-names-under-localhost.md), wit
   cluster, and 1.7% once it was paused. The first `kubectl` took 0.14 s then. With the engine stopped too it took 7.5 to
   9.9 s in five tries, and never said "TLS handshake timeout", which comes at 10 s. `scripts/check-kubernetes.sh` passed whole
   with `PAUSES=1`.
+
+- **A service of the user's in an engine that froze for seven minutes,** there too. A node that has said nothing for 50 s is
+  taken for lost by Kubernetes, and its pods leave their services until it speaks again. After the freeze that was so for some
+  ten seconds: of the requests on the node port one got no answer, and of those by name one got `502`. k3s now gets
+  `node-monitor-grace-period=8760h`, a year: in a cluster of one node, who looks at it sleeps when it does. Three times more, and
+  all 137 requests got `200`. The node still says `NotReady` for some ten seconds, which is the kubelet's own word until it has
+  looked at its containers once. No pod left a service for that, except one for two seconds in two of the trials, whose
+  own readiness probe ran out of time on this slow computer. No pod was replaced or started again.
 
 ## In which order
 
