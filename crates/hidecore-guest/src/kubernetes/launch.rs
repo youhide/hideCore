@@ -59,6 +59,9 @@ fn arguments(boxed: bool) -> Vec<String> {
         // The images are Docker's, and the user's to delete.
         "--kubelet-arg=image-gc-high-threshold=100",
         "--kubelet-arg=eviction-hard=memory.available<50Mi",
+        // A node that says nothing is taken for lost, and its pods leave their services. This one
+        // was asleep, and who looks at it was too: they are one process.
+        "--kube-controller-manager-arg=node-monitor-grace-period=8760h",
     ]
     .map(str::to_owned)
     .into();
