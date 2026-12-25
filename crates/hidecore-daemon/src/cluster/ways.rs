@@ -115,10 +115,11 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: Arc<Cluster>) {
         };
         // What is open stays so: it leads to the same place.
         if let Err(error) = ended {
-            if is_on(&engine) {
+            tokio::time::sleep(AGAIN).await;
+            // It ends a moment before the cluster counts as off, and that is no error.
+            if is_there(&engine) {
                 log!("the services of Kubernetes: {error}");
             }
-            tokio::time::sleep(AGAIN).await;
         }
     }
 }

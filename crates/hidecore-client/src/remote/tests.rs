@@ -1131,7 +1131,8 @@ fn an_ssh_for_each_connection_is_used_again() {
         "-c",
         "while :; do echo at $(cat /proc/uptime); sleep 1; done",
     ]);
-    let quiet = carried();
+    // Those before it end over there a moment after they do here.
+    eventually("the others ended", || carried() == 0);
     let mut log = UnixStream::connect(ours).unwrap();
     log.write_all(
         b"GET /containers/says/logs?follow=1&stdout=1&tail=0 HTTP/1.1\r\nHost: docker\r\n\r\n",
@@ -1149,9 +1150,9 @@ fn an_ssh_for_each_connection_is_used_again() {
         }
     }
     assert!(late.iter().all(|late| *late < 0.5), "{late:?}");
-    assert_eq!(carried(), quiet + 1);
+    assert_eq!(carried(), 1);
     drop(log);
-    eventually("nobody reads it there", || carried() == quiet);
+    eventually("nobody reads it there", || carried() == 0);
 
     // All of them end with it, also one that is in use.
     let mut events = UnixStream::connect(ours).unwrap();
