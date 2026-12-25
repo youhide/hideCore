@@ -295,7 +295,8 @@ fn launch(home: &Path, name: &str) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+// Their sockets are in a folder, which Windows has none in, nor any whole computer.
+#[cfg(all(test, unix))]
 mod tests {
     use hidecore_platform::ipc::Listener;
 
