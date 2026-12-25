@@ -37,6 +37,7 @@ port 3000.
 | `http://web.shop.hidecore.localhost` | the service `web` of the project `shop` |
 | `http://shop.hidecore.localhost` | the project `shop`, if one service has pages. With several, a page to choose from |
 | `http://ubuntu.hidecore.localhost` | the [Linux machine](machines.md) `ubuntu` |
+| `http://web.default.k8s.hidecore.localhost` | the [Kubernetes](kubernetes.md#open-a-service-in-the-browser) service `web` in the namespace `default` |
 | `http://hidecore.localhost` | the list of all that has a name now |
 
 A `_` or a dot in a container's name is a `-` here.

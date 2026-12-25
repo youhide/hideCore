@@ -41,6 +41,40 @@ that is not on your computer comes from its registry, as anywhere.
 A pod can have a folder of your computer's (`hostPath`) if [containers can have it](files.md). If not,
 `kubectl describe pod` says why.
 
+## Open a service in the browser
+
+Each service of yours has a name, also one of the type `ClusterIP`, with nothing to forward or publish:
+
+```text
+http://SERVICE.NAMESPACE.k8s.hidecore.localhost
+```
+
+For the deployment from above, if its program listens on port 3000:
+
+```bash
+kubectl expose deployment app --port 80 --target-port 3000
+```
+
+Its pages are at `http://app.default.k8s.hidecore.localhost`. The namespace is always in the name, also
+`default`. The app has the address on the service's page, under **Services**.
+
+- **Which port:** the one called `http` or `web`, or else 80, then 8080, then the only one. If hideCore
+  cannot tell, the page at that name lists the ports, each with an address of its own. To say it yourself:
+
+  ```bash
+  kubectl label service app hidecore.http.port=9090
+  ```
+
+  With `none` in place of the number the service has no name.
+- **While Kubernetes starts,** the page says so, and goes on to the service by itself once it is on. If no
+  pod of the service is ready yet, it says that: load it again a moment later.
+- **Which have none:** Kubernetes' own services and those of the type `ExternalName`. A service without an
+  address in the cluster (`clusterIP: None`) gets a page that says why it cannot be opened. Databases, and
+  services that speak only TLS themselves, have no pages: use `kubectl port-forward`.
+
+They are names as those of containers: [Names](ports.md#names) says which port they are on, where they work and
+how to turn them off, and [Local HTTPS](https.md) puts them on `https://`.
+
 ## See how it is
 
 ```bash

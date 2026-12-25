@@ -107,7 +107,8 @@ No account, no cloud, no telemetry.
   time: `mac open report.pdf` on a Mac, `host-exec` on Windows and Linux. Web pages open in
   your own browser either way.
 - **Kubernetes when you ask.** `hidecore kubernetes on` runs a small cluster on the same Docker, so an
-  image you just built runs in a pod without a registry. Off, nothing of it runs.
+  image you just built runs in a pod without a registry, and each service has a name in the browser.
+  Off, nothing of it runs.
 - **Docker on your servers.** Add one that you reach by SSH, and see and run its containers, images and
   volumes in the same app.
 - **A way back.** Take a snapshot of a machine before you change it, go back to it, or make a second

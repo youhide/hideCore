@@ -25,7 +25,8 @@ file can pretend to be any site to you: never share it, and take the trust back 
 once you do not need it.
 
 `*.hidecore.localhost` covers projects and containers, such as `shop.hidecore.localhost`. For services
-add a name for each project: `"*.shop.hidecore.localhost"`.
+add a name for each project: `"*.shop.hidecore.localhost"`. For Kubernetes' services add one for each
+namespace: `"*.default.k8s.hidecore.localhost"`.
 
 ## Tell hideCore
 
