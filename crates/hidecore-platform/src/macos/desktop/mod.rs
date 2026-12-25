@@ -24,7 +24,9 @@ use objc2_app_kit::{
     NSApplicationTerminateReply, NSEvent, NSEventMask, NSEventModifierFlags, NSMenu, NSMenuItem,
     NSScreen, NSTextInputContextKeyboardSelectionDidChangeNotification,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
+use objc2_foundation::{
+    NSAppleEventDescriptor, NSAppleEventManager, NSNotification, NSNotificationCenter, NSString,
+};
 
 pub use cursor::Cursor;
 pub use surface::{Shown, Surface};
@@ -262,6 +264,19 @@ fn screens(main: MainThreadMarker) -> Vec<Screen> {
     all.collect()
 }
 
+/// Whether macOS asks this program to quit because the user logs out, or the Mac goes off.
+fn session_ends() -> bool {
+    /// `kAEQuitReason`: only then the event has it.
+    const REASON: u32 = u32::from_be_bytes(*b"why?");
+    let event = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent();
+    event.is_some_and(|event| {
+        // SAFETY: it takes the keyword, a number of four bytes, and returns a descriptor or none.
+        let reason: Option<Retained<NSAppleEventDescriptor>> =
+            unsafe { msg_send![&*event, attributeDescriptorForKeyword: REASON] };
+        reason.is_some()
+    })
+}
+
 define_class!(
     // SAFETY: NSObject has no rules for those made from it, and this one has no `Drop`.
     #[unsafe(super(NSObject))]
@@ -273,11 +288,16 @@ define_class!(
     unsafe impl NSObjectProtocol for Delegate {}
 
     unsafe impl NSApplicationDelegate for Delegate {
-        /// The programs are asked to end. This one goes when they have.
+        /// The programs are asked to end. This one goes when they have, but it does not hold up the
+        /// end of the user's session, with which Linux ends too.
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _: &NSApplication) -> NSApplicationTerminateReply {
             self.close_all();
-            NSApplicationTerminateReply::TerminateCancel
+            if session_ends() {
+                NSApplicationTerminateReply::TerminateNow
+            } else {
+                NSApplicationTerminateReply::TerminateCancel
+            }
         }
 
         #[unsafe(method(applicationDidChangeScreenParameters:))]

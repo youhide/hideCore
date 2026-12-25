@@ -109,7 +109,9 @@ On Linux and macOS the setting is there too, and on: nothing runs for it until a
 - **On the Mac** a program of its own in the app's bundle has one native window for each of theirs. It gets
   windows, sizes, titles, tiles, pointers and the clipboard, and sends keys, the mouse, sizes and what was
   closed. It is not the app, so that closing hideCore's window closes nobody's program, and not the daemon, which
-  has no screen.
+  has no screen. The daemon starts it once for each time that somebody is to show windows, and it inherits its end of
+  the stream: there is no path that another program could open. If the user quits it, the programs are asked to close
+  their windows, and it goes with the last one. It does not hold up the end of the user's session.
 - **Between them** is a protocol of ours in a stream of
   [ADR 0019](0019-every-stream-has-its-own-flow-control.md), as said below. A window has at most two pictures on
   the way: with a slow one the next picture replaces the one that waits.
@@ -264,5 +266,5 @@ program as more than a window. Second, after Wayland works.
 3. X11 programs on Linux.
 4. macOS: the way over alone was measured on the Intel Mac, and the program that shows the windows, `hidecore-screen`,
    is there. `cargo run --release -p hidecore-screen --example try` tries it on a Mac without a compositor, with
-   simulated keys and clicks. The compositor is there as well. Next are what starts both, and the first real program in a window. Then menus,
-   the clipboard and X11.
+   simulated keys and clicks. The compositor is there as well, and the daemon starts the Mac's program. Next are the
+   agent, which starts the compositor, and the first real program in a window. Then menus, the clipboard and X11.
