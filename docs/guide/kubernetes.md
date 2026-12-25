@@ -102,8 +102,19 @@ hidecore kubernetes status
 It says whether it is on, how many pods of yours run, where the services answer, and how much room it takes on the
 disk. The pods' containers are in `docker ps` too: leave them to Kubernetes.
 
-While it is on it takes some memory and processor time, also with no pods of yours, and hideCore does not go
-to sleep. Turn it off when you do not need it.
+While pods of yours run, the cluster takes some memory and processor time of its own, and hideCore does not go to
+sleep.
+
+With nothing of yours in it, the cluster pauses after five minutes, and takes no processor time. `hidecore
+kubernetes status` then says "paused until it is used". Any `kubectl` command has it go on, and so do the pages
+Pods and Services. If nothing else runs either, hideCore goes to sleep as it does without Kubernetes, and gives the
+memory back. The next command wakes both, which takes longer: `kubectl` may say "TLS handshake timeout" meanwhile, and
+tries again by itself.
+
+- **What keeps it awake:** a pod, and anything that makes pods, also a CronJob that is not due, a job that is done and
+  a deployment with no replicas. So does a connection that stays open, such as `kubectl get pods --watch`.
+- **How long it waits** is `after` under [When nothing uses it](settings.md#when-nothing-uses-it).
+  **Keep running** there keeps the cluster going too.
 
 ## Turn it off
 
