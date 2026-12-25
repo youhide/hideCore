@@ -7,6 +7,8 @@ use hidecore_client::live::Snapshot;
 use hidecore_core::machine::{self, Choices, Share};
 use hidecore_core::model::EngineState;
 
+use hidecore_client::show::AnyMachine;
+
 use super::*;
 use crate::form::AnyForm;
 use crate::list::Verb;
@@ -181,7 +183,10 @@ fn deleting_one_is_asked_for_and_deleting_the_machine_counts_them(cx: &mut TestA
     press(row(1), MouseButton::Left, cx);
     choose("delete-first", cx);
     trial::answer("Delete the snapshot first of work?", "Cancel", cx);
-    let all = machines(true, true);
+    let all: Vec<_> = machines(true, true)
+        .into_iter()
+        .map(AnyMachine::Linux)
+        .collect();
     let (_, lost) = Machines::question(Verb::Delete, &all[1]);
     assert!(lost.contains("So are the 2 snapshots."), "{lost}");
     let (_, lost) = Machines::question(Verb::Delete, &all[0]);

@@ -287,6 +287,13 @@ async fn follow<B: Backend>(
         );
         return send(&mut client, &ServerMessage::Error { message }).await;
     }
+    let computers = engine.computers.get().map(|computers| computers.all());
+    if let (Some(name), Some(computers)) = (&new, computers)
+        && computers.borrow().iter().any(|one| one.name == *name)
+    {
+        let message = format!("a machine called {name} exists already");
+        return send(&mut client, &ServerMessage::Error { message }).await;
+    }
     let _activity = engine.activity();
     let mut guest = match open(engine, target).await {
         Ok(guest) => guest,

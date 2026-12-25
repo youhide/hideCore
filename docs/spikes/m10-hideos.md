@@ -177,8 +177,30 @@ The VM's process had 1.6 GB at the login and 3.7 GB after some use. It does not 
 ## Ending it
 
 - The power button (`requestStop`) in a session: hideOS asks "Shut down now?", and does it by itself after a minute.
-- The same at the login screen: nothing happened in 15 seconds.
+- The same at the login screen: nothing happened, not even in a minute and a half. What asks the user is a part of the session.
 - `poweroff` inside: the VM ended in a few seconds each time.
+
+## In hideCore's own code
+
+`hidecore-platform` has this kind of machine now (`macos/computer.rs`), and `examples/computer.rs` runs it. On the same
+Mac, with the same disk:
+
+- The window was there after 0.3 s and the machine had started after 0.9 s.
+- Its window closed, the machine went on, and the window opened again on it.
+- A closed window saves nothing at the login screen: hideOS used 1.3 processors with it and without it.
+- The power button at the login: after a minute and a half the program said that the machine stays on, and left it on.
+
+With the daemon, the app and the command line, on the same Mac and with a copy of that disk:
+
+- `hidecore machine start` came back with the window open, and the list had it as running two seconds later.
+- The daemon ended and began anew: the machine went on, was found as it was, and its window was opened again.
+- Told to turn off at its login screen, it was "turning off" for a minute and a half, and then "still on". Told again,
+  "turning off" again. `--cut` ended it at once. hideOS has since made its power button work there; that image was not
+  tried.
+- It cannot be deleted while it is on.
+
+Not tried with it: turning off from a session, an update of hideCore with a machine on, `hidecore leave` and `delete`
+with one on.
 
 ## What it changes
 

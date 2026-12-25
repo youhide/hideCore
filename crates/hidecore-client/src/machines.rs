@@ -15,6 +15,7 @@ use hidecore_platform::ipc::BlockingStream as Socket;
 use jiff::ZonedDateTime;
 
 use crate::control::{Client, unexpected};
+use crate::live;
 use crate::work::{Part, Worker};
 
 /// The machines there are. It does not start the VM.
@@ -53,9 +54,13 @@ pub fn new(
     })
 }
 
-/// A name for a new machine that none of `machines` has: `ubuntu`, `ubuntu-2`.
-pub fn free_name(distro: &str, machines: &[Machine]) -> String {
-    let taken = |name: &str| machines.iter().any(|machine| machine.name == name);
+/// A name for a new machine that no other has: `ubuntu`, `ubuntu-2`.
+pub fn free_name(distro: &str, snapshot: &live::Snapshot) -> String {
+    let taken = |name: &str| {
+        let mut machines = snapshot.machines.iter().map(|one| &one.name);
+        let mut computers = snapshot.computers.iter().map(|one| &one.name);
+        machines.any(|one| one == name) || computers.any(|one| one == name)
+    };
     std::iter::once(distro.to_owned())
         .chain((2..).map(|number| format!("{distro}-{number}")))
         .find(|name| !taken(name))
@@ -298,6 +303,8 @@ pub fn begin(mut client: Client, session: Session) -> io::Result<(Socket, Vec<u8
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
@@ -380,12 +387,12 @@ mod tests {
 
     #[test]
     fn a_name_nobody_has() {
-        assert_eq!(free_name("ubuntu", &[]), "ubuntu");
-        let mut machines = Vec::new();
+        let mut known = live::Snapshot::default();
+        assert_eq!(free_name("ubuntu", &known), "ubuntu");
         for expected in ["alpine", "alpine-2", "alpine-3"] {
-            let name = free_name("alpine", &machines);
+            let name = free_name("alpine", &known);
             assert_eq!(name, expected);
-            machines.push(Machine {
+            Arc::make_mut(&mut known.machines).push(Machine {
                 name,
                 distro: "alpine".into(),
                 release: "3.25".into(),

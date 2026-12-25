@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use hidecore_client::control::Client;
 use hidecore_core::cgroups;
+use hidecore_core::computer::Order;
 use hidecore_core::data;
 use hidecore_core::desktop::NoWindows;
 use hidecore_core::kubernetes::State;
@@ -22,7 +23,7 @@ use hidecore_client::context;
 use hidecore_client::migrate::{Side, find_source};
 use hidecore_client::show::{Size, trusted, why_lost};
 use hidecore_client::terminal::Found;
-use hidecore_client::{kubeconfig, kubernetes};
+use hidecore_client::{computers, kubeconfig, kubernetes};
 
 use crate::migrate;
 use crate::{Command, service, tools};
@@ -406,6 +407,10 @@ fn edit(paths: &Paths) -> io::Result<()> {
     Ok(())
 }
 
+/// How long whole computers may take to turn off: longer than their program waits
+/// (`GRACE` in `hidecore-platform`), to hear what it says then.
+const PATIENCE: Duration = Duration::from_secs(95);
+
 /// What a package has each user's hideCore do before it is removed: it stops, and
 /// leaves nothing behind that leads to a program that is gone. The data stays.
 fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
@@ -414,6 +419,12 @@ fn leave(paths: &Paths, home: &Path) -> io::Result<()> {
     }
     #[cfg(windows)]
     service::wait_for_the_disk(paths);
+    // Nobody is here to ask: one that does not turn off keeps running, and says so.
+    match computers::end(paths, Order::TurnOff, PATIENCE) {
+        Ok(on) if on.is_empty() => {}
+        Ok(on) => println!("Still on, for you to turn off: {}.", on.join(", ")),
+        Err(error) => println!("Could not turn the computers off: {error}"),
+    }
     // Each also where another fails: the program goes in any case.
     let stopped = service::stop(paths);
     #[cfg(not(target_os = "macos"))]
@@ -459,6 +470,11 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
         }
     }
     service::stop(paths)?;
+    let on = computers::end(paths, Order::Cut, Duration::from_secs(10))?;
+    if !on.is_empty() {
+        let on = format!("nothing was deleted: still on: {}", on.join(", "));
+        return Err(io::Error::other(on));
+    }
     kubernetes::forget(paths)?;
     withdraw(paths, &context::docker_config(home))?;
     data.remove()?;

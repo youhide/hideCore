@@ -77,6 +77,8 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verb {
     Shell,
+    /// Opens the window that has the screen of a whole computer.
+    Screen,
     Start,
     Resume,
     Stop,
@@ -88,6 +90,7 @@ impl Verb {
     pub fn name(self) -> &'static str {
         match self {
             Self::Shell => "Open a shell in",
+            Self::Screen => "Open the screen of",
             Self::Start => "Start",
             Self::Resume => "Resume",
             Self::Stop => "Stop",
@@ -100,6 +103,7 @@ impl Verb {
     pub fn label(self) -> &'static str {
         match self {
             Self::Shell => "Open a Shell",
+            Self::Screen => "Open Its Screen",
             Self::Delete => "Delete…",
             _ => self.name(),
         }
@@ -117,13 +121,14 @@ impl Verb {
 
     /// Whether it makes sense for several items at once.
     pub fn is_for_several(self) -> bool {
-        self != Self::Shell
+        !matches!(self, Self::Shell | Self::Screen)
     }
 
     /// While it is being done.
     pub fn doing(self) -> &'static str {
         match self {
             Self::Shell => "Opening a shell",
+            Self::Screen => "Opening its screen",
             Self::Start => "Starting",
             Self::Resume => "Resuming",
             Self::Stop => "Stopping",
@@ -135,6 +140,7 @@ impl Verb {
     pub fn icon(self) -> Icon {
         match self {
             Self::Shell => Icon::Terminal,
+            Self::Screen => Icon::Screen,
             Self::Start | Self::Resume => Icon::Play,
             Self::Stop => Icon::Stop,
             Self::Restart => Icon::Restart,

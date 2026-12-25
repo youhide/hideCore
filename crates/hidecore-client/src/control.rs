@@ -164,6 +164,14 @@ impl Client {
         self.stream.try_clone().map(Stopper)
     }
 
+    /// How the engine and all that is with it are now.
+    pub fn status(&mut self) -> io::Result<Status> {
+        match self.ask(&ClientMessage::Status)? {
+            ServerMessage::Status(status) => Ok(*status),
+            _ => Err(unexpected()),
+        }
+    }
+
     pub fn next_status(&mut self) -> io::Result<Status> {
         match self.next_message()? {
             ServerMessage::Status(status) => Ok(*status),

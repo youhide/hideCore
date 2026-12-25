@@ -13,10 +13,11 @@ use objc2::runtime::NSObjectProtocol;
 use objc2::{AllocAnyThread, sel};
 use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use objc2_virtualization::{
-    VZDiskImageCachingMode, VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode,
-    VZFileSerialPortAttachment, VZLinuxBootLoader, VZLinuxRosettaAvailability,
-    VZLinuxRosettaDirectoryShare, VZNATNetworkDeviceAttachment, VZSharedDirectory,
-    VZSingleDirectoryShare, VZVirtioBlockDeviceConfiguration,
+    VZDirectorySharingDeviceConfiguration, VZDiskImageCachingMode,
+    VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode, VZFileSerialPortAttachment,
+    VZLinuxBootLoader, VZLinuxRosettaAvailability, VZLinuxRosettaDirectoryShare,
+    VZNATNetworkDeviceAttachment, VZSharedDirectory, VZSingleDirectoryShare,
+    VZStorageDeviceConfiguration, VZVirtioBlockDeviceConfiguration,
     VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioEntropyDeviceConfiguration,
     VZVirtioFileSystemDeviceConfiguration, VZVirtioNetworkDeviceConfiguration,
     VZVirtioSocketConnection, VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration,
@@ -376,21 +377,7 @@ fn configuration(spec: &VmSpec) -> Result<Retained<VZVirtualMachineConfiguration
 
         let mut shares = Vec::new();
         for share in &spec.shares {
-            let directory = VZSharedDirectory::initWithURL_readOnly(
-                VZSharedDirectory::alloc(),
-                &url(&share.path),
-                share.read_only,
-            );
-            let single = VZSingleDirectoryShare::initWithDirectory(
-                VZSingleDirectoryShare::alloc(),
-                &directory,
-            );
-            let device = VZVirtioFileSystemDeviceConfiguration::initWithTag(
-                VZVirtioFileSystemDeviceConfiguration::alloc(),
-                &NSString::from_str(&share.tag),
-            );
-            device.setShare(Some(&single.into_super()));
-            shares.push(device.into_super());
+            shares.push(shared(share));
         }
         if let Some(tag) = &spec.rosetta {
             let rosetta =
@@ -407,23 +394,7 @@ fn configuration(spec: &VmSpec) -> Result<Retained<VZVirtualMachineConfiguration
 
         let mut disks = Vec::new();
         for disk in &spec.disks {
-            let attachment = VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_cachingMode_synchronizationMode_error(
-                VZDiskImageStorageDeviceAttachment::alloc(),
-                &url(&disk.path),
-                disk.read_only,
-                VZDiskImageCachingMode::Automatic,
-                match disk.sync {
-                    DiskSync::Full => VZDiskImageSynchronizationMode::Full,
-                    DiskSync::Fsync => VZDiskImageSynchronizationMode::Fsync,
-                    DiskSync::None => VZDiskImageSynchronizationMode::None,
-                },
-            )
-            .map_err(|e| format!("{}: {}", disk.path.display(), describe(Retained::as_ptr(&e).cast_mut())))?;
-            let device = VZVirtioBlockDeviceConfiguration::initWithAttachment(
-                VZVirtioBlockDeviceConfiguration::alloc(),
-                &attachment.into_super(),
-            );
-            disks.push(device.into_super());
+            disks.push(drive(disk)?);
         }
         config.setStorageDevices(&NSArray::from_retained_slice(&disks));
 
@@ -437,21 +408,65 @@ fn configuration(spec: &VmSpec) -> Result<Retained<VZVirtualMachineConfiguration
     }
 }
 
+/// The device that shows a folder of the Mac to the guest.
+pub(super) fn shared(share: &Share) -> Retained<VZDirectorySharingDeviceConfiguration> {
+    // SAFETY: objects made here, of the types that the framework asks for.
+    unsafe {
+        let directory = VZSharedDirectory::initWithURL_readOnly(
+            VZSharedDirectory::alloc(),
+            &url(&share.path),
+            share.read_only,
+        );
+        let single =
+            VZSingleDirectoryShare::initWithDirectory(VZSingleDirectoryShare::alloc(), &directory);
+        let device = VZVirtioFileSystemDeviceConfiguration::initWithTag(
+            VZVirtioFileSystemDeviceConfiguration::alloc(),
+            &NSString::from_str(&share.tag),
+        );
+        device.setShare(Some(&single.into_super()));
+        device.into_super()
+    }
+}
+
+/// The device for a disk image.
+pub(super) fn drive(disk: &Disk) -> Result<Retained<VZStorageDeviceConfiguration>> {
+    // SAFETY: objects made here, of the types that the framework asks for.
+    unsafe {
+        let attachment = VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_cachingMode_synchronizationMode_error(
+            VZDiskImageStorageDeviceAttachment::alloc(),
+            &url(&disk.path),
+            disk.read_only,
+            VZDiskImageCachingMode::Automatic,
+            match disk.sync {
+                DiskSync::Full => VZDiskImageSynchronizationMode::Full,
+                DiskSync::Fsync => VZDiskImageSynchronizationMode::Fsync,
+                DiskSync::None => VZDiskImageSynchronizationMode::None,
+            },
+        )
+        .map_err(|e| format!("{}: {}", disk.path.display(), describe(Retained::as_ptr(&e).cast_mut())))?;
+        let device = VZVirtioBlockDeviceConfiguration::initWithAttachment(
+            VZVirtioBlockDeviceConfiguration::alloc(),
+            &attachment.into_super(),
+        );
+        Ok(device.into_super())
+    }
+}
+
 /// Runs framework code, turning an Objective-C exception into an error.
 /// Virtualization.framework raises them for misuse and for what a host does
 /// not support; uncaught, they would abort the whole process.
-fn guarded<R>(work: impl FnOnce() -> R) -> Result<R> {
+pub(super) fn guarded<R>(work: impl FnOnce() -> R) -> Result<R> {
     objc2::exception::catch(AssertUnwindSafe(work)).map_err(|exception| match exception {
         Some(exception) => format!("Virtualization.framework: {exception}"),
         None => "Virtualization.framework raised an exception".to_owned(),
     })
 }
 
-fn url(path: &Path) -> Retained<NSURL> {
+pub(super) fn url(path: &Path) -> Retained<NSURL> {
     NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))
 }
 
-fn describe(error: *mut NSError) -> String {
+pub(super) fn describe(error: *mut NSError) -> String {
     match unsafe { error.as_ref() } {
         Some(error) => error.localizedDescription().to_string(),
         None => "unknown error".into(),

@@ -23,6 +23,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hidecore_core::computer::{self, Computer, Order};
 use hidecore_core::config::Config;
 use hidecore_core::desktop::NoWindows;
 use hidecore_core::disk::{Compacted, DiskUse};
@@ -38,6 +39,7 @@ pub use crate::answer::MOST_ITEMS;
 use crate::answer::{self, COUNT, shown};
 use crate::builds::{self, Build, BuildState, History, Progress};
 use crate::compact;
+use crate::computers;
 use crate::config;
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
@@ -189,6 +191,8 @@ pub struct Snapshot {
     /// The Linux machines, by name. The daemon knows them also while the VM is
     /// stopped.
     pub machines: Arc<Vec<Machine>>,
+    /// The whole computers, by name: machines that have a screen (ADR 0042).
+    pub computers: Arc<Vec<Computer>>,
     /// The port of the names under `hidecore.localhost`, when there are any.
     pub domains: Option<u16>,
     /// The same over HTTPS, if the user set it up.
@@ -258,6 +262,10 @@ pub enum Action {
     AllowCommands(String, bool),
     /// Deletes a snapshot of a machine.
     ForgetSnapshot(String, String),
+    /// Has a whole computer do something. To be shown, it is started.
+    OrderComputer(String, Order),
+    SetComputer(String, computer::Choices),
+    DeleteComputer(String),
 }
 
 impl Action {
@@ -287,7 +295,10 @@ impl Action {
             | Self::DeleteMachine(_)
             | Self::SetMachine(..)
             | Self::AllowCommands(..)
-            | Self::ForgetSnapshot(..) => false,
+            | Self::ForgetSnapshot(..)
+            | Self::OrderComputer(..)
+            | Self::SetComputer(..)
+            | Self::DeleteComputer(_) => false,
         }
     }
 }
@@ -932,8 +943,10 @@ impl Shared {
                             || snapshot.room != status.room
                             || snapshot.config != status.config
                             || snapshot.compacting != status.compacting
-                            || *snapshot.machines != status.machines;
+                            || *snapshot.machines != status.machines
+                            || *snapshot.computers != status.computers;
                         snapshot.machines = Arc::new(status.machines);
+                        snapshot.computers = Arc::new(status.computers);
                         snapshot.domains = status.domains;
                         snapshot.https = status.https;
                         snapshot.lost_ports = status.lost_ports;
@@ -1486,6 +1499,13 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         Action::ForgetSnapshot(name, snapshot) => {
             return machine(&|client| machines::forget(client, name, snapshot));
         }
+        Action::OrderComputer(name, order) => {
+            return machine(&|client| computers::order(client, name, *order));
+        }
+        Action::SetComputer(name, choices) => {
+            return machine(&|client| computers::choose(client, name, choices.clone()));
+        }
+        Action::DeleteComputer(name) => return machine(&|client| computers::delete(client, name)),
         _ => {}
     }
     let engine = sockets.engine()?;
@@ -1504,7 +1524,10 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         | Action::DeleteMachine(_)
         | Action::SetMachine(..)
         | Action::AllowCommands(..)
-        | Action::ForgetSnapshot(..) => {
+        | Action::ForgetSnapshot(..)
+        | Action::OrderComputer(..)
+        | Action::SetComputer(..)
+        | Action::DeleteComputer(_) => {
             unreachable!("done above")
         }
         Action::StartContainer(id) => container(id, "start"),

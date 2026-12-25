@@ -57,6 +57,9 @@ pub struct Status {
     /// The Linux machines, as the guest last said.
     #[serde(default)]
     pub machines: Vec<Machine>,
+    /// The whole computers, on macOS (ADR 0042).
+    #[serde(default)]
+    pub computers: Vec<crate::computer::Computer>,
     /// The port of the names under `hidecore.localhost`. `None` without them.
     #[serde(default)]
     pub domains: Option<u16>,

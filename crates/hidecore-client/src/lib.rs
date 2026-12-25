@@ -34,6 +34,7 @@ mod carry;
 pub mod command_line;
 pub mod compact;
 pub mod compose;
+pub mod computers;
 pub mod config;
 pub mod containers;
 pub mod context;

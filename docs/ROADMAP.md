@@ -381,8 +381,9 @@ There are two ways to have it, and the app says which one a machine is:
       that gives the size, the keyboard, the pointer, sound and the clipboard; folders of the Mac;
       its own amount of memory, said before it is made; snapshots before an update. *Tried on the
       Intel Mac: it starts in 3.4 s and can be used, without 3D
-      ([spike](spikes/m10-hideos.md)). Next: a virtual machine of this kind in
-      `hidecore-platform`, with its window.*
+      ([spike](spikes/m10-hideos.md)). Built: it is on the Machines page, in the menu bar and in
+      `hidecore machine`, with its window, its choices and its end. Next: making one in *New
+      Machine*, which waits for an installer that hideOS publishes.*
 - [ ] **From elsewhere.** A hideOS machine is reached from another computer over SSH, and its
       screen too, only when the user turns that on, and never open to the network without a key.
 - [ ] **A hideOS computer in hideCore.** One on the network is shown beside the machines: its
@@ -424,8 +425,10 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] A full disk loses nothing. Below 3 GB hideCore says so, and on a Mac the VM stands still while there is
       next to no room, and goes on by itself. *Tried on an Intel Mac: a disk got full while a container wrote
       4.5 GB, and all of it was there in the end. Missing: the same on Windows, which so far only tells.*
-- [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in
-      the app's Devices section.
+- [ ] USB devices in Linux, shown in the app's Devices section
+      ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md), proposed): serial ports on every Mac, and other
+      devices from macOS 27 on, which runs on Apple silicon only. Cameras and sound are said not to work
+      there. *Of it, only Linux's half of the serial port was tried.*
 - [ ] The user's other computers. hideCores on the same network find each other, once that is
       turned on, and two are paired by a number that both show. Each is a Docker context, so
       `docker --context pc build .` works from any terminal.

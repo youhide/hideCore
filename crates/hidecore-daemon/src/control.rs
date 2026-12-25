@@ -13,6 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
 use crate::compact;
+use crate::computers::Computers;
 use crate::engine::{Backend, Engine};
 use crate::kubernetes::{self, Here};
 use crate::machines::{self, ForMachines};
@@ -152,6 +153,16 @@ async fn session<B: Backend>(
                 ClientMessage::AllowCommands { name, on } => {
                     result(engine.allow_commands(&name, on))
                 }
+                ClientMessage::OrderComputer { name, order } => match computers(engine) {
+                    Ok(computers) => result(computers.order(&name, order).await),
+                    Err(error) => result(Err(error)),
+                },
+                ClientMessage::SetComputer { name, choices } => {
+                    result(computers(engine).and_then(|all| all.set(&name, choices)))
+                }
+                ClientMessage::DeleteComputer { name } => {
+                    result(computers(engine).and_then(|all| all.delete(&name)))
+                }
                 ClientMessage::TurnOnKubernetes => {
                     return kubernetes::turn_on(client, engine, here).await;
                 }
@@ -184,6 +195,11 @@ async fn session<B: Backend>(
     }
 }
 
+fn computers<B: Backend>(engine: &Engine<B>) -> io::Result<&Arc<Computers>> {
+    let none = || io::Error::other("whole computers are only on a Mac");
+    engine.computers.get().ok_or_else(none)
+}
+
 /// The engine's status now and after each change, until the client leaves. A
 /// client slow to read gets the latest state, not every one in between.
 async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::Result<()> {
@@ -195,6 +211,10 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
     let mut kubernetes = engine.kubernetes();
     let mut aside = engine.aside();
     let mut waits = engine.waits();
+    // Without any, the end of the channel is not to be mistaken for news.
+    let (_none, no_computers) = tokio::sync::watch::channel(Vec::new());
+    let computers = engine.computers.get().map(|computers| computers.all());
+    let mut computers = computers.unwrap_or(no_computers);
     let mut more = [0];
     loop {
         state.borrow_and_update();
@@ -205,6 +225,7 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
         kubernetes.borrow_and_update();
         aside.borrow_and_update();
         waits.borrow_and_update();
+        computers.borrow_and_update();
         send(&mut client, &ServerMessage::Status(engine.status().into())).await?;
         tokio::select! {
             changed = state.changed() => {
@@ -243,6 +264,11 @@ async fn watch<B: Backend>(mut client: Stream, engine: &Arc<Engine<B>>) -> io::R
                 }
             }
             changed = waits.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+            changed = computers.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }

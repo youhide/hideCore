@@ -80,11 +80,14 @@ impl SnapshotForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let all = &store.read(cx).snapshot().machines;
-        let found = all.iter().find(|one| one.name == machine);
+        let snapshot = store.read(cx).snapshot();
+        let found = snapshot.machines.iter().find(|one| one.name == machine);
         let clones = found.is_some_and(|one| one.clones);
         let (free, about) = match &purpose {
-            Purpose::Second(_) => (machines::free_name(&machine, all), "Name of the machine"),
+            Purpose::Second(_) => (
+                machines::free_name(&machine, snapshot),
+                "Name of the machine",
+            ),
             _ => (
                 machines::snapshot_name(found.map_or(&[], |one| &one.snapshots)),
                 "Name of the snapshot",
