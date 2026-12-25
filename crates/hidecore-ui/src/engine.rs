@@ -6,6 +6,7 @@ use hidecore_client::live::{Action, Far, Snapshot};
 use hidecore_client::remote::State;
 use hidecore_client::show::{self, HOST, Mood};
 use hidecore_core::disk::COMPACTING;
+use hidecore_core::kubernetes::State as Cluster;
 use hidecore_core::model::EngineState;
 
 use crate::daemon::{self, Start};
@@ -95,11 +96,44 @@ pub fn footer(store: &Entity<Store>, cx: &App) -> impl IntoElement + use<> {
         })
 }
 
+/// What shows in the place of the pods and services while the cluster does not tell of any.
+pub fn instead_of_cluster(store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
+    let colors = Colors::get(cx);
+    let snapshot = store.read(cx).snapshot();
+    if !matches!(
+        snapshot.engine,
+        Some(EngineState::Running | EngineState::Frozen)
+    ) {
+        // The lists of Docker stay as last seen, and these do not.
+        let asleep = Snapshot {
+            loaded: false,
+            ..snapshot.clone()
+        };
+        return instead_of(&asleep, store, cx);
+    }
+    let cluster = &snapshot.kubernetes.cluster;
+    let (title, text) = match (&cluster.state, &snapshot.cluster.problem) {
+        (Cluster::Failed { why }, _) => (
+            "Kubernetes did not start",
+            format!("{} Settings can try again.", daemon::ended(why)),
+        ),
+        (Cluster::On, Some(problem)) => ("Kubernetes does not answer", problem.clone()),
+        (Cluster::On, None) => return Some(waiting("Asking Kubernetes", "", colors)),
+        (Cluster::Off | Cluster::Starting, _) => {
+            return Some(waiting("Starting Kubernetes", "", colors));
+        }
+    };
+    Some(message(title, text, colors).into_any_element())
+}
+
 /// What a list shows in its place when there is nothing to list because of
 /// the engine. `None` when the list itself has the word.
 pub fn instead_of_list(store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
+    instead_of(store.read(cx).snapshot(), store, cx)
+}
+
+fn instead_of(snapshot: &Snapshot, store: &Entity<Store>, cx: &App) -> Option<AnyElement> {
     let colors = Colors::get(cx);
-    let snapshot = store.read(cx).snapshot();
     if let Some(far) = &snapshot.far {
         return not_there(store, far, cx);
     }

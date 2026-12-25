@@ -23,6 +23,11 @@ const SHELL: &str = "command -v bash >/dev/null 2>&1 && exec bash; exec sh";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
     Container(String),
+    /// A container of a pod, by its ID, and the pod's name.
+    Pod {
+        id: String,
+        name: String,
+    },
     Machine(String),
     /// Another computer, by the user's own `ssh`, which asks there what it has to ask.
     Server(Address),
@@ -60,7 +65,7 @@ impl Place {
     #[cfg(any(target_os = "macos", all(test, unix)))]
     fn name(&self) -> String {
         match self {
-            Self::Container(name) | Self::Machine(name) => name.clone(),
+            Self::Container(name) | Self::Machine(name) | Self::Pod { name, .. } => name.clone(),
             Self::Server(address) => address.host().to_owned(),
             Self::There(there) => format!("{} on {}", there.name, there.computer),
         }
@@ -70,6 +75,7 @@ impl Place {
     fn is_plain(&self) -> bool {
         match self {
             Self::Container(name) | Self::Machine(name) => is_name(name),
+            Self::Pod { id, name } => is_name(id) && is_name(name),
             // The shell here, the terminal and the shell there read the words, and none of
             // them has anything to split or to take for its own.
             Self::Server(_) => self.command().iter().all(|word| is_word(word)),
@@ -87,7 +93,7 @@ impl Place {
     /// The command, whose first word is the program.
     fn command(&self) -> Vec<String> {
         match self {
-            Self::Container(name) => [
+            Self::Container(name) | Self::Pod { id: name, .. } => [
                 "docker",
                 "--context",
                 CONTEXT,
@@ -569,6 +575,13 @@ mod tests {
 
     #[test]
     fn a_name_that_is_none_opens_nothing() {
+        let pod = |id: &str, name: &str| Place::Pod {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        };
+        assert!(pod("c0ffee", "web-5d").is_plain());
+        assert_eq!(pod("c0ffee", "web-5d").command()[6], "c0ffee");
+        assert!(!pod("c0ffee", "../x").is_plain() && !pod("-it", "web").is_plain());
         for name in ["shop-web-1", "a.b_c", "0x"] {
             assert!(Place::Container(name.to_owned()).is_plain(), "{name}");
         }

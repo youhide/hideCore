@@ -300,13 +300,40 @@ hideCore's folder.
 - **`kubectl`** is fetched if the user's terminals find none: some 60 MB from `dl.k8s.io`, by its SHA-256,
   into hideCore's own folder. Too much to put in the app for those who never ask.
 
+### 12. What the app shows
+
+- **The switch is in Settings.** On says first what is fetched and how large that is, what it costs while
+  it is on, and on Linux what the password is for and that running containers stop. Then each step shows
+  as it goes, with the bytes where they are known. It goes on while another page is looked at, and can be
+  given up until the cluster is on. What fails is said there, with a button to try again.
+- **Off is the question of 10,** and so is Delete for a cluster that is off.
+- **Pods and Services are in the sidebar while Kubernetes is on,** and not otherwise: also not in the menu,
+  nor by their key, and no other section's key changes with them.
+- **The daemon asks the API server, and the app asks the daemon.** One list and watch of pods and one of
+  services serve all windows. It begins with the first page that shows them and ends with the last, so that
+  nobody is asked while nobody looks. The key stays in the daemon's memory, and what the API server says is
+  limited in size and has no control characters when it reaches the screen.
+- **A pod's state is what `kubectl get pods` says,** asked for as a table, so that no rule for it is ours.
+- **Deleting a pod names its UID:** a new pod by the same name is not the one that was meant. The question
+  says what makes a new one, or that nothing does.
+- **Logs and shells go through Docker,** as a container's do (1).
+- **What is Kubernetes' own is only looked at:** the pods and services of `kube-system`, `kube-public` and
+  `kube-node-lease`, and the service `kubernetes`.
+- **Pods' containers are not in Containers, Projects or the menu bar's item.** Activity has one line for each
+  pod, with what its containers use together. On another computer (ADR 0039), where there are no pages for
+  pods, they are containers as any other.
+- **A service says how to reach it:** the `kubectl port-forward` for each of its TCP ports, ready to copy,
+  until its ports are on this computer.
+
+Tried on Linux with the app, the daemon's own code and a real k3s 1.37.4 on a Docker beside them: the lists
+as pods came, failed, ended and were made anew, the logs of a pod with two containers, a shell, deleting a
+pod, off and on. The engine was a stand-in there, so its steps were not k3s's own.
+
 ## What is proposed, and was not tried
 
 - **Names:** `SERVICE.NAMESPACE.k8s.hidecore.localhost`, by the rules of
   [ADR 0021](0021-local-domains-are-names-under-localhost.md). No Ingress controller of
   ours: who needs one installs it, as a `LoadBalancer` service.
-- **The app:** a switch in Settings, and the pages Pods and Services once it is on. Pods'
-  containers are left out of Containers.
 
 ## What it needs of the rest
 
@@ -317,7 +344,6 @@ hideCore's folder.
 - **Agent:** the socket of 4, the mark of 8, freezing and waking, `/var/lib/kubelet` and k3s's folder in
   the docker environment, and pods left out of `ports.rs`' names.
 - **Linux:** the question of 9, and its files in the packages' removal.
-- **App:** the two pages and the switch.
 - **Kernel:** the options above.
 
 ## Open
@@ -357,6 +383,6 @@ Each step usable:
    kernel's options before it.
 2. Freezing.
 3. Services on the host's ports, and by name.
-4. The app's pages.
+4. The app's pages. *Done (12), before 3.*
 5. Linux, with the question of 9.
 6. Windows, once it was seen there.

@@ -174,8 +174,8 @@ pub trait Kind: Sized + 'static {
     const ONLY_HERE: Option<Self::Column> = None;
     /// How many of the columns stay next to the open pane.
     const BESIDE: usize = 2;
-    /// What its **+** says, such as `New Network`.
-    const MAKES: &'static str;
+    /// What its **+** says, such as `New Network`. Nothing for a page that makes none.
+    const MAKES: &'static str = "";
     /// Whether one can be made on another computer, with nothing of this one.
     const ELSEWHERE: bool = false;
     /// What is said of those that nothing uses, for a page that can delete them together.
@@ -229,6 +229,10 @@ pub trait Kind: Sized + 'static {
     fn is_known(snapshot: &Snapshot) -> bool {
         snapshot.loaded
     }
+    /// What shows while there is no list to show.
+    fn instead(store: &Entity<Store>, cx: &App) -> Option<gpui::AnyElement> {
+        engine::instead_of_list(store, cx)
+    }
     /// How many there are, when that is more than the list has.
     fn all(_: &Snapshot) -> Option<usize> {
         None
@@ -258,6 +262,8 @@ pub trait Kind: Sized + 'static {
 pub enum ListEvent {
     /// To show a container in its own section.
     Container(String),
+    /// To show a pod of this computer's cluster, by its ID.
+    Pod(String),
     /// To show a machine, by name.
     Machine(String),
     /// To show an image, by its ID.
@@ -337,7 +343,7 @@ impl<K: Kind> List<K> {
         if snapshot.far.is_none() && K::is_known(snapshot) {
             return None;
         }
-        engine::instead_of_list(&self.store, cx)
+        K::instead(&self.store, cx)
     }
 
     /// Whether it is of another computer.
@@ -348,7 +354,7 @@ impl<K: Kind> List<K> {
     /// Whether the page can make one now.
     fn can_make(&self, cx: &App) -> bool {
         let store = self.store.read(cx);
-        store.elsewhere().is_none() || K::ELSEWHERE && store.can_act()
+        !K::MAKES.is_empty() && (store.elsewhere().is_none() || K::ELSEWHERE && store.can_act())
     }
 
     /// What can be done to an item now.

@@ -114,7 +114,7 @@ fn writers(volume: &str, snapshot: &Snapshot) -> Vec<String> {
     let containers = snapshot.containers.iter();
     containers
         .filter(|one| volumes::may_write(one) && one.volumes.iter().any(|name| name == volume))
-        .map(|one| one.name.clone())
+        .map(|one| one.title().to_owned())
         .collect()
 }
 

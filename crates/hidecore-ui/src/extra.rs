@@ -151,6 +151,17 @@ impl Offer {
         Self::new(label, Does::Edit(Rc::new(edit)))
     }
 
+    /// Asks the engine for something else. `doing` and `what` are as in [`Asked`].
+    pub fn ask(
+        label: impl Into<SharedString>,
+        doing: &'static str,
+        what: String,
+        ask: impl Fn() -> Deed + 'static,
+    ) -> Self {
+        let ask = Rc::new(ask);
+        Self::new(label, Does::Ask(Asked { doing, what, ask }))
+    }
+
     /// Asks Docker. `doing` and `what` are as in [`Asked`].
     pub fn docker(
         label: impl Into<SharedString>,
@@ -158,8 +169,7 @@ impl Offer {
         what: String,
         ask: impl Fn(&Engine) -> io::Result<()> + Clone + Send + 'static,
     ) -> Self {
-        let ask = Rc::new(move || Deed::docker(ask.clone()));
-        Self::new(label, Does::Ask(Asked { doing, what, ask }))
+        Self::ask(label, doing, what, move || Deed::docker(ask.clone()))
     }
 
     /// Opens a menu of its own, which is off for a reason while there is nothing in it.

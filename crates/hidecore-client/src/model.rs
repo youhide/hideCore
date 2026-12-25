@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use hidecore_core::costs::held;
 use hidecore_core::domains::{PORT_LABEL, PROJECT_LABEL as PROJECT, Site, is_in_project};
+use hidecore_core::kubernetes::{CONTAINER_LABEL, NAME_LABEL, NO_CONTAINER, POD_LABEL};
 use serde_json::Value;
 
 use crate::answer::{marked, shown};
@@ -130,6 +131,23 @@ impl Container {
         self.labels.get(SERVICE).map(String::as_str)
     }
 
+    /// The pod that it is of. It is Kubernetes' then, which makes and deletes it, and none of
+    /// the containers that the user has with Docker.
+    pub fn pod(&self) -> Option<InPod<'_>> {
+        let label = |label| self.labels.get(label).map(String::as_str);
+        let container = label(CONTAINER_LABEL).filter(|name| *name != NO_CONTAINER);
+        Some(InPod {
+            id: label(POD_LABEL)?,
+            name: label(NAME_LABEL).unwrap_or_default(),
+            container,
+        })
+    }
+
+    /// What to call it: one of a pod by that, as Kubernetes' own names for them say little.
+    pub fn title(&self) -> &str {
+        self.pod().map_or(&self.name, |pod| pod.name)
+    }
+
     /// What gives its pages a name (ADR 0021), as the guest's agent tells the
     /// daemon.
     pub fn site(&self) -> Site {
@@ -174,6 +192,15 @@ impl Container {
             .get(ONE_OFF)
             .is_some_and(|value| value.eq_ignore_ascii_case("true"))
     }
+}
+
+/// Where a container is in Kubernetes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InPod<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    /// What it is called there. `None` for the one that only holds the pod together.
+    pub container: Option<&'a str>,
 }
 
 /// Takes the containers out of the projects that only the labels of their images name.

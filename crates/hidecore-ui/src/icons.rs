@@ -62,6 +62,8 @@ icons! {
     Minus => "minus",
     Pause => "pause",
     Play => "play",
+    Pod => "pod",
+    Service => "service",
     Plus => "plus",
     Reset => "reset",
     Restart => "restart",

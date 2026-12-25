@@ -11,6 +11,23 @@ pub const VERSION: &str = "v1.37.4+k3s1";
 /// Its image for every processor, by digest.
 pub const IMAGE: &str = "docker.io/rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a";
 
+/// The bytes that turning it on for the first time downloads: k3s, and then what it brings for
+/// pods of its own, as they were on the day that [`VERSION`] was chosen.
+pub const DOWNLOADS: (u64, u64) = (93_000_000, 40_000_000);
+
+/// What the same takes on the disk.
+pub const ON_DISK: u64 = 450_000_000;
+
+/// The memory that k3s takes for itself, about.
+pub const MEMORY: u64 = 290_000_000;
+
+/// What is done to turn it on, in order, as
+/// [`Progress::Step`](crate::machine::Progress::Step) tells it. The first two only where k3s is
+/// not there yet.
+pub const DOWNLOADING: &str = "Downloading Kubernetes";
+pub const UNPACKING: &str = "Unpacking it";
+pub const STARTING: &str = "Starting Kubernetes";
+
 /// `kubectl` of the same Kubernetes, for who has none: for each system and processor, as Rust
 /// calls them, where it is below `https://dl.k8s.io/release/`, its bytes and its SHA-256.
 pub const KUBECTL: [(&str, &str, &str, u64, &str); 4] = [
@@ -55,6 +72,12 @@ pub const POD_LABEL: &str = "io.kubernetes.pod.uid";
 
 /// The one that says in which namespace.
 pub const NAMESPACE_LABEL: &str = "io.kubernetes.pod.namespace";
+
+/// The one with the pod's name, and the one with the container's in it. The container that only
+/// holds a pod together has [`NO_CONTAINER`] for that.
+pub const NAME_LABEL: &str = "io.kubernetes.pod.name";
+pub const CONTAINER_LABEL: &str = "io.kubernetes.container.name";
+pub const NO_CONTAINER: &str = "POD";
 
 /// Whether a namespace is Kubernetes' own.
 pub fn is_system(namespace: &str) -> bool {

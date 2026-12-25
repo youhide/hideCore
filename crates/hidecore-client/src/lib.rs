@@ -53,6 +53,7 @@ pub mod migrate;
 pub mod model;
 pub mod networks;
 pub mod new_build;
+pub mod pods;
 pub mod remote;
 pub mod shell;
 pub mod show;

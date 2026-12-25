@@ -191,7 +191,7 @@ impl Kind for Images {
         };
         let of_it = show::containers_of(image, &snapshot.containers).map(|one| {
             let event = ListEvent::Container(one.id.clone());
-            Offer::new(one.name.clone(), Does::Tell(event)).into()
+            Offer::new(one.title().to_owned(), Does::Tell(event)).into()
         });
         let of_it = Offer::open("Show Container", of_it.collect(), "no containers");
         vec![

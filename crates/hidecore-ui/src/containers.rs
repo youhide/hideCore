@@ -68,7 +68,10 @@ impl Kind for Containers {
     const HINT: &'static str = "An image that is not here yet is pulled first.";
 
     fn find(snapshot: &Snapshot, filter: &str, column: Column, descending: bool) -> Vec<Container> {
-        show::containers(&snapshot.containers, filter, column, descending)
+        let mut shown = show::containers(&snapshot.containers, filter, column, descending);
+        // Those of pods have a page of their own.
+        shown.retain(|one| snapshot.pod_of(one).is_none());
+        shown
     }
 
     fn all(snapshot: &Snapshot) -> Option<usize> {

@@ -90,7 +90,7 @@ fn entries(snapshot: &Snapshot, start: &Start, can_start: bool) -> Vec<Entry> {
     let up: Vec<_> = match snapshot.engine {
         // The lists stay as last seen: nothing runs in a VM that does not.
         Some(EngineState::Running | EngineState::Frozen) => {
-            let all = snapshot.containers.iter();
+            let all = snapshot.own();
             all.filter(|container| container.state.is_up()).collect()
         }
         _ => Vec::new(),
@@ -99,7 +99,12 @@ fn entries(snapshot: &Snapshot, start: &Start, can_start: bool) -> Vec<Entry> {
     let machines = snapshot.engine.map_or(&[][..], |_| &snapshot.machines);
     let computers = snapshot.engine.map_or(&[][..], |_| &snapshot.computers);
     let machines_up = machines.iter().filter(|machine| machine.running).count();
-    let runs: Vec<_> = [(up.len(), "Container"), (machines_up, "Machine")]
+    let kinds = [
+        (up.len(), "Container"),
+        (show::pods_up(snapshot), "Pod"),
+        (machines_up, "Machine"),
+    ];
+    let runs: Vec<_> = kinds
         .into_iter()
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| match count {

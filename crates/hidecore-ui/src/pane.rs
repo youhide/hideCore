@@ -498,11 +498,49 @@ pub fn code(
 /// Facts about an item, by group: what a [`FactsPane`] shows.
 pub type Facts = Vec<(&'static str, Vec<(String, String)>)>;
 
+/// Commands that do what the app does not.
+pub struct ToCopy {
+    pub title: &'static str,
+    pub about: String,
+    pub texts: Vec<String>,
+}
+
+impl ToCopy {
+    fn render(self, colors: Colors) -> Div {
+        let texts = self.texts.into_iter().enumerate().map(|(at, text)| {
+            let copied = text.clone();
+            let copy = icon_button(("copy", at), Icon::Copy, format!("Copy {text}"), colors)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                });
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(crate::MONOSPACE)
+                        .text_xs()
+                        .child(text),
+                )
+                .child(copy)
+        });
+        let about = div().text_xs().text_color(colors.muted).child(self.about);
+        group(self.title, colors).child(about).children(texts)
+    }
+}
+
 /// A kind whose items have nothing more to show than facts.
 pub trait HasFacts: Kind {
     /// A line about it, under its name.
     fn about(item: &Self::Item, snapshot: &Snapshot) -> String;
     fn facts(item: &Self::Item, snapshot: &Snapshot) -> Facts;
+    /// What there is to copy, for use in a terminal.
+    fn to_copy(_: &Self::Item) -> Option<ToCopy> {
+        None
+    }
     /// Where its files are, for what has any.
     fn place(_: &Self::Item) -> Option<Place> {
         None
@@ -596,8 +634,9 @@ impl<K: HasFacts> Render for FactsPane<K> {
                     .into_iter()
                     .map(|(name, value)| pair(name, value, colors));
                 group(title, colors).children(pairs)
-            })
-            .collect();
+            });
+        let copies = K::to_copy(&item).map(|copies| copies.render(colors));
+        let groups = copies.into_iter().chain(groups).collect();
         // Files are read by the agent, which is only in our own engine.
         let place = K::place(&item).filter(|_| self.store.read(cx).elsewhere().is_none());
         let tabs = place.map(|_| self::tabs(&TABS, self.tab, Self::select, cx));

@@ -89,7 +89,7 @@ impl Kind for Volumes {
         let show = containers.filter(|one| one.volumes.contains(name));
         let show = show.map(|one| {
             let event = ListEvent::Container(one.id.clone());
-            Offer::new(one.name.clone(), Does::Tell(event)).into()
+            Offer::new(one.title().to_owned(), Does::Tell(event)).into()
         });
         let duplicate = Purpose::Duplicate(name.clone());
         let export = Purpose::Export(name.clone());

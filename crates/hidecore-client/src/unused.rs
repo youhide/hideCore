@@ -83,7 +83,8 @@ fn containers(engine: &Engine) -> io::Result<Vec<Unused>> {
         (container, size)
     });
     Ok(each
-        .filter(|(container, _)| ended(container))
+        // Kubernetes sees to those of pods by itself.
+        .filter(|(container, _)| ended(container) && container.pod().is_none())
         .map(|(container, size)| Unused::new(container.id, container.name, Some(size)))
         .collect())
 }

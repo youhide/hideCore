@@ -35,10 +35,12 @@ use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
 use crate::pane;
 use crate::placement::Placement;
+use crate::pods::Pods;
 use crate::projects::Projects;
 use crate::quit;
 use crate::remembered::Remembered;
 use crate::scroll_bar;
+use crate::services::Services;
 use crate::settings::{Settings, SettingsEvent};
 use crate::shown;
 use crate::sidebar::Sidebar;
@@ -69,14 +71,19 @@ pub enum Section {
     Volumes,
     Networks,
     Builds,
+    Pods,
+    Services,
     Machines,
     Activity,
     Settings,
 }
 
 impl Section {
+    /// Those that are only there while Kubernetes is on.
+    const OF_THE_CLUSTER: [Self; 2] = [Self::Pods, Self::Services];
+
     /// The sidebar's groups, in order.
-    const GROUPS: [(&str, &[Self]); 3] = [
+    const GROUPS: [(&str, &[Self]); 4] = [
         (
             "Docker",
             &[
@@ -88,18 +95,24 @@ impl Section {
                 Self::Builds,
             ],
         ),
+        ("Kubernetes", &Self::OF_THE_CLUSTER),
         ("Linux", &[Self::Machines]),
         ("General", &[Self::Activity, Self::Settings]),
     ];
 
-    /// The sidebar's, with their places in it. The settings have a shortcut of their
-    /// own, as everywhere.
+    /// The sidebar's, with their numbers. The settings have a shortcut of their own, as
+    /// everywhere. Those that are not always there come last: no other changes its number.
     pub fn numbered() -> impl Iterator<Item = (usize, Self)> {
         let sections = Self::GROUPS.iter().flat_map(|(_, sections)| *sections);
         sections
             .copied()
-            .filter(|section| *section != Self::Settings)
+            .filter(|section| *section != Self::Settings && !section.is_of_the_cluster())
+            .chain(Self::OF_THE_CLUSTER)
             .enumerate()
+    }
+
+    pub fn is_of_the_cluster(self) -> bool {
+        Self::OF_THE_CLUSTER.contains(&self)
     }
 
     /// Whether it is about Docker, and so is there for every computer's.
@@ -115,6 +128,8 @@ impl Section {
             Self::Volumes => "Volumes",
             Self::Networks => "Networks",
             Self::Builds => "Builds",
+            Self::Pods => "Pods",
+            Self::Services => "Services",
             Self::Machines => "Machines",
             Self::Activity => "Activity",
             Self::Settings => "Settings",
@@ -129,6 +144,8 @@ impl Section {
             Self::Volumes => Icon::Volume,
             Self::Networks => Icon::Network,
             Self::Builds => Icon::Build,
+            Self::Pods => Icon::Pod,
+            Self::Services => Icon::Service,
             Self::Machines => Icon::Machine,
             Self::Activity => Icon::Activity,
             Self::Settings => Icon::Settings,
@@ -143,6 +160,8 @@ impl Section {
             Self::Volumes => "Search volumes",
             Self::Networks => "Search networks",
             Self::Builds => "Search builds",
+            Self::Pods => "Search pods",
+            Self::Services => "Search services",
             Self::Machines => "Search machines",
             Self::Activity => "Search activity",
             Self::Settings => crate::settings::SEARCH_HINT,
@@ -168,6 +187,12 @@ pub struct MainWindow {
     left: Vec<Elsewhere>,
     engines: Entity<Engines>,
     machines: Entity<List<Machines>>,
+    pods: Entity<List<Pods>>,
+    services: Entity<List<Services>>,
+    /// Whether Kubernetes is on, and so its pages are there.
+    has_cluster: bool,
+    /// Whether the user can see the window.
+    is_seen: bool,
     activity: Entity<Activity>,
     settings: Entity<Settings>,
     updates: Entity<Updates>,
@@ -279,13 +304,19 @@ impl MainWindow {
         let here = Docker::new(store.clone(), cx);
         let engines = cx.new(Engines::new);
         let machines = cx.new(|cx| List::new(store.clone(), cx));
+        let pods = cx.new(|cx| List::new(store.clone(), cx));
+        let services = cx.new(|cx| List::new(store.clone(), cx));
         let activity = cx.new(|cx| Activity::new(store.clone(), window, cx));
         let updates = cx.new(|cx| Updates::new(store.clone(), cx));
         let welcome = cx.new(|cx| Welcome::new(store.clone(), cx));
         let settings =
             cx.new(|cx| Settings::new(&store, engines.clone(), updates.clone(), window, cx));
         menu_bar.update(cx, |_, cx| MenuBar::follow(&settings, cx));
-        let of_machines = Self::follow(&machines, cx);
+        let of_lists = [
+            Self::follow(&machines, cx),
+            Self::follow(&pods, cx),
+            Self::follow(&services, cx),
+        ];
         let mut this = Self {
             section,
             sidebar,
@@ -345,6 +376,7 @@ impl MainWindow {
                     if store.read(cx).snapshot().room == RoomLeft::Enough {
                         this.read_room = RoomLeft::Enough;
                     }
+                    this.cluster_changed(cx);
                     cx.notify();
                 }),
                 // Its line shows how giving space back goes.
@@ -375,6 +407,10 @@ impl MainWindow {
             left: Vec::new(),
             engines,
             machines,
+            pods,
+            services,
+            has_cluster: false,
+            is_seen: false,
             activity,
             settings,
             updates,
@@ -386,10 +422,11 @@ impl MainWindow {
             menu_bar,
             read_room: RoomLeft::Enough,
         };
-        this._subscriptions.extend(of_machines);
+        this._subscriptions.extend(of_lists.into_iter().flatten());
         // Where the user was the last time.
         let last = Remembered::get(cx).section.as_deref();
-        let last = Section::numbered().find(|(_, section)| Some(section.title()) == last);
+        let last = Section::numbered()
+            .find(|(_, section)| Some(section.title()) == last && this.is_there(*section));
         this.select(last.map_or(section, |(_, section)| section), cx);
         this.show_in(window, cx);
         #[cfg(feature = "pictures")]
@@ -420,6 +457,8 @@ impl MainWindow {
     fn list_of<'a>(&'a self, docker: &'a Docker, section: Section) -> Option<&'a dyn Page> {
         match section {
             Section::Machines => Some(&self.machines),
+            Section::Pods => Some(&self.pods),
+            Section::Services => Some(&self.services),
             _ => docker.page(section),
         }
     }
@@ -438,7 +477,7 @@ impl MainWindow {
         cx.set_global(Colors::chosen(window, cx));
         window.set_window_title(self.section.title());
         self.sidebar.fit(window.viewport_size().width.as_f32());
-        crate::set_menus(self.sidebar.shows(), cx);
+        crate::set_menus(self.sidebar.shows(), self.has_cluster, cx);
         window.focus(&self.focus_handle, cx);
         let visible = window.visibility().is_visible();
         self.activity
@@ -510,7 +549,7 @@ impl MainWindow {
 
     fn sidebar_changed(&mut self, cx: &mut Context<Self>) {
         self.show_section.set(true);
-        crate::set_menus(self.sidebar.shows(), cx);
+        crate::set_menus(self.sidebar.shows(), self.has_cluster, cx);
         cx.notify();
     }
 
@@ -545,6 +584,33 @@ impl MainWindow {
         }
     }
 
+    /// Whether a section can be turned to now.
+    fn is_there(&self, section: Section) -> bool {
+        self.has_cluster || !section.is_of_the_cluster()
+    }
+
+    /// Kubernetes may have been turned on or off.
+    fn cluster_changed(&mut self, cx: &mut Context<Self>) {
+        let now = self.here.store.read(cx).snapshot();
+        // Without a daemon nobody knows, and the pages say why.
+        let has = now.kubernetes.wanted || now.engine.is_none() && self.has_cluster;
+        if std::mem::replace(&mut self.has_cluster, has) == has {
+            return;
+        }
+        crate::set_menus(self.sidebar.shows(), has, cx);
+        if !self.is_there(self.section) {
+            self.select(Section::Containers, cx);
+        }
+    }
+
+    /// Kubernetes is asked what runs only while a page shows that.
+    fn follow_cluster(&self, cx: &App) {
+        let looks = self.is_seen && self.section.is_of_the_cluster();
+        if let Some(live) = self.here.store.read(cx).live() {
+            live.watch_cluster(looks);
+        }
+    }
+
     fn select(&mut self, section: Section, cx: &mut Context<Self>) {
         // The others are about this computer.
         if !section.is_docker() && section != Section::Settings {
@@ -559,6 +625,7 @@ impl MainWindow {
             self.leave_list(cx);
         }
         self.section = section;
+        self.follow_cluster(cx);
         if let Some(list) = self.list(section) {
             list.set_on_screen(true, cx);
         }
@@ -592,13 +659,31 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.go_to(event, window, cx);
+    }
+
+    fn go_to(&mut self, event: &ListEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             ListEvent::Container(id) => {
+                let snapshot = self.docker().store.read(cx).snapshot();
+                let container = snapshot.container(id);
+                let pod = container.and_then(|one| snapshot.pod_of(one));
+                let pod = pod.map(|pod| ListEvent::Pod(pod.id.to_owned()));
+                if let Some(pod) = pod.filter(|_| self.has_cluster) {
+                    return self.go_to(&pod, window, cx);
+                }
                 self.select(Section::Containers, cx);
                 let containers = self.docker().containers.clone();
                 containers.update(cx, |containers, cx| {
                     containers.select(id.clone(), window, cx)
                 });
+            }
+            ListEvent::Pod(id) => {
+                if self.has_cluster {
+                    self.select(Section::Pods, cx);
+                    self.pods
+                        .update(cx, |pods, cx| pods.select(id.clone(), window, cx));
+                }
             }
             ListEvent::Machine(name) => {
                 self.select(Section::Machines, cx);
@@ -711,8 +796,10 @@ impl MainWindow {
         let width = self.layout.sidebar_in(width);
         let computers = self.render_computers(cx);
         let is_far = self.shown_elsewhere().is_some();
+        let has_cluster = self.has_cluster;
         let is_there = move |section: &Section| {
-            !is_far || section.is_docker() || *section == Section::Settings
+            let here = !is_far || section.is_docker() || *section == Section::Settings;
+            here && (has_cluster || !section.is_of_the_cluster())
         };
         let groups = Section::GROUPS.into_iter();
         let groups = groups.filter(|(_, sections)| sections.iter().any(is_there));
@@ -1032,7 +1119,7 @@ impl Render for MainWindow {
             }))
             .on_action(cx.listener(|this, asked: &ShowSection, window, cx| {
                 let section = Section::numbered().nth(asked.0);
-                if let Some((_, section)) = section {
+                if let Some((_, section)) = section.filter(|(_, one)| this.is_there(*one)) {
                     if this.welcoming {
                         this.welcome(false, window, cx);
                     }

@@ -148,10 +148,28 @@ pub fn machines_are_allowed() -> bool {
 
 /// Has this computer allow machines, which asks for the password (ADR 0031).
 pub fn allow_machines() -> io::Result<()> {
+    hidecore(&["machine", "allow", "--yes"])
+}
+
+/// Has this computer let the engine have Kubernetes, which asks for the password and starts
+/// hideCore again (ADR 0038, 9).
+pub fn allow_kubernetes() -> io::Result<()> {
+    hidecore(&["kubernetes", "allow", "--yes"])
+}
+
+/// Takes that back, which asks for the password too.
+pub fn take_kubernetes_back() -> io::Result<()> {
+    hidecore(&["kubernetes", "take-back"])
+}
+
+fn hidecore(args: &[&str]) -> io::Result<()> {
     let command = command().ok_or_else(|| {
-        io::Error::other("this app is not in a whole hideCore: `hidecore machine allow` does it")
+        io::Error::other(format!(
+            "this app is not in a whole hideCore: `hidecore {}` does it",
+            args.join(" ")
+        ))
     })?;
-    run(&command, &["machine", "allow", "--yes"])
+    run(&command, args)
 }
 
 fn run(command: &Path, args: &[&str]) -> io::Result<()> {
@@ -179,6 +197,16 @@ fn problem(stderr: &[u8]) -> String {
         return "It ended without saying why: see `hidecore logs`.".to_owned();
     }
     sentence(text)
+}
+
+/// The same with an end, for a text of its own.
+pub fn ended(error: &str) -> String {
+    let text = sentence(error);
+    if text.ends_with(['.', '!', '?']) {
+        text
+    } else {
+        text + "."
+    }
 }
 
 /// What an error says, as the beginning of a sentence. hideCore is written as it is.

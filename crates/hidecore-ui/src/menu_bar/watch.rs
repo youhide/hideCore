@@ -49,7 +49,8 @@ impl Watch {
             self.ran = None;
             return None;
         }
-        let containers = snapshot.containers.iter();
+        // A pod comes and goes as Kubernetes sees fit.
+        let containers = snapshot.own();
         let machines = snapshot.machines.iter();
         let runs: BTreeSet<_> = containers
             .filter(|container| container.state.is_up())
@@ -64,7 +65,7 @@ impl Watch {
         let runs = self.ran.as_ref().expect("just put there");
 
         let came = runs.difference(&ran).map(|id| (id.clone(), Event::Up));
-        let failed = snapshot.containers.iter().filter(|container| {
+        let failed = snapshot.own().filter(|container| {
             let badly = container
                 .exit_code
                 .is_some_and(|code| code != 0 && !TOLD_TO.contains(&code));

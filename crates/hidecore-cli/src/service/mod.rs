@@ -23,7 +23,9 @@ pub use system::{COMPUTER, Data, HOST, TOOLS, app, editor, is_due, is_ours, stop
 #[cfg(windows)]
 pub use system::{NOTHING_RAN, copy_of_the_disk, stop_for_update, wait_for_the_disk};
 #[cfg(target_os = "linux")]
-pub use system::{allow_kubernetes, left, set_ids_aside, take_back_kubernetes};
+pub use system::{
+    allow_kubernetes, left, set_ids_aside, take_back_from_root, take_back_kubernetes,
+};
 
 /// Starts this app's daemon, in the place of one of another version. One that runs goes on
 /// where the new one would not start.

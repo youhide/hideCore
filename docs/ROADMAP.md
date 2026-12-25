@@ -154,7 +154,7 @@ its search, then the open item's name and actions.
 The sidebar, grouped:
 
 - **Docker:** Projects, Containers, Images, Volumes, Networks, Builds.
-- **Kubernetes** (when k3s lands, see the backlog): Pods, Services.
+- **Kubernetes** (while it is on): Pods, Services.
 - **Linux:** Machines.
 - **General:** Activity (what each container and machine costs, live),
   Devices (once USB passthrough lands, see the backlog), Settings.
@@ -406,7 +406,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       copies), also when it is given up or killed in the middle. The Mac's disk that clones is
       next, then volumes.*
 - [ ] Kubernetes (k3s) as an environment, off until asked for
-      ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)).
+      ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)). *On, off and delete are there, in
+      the command line and in the app's Settings, and the app has the pages Pods and Services.
+      Missing: services on this computer's ports and by name.*
 - [ ] Remote engines over SSH, in the app and through a context of their own
       ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). hideOS's computers (M10)
       need them. *It is there: add a server in Settings, choose it in the

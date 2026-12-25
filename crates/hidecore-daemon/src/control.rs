@@ -428,6 +428,33 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn what_it_does_not_know_is_answered_and_the_rest_goes_on() {
+        let (mut client, server) = ipc::pair().expect("a pair");
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        tokio::spawn(async move {
+            let machines = ForMachines::default();
+            session(server, &engine, &Notify::new(), &machines, &nowhere()).await
+        });
+        let mut decoder = FrameDecoder::new();
+        let newer = serde_json::json!({ "type": "from_tomorrow", "what": 1 });
+        let hello = ClientMessage::Hello {
+            version: PROTOCOL_VERSION,
+            client: "test".into(),
+        };
+        let frames = [
+            encode(&hello).expect("encodes"),
+            encode(&newer).expect("encodes"),
+            encode(&ClientMessage::Status).expect("encodes"),
+        ];
+        client.write_all(&frames.concat()).await.expect("writes");
+        next(&mut client, &mut decoder).await;
+        let said = next(&mut client, &mut decoder).await;
+        assert!(matches!(said, ServerMessage::Error { .. }), "{said:?}");
+        let status = next(&mut client, &mut decoder).await;
+        assert!(matches!(status, ServerMessage::Status(_)), "{status:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn machines_are_made_and_entered_through_the_guest() {
         let engine = Engine::new(Arc::new(FakeBackend::default()));
         // Listing them does not start the VM.
