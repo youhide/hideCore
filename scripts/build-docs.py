@@ -41,6 +41,7 @@ GROUPS = [
         ("ports", "Publish ports, and open containers by name without one."),
         ("https", "Open the names of containers over HTTPS with a certificate of your own."),
         ("machines", "Make a Linux machine, open a shell, use ssh, and choose what it sees."),
+        ("devices", "Flash a board or read a serial port from a container or a Linux machine on a Mac."),
         ("kubernetes", "Run a small Kubernetes cluster on the same Docker, and turn it off again."),
         ("processors", "Run and build images for another processor."),
         ("other-computers", "See and run the Docker of a server in the app, over SSH."),

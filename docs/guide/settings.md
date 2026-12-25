@@ -145,6 +145,19 @@ program may then also see your screen, and type as you:
 without_limits = true
 ```
 
+## Boards and serial adapters
+
+On a Mac, **Give serial ports to Linux** lets [boards and serial adapters](devices.md) go to containers and machines:
+
+```toml
+[usb]
+enabled = true
+given = ["usb-FTDI_FT232R_USB_UART_A5069RR4-if00"]
+```
+
+`given` are the IDs of those that go to Linux whenever they are plugged in. **Devices** writes them there, and
+`hidecore device list` says them.
+
 ## Fast folders
 
 ```toml

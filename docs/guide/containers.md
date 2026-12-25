@@ -153,6 +153,10 @@ sudo setfacl -m u:$USER:rw /dev/kvm
 
 On a Mac there is no `/dev/kvm` yet.
 
+## Give a container a board or a serial adapter
+
+On a Mac: see [Boards and serial adapters](devices.md#use-it-in-a-container).
+
 ## Open a window from a container
 
 On Linux, a program in a container opens windows on your desktop if you give it the way there:

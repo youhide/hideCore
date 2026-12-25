@@ -202,6 +202,11 @@ Your computer has to allow it:
 - **Windows:** Windows 11, and a processor that supports it.
 - **Mac:** not yet.
 
+## Give it a board or a serial adapter
+
+On a Mac, on the machine's page under **Devices**. [Boards and serial adapters](devices.md#use-it-in-a-linux-machine) has the
+rest.
+
 ## Run a command on your computer from a machine
 
 Off, until you allow it for one machine:
