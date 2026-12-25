@@ -215,6 +215,10 @@ impl Machine for Held {
         Held::resume(self)
     }
 
+    fn mind_room(&self, free: u64) -> io::Result<u64> {
+        Held::mind_room(self, free)
+    }
+
     fn usage(&self) -> Option<VmUsage> {
         Held::usage(self)
     }

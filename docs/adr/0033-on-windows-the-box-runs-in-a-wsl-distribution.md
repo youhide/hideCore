@@ -379,10 +379,15 @@ They are those of Linux ([ADR 0023](0023-linux-machines.md)), in the same box. W
 from 2 GB. *Tried, 2026-12-25, on one Windows computer*, with a number taken off what the daemon reads, so that
 the drive itself was never full: files that a container wrote meanwhile were whole in the end. But a frozen box is only its programs. What
 they wrote before, WSL's Linux goes on writing, up to a fifth of its memory: with 26 GB of that the disk
-grew by 1.8 GB more after the freeze, beyond what was left. So the launcher, as root, sets the kernel's limit for
-hideCore's own disk (`/sys/class/bdi`, `max_bytes` with `strict_limit`) to 1 GB. With 256 MB there the disk grew by
-no more than the last 128 MB after the freeze, and 1 GB took 4.0 s to be written and flushed, against 2.5 and 4.1 s
-without a limit; with 128 MB it took 30.9 s. The 1 GB was chosen for a fast disk, and is not tried yet.
+grew by 1.8 GB more after the freeze, beyond what was left. So the launcher, as root, can set the kernel's limit for
+hideCore's own disk (`/sys/class/bdi`, `max_bytes` with `strict_limit`) to 1 GB. *Tried on the same computer*: at 2.5 GB left,
+one container wrote, and eight files at once. The drive never had less than 1.37 GB, and the files were whole.
+
+- **The limit is there only while there is little room.** On a slow drive that is nearly full a file of 1 GB took 14.9 s with it, against
+  4.7 s without, each the median of five; 24,660 small files took 5.7 and 5.3 s. So the daemon asks for it below 3 GB and as much more as Linux may
+  keep, which is a fifth of WSL's memory, and takes it back 1 GB above that. What Linux already keeps by then still has room.
+  The daemon looks at the drive the more often, the nearer it is to that. *Not tried yet.*
+- With 256 MB the disk grew by no more than the last 128 MB after the freeze; with 128 MB, 1 GB took 30.9 s.
 
 ### 9. The installer
 

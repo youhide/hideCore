@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use hidecore_core::boxed;
 use hidecore_core::model::VmUsage;
+use hidecore_core::room::Haste;
 use hidecore_core::wsl::{Answer, Ask, DISTRIBUTION, HOLD, INSTALL, LAUNCHER, Place};
 use serde::de::IgnoredAny;
 
@@ -297,10 +298,12 @@ impl Distribution {
                 ports: Vec::new(),
             },
             kvm: false,
+            haste: Mutex::new(Haste::new(0)),
         };
         match answer {
-            Ok(Answer::Ready { place, kvm }) => {
+            Ok(Answer::Ready { place, kvm, keeps }) => {
                 (held.place, held.kvm) = (place, kvm);
+                held.haste = Mutex::new(Haste::new(keeps));
                 Ok(Some(held))
             }
             other => {
@@ -465,6 +468,7 @@ pub struct Held {
     line: Mutex<Line>,
     place: Place,
     kvm: bool,
+    haste: Mutex<Haste>,
 }
 
 impl Held {
@@ -496,6 +500,16 @@ impl Held {
 
     pub fn resume(&self) -> io::Result<()> {
         self.ask(&Ask::Resume).map(drop)
+    }
+
+    /// Has Linux write sooner or later what it is given, by how much is `free` on the drive. Returns
+    /// how much of that is not to be used up before this is asked again.
+    pub fn mind_room(&self, free: u64) -> io::Result<u64> {
+        let mut haste = self.haste.lock().expect("never poisoned");
+        if let Some(on) = haste.next(free) {
+            self.ask(&Ask::Haste { on })?;
+        }
+        Ok(haste.reserve())
     }
 
     pub fn usage(&self) -> Option<VmUsage> {

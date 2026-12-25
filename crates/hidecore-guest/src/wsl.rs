@@ -351,10 +351,6 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
     };
     let vm = vm()?;
     let cgroup = make_cgroup(memory, cpus)?;
-    if let Err(error) = limit_unwritten(Path::new(ROOM)) {
-        // Then more is written once the box stands still for want of room.
-        log!("box: {error}");
-    }
     leave_drives()?;
     be_mount(guest)?;
     if let Err(error) = settle(Path::new(SETTINGS), WANTED) {
@@ -433,18 +429,39 @@ fn settle(file: &Path, wanted: &str) -> io::Result<()> {
     written.map_err(|error| failed(file.display(), error))
 }
 
-/// Has Linux keep no more than [`UNWRITTEN`] of what is still to be written to the disk of `folder`.
-/// The limit is that disk's: the user's other distributions have theirs as they were. It goes with the
-/// disk, which has another number at the next start.
-fn limit_unwritten(folder: &Path) -> io::Result<()> {
+/// Has Linux keep no more than [`UNWRITTEN`] of what is still to be written to the disk of `folder`,
+/// or as much as for any other. The limit is that disk's: the user's other distributions have theirs as they
+/// were. It goes with the disk, which has another number at the next start.
+fn make_haste(folder: &Path, on: bool) -> io::Result<()> {
     let device = fs::metadata(folder)?.dev();
     let (major, minor) = (major(device), minor(device));
     let limits = PathBuf::from(format!("/sys/class/bdi/{major}:{minor}"));
-    for (file, value) in [("max_bytes", UNWRITTEN), ("strict_limit", 1)] {
+    let values = if on {
+        [("max_bytes", UNWRITTEN), ("strict_limit", 1)]
+    } else {
+        // In percent of what all disks together may have.
+        [("strict_limit", 0), ("max_ratio", 100)]
+    };
+    for (file, value) in values {
         let file = limits.join(file);
         fs::write(&file, value.to_string()).map_err(|error| failed(file.display(), error))?;
     }
     Ok(())
+}
+
+/// The most that Linux keeps to be written later, in bytes.
+fn keeps() -> io::Result<u64> {
+    let read = |name: &str| -> io::Result<u64> {
+        let value = fs::read_to_string(Path::new("/proc/sys/vm").join(name))?;
+        value.trim().parse().map_err(io::Error::other)
+    };
+    let bytes = read("dirty_bytes")?;
+    if bytes > 0 {
+        return Ok(bytes);
+    }
+    let memory = rustix::system::sysinfo();
+    let memory = memory.totalram as u64 * u64::from(memory.mem_unit);
+    Ok(memory / 100 * read("dirty_ratio")?)
 }
 
 /// The IDs of the box's others: next to its owner, and as many as machines can have.
@@ -654,6 +671,11 @@ impl Held {
                 ports,
             },
             kvm: self.kvm,
+            keeps: keeps().unwrap_or_else(|error| {
+                // Then it always makes haste.
+                log!("box: {error}");
+                u64::MAX
+            }),
         });
         match ready {
             Ok(ready) => answer(&ready)?,
@@ -699,6 +721,7 @@ impl Held {
             Ok(Ask::Usage) => Answer::Usage {
                 usage: cgroups::usage(&self.cgroup),
             },
+            Ok(Ask::Haste { on }) => done(make_haste(Path::new(ROOM), on)),
             Ok(Ask::Start { .. }) => done(Err(io::Error::other("it runs already"))),
             Err(error) => done(Err(io::Error::other(error))),
         }

@@ -96,6 +96,11 @@ pub trait Machine: Send + Sync + 'static {
     /// Freezes it: no CPU, its memory kept.
     fn pause(&self) -> io::Result<()>;
     fn resume(&self) -> io::Result<()>;
+    /// Told how much is `free` on this computer's disk, for what it still has to write there. Returns
+    /// how much of that is not to be used up before it is told again.
+    fn mind_room(&self, _free: u64) -> io::Result<u64> {
+        Ok(0)
+    }
     /// What it uses of the host. `None` when that cannot be told.
     fn usage(&self) -> Option<VmUsage>;
 }
@@ -727,10 +732,26 @@ impl<B: Backend> Engine<B> {
             if is_up && let Err(error) = self.hold_for_room().await {
                 log!("no room: {error}");
             }
-            let again = again(left.unwrap_or(u64::MAX));
+            let mut left = left.unwrap_or(u64::MAX);
+            if is_up {
+                left = left.saturating_sub(self.mind_room(left).await);
+            }
+            let again = again(left);
             // At once after a start.
             let _ = tokio::time::timeout(again, state.changed()).await;
         }
+    }
+
+    async fn mind_room(&self, free: u64) -> u64 {
+        let machine = self.machine.lock().await.clone();
+        let Some(machine) = machine else {
+            return 0;
+        };
+        let minded = blocking(move || machine.mind_room(free)).await;
+        minded.unwrap_or_else(|error| {
+            log!("little room: {error}");
+            0
+        })
     }
 
     /// Freezes the machine while there is no room, and has it go on once there is.
@@ -1107,7 +1128,7 @@ pub(crate) mod tests {
 
     use hidecore_core::costs::Inside;
     use std::io::{Read, Write};
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
 
     use hidecore_core::guest::{GUEST_PROTOCOL_VERSION, STREAM_PORT, StreamTarget};
     use hidecore_core::kubernetes::{Credentials, Room};
@@ -1135,6 +1156,8 @@ pub(crate) mod tests {
         machines: Arc<std::sync::Mutex<Vec<machine::Machine>>>,
         cluster: Arc<FakeCluster>,
         pub paused: AtomicBool,
+        /// How much is free, as it was last told.
+        told: AtomicU64,
     }
 
     impl Backend for Arc<FakeBackend> {
@@ -1147,6 +1170,7 @@ pub(crate) mod tests {
                 cluster: self.cluster.clone(),
                 running: Arc::new(AtomicBool::new(true)),
                 paused: AtomicBool::new(false),
+                told: AtomicU64::new(0),
             })
         }
 
@@ -1189,6 +1213,11 @@ pub(crate) mod tests {
         fn resume(&self) -> io::Result<()> {
             self.paused.store(false, Ordering::SeqCst);
             Ok(())
+        }
+
+        fn mind_room(&self, free: u64) -> io::Result<u64> {
+            self.told.store(free, Ordering::SeqCst);
+            Ok(1 << 30)
         }
 
         fn usage(&self) -> Option<VmUsage> {
@@ -1659,8 +1688,6 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn without_room_it_stands_still_until_there_is_some() {
-        use std::sync::atomic::AtomicU64;
-
         use hidecore_core::room::{LITTLE, NONE};
 
         let backend = Arc::new(FakeBackend::default());
@@ -1670,7 +1697,15 @@ pub(crate) mod tests {
         let left = free.clone();
         let every = Duration::from_millis(5);
         let looks = move || Some(left.load(Ordering::SeqCst));
-        tokio::spawn(engine.clone().watch_room(looks, move |_| every));
+        let reserved = Arc::new(AtomicBool::new(false));
+        let again = {
+            let reserved = reserved.clone();
+            move |left| {
+                reserved.fetch_or(left == LITTLE + 1 - (1 << 30), Ordering::SeqCst);
+                every
+            }
+        };
+        tokio::spawn(engine.clone().watch_room(looks, again));
         let mut room = engine.room();
         tokio::time::sleep(every * 10).await;
         assert_eq!(engine.status().room, RoomLeft::Enough);
@@ -1682,6 +1717,9 @@ pub(crate) mod tests {
         free.store(LITTLE + 1, Ordering::SeqCst);
         tokio::time::sleep(every * 10).await;
         assert!(!room.has_changed().unwrap());
+        // The machine knows, and when to look again goes by what it says.
+        assert_eq!(machine.told.load(Ordering::SeqCst), LITTLE + 1);
+        assert!(reserved.load(Ordering::SeqCst));
 
         let mut state = engine.state();
         free.store(NONE - 1, Ordering::SeqCst);

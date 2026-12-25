@@ -664,6 +664,12 @@ pub(crate) mod tests {
     use crate::cluster::ways::Wanted;
     use crate::engine::Machine;
 
+    /// Windows asks its user when a program is to be reached from the network, and keeps a rule for
+    /// each. The computers of a CI have nobody to ask.
+    fn asks_the_user() -> bool {
+        cfg!(windows) && std::env::var_os("CI").is_none()
+    }
+
     #[test]
     fn whom_a_request_is_for() {
         let name = |name: &str| Some(For::Name(name.into()));
@@ -1006,7 +1012,11 @@ pub(crate) mod tests {
     async fn a_published_port_is_shared() {
         let world = World::new(vec![site("web", 3000, false)]);
         world.get("web.hidecore.localhost").await;
-        for exposure in [Exposure::Loopback, Exposure::Everywhere] {
+        let mut exposures = vec![Exposure::Loopback];
+        if !asks_the_user() {
+            exposures.push(Exposure::Everywhere);
+        }
+        for exposure in exposures {
             world.publish(Some(exposure));
             let theirs = format!("published:{}\n", world.port);
             // The feed takes a moment, and the listener may be opened again.
@@ -1053,7 +1063,12 @@ pub(crate) mod tests {
         let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port_of = |listener: &std::net::TcpListener| listener.local_addr().unwrap().port();
         let (theirs, own) = (port_of(&taken), port_of(&free));
-        let everywhere = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let all = if asks_the_user() {
+            Ipv4Addr::LOCALHOST
+        } else {
+            Ipv4Addr::UNSPECIFIED
+        };
+        let everywhere = std::net::TcpListener::bind((all, 0)).unwrap();
         drop(free);
         let wanted = |service: &str, here: u16, node: Option<u16>| Wanted {
             port: PortHere {

@@ -11,8 +11,8 @@ pub const LITTLE: u64 = 3 << 30;
 /// This much is enough again. More than [`LITTLE`], so that it is not said over and over.
 const ENOUGH: u64 = 4 << 30;
 /// How much of what its programs wrote Linux may still have to write to the engine's disk on
-/// Windows. It goes on with that when they are frozen: what it runs in is WSL's, which nobody
-/// here can stop. Without a limit it is a fifth of WSL's memory.
+/// Windows, once there is little room ([`Haste`]). It goes on with that when they are frozen: what
+/// it runs in is WSL's, which nobody here can stop.
 pub const UNWRITTEN: u64 = 1 << 30;
 /// Less than this is as good as none. What the engine still has to write when it is stopped
 /// fits in it.
@@ -44,6 +44,10 @@ impl RoomLeft {
     pub fn text(self) -> Option<&'static str> {
         match self {
             Self::Enough => None,
+            Self::Little if cfg!(any(windows, target_os = "macos")) => Some(
+                "This computer's disk has less than 3 GB left. When it is full, containers and \
+                 machines stand still until there is room again.",
+            ),
             Self::Little => Some(
                 "This computer's disk has less than 3 GB left. When it is full, containers fail, \
                  and what they were writing may be lost.",
@@ -71,6 +75,40 @@ impl RoomLeft {
         } else {
             Self::Enough
         }
+    }
+}
+
+/// Whether Linux writes at once what its programs give it, on Windows. As it is, it keeps up to a
+/// fifth of WSL's memory for later, and all of that still comes to the disk after they are frozen. To
+/// have it keep only [`UNWRITTEN`] costs time with large files, so it is done only while there may
+/// not be room for the rest.
+#[derive(Clone, Copy, Debug)]
+pub struct Haste {
+    /// How much it keeps otherwise.
+    keeps: u64,
+    on: bool,
+}
+
+impl Haste {
+    pub fn new(keeps: u64) -> Self {
+        Self { keeps, on: false }
+    }
+
+    /// With `free` bytes left. Returns what is to change.
+    pub fn next(&mut self, free: u64) -> Option<bool> {
+        let below = if self.on { ENOUGH } else { LITTLE };
+        let on = free < below.saturating_add(self.keeps);
+        let changes = on != self.on;
+        self.on = on;
+        changes.then_some(on)
+    }
+
+    /// How much of what is free is not to be used up before it is asked again, beyond [`NONE`].
+    pub fn reserve(&self) -> u64 {
+        if self.on {
+            return 0;
+        }
+        LITTLE.saturating_add(self.keeps) - NONE
     }
 }
 
@@ -113,6 +151,25 @@ mod tests {
         let none = RoomLeft::None.text().unwrap();
         assert!(none.contains(&format!("{} GB", SOME >> 30)));
         assert_eq!(RoomLeft::Enough.text(), None);
+    }
+
+    #[test]
+    fn it_makes_haste_only_with_little_room() {
+        let mut haste = Haste::new(5 << 30);
+        assert_eq!(haste.next(100 << 30), None);
+        // Asked again before what it keeps has no room any more.
+        let looks = |haste: &Haste, free: u64| look_again(free.saturating_sub(haste.reserve()));
+        assert_eq!(looks(&haste, 100 << 30), LATEST);
+        assert_eq!(looks(&haste, 8 << 30), SOONEST);
+        assert_eq!(haste.next(8 << 30), None);
+        assert_eq!(haste.next((8 << 30) - 1), Some(true));
+        assert!(looks(&haste, 8 << 30) > SOONEST);
+        assert_eq!(haste.next(0), None);
+        assert_eq!(haste.next((9 << 30) - 1), None);
+        assert_eq!(haste.next(9 << 30), Some(false));
+
+        // Not known: always.
+        assert_eq!(Haste::new(u64::MAX).next(100 << 30), Some(true));
     }
 
     #[test]

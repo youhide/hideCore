@@ -91,6 +91,10 @@ pub enum Ask {
     Pause,
     Resume,
     Usage,
+    /// Whether Linux is to write soon what it is given for hideCore's disk ([`crate::room::Haste`]).
+    Haste {
+        on: bool,
+    },
 }
 
 /// What the launcher answers.
@@ -105,6 +109,9 @@ pub enum Answer {
         /// Whether the box has a `/dev/kvm`.
         #[serde(default)]
         kvm: bool,
+        /// How much Linux keeps to be written later, in bytes, as long as it is not to make haste.
+        #[serde(default)]
+        keeps: u64,
     },
     Done,
     Usage {
@@ -139,10 +146,15 @@ mod tests {
             vm: "id".into(),
             ports: vec![(1024, 50_123)],
         };
-        let ready = serde_json::to_string(&Answer::Ready { place, kvm: true }).expect("serializes");
+        let ready = serde_json::to_string(&Answer::Ready {
+            place,
+            kvm: true,
+            keeps: 7,
+        })
+        .expect("serializes");
         assert_eq!(
             ready,
-            r#"{"type":"ready","place":{"over":"vsock","vm":"id","ports":[[1024,50123]]},"kvm":true}"#
+            r#"{"type":"ready","place":{"over":"vsock","vm":"id","ports":[[1024,50123]]},"kvm":true,"keeps":7}"#
         );
         let back: Answer = serde_json::from_str(&ready).expect("parses");
         assert!(

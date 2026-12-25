@@ -349,7 +349,8 @@ impl Machines {
         let here = snapshots::room(&folder())?;
         let room = asker.room.map_or(here, |room| room.min(here));
         if size > room {
-            let megabytes = size.div_ceil(1_000_000);
+            // As the app and the command round it.
+            let megabytes = (size + 500_000) / 1_000_000;
             return Err(io::Error::new(
                 io::ErrorKind::StorageFull,
                 format!(

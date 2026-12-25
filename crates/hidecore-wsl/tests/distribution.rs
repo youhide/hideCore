@@ -204,8 +204,9 @@ fn launcher(state: &Path, args: &[&str], note: impl Fn(&str)) -> ExitCode {
             Ask::Start { .. } => Answer::Ready {
                 place: place(),
                 kvm: true,
+                keeps: 1 << 30,
             },
-            Ask::Pause | Ask::Resume => Answer::Done,
+            Ask::Pause | Ask::Resume | Ask::Haste { .. } => Answer::Done,
             Ask::Usage => Answer::Usage {
                 usage: Some(VmUsage { memory: 7, cpu: 9 }),
             },
@@ -412,6 +413,16 @@ fn asked(computer: &Computer) {
     held.pause().unwrap();
     held.resume().unwrap();
     assert_eq!(held.usage(), Some(VmUsage { memory: 7, cpu: 9 }));
+    // It is asked to make haste only when that changes.
+    assert!(held.mind_room(100 << 30).unwrap() > 0);
+    for _ in 0..2 {
+        assert_eq!(held.mind_room(3 << 30).unwrap(), 0);
+    }
+    held.mind_room(100 << 30).unwrap();
+    let all = fs::read_to_string(computer.state("asked")).unwrap();
+    let haste: Vec<_> = all.lines().filter(|line| line.contains("haste")).collect();
+    let wanted = [true, false].map(|on| serde_json::to_string(&Ask::Haste { on }).unwrap());
+    assert_eq!(haste, wanted);
     // As when the user ends WSL, or the agent the box.
     computer.knows("ends", "");
     assert!(held.pause().is_err());
