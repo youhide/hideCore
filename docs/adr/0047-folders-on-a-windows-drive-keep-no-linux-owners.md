@@ -1,6 +1,6 @@
 # 0047. Folders on a Windows drive keep no Linux owners, and a database goes into a volume
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-25
 
 ## Context
