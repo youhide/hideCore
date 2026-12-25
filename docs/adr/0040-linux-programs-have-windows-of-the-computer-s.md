@@ -161,6 +161,40 @@ sent.
   any window; the clipboard, as what is offered, asked for and given; writing with an input method, as Japanese needs
   it.
 
+**The compositor** is the program `hidecore-compositor`.
+
+- **The agent starts it** with the first program that connects, and it ends half a minute after the last one. The agent makes
+  the sockets that programs connect to and keeps them, one for each machine and one for containers, and hands them over with
+  the stream to the Mac (`handover.rs`). Nobody is turned away while no compositor runs: they wait in the socket. Before
+  the Mac has said what screens there are, nobody is served.
+- **It keeps the picture that the Mac has.** What a program says is new is drawn in tiles of 64 pixels and compared with that
+  picture, and of each tile the rectangle that differs is sent. A program that redraws all of itself for one letter costs one
+  letter.
+- **What goes out next is chosen when there is room for it,** and nothing waits behind it. A picture that fits into one message
+  goes by turns with the messages of larger ones.
+- **A program may draw again** once its picture is sent, as long as less than two are on their way. One that nobody sees
+  draws no further than that. One whose drawing changed nothing goes on at the rate of the screen.
+- **Memory of a program is read as a file,** and never mapped: a program that shortens it while it is read ends itself
+  and nothing else. So Smithay's part for that is not used, and there is no `unsafe` of ours. Shared memory in a mounted
+  folder is refused, for reading it could wait for ever.
+- **Every machine's programs are in one compositor.** They see nothing of each other, but for what is copied, which
+  goes from one to another as between two programs of the user's.
+- **Not in it yet:** menus, which are closed as they open, the clipboard of the Mac, input methods, pictures from a graphics
+  processor, and scales that are no whole number.
+
+Measured with real programs and a client that has no screen, on the cloud computer and without a VM between them, each with
+900 x 600 points at two pixels a point, 44 letters typed one by one, middle and slowest:
+
+| | From a key to its picture | Bytes for a letter | Nobody types |
+|---|---|---|---|
+| foot, a terminal | 1.5 ms, 2.1 ms | 661 | nothing |
+| GNOME Text Editor (GTK 4) | 4.6 ms, 33 ms | 1,401 | 0.06 % of a processor |
+| FeatherPad (Qt 6) | 7.5 ms, 162 ms | 816 | 0.03 % of a processor |
+
+Most of that time is the program's own. The slowest ones are letters with which it drew more than the letter, such as its
+title. The compositor had 23 MB of memory. A letter in one window while another one sent pictures of 2560 x 1440 pixels
+that cannot be packed, one after the other, took 1.8 ms, and 13 ms at the worst.
+
 ### 6. X11 programs
 
 Through Xwayland, which the machine's own distribution has, with
