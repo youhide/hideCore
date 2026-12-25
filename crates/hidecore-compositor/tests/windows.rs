@@ -7,7 +7,7 @@ mod screen;
 
 use std::time::{Duration, Instant};
 
-use hidecore_desktop::{Button, Cursor, Edge, Pointer, Size, Wish};
+use hidecore_desktop::{Button, Cursor, Edge, FromScreen, Pointer, Size, Wish};
 use wayland_client::Proxy;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 
@@ -172,6 +172,41 @@ fn a_question_is_answered_by_a_picture() {
 }
 
 #[test]
+fn an_old_program_has_a_keyboard_too() {
+    for version in [1, 4, 6, 7] {
+        let mut desk = Desk::new(1, LINGER);
+        let mut program = Program::knows(&desk.display(), version);
+        let window = program.window("old");
+        program.draw(&window.surface, (32, 32), &[7; 4096]);
+        let number = desk.wait_for_window();
+        let layout = &program.heard.layouts[0];
+        assert!(layout.contains("xkb_keymap"), "{version}");
+        // With Shift down as it gets the keys.
+        desk.focus(Some(number), &[42]);
+        desk.press(30);
+        desk.until_quiet(Duration::from_millis(50));
+        program.talk();
+        let heard = &program.heard;
+        assert_eq!(heard.keys, [(30, true), (30, false)], "{version}");
+        assert_eq!(heard.keys_at, Some(window.surface.id()));
+        assert_eq!(heard.held, [42]);
+        // Another layout, while the keys are here.
+        let mut keyboard = screen::keyboard();
+        keyboard.keys.pop();
+        desk.say(&FromScreen::Keyboard { keyboard });
+        desk.until_quiet(Duration::from_millis(50));
+        program.talk();
+        assert_eq!(program.heard.layouts.len(), 2);
+        desk.focus(None, &[]);
+        desk.press(31);
+        desk.until_quiet(Duration::from_millis(50));
+        program.talk();
+        assert!(!program.heard.has_focus);
+        assert_eq!(program.heard.keys.len(), 2);
+    }
+}
+
+#[test]
 fn keys_and_the_mouse_go_to_one_window() {
     let mut desk = Desk::new(1, LINGER);
     let mut program = Program::new(&desk.display());
@@ -249,10 +284,6 @@ fn keys_and_the_mouse_go_to_one_window() {
     let named =
         matches!(&desk.windows[&number].cursor, Some(Cursor::Named { name }) if name == "default");
     assert!(named, "{:?}", desk.windows[&number].cursor);
-    // Menus do not work yet, and no program waits for one.
-    program.popup(&window);
-    program.talk();
-    assert!(program.heard.popup_is_done);
 }
 
 #[test]

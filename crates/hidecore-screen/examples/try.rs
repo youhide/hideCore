@@ -1,5 +1,7 @@
 //! Shows windows of a compositor that is none, and tries them with keys and a mouse that are none
 //! either: what a program in the VM would hear is looked at. It takes the keyboard for some seconds.
+//!
+//! With the argument `clipboard` it tries that as well, and what was in it is lost.
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -20,7 +22,7 @@ mod mac {
     use hidecore_desktop::picture::{PIXEL, pack};
     use hidecore_desktop::wire::{Decoder, encode};
     use hidecore_desktop::{
-        Button, Cursor, Edge, FromGuest, FromScreen, Pointer, Size, VERSION, Window, Wish,
+        Button, Cursor, Edge, FromGuest, FromScreen, Place, Pointer, Size, VERSION, Window, Wish,
     };
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
@@ -41,6 +43,8 @@ mod mac {
     struct Compositor {
         to: UnixStream,
         came: Receiver<FromScreen>,
+        /// The bytes of what is pasted.
+        pasted: Receiver<Vec<u8>>,
         /// What was not looked at yet.
         waits: Vec<FromScreen>,
         number: u64,
@@ -51,12 +55,16 @@ mod mac {
         fn new(stream: UnixStream) -> Self {
             let mut from = stream.try_clone().expect("a second one");
             let (heard, came) = mpsc::channel();
+            let (pastes, pasted) = mpsc::channel();
             std::thread::spawn(move || {
                 let (mut decoder, mut room) = (Decoder::default(), [0; 4096]);
                 loop {
                     let read = from.read(&mut room).expect("it goes on");
                     decoder.push(&room[..read]);
-                    while let Some((message, _)) = decoder.take().expect("it is one") {
+                    while let Some((message, bytes)) = decoder.take().expect("it is one") {
+                        if !bytes.is_empty() {
+                            let _ = pastes.send(bytes.to_vec());
+                        }
                         let _ = heard.send(message);
                     }
                 }
@@ -64,6 +72,7 @@ mod mac {
             Self {
                 to: stream,
                 came,
+                pasted,
                 waits: Vec::new(),
                 number: 0,
                 scale: 1,
@@ -100,6 +109,18 @@ mod mac {
 
         /// One color all over, or a stripe of it.
         fn draws(&mut self, window: u32, size: Size, rows: [u32; 2], color: [u8; 4], answers: u64) {
+            self.draws_at(window, size, rows, color, answers, None);
+        }
+
+        fn draws_at(
+            &mut self,
+            window: u32,
+            size: Size,
+            rows: [u32; 2],
+            color: [u8; 4],
+            answers: u64,
+            place: Option<Place>,
+        ) {
             self.number += 1;
             let number = self.number;
             let (width, height) = (size.width * self.scale, size.height * self.scale);
@@ -112,6 +133,7 @@ mod mac {
                 scale: self.scale,
                 opaque: color[3] == 255,
                 answers,
+                place,
             });
             let whole = color.repeat((width * 16) as usize);
             for y in (rows[0] * self.scale..rows[1] * self.scale).step_by(16) {
@@ -150,6 +172,7 @@ mod mac {
                     program: "org.example.Trial".to_owned(),
                     title: title.to_owned(),
                     parent,
+                    is_menu: false,
                     has_own_bar,
                     least: Some(size(200, 100)),
                     most: None,
@@ -175,7 +198,21 @@ mod mac {
                 content.size.width == 500. && content.size.height == 300.
             });
 
+            // It may have been said before the focus, or after.
+            let is_room = |message: &FromScreen| match message {
+                FromScreen::Room { window, room } => (*window == one).then_some(*room),
+                _ => None,
+            };
+            let room = self.waits.iter().find_map(is_room);
+            let room = room.unwrap_or_else(|| self.hears("the room for its menus", is_room));
+            println!("        {room:?}");
+            assert!(room.x <= 0 && room.y <= 0 && room.width > 500 && room.height > 300);
+
             self.is_drawn_fast(one, size(500, 300));
+            self.has_menus(one);
+            if std::env::args().nth(1).as_deref() == Some("clipboard") {
+                self.copies_and_pastes();
+            }
 
             // A letter, a shortcut, and one key that is let go while ⌘ is down.
             press(0, "a", NSEventModifierFlags::empty(), true);
@@ -273,6 +310,94 @@ mod mac {
             });
         }
 
+        /// A menu, and one that was opened from it, which are closed as the user turns elsewhere.
+        fn has_menus(&mut self, window: u32) {
+            let (first, second) = (10, 11);
+            let size = Size {
+                width: 160,
+                height: 24,
+            };
+            let about = |window, parent| {
+                FromGuest::Window(Window {
+                    window,
+                    machine: Some("trial".to_owned()),
+                    program: String::new(),
+                    title: String::new(),
+                    parent: Some(parent),
+                    is_menu: true,
+                    has_own_bar: true,
+                    least: None,
+                    most: None,
+                })
+            };
+            let gray = [230, 230, 230, 255];
+            let mut opens = |menu, parent, x, y| {
+                self.says(&about(menu, parent));
+                let place = Some(Place { x, y });
+                self.draws_at(menu, size, [0, 24], gray, 0, place);
+                self.taken(menu);
+            };
+            // One of them begins above and left of the window's content.
+            opens(first, window, -20, -10);
+            opens(second, first, 160, 12);
+            std::thread::sleep(Duration::from_millis(200));
+            is_so("both menus are where they are to be", |app| {
+                let key = app.keyWindow().expect("one");
+                let content = key.contentRectForFrameRect(key.frame());
+                let (left, top) = (content.origin.x, content.origin.y + content.size.height);
+                let mut place = (left, top);
+                let mut next = key.childWindows();
+                for (x, y) in [(-20., -10.), (160., 12.)] {
+                    let Some(menu) = next.and_then(|menus| menus.firstObject()) else {
+                        return false;
+                    };
+                    place = (place.0 + x, place.1 - y);
+                    let frame = menu.frame();
+                    if (frame.origin.x, frame.origin.y + frame.size.height) != place
+                        || (frame.size.width, frame.size.height) != (160., 24.)
+                    {
+                        return false;
+                    }
+                    next = menu.childWindows();
+                }
+                true
+            });
+            is_so("the window below keeps the keys", |app| {
+                let title = app.keyWindow().map(|window| window.title().to_string());
+                title.as_deref() == Some("A window that is tried — trial")
+            });
+            // On its title bar, of which no program hears.
+            mouse(NSEventType::LeftMouseDown, 250., -10.);
+            mouse(NSEventType::LeftMouseUp, 250., -10.);
+            self.hears("the menus are to be closed", |message| {
+                (*message == FromScreen::Close { window: first }).then_some(())
+            });
+            self.says(&FromGuest::Gone { window: second });
+            self.says(&FromGuest::Gone { window: first });
+            std::thread::sleep(Duration::from_millis(200));
+            is_so("no menu is left", |app| {
+                let key = app.keyWindow().expect("one");
+                key.childWindows().is_none_or(|menus| menus.is_empty())
+            });
+        }
+
+        fn copies_and_pastes(&mut self) {
+            let text = "Olá, ".repeat(100_000);
+            let pieces: Vec<_> = text.as_bytes().chunks(200_000).collect();
+            for (at, piece) in pieces.iter().enumerate() {
+                let last = at + 1 == pieces.len();
+                self.sends(&FromGuest::Copied { number: 1, last }, piece);
+            }
+            self.says(&FromGuest::Paste { number: 5 });
+            self.hears("what was copied is pasted", |message| match message {
+                FromScreen::Pasted { number, last } => (*number == 5 && *last).then_some(()),
+                _ => None,
+            });
+            let pasted: Vec<_> = self.pasted.try_iter().flatten().collect();
+            assert!(pasted == text.as_bytes(), "it is the same text");
+            println!("ok      it is the same text");
+        }
+
         /// As a program does that draws anew as soon as it may.
         fn is_drawn_fast(&mut self, window: u32, size: Size) {
             const PICTURES: u32 = 90;
@@ -320,6 +445,7 @@ mod mac {
                 scale: self.scale,
                 opaque: true,
                 answers: 0,
+                place: None,
             });
             for (at, y) in (0..height).step_by(STRIP).enumerate() {
                 let high = (STRIP as u32).min(height - y);

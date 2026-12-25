@@ -4,7 +4,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use dispatch2::{DispatchQueue, DispatchTime};
-use hidecore_desktop::{Button, Edge, FromScreen, Pointer, Size, Window, Wish};
+use hidecore_desktop::{Button, Edge, FromScreen, Place, Pointer, Room, Size, Window, Wish};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{
@@ -13,9 +13,9 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSColor, NSCursor, NSEvent, NSEventModifierFlags,
-    NSEventPhase, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow,
-    NSWindowCollectionBehavior, NSWindowDelegate, NSWindowOcclusionState, NSWindowOrderingMode,
-    NSWindowStyleMask,
+    NSEventPhase, NSEventType, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow,
+    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowDelegate,
+    NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
@@ -55,6 +55,10 @@ pub(super) struct State {
     shown: RefCell<Option<Shown>>,
     /// In points.
     size: Cell<Size>,
+    /// Of a menu, from its parent.
+    place: Cell<Place>,
+    /// What its menus may cover, as the program knows it.
+    room: Cell<Option<Room>>,
     /// Shown, and not yet said so.
     taken: Cell<Option<u64>>,
     wanted: Cell<Option<Wanted>>,
@@ -102,6 +106,26 @@ define_class!(
         fn can_become_main(&self) -> bool {
             true
         }
+
+        /// A press on the bar that the Mac draws is not the program's, and it is to close what is open.
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &NSEvent) {
+            let kind = event.r#type();
+            let is_press = [
+                NSEventType::LeftMouseDown,
+                NSEventType::RightMouseDown,
+                NSEventType::OtherMouseDown,
+            ]
+            .contains(&kind);
+            if is_press && !contains(self.contentLayoutRect(), event.locationInWindow()) {
+                let shared = super::SHARED.with_borrow(Clone::clone);
+                if let Some(shared) = shared {
+                    shared.closes_menus();
+                }
+            }
+            // SAFETY: NSWindow's own, which takes an event.
+            unsafe { msg_send![super(self), sendEvent: event] }
+        }
     }
 );
 
@@ -125,6 +149,12 @@ define_class!(
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool {
             true
+        }
+
+        /// A menu's window never has the keys, and a press on it counts all the same.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _: Option<&NSEvent>) -> bool {
+            self.is_menu()
         }
 
         #[unsafe(method(keyDown:))]
@@ -201,6 +231,7 @@ define_class!(
 
         #[unsafe(method(rightMouseDown:))]
         fn right_mouse_down(&self, event: &NSEvent) {
+            self.takes_keys();
             self.presses(event, Button::Right);
         }
 
@@ -283,6 +314,21 @@ define_class!(
             if !self.ivars().is_fitting.get() {
                 self.configure();
             }
+            self.says_room();
+            // The Mac moves them along with a window that is moved, not with one that grows.
+            for menu in self.ivars().shared.menus_of(self.ivars().number) {
+                menu.lies();
+            }
+        }
+
+        #[unsafe(method(windowDidMove:))]
+        fn did_move(&self, _: &NSNotification) {
+            self.says_room();
+        }
+
+        #[unsafe(method(windowDidChangeScreen:))]
+        fn did_change_screen(&self, _: &NSNotification) {
+            self.says_room();
         }
 
         #[unsafe(method(windowDidEndLiveResize:))]
@@ -294,12 +340,14 @@ define_class!(
         fn is_full(&self, _: &NSNotification) {
             self.ivars().is_full.set(true);
             self.configure();
+            self.says_room();
         }
 
         #[unsafe(method(windowDidExitFullScreen:))]
         fn is_not_full(&self, _: &NSNotification) {
             self.ivars().is_full.set(false);
             self.configure();
+            self.says_room();
         }
 
         #[unsafe(method(windowDidChangeBackingProperties:))]
@@ -330,6 +378,8 @@ impl View {
             link: OnceCell::new(),
             shown: RefCell::default(),
             size: Cell::new(nothing),
+            place: Cell::default(),
+            room: Cell::default(),
             taken: Cell::default(),
             wanted: Cell::default(),
             told: Cell::default(),
@@ -369,22 +419,43 @@ impl View {
         this.addTrackingArea(&area);
 
         let style = style(&state.about.borrow());
+        let kind = NSBackingStoreType::Buffered;
+        let is_menu = this.is_menu();
         // SAFETY: NSWindow's own, and it is not released when it closes: `Retained` holds it.
-        let window: Retained<Native> = unsafe {
-            let window = msg_send![
-                Native::alloc(main),
-                initWithContentRect: place,
-                styleMask: style,
-                backing: NSBackingStoreType::Buffered,
-                defer: false,
-            ];
-            let window: Retained<Native> = window;
+        let window: Retained<NSWindow> = unsafe {
+            let window: Retained<NSWindow> = if is_menu {
+                // Without a bar, and so one that never gets the keys: the window below keeps them.
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(main),
+                    place,
+                    style,
+                    kind,
+                    false,
+                )
+            } else {
+                let window: Retained<Native> = msg_send![
+                    Native::alloc(main),
+                    initWithContentRect: place,
+                    styleMask: style,
+                    backing: kind,
+                    defer: false,
+                ];
+                window.into_super()
+            };
             window.setReleasedWhenClosed(false);
             window
         };
         window.setContentView(Some(&this));
         window.makeFirstResponder(Some(&this));
-        window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenPrimary);
+        window.setCollectionBehavior(if is_menu {
+            NSWindowCollectionBehavior::FullScreenAuxiliary
+        } else {
+            NSWindowCollectionBehavior::FullScreenPrimary
+        });
+        if is_menu {
+            window.setAnimationBehavior(NSWindowAnimationBehavior::None);
+            window.setHasShadow(true);
+        }
         window.setTabbingMode(objc2_app_kit::NSWindowTabbingMode::Disallowed);
         window.setDelegate(Some(ProtocolObject::from_ref(&*this)));
         // The view lives as long as its number is known, and the window with it.
@@ -397,23 +468,35 @@ impl View {
         self.window()
     }
 
+    pub(super) fn is_menu(&self) -> bool {
+        self.ivars().about.borrow().is_menu
+    }
+
+    pub(super) fn parent(&self) -> Option<u32> {
+        self.ivars().about.borrow().parent
+    }
+
     pub(super) fn is_shown(&self) -> bool {
         self.ivars().shown.borrow().is_some()
     }
 
     /// Something of it is different.
     pub(super) fn is_now(&self, about: Window) {
+        // What it is stays, whatever is said.
+        let is_menu = self.is_menu();
+        let about = Window { is_menu, ..about };
         let had_own_bar = self.ivars().about.replace(about).has_own_bar;
         let is_bar_other = had_own_bar != self.ivars().about.borrow().has_own_bar;
         if let Some(window) = self.native()
             && is_bar_other
+            && !is_menu
             && !self.ivars().is_full.get()
         {
             window.setStyleMask(style(&self.ivars().about.borrow()));
             window.makeFirstResponder(Some(self));
         }
         self.follows_about();
-        if is_bar_other && self.is_shown() {
+        if is_bar_other && !is_menu && self.is_shown() {
             self.fit(self.ivars().size.get());
         }
     }
@@ -430,7 +513,7 @@ impl View {
         let size = |size: Size| NSSize::new(size.width.into(), size.height.into());
         window.setContentMinSize(about.least.map_or(NSSize::new(LEAST, LEAST), size));
         window.setContentMaxSize(about.most.map_or(NSSize::new(65_536., 65_536.), size));
-        let is_own = about.has_own_bar;
+        let is_own = about.has_own_bar || about.is_menu;
         // What the program leaves empty at its corners is not to be black.
         window.setOpaque(!is_own);
         let background = if is_own {
@@ -491,7 +574,14 @@ impl View {
             height: points(height),
         };
         let was = state.size.replace(size);
-        if is_first {
+        if let Some(place) = picture.place {
+            let was_at = state.place.replace(place);
+            if is_first {
+                self.opens(&window);
+            } else if (size, place) != (was, was_at) {
+                self.lies();
+            }
+        } else if is_first {
             self.appears(&window, size);
         } else if size != was
             && picture.answers >= state.told.get()
@@ -501,7 +591,7 @@ impl View {
         {
             self.fit(size);
         }
-        if size != was && state.about.borrow().has_own_bar {
+        if size != was && (state.about.borrow().has_own_bar || self.is_menu()) {
             // It goes by what the program draws.
             window.invalidateShadow();
         }
@@ -543,6 +633,94 @@ impl View {
         let app = NSApplication::sharedApplication(self.mtm());
         #[expect(deprecated, reason = "what takes its place needs macOS 14")]
         app.activateIgnoringOtherApps(true);
+        self.says_room();
+    }
+
+    /// The window that this menu is on.
+    fn below(&self) -> Option<Retained<Self>> {
+        self.ivars().shared.window(self.parent()?)
+    }
+
+    /// A menu, over the window that it was opened from, which keeps the keys.
+    fn opens(&self, window: &NSWindow) {
+        let state = self.ivars();
+        let Some(below) = self.below() else { return };
+        // The program knows that it is on the same screen.
+        if let Some(wanted) = below.ivars().wanted.get() {
+            state.wanted.set(Some(Wanted {
+                size: state.size.get(),
+                active: false,
+                maximized: false,
+                fullscreen: false,
+                resizing: false,
+                ..wanted
+            }));
+        }
+        self.lies();
+        if let Some(below) = below.native() {
+            // SAFETY: neither is a child of the other's yet.
+            unsafe { below.addChildWindow_ordered(window, NSWindowOrderingMode::Above) };
+        }
+    }
+
+    /// Puts a menu where the program has it.
+    fn lies(&self) {
+        let state = self.ivars();
+        let (Some(window), Some(below)) = (self.native(), self.below()) else {
+            return;
+        };
+        let Some(content) = below.on_screen() else {
+            return;
+        };
+        let (place, size) = (state.place.get(), state.size.get());
+        let frame = hangs(content, place, size);
+        state.is_fitting.set(true);
+        window.setFrame_display(frame, true);
+        state.is_fitting.set(false);
+        if let Some(mut wanted) = state.wanted.get() {
+            wanted.size = size;
+            state.wanted.set(Some(wanted));
+        }
+    }
+
+    /// Where its content is on the screen, as the Mac counts.
+    fn on_screen(&self) -> Option<NSRect> {
+        let window = self.native()?;
+        Some(window.convertRectToScreen(self.convertRect_toView(self.bounds(), None)))
+    }
+
+    /// Tells the program where menus of this window may be, if that is news.
+    pub(super) fn says_room(&self) {
+        let state = self.ivars();
+        if self.is_menu() || !self.is_shown() {
+            return;
+        }
+        let screen = self.native().and_then(|window| window.screen());
+        // While a window is minimized or moves to another screen it may have none.
+        let (Some(screen), Some(content)) = (screen, self.on_screen()) else {
+            return;
+        };
+        let free = if state.is_full.get() {
+            screen.frame()
+        } else {
+            screen.visibleFrame()
+        };
+        let room = room(content, free);
+        if state.room.replace(Some(room)) != Some(room) {
+            let window = state.number;
+            state.shared.say(FromScreen::Room { window, room });
+        }
+    }
+
+    /// A press with the right button opens a menu as well where the keys were not yet.
+    fn takes_keys(&self) {
+        let Some(window) = self.native() else { return };
+        if !self.is_menu() && !window.isKeyWindow() {
+            window.makeKeyAndOrderFront(None);
+            let app = NSApplication::sharedApplication(self.mtm());
+            #[expect(deprecated, reason = "what takes its place needs macOS 14")]
+            app.activateIgnoringOtherApps(true);
+        }
     }
 
     /// Gives the window the size of the picture, and leaves its top left where it is.
@@ -665,7 +843,9 @@ impl View {
     /// What the program asks the computer to do.
     pub(super) fn grant(&self, wish: Wish) {
         let state = self.ivars();
-        let Some(window) = self.native() else { return };
+        let Some(window) = self.native().filter(|_| !self.is_menu()) else {
+            return;
+        };
         match wish {
             Wish::Move => {
                 let pressed = state.pressed.borrow().clone();
@@ -739,6 +919,7 @@ impl View {
         if is_command && matches!(letter.as_str(), "h" | "m" | "`") {
             return false;
         }
+        shared.looks_at_clipboard();
         self.key(event, true);
         true
     }
@@ -777,7 +958,11 @@ impl View {
     }
 
     fn presses(&self, event: &NSEvent, button: Button) {
+        // Something may have opened or closed under the pointer: it is said again where that is.
+        self.ivars().at.set(None);
         self.points_at(event);
+        // An entry of a menu, or the middle button, may paste.
+        self.ivars().shared.looks_at_clipboard();
         self.ivars().down.borrow_mut().push(button);
         self.mouse(Pointer::Button { button, down: true }, time(event));
     }
@@ -829,7 +1014,7 @@ impl View {
 
 thread_local! {
     /// The windows, by their numbers. A view only knows the way to its own.
-    static KEPT: RefCell<Vec<(u32, Retained<Native>)>> = const { RefCell::new(Vec::new()) };
+    static KEPT: RefCell<Vec<(u32, Retained<NSWindow>)>> = const { RefCell::new(Vec::new()) };
     /// Where the next one goes.
     static CASCADE: Cell<NSPoint> = const { Cell::new(NSPoint::ZERO) };
 }
@@ -851,7 +1036,40 @@ fn after(wait: std::time::Duration, what: impl FnOnce() + 'static) {
     });
 }
 
+fn contains(rect: NSRect, at: NSPoint) -> bool {
+    let (from, size) = (rect.origin, rect.size);
+    (from.x..from.x + size.width).contains(&at.x) && (from.y..from.y + size.height).contains(&at.y)
+}
+
+/// The frame of a menu that is this far from the top left of its parent's content. The Mac counts from
+/// the bottom left.
+fn hangs(content: NSRect, place: Place, size: Size) -> NSRect {
+    let (width, height) = (f64::from(size.width), f64::from(size.height));
+    let top = content.origin.y + content.size.height;
+    NSRect::new(
+        NSPoint::new(
+            content.origin.x + f64::from(place.x),
+            top - f64::from(place.y) - height,
+        ),
+        NSSize::new(width, height),
+    )
+}
+
+/// What of the screen is free, from the top left of a window's content.
+fn room(content: NSRect, free: NSRect) -> Room {
+    let top = |rect: NSRect| rect.origin.y + rect.size.height;
+    Room {
+        x: (free.origin.x - content.origin.x).round() as i32,
+        y: (top(content) - top(free)).round() as i32,
+        width: points(free.size.width),
+        height: points(free.size.height),
+    }
+}
+
 fn style(about: &Window) -> NSWindowStyleMask {
+    if about.is_menu {
+        return NSWindowStyleMask::Borderless;
+    }
     let all = NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable;
@@ -913,6 +1131,28 @@ fn resized(from: NSRect, edge: Edge, moved: (f64, f64), least: NSSize, most: NSS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_hangs_from_the_top_left_and_has_the_room_of_the_screen() {
+        let rect =
+            |x, y, width, height| NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+        // A window whose content ends 100 points below the menu bar of a screen that has a Dock.
+        let content = rect(200., 300., 400., 500.);
+        let free = rect(0., 80., 1440., 820.);
+        let place = Place { x: 20, y: -10 };
+        let size = Size {
+            width: 150,
+            height: 200,
+        };
+        assert_eq!(hangs(content, place, size), rect(220., 610., 150., 200.));
+        let room = room(content, free);
+        assert_eq!((room.x, room.y), (-200, -100));
+        assert_eq!((room.width, room.height), (1440, 820));
+        // What is as far up as there is room ends at the menu bar.
+        let highest = Place { x: 0, y: room.y };
+        let frame = hangs(content, highest, size);
+        assert_eq!(frame.origin.y + frame.size.height, 900.);
+    }
 
     #[test]
     fn an_edge_that_is_pulled_leaves_the_other_where_it_is() {
