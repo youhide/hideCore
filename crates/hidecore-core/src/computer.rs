@@ -55,7 +55,9 @@ pub struct Now {
     pub on: bool,
     /// Its window is open.
     pub shown: bool,
-    /// It was asked to turn off, and does not.
+    /// It was asked to turn off, and still may.
+    pub leaving: bool,
+    /// It was asked to turn off, and did not.
     pub stays_on: bool,
 }
 
@@ -108,6 +110,18 @@ impl Paths {
     }
 }
 
+/// What people call it: `hideOS Workstation`.
+pub fn title(system: &str, edition: &str) -> String {
+    let system = match system {
+        "hideos" => "hideOS",
+        other => other,
+    };
+    let mut letters = edition.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    let edition: String = first.chain(letters).collect();
+    format!("{system} {edition}").trim_end().to_owned()
+}
+
 /// Held by its program for as long as that is there: two on one disk would destroy it.
 pub fn lock(folder: &Path) -> io::Result<File> {
     let lock = File::create(folder.join("lock"))?;
@@ -150,9 +164,15 @@ mod tests {
         let text = serde_json::to_string(&computer).unwrap();
         assert_eq!(
             text,
-            r#"{"name":"work","system":"hideos","edition":"workstation","choices":{"cpus":4,"memory":4294967296,"sharp":false},"now":{"on":true,"shown":false,"stays_on":false},"error":null}"#
+            r#"{"name":"work","system":"hideos","edition":"workstation","choices":{"cpus":4,"memory":4294967296,"sharp":false},"now":{"on":true,"shown":false,"leaving":false,"stays_on":false},"error":null}"#
         );
         assert_eq!(serde_json::from_str::<Computer>(&text).unwrap(), computer);
+    }
+
+    #[test]
+    fn what_it_is_called() {
+        assert_eq!(title("hideos", "workstation"), "hideOS Workstation");
+        assert_eq!(title("other", ""), "other");
     }
 
     #[test]

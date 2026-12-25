@@ -68,7 +68,7 @@ impl Form for NewMachine {
         let distro = &DISTROS[0];
         let snapshot = store.read(cx).snapshot();
         let config = config(snapshot);
-        let free = machines::free_name(distro.id, &snapshot.machines);
+        let free = machines::free_name(distro.id, snapshot);
         let name = cx.new(|cx| TextField::new(&free, "Name of the machine", window, cx));
         let events = cx.subscribe_in(&name, window, Self::on_name);
         Self {
@@ -145,8 +145,7 @@ impl NewMachine {
         self.release = distro.releases[0];
         self.problem = None;
         if !self.named {
-            let taken = &self.store.read(cx).snapshot().machines;
-            let free = machines::free_name(distro.id, taken);
+            let free = machines::free_name(distro.id, self.store.read(cx).snapshot());
             self.name.update(cx, |name, cx| name.set_text(&free, cx));
         }
         cx.notify();

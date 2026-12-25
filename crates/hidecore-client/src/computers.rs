@@ -1,0 +1,162 @@
+//! Whole computers (ADR 0042): shown, turned off, changed and deleted.
+
+use std::io::{self, ErrorKind, Read, Write};
+use std::time::{Duration, Instant};
+
+use hidecore_core::computer::{Choices, Now, Order};
+use hidecore_core::paths::Paths;
+use hidecore_core::protocol::{ClientMessage, FrameDecoder, encode};
+use hidecore_platform::ipc::BlockingStream;
+
+use crate::control::Client;
+
+/// Said where one is chosen that takes `memory`.
+pub fn takes(memory: u64) -> String {
+    format!(
+        "It takes {} GB of this Mac's memory while it runs.",
+        memory >> 30
+    )
+}
+
+/// Before the plug is pulled of one that does not turn off.
+pub const CUT: &str = "It ends at once, as a computer does without power. What its programs have \
+                       not saved is lost.";
+
+pub fn order(client: &mut Client, name: &str, order: Order) -> io::Result<()> {
+    let name = name.to_owned();
+    client.done(&ClientMessage::OrderComputer { name, order })
+}
+
+/// Changes what was chosen for it. It counts from its next start.
+pub fn choose(client: &mut Client, name: &str, choices: Choices) -> io::Result<()> {
+    let name = name.to_owned();
+    client.done(&ClientMessage::SetComputer { name, choices })
+}
+
+pub fn delete(client: &mut Client, name: &str) -> io::Result<()> {
+    let name = name.to_owned();
+    client.done(&ClientMessage::DeleteComputer { name })
+}
+
+/// Gives those that run an order after which they should be off, and waits for that. It
+/// needs no daemon, which they outlive. Returns those that are still on.
+pub fn end(paths: &Paths, order: Order, patience: Duration) -> io::Result<Vec<String>> {
+    let entries = match std::fs::read_dir(paths.computers_dir()) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+    let mut running = Vec::new();
+    for name in names {
+        match BlockingStream::connect(paths.computer_socket(&name)) {
+            Ok(mut stream) => {
+                stream.write_all(&encode(&order).map_err(io::Error::other)?)?;
+                running.push((name, stream));
+            }
+            // It is off.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::ConnectionRefused
+                ) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let until = Instant::now() + patience;
+    let mut on = Vec::new();
+    for (name, stream) in running {
+        if !is_off(stream, until)? {
+            on.push(name);
+        }
+    }
+    on.sort();
+    Ok(on)
+}
+
+/// Listens to one until it is gone, or says that it stays on, or it is late.
+fn is_off(mut stream: BlockingStream, until: Instant) -> io::Result<bool> {
+    let mut decoder = FrameDecoder::new();
+    let mut was_leaving = false;
+    let mut buffer = [0; 1024];
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(false);
+        }
+        match stream.set_read_timeout(Some(left)) {
+            // macOS says so once the other end is gone: what it said last is still read, and
+            // no read waits.
+            Err(error) if error.kind() == ErrorKind::InvalidInput => {}
+            set => set?,
+        }
+        match stream.read(&mut buffer) {
+            Ok(0) => return Ok(true),
+            Ok(read) => decoder.push(&buffer[..read]),
+            Err(error) => match error.kind() {
+                ErrorKind::ConnectionReset | ErrorKind::BrokenPipe => return Ok(true),
+                ErrorKind::WouldBlock | ErrorKind::TimedOut => return Ok(false),
+                ErrorKind::Interrupted => {}
+                _ => return Err(error),
+            },
+        }
+        while let Some(now) = decoder.next_message::<Now>().map_err(io::Error::other)? {
+            // The first is from before the order: it may tell of an earlier one.
+            if was_leaving && now.stays_on {
+                return Ok(false);
+            }
+            was_leaving |= now.leaving;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ON: Now = Now {
+        on: true,
+        shown: false,
+        leaving: false,
+        stays_on: false,
+    };
+    const LEAVING: Now = Now {
+        leaving: true,
+        ..ON
+    };
+    const STAYS: Now = Now {
+        stays_on: true,
+        ..ON
+    };
+
+    /// Whether one that says `all`, and then ends or not, is off.
+    fn ends(all: &[Now], goes: bool) -> bool {
+        let (ours, mut theirs) = BlockingStream::pair().unwrap();
+        for now in all {
+            theirs.write_all(&encode(now).unwrap()).unwrap();
+        }
+        let theirs = (!goes).then_some(theirs);
+        let off = is_off(ours, Instant::now() + Duration::from_millis(200)).unwrap();
+        drop(theirs);
+        off
+    }
+
+    #[test]
+    fn one_is_off_when_its_program_is_gone() {
+        assert!(ends(&[ON, LEAVING], true));
+        assert!(!ends(&[ON, LEAVING, STAYS], false));
+        // It is late.
+        assert!(!ends(&[ON, LEAVING], false));
+        // It stayed on the last time, and not now.
+        assert!(ends(&[STAYS, LEAVING], true));
+    }
+
+    #[test]
+    fn where_there_are_none_nothing_is_waited_for() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::for_home(home.path());
+        let patience = Duration::from_secs(60);
+        assert!(end(&paths, Order::TurnOff, patience).unwrap().is_empty());
+        std::fs::create_dir_all(paths.computer("off")).unwrap();
+        assert!(end(&paths, Order::TurnOff, patience).unwrap().is_empty());
+    }
+}

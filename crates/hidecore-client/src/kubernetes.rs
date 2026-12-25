@@ -81,10 +81,7 @@ pub fn delete(client: &mut Client) -> io::Result<()> {
 }
 
 pub fn look(client: &mut Client) -> io::Result<Kubernetes> {
-    match client.ask(&ClientMessage::Status)? {
-        ServerMessage::Status(status) => Ok(status.kubernetes),
-        _ => Err(unexpected()),
-    }
+    Ok(client.status()?.kubernetes)
 }
 
 /// What the cluster takes on the disk, if there is one.

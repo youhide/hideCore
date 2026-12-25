@@ -6,17 +6,18 @@ use std::rc::Rc;
 use gpui::{App, AppContext, ClipboardItem, Entity, PromptButton, PromptLevel, Window};
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::shell::Place;
-use hidecore_client::show::{self, MachineColumn as Column};
+use hidecore_client::show::{self, AnyMachine, MachineColumn as Column};
 use hidecore_client::{machines, ssh};
+use hidecore_core::computer::{Computer, Order};
 use hidecore_core::config::Config;
 use hidecore_core::machine::Machine;
 use hidecore_core::paths::Paths;
 
+use crate::computer::{self, AnyPane};
 use crate::containers::{NOT_UP, open_pages};
 use crate::extra::{Does, Extra, Offer};
 use crate::icons::Icon;
 use crate::list::{Cell, Kind, Verb};
-use crate::machine::MachinePane;
 use crate::new_machine::NewMachine;
 use crate::pane::FILES;
 use crate::snapshots::Purpose;
@@ -129,10 +130,32 @@ fn with_snapshots(items: &[Machine]) -> String {
     }
 }
 
+/// What can be done to a Linux machine now.
+pub fn verbs(machine: &Machine) -> Vec<Verb> {
+    if machine.running {
+        vec![Verb::Shell, Verb::Stop, Verb::Restart, Verb::Delete]
+    } else {
+        // A shell starts it.
+        vec![Verb::Shell, Verb::Start, Verb::Delete]
+    }
+}
+
+/// Pulls the plug of one that is on, after a question.
+fn cut_offer(computer: &Computer) -> Option<Extra> {
+    computer.now.filter(|now| now.on)?;
+    let name = computer.name.clone();
+    let cut = move |store: &Entity<Store>, window: &mut Window, cx: &mut App| {
+        computer::cut(store, &name, window, cx);
+    };
+    let mut offer = Offer::new("Cut the Power…", Does::Call(Rc::new(cut)));
+    offer.losing = true;
+    Some(offer.into())
+}
+
 impl Kind for Machines {
-    type Item = Machine;
+    type Item = AnyMachine;
     type Column = Column;
-    type Pane = MachinePane;
+    type Pane = AnyPane;
     type Form = NewMachine;
 
     const NAME: &'static str = "machines";
@@ -148,44 +171,51 @@ impl Kind for Machines {
     const SHELL: bool = true;
     const HINT: &'static str = "Each is a Linux system of its own, with your files.";
 
-    fn find(snapshot: &Snapshot, filter: &str, column: Column, descending: bool) -> Vec<Machine> {
-        show::machines(&snapshot.machines, filter, column, descending)
+    fn find(
+        snapshot: &Snapshot,
+        filter: &str,
+        column: Column,
+        descending: bool,
+    ) -> Vec<AnyMachine> {
+        show::machines(snapshot, filter, column, descending)
     }
 
-    fn id(item: &Machine) -> &str {
-        &item.name
+    fn id(item: &AnyMachine) -> &str {
+        item.name()
     }
 
-    fn name(item: &Machine) -> String {
-        item.name.clone()
+    fn name(item: &AnyMachine) -> String {
+        item.name().to_owned()
     }
 
-    fn cell(item: &Machine, column: Column, snapshot: &Snapshot, _: i64) -> Cell {
+    fn cell(item: &AnyMachine, column: Column, snapshot: &Snapshot, _: i64) -> Cell {
         match column {
-            Column::Name => Cell::Text(item.name.clone()),
+            Column::Name => Cell::Text(item.name().to_owned()),
             Column::State => {
-                let (text, mood) = show::machine_state(item);
+                let (text, mood) = item.state();
                 Cell::State(text.to_owned(), mood)
             }
-            Column::System => Cell::Muted(show::system(item)),
+            Column::System => Cell::Muted(item.system()),
             Column::Use => {
                 let sleep = config(snapshot).machines.sleep;
-                Cell::Muted(show::machine_use(item, sleep))
+                Cell::Muted(item.used(sleep))
             }
-            Column::Ports => Cell::Muted(show::machine_ports(item)),
+            Column::Ports => Cell::Muted(item.ports()),
         }
     }
 
-    fn verbs(item: &Machine) -> Vec<Verb> {
-        if item.running {
-            vec![Verb::Shell, Verb::Stop, Verb::Restart, Verb::Delete]
-        } else {
-            // A shell starts it.
-            vec![Verb::Shell, Verb::Start, Verb::Delete]
+    fn verbs(item: &AnyMachine) -> Vec<Verb> {
+        match item {
+            AnyMachine::Linux(machine) => verbs(machine),
+            AnyMachine::Whole(computer) => computer::verbs(computer),
         }
     }
 
-    fn extras(item: &Machine, snapshot: &Snapshot) -> Vec<Extra> {
+    fn extras(item: &AnyMachine, snapshot: &Snapshot) -> Vec<Extra> {
+        let item = match item {
+            AnyMachine::Linux(machine) => machine,
+            AnyMachine::Whole(computer) => return cut_offer(computer).into_iter().collect(),
+        };
         let folders = folders(item, snapshot).into_iter();
         let folders = folders.map(|path| open_shared(path).into());
         let mut opens = open_pages(show::machine_pages(item, snapshot)).icon(Icon::Link);
@@ -211,10 +241,19 @@ impl Kind for Machines {
         ]
     }
 
-    fn action(verb: Verb, item: &Machine) -> Deed {
-        let name = item.name.clone();
+    fn action(verb: Verb, item: &AnyMachine) -> Deed {
+        let name = item.name().to_owned();
+        if let AnyMachine::Whole(_) = item {
+            return match verb {
+                Verb::Stop => Action::OrderComputer(name, Order::TurnOff),
+                Verb::Delete => Action::DeleteComputer(name),
+                _ => Action::OrderComputer(name, Order::Show),
+            }
+            .into();
+        }
         let action = match verb {
-            Verb::Shell => Action::OpenShell(Place::Machine(name)),
+            // Only a whole computer has a screen.
+            Verb::Shell | Verb::Screen => Action::OpenShell(Place::Machine(name)),
             Verb::Start | Verb::Resume => Action::StartMachine(name),
             Verb::Stop => Action::StopMachine(name),
             Verb::Restart => Action::RestartMachine(name),
@@ -223,7 +262,18 @@ impl Kind for Machines {
         action.into()
     }
 
-    fn question(_: Verb, item: &Machine) -> (String, String) {
+    fn question(_: Verb, item: &AnyMachine) -> (String, String) {
+        let item = match item {
+            AnyMachine::Linux(machine) => machine,
+            AnyMachine::Whole(computer) => {
+                return (
+                    format!("Delete the machine {}?", computer.name),
+                    "Its disk is deleted, with everything in it: its programs, its settings and \
+                     its files."
+                        .to_owned(),
+                );
+            }
+        };
         let running = if item.running {
             "It runs now, and will be stopped. "
         } else {
@@ -239,7 +289,12 @@ impl Kind for Machines {
         )
     }
 
-    fn lost(_: Verb, items: &[Machine]) -> String {
+    fn lost(_: Verb, items: &[AnyMachine]) -> String {
+        let linux = items.iter().filter_map(|item| match item {
+            AnyMachine::Linux(machine) => Some(machine.clone()),
+            AnyMachine::Whole(_) => None,
+        });
+        let items: Vec<_> = linux.collect();
         let running = items.iter().any(|item| item.running);
         let stopped = if running {
             "Those that run now will be stopped. "
@@ -249,8 +304,17 @@ impl Kind for Machines {
         format!(
             "{stopped}Everything in them is lost: their programs, their settings and the files in \
              their own homes.{} This computer's folders that they see stay as they are.",
-            with_snapshots(items)
+            with_snapshots(&items)
         )
+    }
+
+    fn refused(item: &AnyMachine) -> Vec<(Verb, &'static str)> {
+        match item {
+            AnyMachine::Whole(computer) if computer.now.is_some() => {
+                vec![(Verb::Delete, "it is on")]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// The daemon knows them also while the VM is stopped.

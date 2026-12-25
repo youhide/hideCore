@@ -7,6 +7,7 @@ use gpui::{
     Pixels, Point, Render, Styled, TestAppContext, VisualTestContext, Window, WindowAppearance,
     div, point, px, size,
 };
+use hidecore_core::computer::{Choices as Chosen, Kept, Now};
 use hidecore_core::guest::Protocol;
 use hidecore_core::machine::{Choices, Port, Share};
 use hidecore_core::model::EngineState;
@@ -70,16 +71,23 @@ fn show_these(
     engine: EngineState,
     cx: &mut TestAppContext,
 ) -> (Entity<List<Machines>>, &mut VisualTestContext) {
-    cx.update(|cx| {
-        cx.set_global(Colors::of(WindowAppearance::Dark));
-        crate::menu::bind_keys(cx);
-        list::bind_keys(cx);
-    });
     let snapshot = Snapshot {
         engine: Some(engine),
         machines: Arc::new(machines),
         ..Snapshot::default()
     };
+    show_page(snapshot, cx)
+}
+
+fn show_page(
+    snapshot: Snapshot,
+    cx: &mut TestAppContext,
+) -> (Entity<List<Machines>>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        cx.set_global(Colors::of(WindowAppearance::Dark));
+        crate::menu::bind_keys(cx);
+        list::bind_keys(cx);
+    });
     let store = cx.new(|cx| Store::for_a_test(snapshot, cx));
     let (shown, cx) = cx.add_window_view(|window, cx| {
         shown::set(window, cx);
@@ -116,7 +124,8 @@ fn the_menu_shows_the_files_of_a_machine(cx: &mut TestAppContext) {
         let pane = list
             .read_with(cx, |list, cx| list.pane(cx))
             .expect("a pane");
-        let pane = pane.downcast::<MachinePane>().unwrap();
+        let pane = pane.downcast::<AnyPane>().unwrap();
+        let pane = pane.read_with(cx, |pane, _| pane.linux().unwrap().clone());
         pane.read_with(cx, |pane, _| pane.shows_files())
     };
     choose(1, &["menu: Files"], cx);
@@ -181,7 +190,8 @@ fn its_pages_open_in_the_browser_while_it_runs(cx: &mut TestAppContext) {
         ..up.clone()
     };
     let menu = |item: &Machine| {
-        let extras = Machines::extras(item, &Snapshot::default());
+        let item = AnyMachine::Linux(item.clone());
+        let extras = Machines::extras(&item, &Snapshot::default());
         let Some(Extra::Item(offer)) = extras.into_iter().next() else {
             panic!("the pages come first");
         };
@@ -227,4 +237,81 @@ fn the_command_is_copied_once_ssh_knows_the_machine(cx: &mut TestAppContext) {
     assert_eq!(press(Some(config()), Some("Add the Line")), command);
     assert!(config().is_set_up().unwrap());
     assert_eq!(press(None, None), command);
+}
+
+fn computer(name: &str, now: Option<Now>) -> Computer {
+    Computer {
+        name: name.into(),
+        kept: Kept {
+            system: "hideos".into(),
+            edition: "workstation".into(),
+            choices: Chosen {
+                cpus: 4,
+                memory: 4 << 30,
+                sharp: false,
+            },
+        },
+        now,
+        error: None,
+    }
+}
+
+const ON: Now = Now {
+    on: true,
+    shown: false,
+    leaving: false,
+    stays_on: false,
+};
+
+#[gpui::test]
+fn a_computer_is_among_the_machines_with_a_pane_of_its_own(cx: &mut TestAppContext) {
+    let stays_on = Now {
+        stays_on: true,
+        ..ON
+    };
+    let snapshot = Snapshot {
+        engine: Some(EngineState::Running),
+        machines: vec![machine("alone", None)].into(),
+        computers: vec![computer("desk", Some(stays_on)), computer("off", None)].into(),
+        ..Snapshot::default()
+    };
+    let (list, cx) = show_page(snapshot, cx);
+    let row = |index: usize| point(px(60.), px(31. + (index as f32 + 0.5) * table::ROW_HEIGHT));
+    let is_linux = |cx: &VisualTestContext| {
+        let pane = list.read_with(cx, |list, cx| list.pane(cx)).unwrap();
+        let pane = pane.downcast::<AnyPane>().unwrap();
+        pane.read_with(cx, |pane, _| pane.linux().is_some())
+    };
+    press(row(0), MouseButton::Left, cx);
+    assert!(is_linux(cx));
+    press(row(1), MouseButton::Left, cx);
+    assert!(!is_linux(cx));
+    // It does not turn off: nothing is lost without a word.
+    let cut = cx.debug_bounds("cut").expect("it offers that");
+    press(cut.center(), MouseButton::Left, cx);
+    let (question, _) = cx.pending_prompt().expect("it asks");
+    assert_eq!(question, "Cut the power of desk?");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    press(row(2), MouseButton::Left, cx);
+    assert!(!is_linux(cx));
+    assert!(cx.debug_bounds("cut").is_none());
+    press(row(0), MouseButton::Left, cx);
+    assert!(is_linux(cx));
+}
+
+#[test]
+fn what_can_be_done_to_a_computer_goes_by_how_it_is() {
+    let verbs = |now| Machines::verbs(&AnyMachine::Whole(computer("desk", now)));
+    assert_eq!(verbs(None), [Verb::Start, Verb::Delete]);
+    assert_eq!(verbs(Some(Now::default())), []);
+    assert_eq!(verbs(Some(ON)), [Verb::Screen, Verb::Stop]);
+    let leaving = Now {
+        leaving: true,
+        ..ON
+    };
+    assert_eq!(verbs(Some(leaving)), [Verb::Screen]);
+    let on = AnyMachine::Whole(computer("desk", Some(ON)));
+    assert_eq!(Machines::refused(&on), [(Verb::Delete, "it is on")]);
+    assert_eq!(Machines::extras(&on, &Snapshot::default()).len(), 1);
 }

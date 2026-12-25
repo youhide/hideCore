@@ -190,6 +190,18 @@ Mac, with the same disk:
 - A closed window saves nothing at the login screen: hideOS used 1.3 processors with it and without it.
 - The power button at the login: after a minute and a half the program said that the machine stays on, and left it on.
 
+With the daemon, the app and the command line, on the same Mac and with a copy of that disk:
+
+- `hidecore machine start` came back with the window open, and the list had it as running two seconds later.
+- The daemon ended and began anew: the machine went on, was found as it was, and its window was opened again.
+- Told to turn off at its login screen, it was "turning off" for a minute and a half, and then "still on". Told again,
+  "turning off" again. `--cut` ended it at once. hideOS has since made its power button work there; that image was not
+  tried.
+- It cannot be deleted while it is on.
+
+Not tried with it: turning off from a session, an update of hideCore with a machine on, `hidecore leave` and `delete`
+with one on.
+
 ## What it changes
 
 - The size of the screen has to be ours to choose. The view's own way (`automaticallyReconfiguresDisplay`) gives every

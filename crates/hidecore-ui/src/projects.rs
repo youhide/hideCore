@@ -148,7 +148,7 @@ impl Kind for Projects {
         let name = item.name.clone();
         let action = match verb {
             // It has none of its own: each service has one.
-            Verb::Start | Verb::Resume | Verb::Shell => Action::StartProject(name),
+            Verb::Start | Verb::Resume | Verb::Shell | Verb::Screen => Action::StartProject(name),
             Verb::Stop => Action::StopProject(name),
             Verb::Restart => Action::RestartProject(name),
             Verb::Delete => Action::RemoveProject(name),

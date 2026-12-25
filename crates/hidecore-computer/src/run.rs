@@ -93,8 +93,9 @@ fn start(name: &str, paths: &Paths, folder: &Path) -> io::Result<()> {
     run(&computer, move |event| match event {
         Event::Started => now.send_modify(|now| now.on = true),
         Event::Shown => now.send_modify(|now| now.shown = true),
+        Event::Leaving => now.send_modify(|now| (now.leaving, now.stays_on) = (true, false)),
         Event::Hidden => now.send_modify(|now| now.shown = false),
-        Event::StaysOn => now.send_modify(|now| now.stays_on = true),
+        Event::StaysOn => now.send_modify(|now| (now.leaving, now.stays_on) = (false, true)),
         Event::Ended(how) => {
             note_end(&folder, how.err());
             let _ = forget(&socket);

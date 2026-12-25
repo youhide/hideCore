@@ -84,13 +84,6 @@ impl Computers {
                 Order::Hide | Order::TurnOff | Order::Cut => Ok(()),
             };
         }
-        if order == Order::TurnOff {
-            self.change(name, |one| {
-                if let Some(now) = &mut one.now {
-                    now.stays_on = false;
-                }
-            });
-        }
         let orders = self.orders.lock().expect("never poisoned");
         match orders.get(name).map(|to| to.send(order)) {
             Some(Ok(())) => Ok(()),
@@ -339,7 +332,7 @@ mod tests {
         let mut now = Now {
             on: true,
             shown: true,
-            stays_on: false,
+            ..Now::default()
         };
         let mut decoder = FrameDecoder::new();
         let mut buffer = [0; 64];

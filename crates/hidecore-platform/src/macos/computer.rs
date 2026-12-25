@@ -76,6 +76,8 @@ pub enum Event {
     Shown,
     /// Its window was closed. It goes on.
     Hidden,
+    /// Its power button was pressed.
+    Leaving,
     /// It was asked to end, and does not within [`GRACE`]. It goes on.
     StaysOn,
     /// It has ended, or never began.
@@ -271,6 +273,7 @@ impl Screen {
             // Still in its firmware, or no longer there.
             return self.cut();
         }
+        self.say(Event::Leaving);
         let when = DispatchTime::try_from(GRACE).expect("not that long");
         let _ = DispatchQueue::main().after(when, move || {
             RUNNING.with_borrow(|running| {

@@ -25,10 +25,12 @@ use gpui::{App, AppContext, Context, Entity, PromptLevel, Task};
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::shell::Place;
 use hidecore_client::show;
+use hidecore_core::computer::{Computer, Order};
 use hidecore_core::machine::Machine;
 use hidecore_core::model::EngineState;
 
 use crate::daemon::{self, Start};
+use crate::list::Verb;
 use crate::settings::Settings;
 use crate::store::{Store, WorkNews};
 use crate::{OpenSettings, ShowSection, engine, motion, quit, shown};
@@ -64,6 +66,9 @@ enum Command {
     MachineShell(String),
     StartMachine(String),
     StopMachine(String),
+    /// Of a whole computer, which is started for it.
+    ShowScreen(String),
+    TurnOff(String),
     Start,
     Wake,
     Sleep,
@@ -92,6 +97,7 @@ fn entries(snapshot: &Snapshot, start: &Start, can_start: bool) -> Vec<Entry> {
     };
     // Without a daemon nothing can be done with them.
     let machines = snapshot.engine.map_or(&[][..], |_| &snapshot.machines);
+    let computers = snapshot.engine.map_or(&[][..], |_| &snapshot.computers);
     let machines_up = machines.iter().filter(|machine| machine.running).count();
     let runs: Vec<_> = [(up.len(), "Container"), (machines_up, "Machine")]
         .into_iter()
@@ -135,8 +141,9 @@ fn entries(snapshot: &Snapshot, start: &Start, can_start: bool) -> Vec<Entry> {
             entries.push(Entry::Submenu(title.to_owned(), list));
         }
     }
-    if !machines.is_empty() {
-        let machines = machines.iter().map(|one| machine(one, snapshot)).collect();
+    if !machines.is_empty() || !computers.is_empty() {
+        let machines = machines.iter().map(|one| machine(one, snapshot));
+        let machines = machines.chain(computers.iter().map(computer)).collect();
         entries.push(Entry::Submenu("Machines".to_owned(), machines));
     }
     if entries.last() != Some(&Entry::Separator) {
@@ -180,6 +187,27 @@ fn machine(machine: &Machine, snapshot: &Snapshot) -> Entry {
     } else {
         item("Start", Command::StartMachine(name.clone()))
     });
+    Entry::Submenu(name.clone(), entries)
+}
+
+/// A whole computer. It does not end with the engine, so the engine's line leaves it out.
+fn computer(computer: &Computer) -> Entry {
+    let name = &computer.name;
+    let item = |title: &str, command| Entry::Item(title.to_owned(), command);
+    let (state, _) = show::computer_state(computer);
+    let mut entries = vec![Entry::Text(state.to_owned()), Entry::Separator];
+    let verbs = crate::computer::verbs(computer);
+    let titled = [
+        (Verb::Start, "Start", Command::ShowScreen(name.clone())),
+        (
+            Verb::Screen,
+            "Open Its Screen",
+            Command::ShowScreen(name.clone()),
+        ),
+        (Verb::Stop, "Turn Off", Command::TurnOff(name.clone())),
+    ];
+    let titled = titled.into_iter().filter(|(verb, ..)| verbs.contains(verb));
+    entries.extend(titled.map(|(_, title, command)| item(title, command)));
     Entry::Submenu(name.clone(), entries)
 }
 
@@ -386,6 +414,8 @@ impl MenuBar {
             }
             Command::StartMachine(name) => self.act(Action::StartMachine(name), cx),
             Command::StopMachine(name) => self.act(Action::StopMachine(name), cx),
+            Command::ShowScreen(name) => self.act(Action::OrderComputer(name, Order::Show), cx),
+            Command::TurnOff(name) => self.act(Action::OrderComputer(name, Order::TurnOff), cx),
             Command::Start => self.store.update(cx, Store::start_daemon),
             Command::Wake => self.act(Action::StartEngine, cx),
             Command::Sleep => self.act(Action::StopEngine, cx),

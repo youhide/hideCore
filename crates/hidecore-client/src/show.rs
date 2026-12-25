@@ -5,6 +5,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+use hidecore_core::computer::{self, Computer};
 use hidecore_core::domains::{self, Place, Route, Site};
 use hidecore_core::guest::Protocol;
 use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
@@ -502,45 +503,118 @@ pub enum MachineColumn {
     Use,
 }
 
+/// One that is on the Machines page: Linux beside the containers, or a whole computer with
+/// a screen (ADR 0042).
+#[derive(Clone, Debug, PartialEq)]
+pub enum AnyMachine {
+    Linux(Machine),
+    Whole(Computer),
+}
+
+impl AnyMachine {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Linux(machine) => &machine.name,
+            Self::Whole(computer) => &computer.name,
+        }
+    }
+
+    pub fn state(&self) -> (&'static str, Mood) {
+        match self {
+            Self::Linux(machine) => machine_state(machine),
+            Self::Whole(computer) => computer_state(computer),
+        }
+    }
+
+    pub fn system(&self) -> String {
+        match self {
+            Self::Linux(machine) => system(machine),
+            Self::Whole(computer) => computer_system(computer),
+        }
+    }
+
+    pub fn ports(&self) -> String {
+        match self {
+            Self::Linux(machine) => machine_ports(machine),
+            Self::Whole(_) => String::new(),
+        }
+    }
+
+    /// `sleep` for machines that go to sleep when nothing uses them. A whole computer never
+    /// does by itself.
+    pub fn used(&self, sleep: bool) -> String {
+        match self {
+            Self::Linux(machine) => machine_use(machine, sleep),
+            Self::Whole(computer) if computer.now.is_some_and(|now| now.shown) => {
+                "its window".to_owned()
+            }
+            Self::Whole(_) => String::new(),
+        }
+    }
+}
+
+/// `hideOS Workstation`.
+pub fn computer_system(computer: &Computer) -> String {
+    computer::title(&computer.kept.system, &computer.kept.edition)
+}
+
+pub fn computer_state(computer: &Computer) -> (&'static str, Mood) {
+    match computer.now {
+        None if computer.error.is_some() => ("Failed", Mood::Bad),
+        None => ("Off", Mood::Quiet),
+        Some(now) if !now.on => ("Starting", Mood::Going),
+        Some(now) if now.leaving => ("Turning off", Mood::Going),
+        Some(now) if now.stays_on => ("Still on", Mood::Waiting),
+        Some(_) => ("Running", Mood::Good),
+    }
+}
+
 /// The machines `filter` finds, in the order of `column`.
 pub fn machines(
-    all: &[Machine],
+    snapshot: &Snapshot,
     filter: &str,
     column: MachineColumn,
     descending: bool,
-) -> Vec<Machine> {
-    let searched = |one: &Machine| {
+) -> Vec<AnyMachine> {
+    let searched = |one: &AnyMachine| {
         [
-            one.name.clone(),
-            system(one),
-            machine_ports(one),
-            machine_state(one).0.to_owned(),
+            one.name().to_owned(),
+            one.system(),
+            one.ports(),
+            one.state().0.to_owned(),
         ]
     };
-    let mut shown: Vec<_> = all
-        .iter()
+    let linux = snapshot.machines.iter().cloned().map(AnyMachine::Linux);
+    let whole = snapshot.computers.iter().cloned().map(AnyMachine::Whole);
+    let mut shown: Vec<_> = linux
+        .chain(whole)
         .filter(|one| finds(filter, &searched(one)))
-        .cloned()
         .collect();
-    let first = |one: &Machine| one.ports.first().map(|port| port.port);
+    let first = |one: &AnyMachine| match one {
+        AnyMachine::Linux(machine) => machine.ports.first().map(|port| port.port),
+        AnyMachine::Whole(_) => None,
+    };
+    // Those that run first, and then those that wake up by themselves.
+    let rank = |one: &AnyMachine| match one {
+        AnyMachine::Linux(machine) => (!machine.running, machine.rest != Rest::Asleep),
+        AnyMachine::Whole(computer) => (computer.now.is_none(), true),
+    };
     sort(
         &mut shown,
         descending,
         |one, other| match column {
             MachineColumn::Name => Ordering::Equal,
-            // Those that run first.
-            MachineColumn::State => (!one.running, one.rest != Rest::Asleep)
-                .cmp(&(!other.running, other.rest != Rest::Asleep)),
-            MachineColumn::System => natural(&system(one), &system(other)),
+            MachineColumn::State => rank(one).cmp(&rank(other)),
+            MachineColumn::System => natural(&one.system(), &other.system()),
             MachineColumn::Ports => {
                 (first(one).is_none(), first(one)).cmp(&(first(other).is_none(), first(other)))
             }
             MachineColumn::Use => {
-                let used = |one| machine_use(one, true);
+                let used = |one: &AnyMachine| one.used(true);
                 (used(one).is_empty(), used(one)).cmp(&(used(other).is_empty(), used(other)))
             }
         },
-        |one, other| natural(&one.name, &other.name),
+        |one, other| natural(one.name(), other.name()),
     );
     shown
 }
@@ -1295,14 +1369,66 @@ mod tests {
                 ..machine("dev-2", "arch", true, Rest::WithTheVm)
             },
         ];
+        let screen = Computer {
+            name: "desk".into(),
+            kept: computer::Kept {
+                system: "hideos".into(),
+                edition: "workstation".into(),
+                choices: computer::Choices {
+                    cpus: 4,
+                    memory: 4 << 30,
+                    sharp: false,
+                },
+            },
+            now: Some(computer::Now {
+                on: true,
+                shown: true,
+                ..Default::default()
+            }),
+            error: None,
+        };
+        let page = Snapshot {
+            machines: all.to_vec().into(),
+            computers: vec![screen.clone()].into(),
+            ..Snapshot::default()
+        };
         let names = |filter: &str, column, descending| -> Vec<String> {
-            let found = machines(&all, filter, column, descending);
-            found.into_iter().map(|one| one.name).collect()
+            let found = machines(&page, filter, column, descending);
+            found.iter().map(|one| one.name().to_owned()).collect()
         };
         use MachineColumn::*;
-        assert_eq!(names("", Name, false), ["dev-2", "dev-10", "work"]);
-        assert_eq!(names("", State, false), ["dev-2", "dev-10", "work"]);
-        assert_eq!(names("", System, true), ["dev-10", "work", "dev-2"]);
+        assert_eq!(names("", Name, false), ["desk", "dev-2", "dev-10", "work"]);
+        assert_eq!(names("", State, false), ["desk", "dev-2", "dev-10", "work"]);
+        assert_eq!(names("", System, true), ["dev-10", "work", "desk", "dev-2"]);
+        assert_eq!(names("", Use, false), ["desk", "dev-2", "dev-10", "work"]);
+        assert_eq!(names("hideos work", Name, false), ["desk"]);
+        let state = |now: Option<computer::Now>, error: Option<&str>| {
+            let error = error.map(str::to_owned);
+            let computer = Computer {
+                now,
+                error,
+                ..screen.clone()
+            };
+            computer_state(&computer).0
+        };
+        let on = computer::Now {
+            on: true,
+            ..Default::default()
+        };
+        assert_eq!(state(None, None), "Off");
+        assert_eq!(state(None, Some("its disk is gone")), "Failed");
+        assert_eq!(state(Some(Default::default()), None), "Starting");
+        assert_eq!(state(Some(on), None), "Running");
+        let leaving = computer::Now {
+            leaving: true,
+            ..on
+        };
+        assert_eq!(state(Some(leaving), None), "Turning off");
+        let stays_on = computer::Now {
+            stays_on: true,
+            ..on
+        };
+        assert_eq!(state(Some(stays_on), None), "Still on");
         assert_eq!(names("arch linux", Name, false), ["dev-2"]);
         assert_eq!(names("5432", Name, false), ["dev-2"]);
         assert_eq!(system(&all[2]), "Arch Linux");

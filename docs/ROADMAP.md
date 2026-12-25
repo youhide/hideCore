@@ -381,8 +381,9 @@ There are two ways to have it, and the app says which one a machine is:
       that gives the size, the keyboard, the pointer, sound and the clipboard; folders of the Mac;
       its own amount of memory, said before it is made; snapshots before an update. *Tried on the
       Intel Mac: it starts in 3.4 s and can be used, without 3D
-      ([spike](spikes/m10-hideos.md)). Next: a virtual machine of this kind in
-      `hidecore-platform`, with its window.*
+      ([spike](spikes/m10-hideos.md)). Built: it is on the Machines page, in the menu bar and in
+      `hidecore machine`, with its window, its choices and its end. Next: making one in *New
+      Machine*, which waits for an installer that hideOS publishes.*
 - [ ] **From elsewhere.** A hideOS machine is reached from another computer over SSH, and its
       screen too, only when the user turns that on, and never open to the network without a key.
 - [ ] **A hideOS computer in hideCore.** One on the network is shown beside the machines: its
