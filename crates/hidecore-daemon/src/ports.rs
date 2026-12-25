@@ -871,26 +871,37 @@ mod tests {
     #[test]
     fn a_port_is_free_once_its_listener_is_gone() {
         for address in ["0.0.0.0:0", "127.0.0.1:0"] {
-            let listener = std::net::TcpListener::bind(address).expect("listens");
-            let port = PublishedPort {
-                port: listener.local_addr().expect("has an address").port(),
-                protocol: Protocol::Tcp,
-                exposure: Exposure::Loopback,
-            };
-            assert!(!is_free(port), "{address}");
-            // It hangs up first, so its side of the connection lingers.
-            let client = std::net::TcpStream::connect(("127.0.0.1", port.port)).expect("connects");
-            drop(listener.accept().expect("accepts"));
-            drop(client);
-            drop(listener);
-            // A program that another test starts has a copy of the listener for a moment.
-            // What lingers of the connection stays for longer than this waits.
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            while !is_free(port) {
-                assert!(std::time::Instant::now() < deadline, "{address}");
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            // The system may give the port to a connection of another test as soon as it is
+            // free, so one that stays taken says nothing. All of them would.
+            let comes_free = (0..3).any(|_| comes_free(address));
+            assert!(comes_free, "{address}");
         }
+    }
+
+    /// Whether the port of a listener at `address` is free again when that is gone.
+    fn comes_free(address: &str) -> bool {
+        let listener = std::net::TcpListener::bind(address).expect("listens");
+        let port = PublishedPort {
+            port: listener.local_addr().expect("has an address").port(),
+            protocol: Protocol::Tcp,
+            exposure: Exposure::Loopback,
+        };
+        assert!(!is_free(port), "{address}");
+        // It hangs up first, so its side of the connection lingers.
+        let client = std::net::TcpStream::connect(("127.0.0.1", port.port)).expect("connects");
+        drop(listener.accept().expect("accepts"));
+        drop(client);
+        drop(listener);
+        // A program that another test starts has a copy of the listener for a moment.
+        // What lingers of the connection stays for longer than this waits.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !is_free(port) {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
     }
 }
 
