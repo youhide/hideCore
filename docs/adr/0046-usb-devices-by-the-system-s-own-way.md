@@ -146,6 +146,12 @@ much as it can. Four rounds on x86_64 and three on ARM, emulated:
 - One byte there and back took 0.9 ms on x86_64 and 1.3 to 2.1 ms on ARM. The port was there 0.4 to 0.5 s after the attach, and gone
   0.02 s after the detach. All bytes were the same, also after each of the stops.
 
+**The adapter in Rust [seen].** `crates/hidecore-usb` took the place of the Python program, and `guest/usb-test.sh` tries it against
+our kernel on both processors: 4 MB there and back are the same bytes, also after the port was opened and closed 200 times. Speed,
+stop bits, DTR, RTS and a break arrive. With nobody reading, and with an adapter that takes nothing, the other stream goes on at 100 MB/s
+and more. That adapter is given 20 KB, since it names smaller packets than the one in Python did. Its made-up port sends about
+1 MB/s, emulated, which is eleven times 921,600 baud.
+
 QEMU's vsock does not have the fault that ADR 0019 is about, so this says what a port leaves in the queue, and not what
 Virtualization.framework does with it.
 
@@ -203,6 +209,12 @@ Linux.
   time. When one of them has it, the adapter is pulled out of Linux, and *Devices* says why.
 - It speaks USB/IP to the guest over vsock, in Rust and written from the kernel's documentation. No line of the kernel's or of
   usbipd-win's code is used: both are under the GPL.
+- **The daemon reads that stream at once, always, whatever the port does.** What the port has not taken waits in the daemon, and what Linux
+  has not asked for stays in the port. It holds at most 64 KB for each direction. Linux as we know it needs 20 KB: its
+  driver has 16 writes of 20 packets on the way, and the adapter says that a packet has 64 bytes. Who sends more, or what
+  no serial adapter is ever sent, is hung up on: the port is gone from Linux, and nothing else is.
+- **Linux says that a program has the port open by asking for the adapter's notes.** Its driver begins with that when the port is opened,
+  and takes it back at the close. DTR does not tell: flashing tools lower it with the port open.
 - It is the first step because it asks nothing of Apple, works on Intel, and is what boards need most.
 
 ### 3. Other devices, on macOS 27 and later, by Accessory Access
