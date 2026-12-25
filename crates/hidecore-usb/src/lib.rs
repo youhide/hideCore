@@ -50,6 +50,34 @@ pub struct Identity {
     pub serial: String,
 }
 
+impl Identity {
+    /// The name that Linux elsewhere gives such an adapter below `/dev/serial/by-id`, so that one
+    /// Compose file does on every computer.
+    pub fn link(&self) -> String {
+        let mut link = String::from("usb");
+        for (before, part) in [('-', &self.maker), ('_', &self.name), ('_', &self.serial)] {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            link.push(before);
+            let mut space = false;
+            for c in part.chars() {
+                let was_space = std::mem::replace(&mut space, c.is_whitespace());
+                match c {
+                    _ if space && was_space => {}
+                    'a'..='z' | 'A'..='Z' | '0'..='9' | '#' | '+' | '-' | '.' | ':' | '=' | '@' => {
+                        link.push(c);
+                    }
+                    _ => link.push('_'),
+                }
+            }
+        }
+        link.push_str("-if00");
+        link
+    }
+}
+
 /// How a program in Linux has set the port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {

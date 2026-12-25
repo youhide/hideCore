@@ -35,7 +35,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 22;
+pub const GUEST_PROTOCOL_VERSION: u32 = 23;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -93,6 +93,11 @@ pub enum StreamTarget {
     Kubernetes { places: Vec<String> },
     /// The cluster's API, once it answers: the agent waits for one that is starting.
     KubernetesApi,
+    /// A USB serial adapter that the host makes up (ADR 0046). The agent says first, with
+    /// [`AgentMessage::Done`] or an error, whether the kernel takes it; then the stream is what
+    /// the two say to each other, in USB/IP, until either side ends it. `speed` is as the kernel
+    /// numbers it, and `name` is what the adapter has below `/dev/serial/by-id`.
+    UsbSerial { speed: u32, name: String },
 }
 
 /// The largest datagram a UDP stream carries: IPv4's limit.

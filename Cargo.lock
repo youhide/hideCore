@@ -3085,6 +3085,7 @@ dependencies = [
  "hidecore-session",
  "hidecore-stream",
  "hidecore-update",
+ "hidecore-usb",
  "hidecore-wsl",
  "http-body-util",
  "hyper",

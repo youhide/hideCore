@@ -152,6 +152,14 @@ stop bits, DTR, RTS and a break arrive. With nobody reading, and with an adapter
 and more. That adapter is given 20 KB, since it names smaller packets than the one in Python did. Its made-up port sends about
 1 MB/s, emulated, which is eleven times 921,600 baud.
 
+**Through the daemon and the agent [seen].** The same script then boots the whole guest, and the daemon's own code gives it ports:
+
+- `/dev/serial/by-id/usb-…-if00` is there with the port, and gone with it. When the daemon's connection is cut, both are gone, also while
+  a program writes to the port, and the port can be given again. So it is after 20 cuts in a row, some before Linux knew the device.
+- When Linux lets go of the device, the daemon hears it. Two ports at once do not touch each other.
+- By hand, on x86_64: `docker run --device /dev/serial/by-id/usb-…-if00:/dev/ttyUSB0` gives an unprivileged container the port, and what it writes
+  comes back. Only root may open it there, so far: the file has no group.
+
 QEMU's vsock does not have the fault that ADR 0019 is about, so this says what a port leaves in the queue, and not what
 Virtualization.framework does with it.
 
@@ -213,6 +221,12 @@ Linux.
   has not asked for stays in the port. It holds at most 64 KB for each direction. Linux as we know it needs 20 KB: its
   driver has 16 writes of 20 packets on the way, and the adapter says that a packet has 64 bytes. Who sends more, or what
   no serial adapter is ever sent, is hung up on: the port is gone from Linux, and nothing else is.
+- **The kernel never has the connection to the computer itself.** The agent gives it one end of a local socket, and carries what goes
+  through it as every stream is carried ([ADR 0019](0019-every-stream-has-its-own-flow-control.md)). So nothing that the kernel
+  leaves unread waits on vsock. The agent hears when the stream ends, whichever side ended it: the device then leaves Linux, and its name
+  with it. It also goes when the daemon crashes.
+- **A device that Linux has not made a port of within 20 seconds is let go of.** Linux asks one new device after the other what it is, so one
+  that does not answer holds up the next.
 - **Linux says that a program has the port open by asking for the adapter's notes.** Its driver begins with that when the port is opened,
   and takes it back at the close. DTR does not tell: flashing tools lower it with the port open.
 - It is the first step because it asks nothing of Apple, works on Intel, and is what boards need most.
@@ -280,7 +294,8 @@ On the Intel Mac and on an M5, with a serial adapter and a board that can be spa
    adapters macOS shows there without a driver from their maker.
 2. Whether our kernel's `vhci_hcd` takes a vsock of Virtualization.framework, and does not hold up the VM's other
    connections ([ADR 0019](0019-every-stream-has-its-own-flow-control.md): a stream that nobody reads stops them all).
-   *In QEMU it does, and holds up nothing.*
+   *In QEMU it does, and holds up nothing. The agent now stands between the two, so what is to be tried on a Mac is the whole way:
+   `HIDECORE_TRY_USB=echo`, `endless` or `stuck` has the daemon give Linux a made-up port each time that it starts.*
 3. Flashing and reading back a board, at 115,200 and 921,600 baud, and restarting it by DTR and RTS.
 4. The time to start with USB and without, on a Mac. *The size and the memory are measured above.*
 

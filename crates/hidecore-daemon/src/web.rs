@@ -13,9 +13,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use hidecore_core::domains::{self, Place, Route, SUFFIX, Site, Up, address, secure_address};
-use hidecore_core::guest::{AgentMessage, Exposure, STREAM_PORT, StreamTarget};
+use hidecore_core::guest::{Exposure, STREAM_PORT, StreamTarget};
 use hidecore_core::model::EngineState;
-use hidecore_core::protocol::{FrameDecoder, encode};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -440,33 +439,12 @@ impl Web {
         engine: &Arc<Engine<B>>,
     ) -> io::Result<Result<impl AsyncRead + AsyncWrite + Unpin + Send + use<B>, String>> {
         let _activity = engine.activity();
-        let mut guest = engine.connect(STREAM_PORT).await?;
+        let guest = engine.connect(STREAM_PORT).await?;
         let target = match place {
             Place::Container(id) => StreamTarget::Container { id, port },
             Place::Machine(machine) => StreamTarget::MachinePages { machine, port },
         };
-        guest
-            .write_all(&encode(&target).map_err(io::Error::other)?)
-            .await?;
-        let mut decoder = FrameDecoder::new();
-        let mut buffer = [0; 4096];
-        let answer = loop {
-            if let Some(answer) = decoder.next_message().map_err(io::Error::other)? {
-                break answer;
-            }
-            match guest.read(&mut buffer).await? {
-                0 => {
-                    break AgentMessage::Error {
-                        message: "hideCore stopped".into(),
-                    };
-                }
-                read => decoder.push(&buffer[..read]),
-            }
-        };
-        Ok(match answer {
-            AgentMessage::Error { message } => Err(message),
-            _ => Ok(ports::with_early(decoder.into_remaining(), guest)),
-        })
+        ports::ask_for(guest, target).await
     }
 }
 
@@ -674,9 +652,10 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use hidecore_core::guest::{
-        AGENT_PORT, GUEST_PROTOCOL_VERSION, HostMessage, Protocol, PublishedPort,
+        AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, Protocol, PublishedPort,
     };
     use hidecore_core::machine;
+    use hidecore_core::protocol::{FrameDecoder, encode};
     use hidecore_platform::ipc::{self, BlockingStream};
 
     use super::*;

@@ -21,7 +21,7 @@ container where `dockerd` keeps its state on the data disk.
 | `build-pasta.sh` | Builds `pasta` statically for either processor: what carries the network on Linux, where there is no VM ([ADR 0028](../docs/adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)) |
 | `build-wsl.sh` | Makes what Windows gives WSL: the distribution, and the base system unpacked ([ADR 0033](../docs/adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)) |
 | `boot-test.sh` | Boots the kernel and base image in QEMU and waits for the Docker engine to answer |
-| `usb-test.sh` | Boots a kernel in QEMU and uses the serial adapter that `hidecore-usb` makes up ([ADR 0046](../docs/adr/0046-usb-devices-by-the-system-s-own-way.md)). Run by hand: no workflow does |
+| `usb-test.sh` | Boots the guest in QEMU and gives it the serial adapter that `hidecore-usb` makes up ([ADR 0046](../docs/adr/0046-usb-devices-by-the-system-s-own-way.md)). Run by hand: no workflow does |
 
 ## The kernel
 

@@ -18,6 +18,7 @@ hidecore-grpc = { path = "crates/hidecore-grpc" }
 hidecore-guest = { path = "crates/hidecore-guest" }
 hidecore-platform = { path = "crates/hidecore-platform" }
 hidecore-session = { path = "crates/hidecore-session" }
+hidecore-usb = { path = "crates/hidecore-usb" }
 hidecore-stream = { path = "crates/hidecore-stream" }
 hidecore-update = { path = "crates/hidecore-update" }
 hidecore-wsl = { path = "crates/hidecore-wsl" }

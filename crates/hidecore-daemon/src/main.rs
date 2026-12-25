@@ -39,6 +39,7 @@ mod returns;
 mod ssh;
 mod trust;
 mod unshared;
+mod usb;
 mod web;
 
 use std::path::PathBuf;
@@ -109,7 +110,7 @@ mod run {
     use crate::unshared::{self, Rule};
     use crate::{
         Args, commands, control, docker, files, https, machines, os, ports, returns, ssh, trust,
-        web,
+        usb, web,
     };
 
     pub async fn run(args: Args) -> io::Result<ExitCode> {
@@ -242,6 +243,7 @@ mod run {
             });
         }
         tokio::spawn(ports::forward(engine.clone(), web, for_machines));
+        usb::try_made_up(&engine);
         // On Linux the containers mount the folders themselves, whose events the
         // kernel raises.
         if cfg!(not(target_os = "linux")) {
