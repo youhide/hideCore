@@ -18,16 +18,22 @@ pub struct Args {
 }
 
 /// Our programs in it.
-const PROGRAMS: [(&str, &str); 3] = [
+const PROGRAMS: [(&str, &str); 4] = [
     ("MacOS/hidecore", "hidecore-cli"),
     ("MacOS/hidecored", "hidecore-daemon"),
     ("MacOS/hidecore-ui", "hidecore-ui"),
+    (
+        "Helpers/hideCore Computer.app/Contents/MacOS/hidecore-computer",
+        "hidecore-computer",
+    ),
 ];
 
 const TARGETS: [&str; 2] = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
 
 /// What we drew and wrote.
-const OURS: [&str; 3] = [
+const OURS: [&str; 5] = [
+    "Helpers/hideCore Computer.app/Contents/Info.plist",
+    "Helpers/hideCore Computer.app/Contents/Resources/hidecore.icns",
     "Info.plist",
     "Library/LaunchAgents/io.github.youhide.hidecore.daemon.plist",
     "Resources/hidecore.icns",

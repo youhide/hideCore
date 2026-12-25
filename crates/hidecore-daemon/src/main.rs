@@ -16,6 +16,7 @@ mod agent;
 mod api;
 mod commands;
 mod compact;
+mod computers;
 mod control;
 #[cfg(target_os = "linux")]
 mod desktop;
@@ -99,6 +100,7 @@ mod run {
     use crate::api::Reads;
     use crate::commands::Commands;
     use crate::compact::{self, Kept};
+    use crate::computers::Computers;
     use crate::engine::Engine;
     use crate::host::Host;
     use crate::kubernetes::{self, Here};
@@ -148,6 +150,9 @@ mod run {
         engine.note_kubernetes(|now| now.wanted = config.kubernetes.enabled);
         if config.certificates.from_computer {
             let _ = engine.trust.set(trust::look(paths.expand("~")));
+        }
+        if cfg!(target_os = "macos") {
+            let _ = engine.computers.set(Computers::find(paths.clone()).await);
         }
         let commands = Commands::load(paths.data_dir.join("commands.json"));
         let _ = engine.commands.set(commands);

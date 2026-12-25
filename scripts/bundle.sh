@@ -25,7 +25,8 @@ done
 
 flags=()
 [[ $profile == release ]] && flags=(--release)
-cargo build "${flags[@]}" -p hidecore-cli -p hidecore-daemon -p hidecore-ui --manifest-path "$root/Cargo.toml"
+cargo build "${flags[@]}" -p hidecore-cli -p hidecore-daemon -p hidecore-ui -p hidecore-computer \
+    --manifest-path "$root/Cargo.toml"
 
 target=${CARGO_TARGET_DIR:-$root/target}/$profile
 arch=$(uname -m | sed 's/arm64/aarch64/')
@@ -39,10 +40,13 @@ if pgrep -qxf "$app/Contents/MacOS/hidecored.*"; then
 fi
 start_app "$app" "$version"
 rm -r "$app/Contents/Library"
-cp "$target/hidecore" "$target/hidecored" "$target/hidecore-ui" "$app/Contents/MacOS/"
+for name in "${app_programs[@]}"; do
+    cp "$target/$name" "$(app_program "$app" "$name")"
+done
 add_guest "$app" "$arch" "$guest"
 "$here/fetch-docker-cli.sh" "$arch" "$app/Contents/Resources/docker"
 id=io.github.youhide.hidecore
-sed -i '' "s/<string>$id/<string>$id.dev/" "$app/Contents/Info.plist"
+sed -i '' "s/<string>$id/<string>$id.dev/" "$app/Contents/Info.plist" \
+    "$app/Contents/Helpers/$app_computer/Contents/Info.plist"
 sign_app "$app" --sign -
 echo "$app"
