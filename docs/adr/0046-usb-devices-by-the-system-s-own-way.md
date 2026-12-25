@@ -342,8 +342,12 @@ go by it. Tried with made-up ports and with a terminal of the computer in the pl
 - The other: a device goes while Linux waits for its answer, and the next one takes its place within five seconds. Linux then
   gives up what it had asked the first, and tells the second. The adapter waited for a command that never came, and Linux for the
   adapter, with all of its USB. The adapter now answers at once for commands from before its time. A test does this on purpose.
+- On the Intel Mac, with made-up ports in the whole of hideCore: a container's ordinary user wrote to one and had the answer. Taken back while a
+  program had it open, it was gone at once, and the program ended. It was there again, and once, after the switch was off and on, after the
+  daemon was started anew and after it was killed. The VM stayed awake while it had a port, and went to sleep after. Of the Mac's own ports,
+  for Bluetooth and the like, none was listed.
 
-What macOS lists, and whether the launch agent may open it, a Mac with an adapter has yet to say.
+What macOS says of a real adapter, and whether the launch agent may open it, a Mac with one has yet to say.
 
 ## In which order
 
