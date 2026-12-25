@@ -23,7 +23,7 @@ use crate::unused::Leftovers;
 
 pub struct Containers;
 
-const NOT_UP: &str = "it does not run";
+pub const NOT_UP: &str = "it does not run";
 
 pub fn open_page(label: impl Into<SharedString>, url: String) -> Offer {
     let open = move |_: &Entity<Store>, _: &mut Window, cx: &mut App| cx.open_url(&url);
@@ -31,7 +31,7 @@ pub fn open_page(label: impl Into<SharedString>, url: String) -> Offer {
 }
 
 /// Opens a page in the browser, or a menu of them where there are several.
-fn open_pages(pages: Vec<String>) -> Offer {
+pub fn open_pages(pages: Vec<String>) -> Offer {
     const LABEL: &str = "Open in the Browser";
     if let [url] = &pages[..] {
         return open_page(LABEL, url.clone());

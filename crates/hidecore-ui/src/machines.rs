@@ -1,8 +1,9 @@
 //! The Machines section.
 
+use std::path::Path;
 use std::rc::Rc;
 
-use gpui::{App, ClipboardItem, Entity, PromptButton, PromptLevel, Window};
+use gpui::{App, AppContext, ClipboardItem, Entity, PromptButton, PromptLevel, Window};
 use hidecore_client::live::{Action, Snapshot};
 use hidecore_client::shell::Place;
 use hidecore_client::show::{self, MachineColumn as Column};
@@ -11,6 +12,7 @@ use hidecore_core::config::Config;
 use hidecore_core::machine::Machine;
 use hidecore_core::paths::Paths;
 
+use crate::containers::{NOT_UP, open_pages};
 use crate::extra::{Does, Extra, Offer};
 use crate::icons::Icon;
 use crate::list::{Cell, Kind, Verb};
@@ -33,6 +35,36 @@ pub fn config(snapshot: &Snapshot) -> Config {
 pub fn folders(machine: &Machine, snapshot: &Snapshot) -> Vec<String> {
     let home = std::env::home_dir().unwrap_or_default();
     machines::folders(machine, &config(snapshot), &home)
+}
+
+/// Opens a folder of this computer that a machine sees, or says that it is not there: the
+/// system would do nothing. A disk that sleeps or is far away does not hold up the window.
+fn open_shared(path: String) -> Offer {
+    let folder: Rc<Path> = Path::new(&path).into();
+    let open = move |_: &Entity<Store>, window: &mut Window, cx: &mut App| {
+        let folder = folder.to_path_buf();
+        let there = cx.background_spawn({
+            let folder = folder.clone();
+            async move { folder.is_dir() }
+        });
+        window
+            .spawn(cx, async move |cx| {
+                let there = there.await;
+                let _ = cx.update(|window, cx| {
+                    if there {
+                        return cx.open_with_system(&folder);
+                    }
+                    let what = format!("{} is not here", folder.display());
+                    let why = "It may be on a disk that is not connected. The machine sees it \
+                               again when it starts with the folder there.";
+                    let ok = [PromptButton::cancel("OK")];
+                    let read = window.prompt(PromptLevel::Info, &what, Some(why), &ok, cx);
+                    cx.spawn(async move |_| read.await).detach();
+                });
+            })
+            .detach();
+    };
+    Offer::new(path, Does::Call(Rc::new(open)))
 }
 
 /// The user's configuration of `ssh`, for who has a home folder.
@@ -154,15 +186,15 @@ impl Kind for Machines {
     }
 
     fn extras(item: &Machine, snapshot: &Snapshot) -> Vec<Extra> {
-        let folders = folders(item, snapshot).into_iter().map(|path| {
-            let folder = path.clone();
-            let open = Rc::new(move |_: &_, _: &mut _, cx: &mut App| {
-                cx.open_with_system(folder.as_ref());
-            });
-            Offer::new(path, Does::Call(open)).into()
-        });
+        let folders = folders(item, snapshot).into_iter();
+        let folders = folders.map(|path| open_shared(path).into());
+        let mut opens = open_pages(show::machine_pages(item, snapshot)).icon(Icon::Link);
+        if !item.running {
+            opens.off = Some(NOT_UP.into());
+        }
         let missing = ssh_config().filter(|config| !config.is_set_up().unwrap_or(false));
         vec![
+            opens.into(),
             Offer::new("Files", Does::Look(FILES))
                 .icon(Icon::Folder)
                 .into(),

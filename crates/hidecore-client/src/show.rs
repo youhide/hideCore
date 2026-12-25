@@ -315,10 +315,18 @@ pub fn port_address(port: &Port, lost_ports: &[LostPort]) -> Option<String> {
 
 /// All that a browser can open of a container: by its name, and on its ports.
 pub fn pages(container: &Container, snapshot: &Snapshot) -> Vec<String> {
-    let named = address(container, snapshot);
-    let secure = named.as_ref().and_then(|url| over_https(url, snapshot));
     let ports = container.ports.iter();
     let ports = ports.filter_map(|port| port_address(port, &snapshot.lost_ports));
+    pages_of(address(container, snapshot), ports, snapshot)
+}
+
+/// The page at a name, the same over HTTPS and those at ports, each once.
+fn pages_of(
+    named: Option<String>,
+    ports: impl Iterator<Item = String>,
+    snapshot: &Snapshot,
+) -> Vec<String> {
+    let secure = named.as_ref().and_then(|url| over_https(url, snapshot));
     let mut pages: Vec<_> = named.into_iter().chain(secure).chain(ports).collect();
     let mut seen = std::collections::BTreeSet::new();
     pages.retain(|url| seen.insert(url.clone()));
@@ -460,6 +468,13 @@ pub fn machine_port_address(
     leads
         .then(|| domains::address(&name, snapshot.domains.unwrap_or(80)))
         .filter(|_| snapshot.domains.is_some())
+}
+
+/// Every page of a machine that a browser opens, its own name first.
+pub fn machine_pages(machine: &Machine, snapshot: &Snapshot) -> Vec<String> {
+    let ports = machine.ports.iter();
+    let ports = ports.filter_map(|port| machine_port_address(machine, port, snapshot));
+    pages_of(machine_address(machine, snapshot), ports, snapshot)
 }
 
 /// Those of a machine, one after the other.
@@ -1330,6 +1345,15 @@ mod tests {
         let secure = over_https(shop, &snapshot);
         assert_eq!(secure.as_deref(), Some("https://shop.hidecore.localhost"));
         assert_eq!(over_https("http://localhost:80", &snapshot), None);
+        let pages = machine_pages(&all[2], &snapshot);
+        let name = "dev-2.hidecore.localhost";
+        let (plain, secure) = (format!("http://{name}"), format!("https://{name}"));
+        let by_port = format!("http://80.{name}");
+        assert_eq!(
+            pages,
+            [&plain, &secure, &by_port, here.as_ref().unwrap()].map(String::as_str)
+        );
+        assert!(machine_pages(&all[1], &snapshot).is_empty());
         snapshot.domains = None;
         assert_eq!(ports(&snapshot), [None, here, None, None]);
     }

@@ -349,8 +349,9 @@ behind its **+**, and in the middle of the page while it is empty.
       again, the image it made, its folder, its output; the cache's size, and clearing it.
 - [x] **Volumes, without the network.** The engine's own agent copies, exports and imports a
       volume (ADR 0044). No image is pulled for it, so it works offline.
-- [ ] **Machines.** Menu: the `ssh` command, its files and the host's folders that it sees are
-      there. Clone and snapshots come once ADR 0037 is there.
+- [x] **Machines.** + makes one. Menu: its pages in the browser, its files, the computer's
+      folders that it sees, the `ssh` command, a snapshot, a copy of it. *The menu was tried on
+      Linux, with machines in a virtual machine.*
 
 ## M10: hideOS
 
