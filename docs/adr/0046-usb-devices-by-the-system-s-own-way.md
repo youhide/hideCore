@@ -1,0 +1,240 @@
+# 0046. USB devices are handed over by the system's own way, and serial ports work everywhere
+
+- **Status:** Proposed
+- **Date:** 2026-12-25
+
+## Context
+
+Some work needs a device that is plugged into the computer: a board to be flashed over a serial adapter, a debug
+probe, a security key, a camera. On Linux a container gets it with `--device /dev/ttyUSB0`. On a Mac and on Windows
+Linux runs in a VM, and the device is outside of it.
+
+What follows was read in the makers' documentation on 2026-12-25, unless it is marked:
+
+- **[seen]:** tried for this document, as told below.
+- **[reported]:** others say so, and the maker's documentation does not.
+- **[unknown]:** nobody was found who says it, and it was not tried.
+
+Nothing here was tried on a Mac or on Windows.
+
+### What macOS lets an app hand to a VM
+
+| macOS | Runs on | A device that is plugged in |
+|---|---|---|
+| 14 | Apple silicon, Intel | None |
+| 15 and 26 | Apple silicon, Intel | None. The framework has a [USB controller](https://developer.apple.com/documentation/virtualization/vzxhcicontrollerconfiguration) for the VM, and [attaches](https://developer.apple.com/documentation/virtualization/vzusbcontroller/attach(device:completionhandler:)) to it only a disk that [it emulates](https://developer.apple.com/documentation/updates/virtualization) |
+| 27 | [Apple silicon only](https://support.apple.com/en-us/127255) | Yes: [`VZUSBPassthroughDevice`](https://developer.apple.com/documentation/virtualization/vzusbpassthroughdevice) |
+
+**So the framework hands no device to a VM on an Intel Mac,** and none will come, since macOS 27 does not run there.
+
+On macOS 27 it goes like this, by [Apple's session on it](https://developer.apple.com/videos/play/wwdc2026/224/)
+and the documentation of [Accessory Access](https://developer.apple.com/documentation/accessoryaccess):
+
+1. The app says which kinds of devices it is interested in. When one is there, macOS shows an item in the menu bar.
+2. The user chooses in that item that the device goes to the app. **The app cannot ask for it,** and the user can take it
+   back there at any time.
+3. The app is told, and attaches the device to the running VM. macOS lets go of it. In Apple's demonstration a USB disk is
+   unmounted on the Mac by this, and mounted again when it is given back.
+
+What this asks of us:
+
+- **An app in the Dock.** Accessory Access shows its item in the app's name, and "you can only use it from an application
+  that implements a UI, that is, one that appears in the Dock"
+  ([`AAUSBAccessoryManager`](https://developer.apple.com/documentation/accessoryaccess/aausbaccessorymanager)). Our VM
+  belongs to the daemon, a launch agent ([ADR 0013](0013-the-daemon-is-the-app-s-launch-agent.md)). A device
+  can be [passed on over XPC](https://developer.apple.com/documentation/accessoryaccess/aausbaccessory/createxpcrepresentation()).
+  Whether a launch agent may take it, whether it needs the entitlement too, and whether the device stays when the
+  app is closed: **[unknown]**.
+- **An entitlement,** [`com.apple.developer.accessory-access.usb`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.accessory-access.usb).
+  It needs a provisioning profile within the app, any paid developer account can have it without asking Apple, and Developer
+  ID is among the ways of distribution. An ad hoc build that claims it is killed when it starts. All of this is
+  **[reported]** ([findings of a public trial](https://github.com/beriberikix/usb-macos-vm/blob/main/FINDINGS.md)).
+- **USB in the guest's kernel,** which has none today.
+
+What works, all **[reported]**: a debug probe in a Linux VM ([the same trial](https://github.com/beriberikix/usb-macos-vm)),
+and a flash drive in a Linux VM ([UTM](https://github.com/utmapp/UTM/pull/7877)). What does not: the framework refuses devices
+with isochronous endpoints, in so many words ([an issue that quotes it](https://github.com/errantpacket/RhubarbTart/issues/172)).
+These are the ones that send a steady stream: most cameras and all sound devices, and iPhones.
+
+### Taking a device from macOS without the framework
+
+A program can take a device from macOS's driver by itself
+([`deviceCapture`](https://developer.apple.com/documentation/iousbhost/iousbhostobjectinitoptions/devicecapture)). It needs
+either the entitlement [`com.apple.vm.device-access`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.vm.device-access)
+or root. The entitlement is one that Apple grants on request, for apps that run VMs, and developers tell that it is hard
+to get **[reported]** ([forum](https://developer.apple.com/forums/thread/857175)). Root would be a helper of ours that runs as
+administrator. hideCore has none ([ADR 0006](0006-per-user-daemon-and-helper.md)).
+
+### USB/IP
+
+[USB/IP](https://docs.kernel.org/usb/usbip_protocol.html) carries what is said to a USB device over a stream. The computer
+with the device is the server; in Linux a made-up USB controller, `vhci_hcd`, is the client, and Linux's own drivers do the rest.
+
+- **In our kernel** it needs `USB`, `USBIP_CORE` and `USBIP_VHCI_HCD`, and the drivers of the devices. The kernel has no
+  modules, so each driver is there for everybody.
+- **It needs no network.** A program hands the kernel a connected socket through a file in `/sys`. The comment there says TCP,
+  while the code asks only for a stream
+  ([`vhci_sysfs.c`](https://github.com/torvalds/linux/blob/master/drivers/usb/usbip/vhci_sysfs.c)). vsock is one, and it works
+  **[seen]**.
+- **On the Mac it frees nobody from the question above.** The server has to have the device, and for that it has to take
+  it from macOS. Linux has a server in its kernel; macOS comes with none **[reported]**.
+- What Docker's documentation [describes for Macs](https://docs.docker.com/desktop/features/usbip/) is the client's side. The
+  server is a program that the user finds and runs, and the example's keyboard is an emulated one.
+
+**The server may make the device up.** macOS shows a serial adapter that it has a driver for as a file, `/dev/cu.…`. Which
+adapters these are on each version is **[unknown]**. A server of ours could open that file as any terminal program does,
+and be a standard serial adapter (CDC ACM) towards Linux. Linux then has a `/dev/ttyACM0` with a speed that can be set,
+and with DTR and RTS, by which flashing tools restart a board. No device is taken from macOS, and there is nothing to ask Apple for.
+
+The Linux half of this was tried **[seen]**, with a made-up adapter in 100 lines of Python that sends back what it
+gets. Fedora 45, Linux 7.2, in an emulated computer, both ends in the same Linux:
+
+| Stream | Device | 1 MB there and back | Speed, DTR and RTS arrived |
+|---|---|---|---|
+| TCP | `/dev/ttyACM0` | the same bytes | yes |
+| Unix socket | `/dev/ttyACM0` | the same bytes | yes |
+| vsock (loopback) | `/dev/ttyACM0` | the same bytes | yes |
+
+It came to 0.3–0.4 MB/s with every instruction emulated, which says nothing about a Mac except that 921,600 baud is 0.09 MB/s.
+Neither our own kernel nor the Mac's half was tried: that the user may open `/dev/cu.…`, which speeds it takes, and
+how long one byte takes there and back.
+
+### Windows
+
+Microsoft [documents one way](https://learn.microsoft.com/en-us/windows/wsl/connect-usb): the open source program
+[usbipd-win](https://github.com/dorssel/usbipd-win), which is a USB/IP server for Windows.
+
+- Its installer needs an administrator, and adds a service, a driver and a **firewall rule that lets the local networks reach the
+  service**.
+- A device is shared once, by an administrator (`usbipd bind`). This lasts over restarts.
+- It is attached without one (`usbipd attach --wsl`), each time that it is plugged in or that WSL starts. Windows does not
+  have it meanwhile. **Every distribution sees it,** the user's own too, since all run in one VM.
+- WSL's kernel has the client, and drivers for serial adapters, disks, cameras and sound, as modules
+  ([its configuration](https://github.com/microsoft/WSL2-Linux-Kernel)).
+
+### Linux
+
+The device is there already. Two things are in the way:
+
+- **Our box has a `/dev` of its own** with a few devices in it, bound when the engine starts
+  ([ADR 0028](0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)). One that is plugged in later is not there.
+- **Who may open it.** systemd's rules give [serial ports to the group `dialout`](https://github.com/systemd/systemd/blob/main/rules.d/50-udev-default.rules.in),
+  and to the user at the screen [cameras, sound, security keys, smart card readers and some more](https://github.com/systemd/systemd/blob/main/rules.d/70-uaccess.rules.in).
+  Serial adapters are not among these. A container's processes do not keep the user's groups, and a machine's users have IDs of their
+  own ([ADR 0031](0031-on-linux-a-machine-has-ids-of-its-own.md)). It is the same as with `/dev/kvm`
+  ([ADR 0041](0041-virtual-machines-in-containers-and-machines.md)).
+
+### What a user may lose
+
+- **What is on a disk.** Two systems must never have one file system at a time. macOS lets go of a disk before the VM gets it.
+  The other way is the danger: the VM stops, the device is taken back in the menu bar, or the cable is pulled, while Linux has
+  something to write. Apple [warns](https://developer.apple.com/documentation/virtualization/vzdiskblockdevicestoragedeviceattachment)
+  of a guest that destroys a disk's data for good, where it hands over disks another way.
+- **Keyboard and mouse.** Handed over, they are gone from the Mac. Without another pair the user cannot take them back.
+- **A device half written.** Firmware that is being flashed when hideCore puts the VM to sleep
+  ([ADR 0010](0010-memory-comes-back-by-stopping.md)), or when the Mac sleeps. A VM that is stopped and continued sees the
+  device pulled and plugged in again **[reported]** (UTM).
+- **The security key** while a site on the Mac asks for it.
+- **Safety.** A privileged container reaches every device in the VM, not only the one it was started for.
+
+## Decision
+
+### 1. Off until the user turns it on
+
+**USB devices** in Settings, off. Off, hideCore says to macOS that it is interested in nothing, so there is no item in the menu
+bar, no controller in the VM and no *Devices* in the sidebar. On, *Devices* lists what is plugged in, and who has it: this computer or
+Linux.
+
+### 2. Serial ports, on every Mac, by a made-up adapter
+
+- *Devices* lists the Mac's serial ports. One is given to Linux with a button, and taken back with it. hideCore remembers it
+  and gives it again when it is plugged in.
+- The daemon opens `/dev/cu.…` only while a program in Linux has the port open, so the Mac's programs have it the rest of the
+  time. When one of them has it, the adapter is pulled out of Linux, and *Devices* says why.
+- It speaks USB/IP to the guest over vsock, in Rust and written from the kernel's documentation. No line of the kernel's or of
+  usbipd-win's code is used: both are under the GPL.
+- It is the first step because it asks nothing of Apple, works on Intel, and is what boards need most.
+
+### 3. Other devices, on macOS 27 and later, by Accessory Access
+
+- **The user hands the device over in macOS's own menu.** *Devices* says so where the button would be, since no app can do it.
+- The app passes the device to the daemon, which attaches it. If a launch agent cannot have it, this step waits for another
+  decision; the VM does not move into the app for it.
+- **Disks, keyboards and mice are not asked for.** If one is handed over all the same, hideCore does not attach it, and says why. A
+  disk's files reach Linux as a shared folder, with macOS doing the writing.
+- **On older systems, and for cameras and sound, *Devices* says that this Mac cannot,** and which macOS can. It never
+  offers what fails.
+
+### 4. In Linux it has a name that stays
+
+`/dev/ttyACM0` becomes `/dev/ttyACM1` when two boards are plugged in the other way round. The agent makes the links that udev makes
+elsewhere, `/dev/serial/by-id/…`. So `--device /dev/serial/by-id/…:/dev/ttyUSB0` in a Compose file works on a Mac and on Linux alike.
+
+- **A container** gets it when it asks, as with any Docker, and has to be started again after the device was unplugged.
+- **A machine** gets those chosen for it on its page, and new ones while it runs. Its users may open them.
+- **While Linux has a device, the VM does not go to sleep,** and `hidecore status` names the device as the reason. A stop that the
+  user asks for says which devices it takes away.
+
+### 5. On Windows, with usbipd-win if the user has it
+
+*Devices* lists what usbipd-win knows, and attaches and detaches. Where it is missing, a button installs it from its maker's own package,
+and says before that it opens a port to the local networks. Sharing a device is a button too, and Windows asks for the administrator.
+hideCore does not ship it. *Devices* says that all of the user's distributions see the device.
+
+### 6. On Linux the box sees what is plugged in, and changes no permissions
+
+The box gets new devices while it runs. Whether a container may open one is the computer's to say, as ADR 0028 and 0041 have it, and
+*Devices* names the rule that an administrator would add.
+
+## Alternatives considered
+
+- **Root on the Mac, to take any device from macOS on any version.** A program of ours that is administrator all the time, for
+  something that few need. A fault in it would be a fault with every right on the Mac.
+- **Asking Apple for `com.apple.vm.device-access`.** It would bring devices other than serial ports to Intel and to macOS 14 to
+  26. It is worth a request, which costs nothing. Nothing here may depend on the answer.
+- **A terminal in Linux that is joined to the Mac's port,** without USB. Simpler, but such a terminal has no DTR and RTS, and
+  its speed means nothing. Flashing tools need both.
+- **The port over the network** (RFC 2217). Only programs that know of it can use it, and it is one more port that listens.
+- **A disk through the framework's own disk attachment,** which exists since macOS 14. By default only root may open the disk, and
+  the danger is the one told above.
+- **Our own USB/IP server on Windows.** It would need a driver, signed by Microsoft. usbipd-win has it.
+
+## Consequences
+
+- Boards can be flashed from a container on any Mac that hideCore runs on, if step 2 holds on a real one.
+- An Intel Mac never gets more than serial ports, and no Mac gets cameras by this. The guide says so first.
+- The kernel grows by USB and its drivers, for those too who never use them. How much is to be measured, and a driver
+  that adds much is left out.
+- The release needs a provisioning profile in the app from step 3 on, and it runs out one day: the release script has to check it.
+  Development builds go without the entitlement, and so without step 3.
+- The made-up adapter reads what the VM sends. It is one more door from Linux to the Mac, and gets the limits and tests that
+  the others have.
+
+## Open: to be tried on a real Mac before this is accepted
+
+On the Intel Mac and on an M5, with a serial adapter and a board that can be spared:
+
+1. Whether the daemon, as a launch agent, may open `/dev/cu.…`, whether macOS asks the user something, and which
+   adapters macOS shows there without a driver from their maker.
+2. Whether our kernel's `vhci_hcd` takes a vsock of Virtualization.framework, and does not hold up the VM's other
+   connections ([ADR 0019](0019-every-stream-has-its-own-flow-control.md): a stream that nobody reads stops them all).
+3. Flashing and reading back a board, at 115,200 and 921,600 baud, and restarting it by DTR and RTS.
+4. The kernel's size, its time to start and its memory, with USB and without.
+
+On an M5 with macOS 27, with a signed build:
+
+5. Whether the entitlement goes with Developer ID and notarization, and whether the app then still starts on macOS 14 to 26.
+6. Whether the daemon can attach a device that the app was given, with the app open, closed, and only in the menu bar.
+7. What happens to an attached device when the Mac sleeps, the daemon is updated, and the VM stops or crashes.
+8. Which devices are refused, and with which words: a debug probe, a security key, a camera, a hub.
+9. A keyboard and a disk, handed over against the advice: that both come back to macOS whole.
+
+On Windows: whether usbipd-win attaches to a VM in which only our distribution runs. It has none of USB/IP's tools.
+
+## In which order
+
+1. Tries 1 to 4. If 2 or 3 fails, this document is written anew.
+2. Serial ports on Macs, with *Devices* and the names that stay.
+3. Linux: the box sees what is plugged in.
+4. Tries 5 to 9, then other devices on macOS 27.
+5. Windows.

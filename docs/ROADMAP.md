@@ -419,8 +419,10 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] A full disk loses nothing. Below 3 GB hideCore says so. When there is next to no room, the VM is to
       stand still until there is some again: seen on an Intel Mac, a write that the disk had no room for
       fails inside Linux, and what was being written is lost.
-- [ ] USB devices attached to the guest (a keyboard, a serial adapter, a camera), shown in
-      the app's Devices section.
+- [ ] USB devices in Linux, shown in the app's Devices section
+      ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md), proposed): serial ports on every Mac, and other
+      devices from macOS 27 on, which runs on Apple silicon only. Cameras and sound are said not to work
+      there. *Of it, only Linux's half of the serial port was tried.*
 - [ ] The user's other computers. hideCores on the same network find each other, once that is
       turned on, and two are paired by a number that both show. Each is a Docker context, so
       `docker --context pc build .` works from any terminal.
