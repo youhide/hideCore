@@ -68,6 +68,8 @@ mod trust;
 #[cfg(target_os = "linux")]
 mod usb;
 #[cfg(target_os = "linux")]
+mod windows;
+#[cfg(target_os = "linux")]
 mod wsl;
 
 #[cfg(target_os = "linux")]

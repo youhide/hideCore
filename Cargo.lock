@@ -3248,6 +3248,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hidecore-core",
+ "hidecore-desktop",
  "hidecore-grpc",
  "hidecore-session",
  "hidecore-stream",

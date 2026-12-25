@@ -172,8 +172,25 @@ sent.
 
 - **The agent starts it** with the first program that connects, and it ends half a minute after the last one. The agent makes
   the sockets that programs connect to and keeps them, one for each machine and one for containers, and hands them over with
-  the stream to the Mac (`handover.rs`). Nobody is turned away while no compositor runs: they wait in the socket. Before
-  the Mac has said what screens there are, nobody is served.
+  the stream to the Mac (`handover.rs`). Before the Mac has said what screens there are, nobody is served.
+- **A program that finds no compositor waits in its socket.** The agent sees it there without taking it in, and tells the
+  daemon that somebody waits, with a new number each time. The daemon answers with the stream to the Mac's program, and only
+  then the compositor starts. If nobody answers within half a minute, or the Mac's program ends before it served anyone,
+  those who wait are turned away, as by a desktop that is not there.
+- **The sockets** lie in `/run/windows` of the VM, in a folder for each machine and one for containers. They are at
+  `/run/hidecore/windows` in a machine, and in a container that asks for that folder. The folders are root's, read-only where
+  they are mounted, and there from the VM's start, so that windows can be turned on without starting anything again.
+  They are empty while windows are off, and a machine's is while its own switch is.
+- **When the Mac's program goes,** programs that are connected stay, and so does the compositor. Their windows are as if
+  covered: nobody asks them to draw, no key and no pointer comes, and what they do besides goes on. The user may have quit it, so
+  it is not asked for again because of them, but for the next program that connects. Then all windows are back, each
+  with its whole picture. If no program is left, the compositor ends too.
+- **A machine whose switch is turned off** loses its socket at once, and its programs their connection, which ends most of
+  them. They are told why. With windows off as a whole it is so for all.
+- **If the compositor ends by itself,** the programs in it end too, as they do on Linux with their desktop. The sockets are the
+  agent's, so whoever starts next is asked for again, and a new compositor gets them all. One that ended within ten
+  seconds may do so again: nobody is asked for during a second then, and twice as long each time, up to ten minutes. The log says
+  it once.
 - **It keeps the picture that the Mac has.** What a program says is new is drawn in tiles of 64 pixels and compared with that
   picture, and of each tile the rectangle that differs is sent. A program that redraws all of itself for one letter costs one
   letter.
@@ -197,7 +214,8 @@ sent.
   and of windows the one too many is closed. Of 1024 connections half can be one machine's, or the containers'; more wait.
 - **What is not counted:** lists that a program makes longer and longer without a picture, as of regions, and several
   connections of one program, each of which has its own share. If all the room is taken by some, the next one is turned away
-  who did nothing wrong. The agent holds all of the compositor to a limit of memory, and starts it again.
+  who did nothing wrong. The agent holds all of the compositor to half of the VM's memory, where
+  Linux ends it, and starts it again.
 - **Every machine's programs are in one compositor.** They see nothing of each other, but for what is copied, which
   goes from one to another as between two programs of the user's.
 - **Not in it yet:** menus, which are closed as they open, the clipboard of the Mac, input methods, pictures from a graphics
@@ -281,5 +299,7 @@ program as more than a window. Second, after Wayland works.
 3. X11 programs on Linux.
 4. macOS: the way over alone was measured on the Intel Mac, and the program that shows the windows, `hidecore-screen`,
    is there. `cargo run --release -p hidecore-screen --example try` tries it on a Mac without a compositor, with
-   simulated keys and clicks. The compositor is there as well, and the daemon starts the Mac's program. Next are the
-   agent, which starts the compositor, and the first real program in a window. Then menus, the clipboard and X11.
+   simulated keys and clicks. The compositor is there as well, the agent starts it, and the daemon starts the Mac's
+   program. A terminal in an Alpine machine and one in a container, also as a user without any capability, had their windows
+   on a client without a screen, from the guest's own image in QEMU. Next is the first one on a Mac. Then menus, the
+   clipboard and X11.
