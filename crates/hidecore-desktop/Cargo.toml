@@ -12,5 +12,8 @@ lz4_flex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["net"] }
+
 [lints]
 workspace = true

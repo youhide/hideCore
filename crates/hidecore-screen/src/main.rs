@@ -1,8 +1,7 @@
 //! `hidecore-screen`: shows the windows of Linux programs as the Mac's own (ADR 0040, 5).
 //!
 //! The windows belong to the compositor in the VM. This one draws what it says and tells it what the
-//! user does. It ends with the stream, its
-//! standard input, and a new one gets all windows again.
+//! user does. It ends with the stream, its standard input, and a new one gets all windows again.
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
