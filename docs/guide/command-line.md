@@ -44,7 +44,7 @@ them.
 | `hidecore machine create NAME` | Makes one. `--distro`, `--share`, `--no-share`, `--no-ports`, `--keep-running`, `--virtual-machines` and on Linux `--no-windows` choose |
 | `hidecore machine allow` | On Linux, sets user IDs aside for machines, which asks for your password once |
 | `hidecore machine list` | Those there are, their ports, and who uses them |
-| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running`, `virtual-machines`, `commands` or on Linux `windows` |
+| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running`, `virtual-machines`, `devices`, `commands` or on Linux `windows` |
 | `hidecore machine start NAME` | Starts it |
 | `hidecore machine stop NAME` | Turns it off |
 | `hidecore machine snapshot NAME [SNAPSHOT]` | Keeps its files as they are now. `--stop` shuts it down for that without asking, where the disk needs it |
@@ -57,6 +57,17 @@ them.
 | `hidecore shell NAME COMMAND` | One program in it. It ends as that program does, so scripts can use it |
 | `hidecore shell --root NAME` | The same as its `root`, with or without a command |
 | `hidecore ssh setup` | Lets `ssh` reach machines as `NAME.hidecore` |
+
+## Boards and serial adapters
+
+On a Mac. See [Boards and serial adapters](devices.md).
+
+| Command | What it does |
+| --- | --- |
+| `hidecore device on` | Lets serial ports go to Linux. `off` keeps all of them here again |
+| `hidecore device list` | What is plugged in, who has it, and its names here and in Linux |
+| `hidecore device give DEVICE` | Gives one to Linux, now and whenever it is plugged in |
+| `hidecore device take DEVICE` | Takes it back |
 
 ## Kubernetes
 
