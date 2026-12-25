@@ -144,7 +144,7 @@ where
             if owed >= CREDIT_STEP {
                 // If the tunnel is gone, `receive` is the one to say so.
                 let credit = header(CREDIT, owed as u32);
-                let _ = tunnel_writer.lock().await.frame(&credit).await;
+                still_whole(tunnel_writer.lock().await.frame(&credit).await)?;
                 owed = 0;
             }
         }
@@ -182,6 +182,28 @@ where
     tokio::select! {
         () = carry => {}
         () = receive => unreachable!("waits forever once the tunnel ended"),
+    }
+}
+
+/// What becomes of a frame that could not be written. If the tunnel is gone, `receive` says so,
+/// after what came through it. But macOS also refuses bytes when it has no room for them in any
+/// socket ("No buffer space available"), and may have taken some without telling how many. That
+/// tunnel still stands, and nothing can follow in it: neither end may wait for more.
+fn still_whole(written: io::Result<()>) -> io::Result<bool> {
+    match written {
+        Ok(()) => Ok(true),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::ConnectionAborted
+                    | io::ErrorKind::NotConnected
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(cut(error)),
     }
 }
 
@@ -251,7 +273,8 @@ async fn way<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 }
 
 /// Reads the plain side into the tunnel, as far as the other end has room.
-/// Fails only when the plain side does: a broken tunnel is `receive`'s.
+/// Fails when the plain side does, or half a frame is in a tunnel that still stands: one that
+/// is gone is `receive`'s.
 async fn send<P: AsyncRead + Unpin, T: AsyncWrite>(
     plain: &mut P,
     tunnel: &Mutex<Frames<T>>,
@@ -272,7 +295,7 @@ async fn send<P: AsyncRead + Unpin, T: AsyncWrite>(
         let kind = if read == 0 { END } else { DATA };
         frame[..HEADER].copy_from_slice(&header(kind, read as u32));
         let mut tunnel = tunnel.lock().await;
-        if tunnel.frame(&frame[..HEADER + read]).await.is_err() || read == 0 {
+        if !still_whole(tunnel.frame(&frame[..HEADER + read]).await)? || read == 0 {
             return Ok(());
         }
     }
@@ -286,7 +309,12 @@ struct Frames<T> {
 }
 
 impl<T: AsyncWrite> Frames<T> {
+    /// Nothing follows a frame that was not written whole: the other end would take it for
+    /// what is missing, and pass it on.
     async fn frame(&mut self, frame: &[u8]) -> io::Result<()> {
+        if self.within {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
         self.within = true;
         self.tunnel.write_all(frame).await?;
         self.within = false;
@@ -711,6 +739,98 @@ mod tests {
         client.read_to_end(&mut got).await.expect("reads");
         assert_eq!(got, b"abc");
         let error = relay.await.expect("no panic").expect_err("cut short");
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    /// Takes so many bytes, and then has no room for more, but still stands.
+    struct Full {
+        tunnel: DuplexStream,
+        room: usize,
+    }
+
+    impl AsyncRead for Full {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+            buffer: &mut tokio::io::ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.tunnel).poll_read(context, buffer)
+        }
+    }
+
+    impl AsyncWrite for Full {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            if self.room == 0 {
+                return Poll::Ready(Err(io::Error::other("no buffer space")));
+            }
+            let some = bytes.len().min(self.room);
+            let written = ready!(Pin::new(&mut self.tunnel).poll_write(context, &bytes[..some]))?;
+            self.room -= written;
+            Poll::Ready(Ok(written))
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.tunnel).poll_flush(context)
+        }
+
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.tunnel).poll_shutdown(context)
+        }
+    }
+
+    /// The other end would take whatever came next for the rest of the frame.
+    #[tokio::test]
+    async fn nothing_follows_half_a_frame() {
+        let (mut client, near) = duplex(1000);
+        let (one, mut other) = duplex(4 * WINDOW);
+        let room = HEADER + 3;
+        let relay = tokio::spawn(relay(near, Full { tunnel: one, room }));
+        client.write_all(b"abcdef").await.expect("writes");
+        let error = timeout(Duration::from_secs(5), relay)
+            .await
+            .expect("does not wait for a tunnel that stands")
+            .expect("no panic")
+            .expect_err("cut short");
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        let mut came = Vec::new();
+        timeout(Duration::from_secs(5), other.read_to_end(&mut came))
+            .await
+            .expect("the tunnel ends")
+            .expect("reads");
+        assert_eq!(came, [&header(DATA, 6)[..], b"abc"].concat());
+    }
+
+    /// Without its credit the other end would wait forever.
+    #[tokio::test]
+    async fn credit_that_does_not_go_ends_the_connection() {
+        let (mut client, near) = duplex(WINDOW);
+        let (one, mut tunnel) = duplex(4 * WINDOW);
+        let relay = tokio::spawn(relay(
+            near,
+            Full {
+                tunnel: one,
+                room: 0,
+            },
+        ));
+        let mut frame = header(DATA, CHUNK as u32).to_vec();
+        frame.resize(HEADER + CHUNK, 7);
+        for _ in 0..CREDIT_STEP / CHUNK {
+            tunnel.write_all(&frame).await.expect("writes");
+        }
+        let mut got = vec![0; CREDIT_STEP];
+        client.read_exact(&mut got).await.expect("reads");
+        let error = timeout(Duration::from_secs(5), relay)
+            .await
+            .expect("does not go on without credit")
+            .expect("no panic")
+            .expect_err("cut short");
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
     }
 
