@@ -289,6 +289,10 @@ pub struct Machine {
     /// How many shells are open in it.
     #[serde(default)]
     pub shells: u32,
+    /// How many of its programs are connected to have windows on the host's screen, where the
+    /// guest's compositor sees to them (ADR 0040, 5).
+    #[serde(default)]
+    pub windows: u32,
     /// The programs that shells left running, by their names.
     #[serde(default)]
     pub left: Vec<String>,
@@ -395,6 +399,8 @@ pub fn ssh_host(name: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InUse {
     Shells(u32),
+    /// Programs with windows, or that may open some.
+    Windows(u32),
     /// Something that a shell left running.
     Left(String),
     Port(Port),
@@ -413,6 +419,7 @@ impl Machine {
         self.running = false;
         self.ports.clear();
         self.shells = 0;
+        self.windows = 0;
         self.left.clear();
     }
 
@@ -421,6 +428,9 @@ impl Machine {
     pub fn in_use(&self, sleep: bool) -> Option<InUse> {
         if self.shells > 0 {
             return Some(InUse::Shells(self.shells));
+        }
+        if self.windows > 0 {
+            return Some(InUse::Windows(self.windows));
         }
         // `tmux` says more than the shells in it.
         const SHELLS: [&str; 6] = ["ash", "bash", "dash", "fish", "sh", "zsh"];
@@ -447,6 +457,8 @@ impl std::fmt::Display for InUse {
         match self {
             Self::Shells(1) => write!(f, "a shell"),
             Self::Shells(shells) => write!(f, "{shells} shells"),
+            Self::Windows(1) => write!(f, "a program with windows"),
+            Self::Windows(programs) => write!(f, "{programs} programs with windows"),
             Self::Left(name) => write!(f, "{name}"),
             Self::Port(port) => write!(f, "port {}", port.port),
             Self::Kept => write!(f, "your choice"),

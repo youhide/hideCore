@@ -500,6 +500,7 @@ mod tests {
             running: true,
             ports: Vec::new(),
             shells: 0,
+            windows: 0,
             left: Vec::new(),
             rest: Rest::WithTheVm,
             choices: Choices::default(),
@@ -522,6 +523,7 @@ mod tests {
         // A shell in between starts the time anew.
         let used = [Machine {
             shells: 1,
+            windows: 0,
             ..machine("a")
         }];
         assert!(due(&used, &mut quiet, true, after, at(301)).is_empty());

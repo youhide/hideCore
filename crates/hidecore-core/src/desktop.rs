@@ -65,6 +65,25 @@ impl fmt::Display for NoWindows {
     }
 }
 
+/// Programs with windows, where the guest has a compositor of ours and somebody on the host shows
+/// what it says (ADR 0040, 5).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Windows {
+    /// Whether programs find a socket at all.
+    pub on: bool,
+    /// How many are connected, from containers and machines. While one is, the guest is in use:
+    /// it neither pauses nor stops.
+    pub programs: u32,
+    /// Somebody is to show windows: a program came and nobody did. It stays until
+    /// [`StreamTarget::Desktop`](crate::guest::StreamTarget::Desktop) is opened, so that a daemon
+    /// that connects anew hears of it too.
+    ///
+    /// Each time it is another number, and once is enough for each. When who showed them goes,
+    /// this is `None` whatever programs are left: the next one to come sets it again, and not
+    /// those that the user has just quit.
+    pub waits: Option<u64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

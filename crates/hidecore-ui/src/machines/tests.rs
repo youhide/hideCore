@@ -31,6 +31,7 @@ fn machine(name: &str, shares: Option<&[&str]>) -> Machine {
         running: false,
         ports: Vec::new(),
         shells: 0,
+        windows: 0,
         left: Vec::new(),
         rest: Default::default(),
         choices: Choices {

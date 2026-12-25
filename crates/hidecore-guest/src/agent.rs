@@ -218,6 +218,9 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
     }
 }
 
+/// Until the agent does.
+const NO_WINDOWS: &str = "the guest does not start its compositor yet";
+
 /// A connection could not be taken, for want of files or memory. It is still there: the
 /// next look a moment later, when others may have ended. Never the agent's end, which is
 /// the VM's.
@@ -401,6 +404,12 @@ async fn forward(
             if let Ok(service) = found {
                 hidecore_stream::relay(service, early_first(early, stream)).await?;
             }
+        }
+        StreamTarget::Desktop => {
+            let message = NO_WINDOWS.to_owned();
+            let frame = encode(&AgentMessage::Error { message }).map_err(std::io::Error::other)?;
+            AsyncWriteExt::write_all(&mut stream, &frame).await?;
+            AsyncWriteExt::shutdown(&mut stream).await?;
         }
         StreamTarget::UsbSerial { speed, name } => {
             let attached = tokio::task::spawn_blocking(move || usb::attach(speed, &name))
@@ -892,6 +901,7 @@ async fn feed(
             folders: all.watched.folders.into_iter().collect(),
             machines: all.machines,
             kubernetes,
+            windows: Default::default(),
         };
         let frame = encode(&message).map_err(std::io::Error::other)?;
         AsyncWriteExt::write_all(&mut stream, &frame).await?;
@@ -1056,6 +1066,9 @@ fn handle(
                 paths: paths.filter(|path| engine.is_missing(path)).collect(),
             }
         }
+        HostMessage::SetWindows { .. } => AgentMessage::Error {
+            message: NO_WINDOWS.to_owned(),
+        },
         HostMessage::KubernetesCredentials => AgentMessage::Kubernetes {
             credentials: agent.kubernetes.credentials()?,
         },

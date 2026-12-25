@@ -138,6 +138,7 @@ async fn follow<B: Backend>(
                 folders,
                 machines: all,
                 kubernetes,
+                windows: _,
             }) => {
                 if kubernetes.paused && !engine.kubernetes().borrow().cluster.paused {
                     engine.note_still_pods(running);

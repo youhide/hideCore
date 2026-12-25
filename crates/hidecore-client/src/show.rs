@@ -1378,6 +1378,7 @@ mod tests {
             running,
             ports: Vec::new(),
             shells: 0,
+            windows: 0,
             left: Vec::new(),
             rest,
             choices: Default::default(),
