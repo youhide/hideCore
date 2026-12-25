@@ -349,8 +349,9 @@ behind its **+**, and in the middle of the page while it is empty.
       again, the image it made, its folder, its output; the cache's size, and clearing it.
 - [x] **Volumes, without the network.** The engine's own agent copies, exports and imports a
       volume (ADR 0044). No image is pulled for it, so it works offline.
-- [ ] **Machines.** Menu: the `ssh` command, its files and the host's folders that it sees are
-      there. Clone and snapshots come once ADR 0037 is there.
+- [x] **Machines.** + makes one. Menu: its pages in the browser, its files, the computer's
+      folders that it sees, the `ssh` command, a snapshot, a copy of it. *The menu was tried on
+      Linux, with machines in a virtual machine.*
 
 ## M10: hideOS
 
@@ -407,9 +408,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). hideOS's computers (M10)
       need them. *It is there, on macOS and Linux: add a server in Settings, choose it in the
       sidebar, see its lists, details, logs and builds, do there what Docker alone is needed for,
-      open a shell in a container, and answer what SSH asks. Tried on Linux against a real `sshd`
-      and Docker on the same computer, and SSH's questions on a Mac too. Missing: Activity, and
-      Windows.*
+      see what its containers use, open a shell in one, and answer what SSH asks. Tried on Linux
+      against a real `sshd` and Docker on the same computer, also with a delay of 100 ms. SSH's
+      questions were tried on a Mac too. Missing: Windows.*
 - [ ] Windows of graphical Linux programs, shown on the host
       ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)).
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full

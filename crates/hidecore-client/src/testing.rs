@@ -191,6 +191,7 @@ impl FakeDaemon {
             watch: dir.path().join("watch.sock"),
             docker: dir.path().join("docker.sock"),
             held: Default::default(),
+            known: Default::default(),
         };
         let mut daemon = Self::serve(&docker.socket(), sockets, state);
         daemon._dir = Some(dir);

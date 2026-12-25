@@ -630,6 +630,9 @@ impl Render for Browser {
                     .child(content)
                     .into_any_element()
             }
+            _ if self.store.read(cx).snapshot().engine == Some(EngineState::Starting) => {
+                engine::waiting("Waking up", "", colors)
+            }
             // Looking does not wake it: the user does.
             _ if !running => engine::message(
                 "hideCore is asleep",
@@ -637,8 +640,9 @@ impl Render for Browser {
                 colors,
             )
             .child(
-                button("wake-files", "Wake It Now", colors).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
+                button("wake-files", "Wake It Now", colors)
+                    .debug_selector(|| "wake-files".into())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         let started = this.store.read(cx).act(Action::StartEngine);
                         cx.spawn(async move |this, cx| {
                             if let Err(error) = started.await {
@@ -649,8 +653,7 @@ impl Render for Browser {
                             }
                         })
                         .detach();
-                    },
-                )),
+                    })),
             )
             .into_any_element(),
             Some(Err(error)) => {

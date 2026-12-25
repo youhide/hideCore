@@ -4,7 +4,6 @@ use gpui::{
     ClickEvent, Context, Div, Entity, EventEmitter, IntoElement, PromptButton, PromptLevel, Render,
     SharedString, Subscription, Window, div, prelude::*, px,
 };
-use hidecore_client::docker::Engine;
 use hidecore_client::images::{self, Name};
 use hidecore_client::model::Image;
 use hidecore_client::show;
@@ -181,7 +180,7 @@ impl NameForm {
                 format!("Pushing {name}"),
                 format!("push {name}"),
                 move |sockets, worker| {
-                    let engine = Engine::connect(&sockets.docker)?;
+                    let engine = sockets.engine()?;
                     images::push(&engine, &sockets.docker, &id, &name, worker)
                 },
             );

@@ -4,8 +4,8 @@
 use std::io;
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, PromptButton, PromptLevel,
-    Render, SharedString, Subscription, Window, div, prelude::*,
+    AnyElement, ClipboardItem, Context, Entity, EventEmitter, FontWeight, IntoElement,
+    PromptButton, PromptLevel, Render, SharedString, Subscription, Window, div, prelude::*,
 };
 use hidecore_client::files::Place;
 use hidecore_client::live::{Action, Snapshot};
@@ -408,21 +408,21 @@ impl Render for MachinePane {
                 colors,
             )
         });
-        let facts = [
-            ("System", system.clone()),
-            ("In use by", used),
-            (
-                "SSH",
-                match self.ssh {
-                    Some(true) => show::ssh_command(&machine.name),
-                    _ => String::new(),
-                },
-            ),
-        ];
+        let facts = [("System", system.clone()), ("In use by", used)];
         let facts = facts
             .into_iter()
             .filter(|(_, value)| !value.is_empty())
             .map(|(name, value)| pair(name, value, colors));
+        let ssh = (self.ssh == Some(true)).then(|| {
+            let command = show::ssh_command(&machine.name);
+            let copy = icon_button("copy-ssh", Icon::Copy, "Copy ssh Command", colors)
+                .debug_selector(|| "copy-ssh".into());
+            pair("SSH", command.clone(), colors)
+                .items_center()
+                .child(copy.on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                }))
+        });
         let snapshot = self.store.read(cx).snapshot();
         let address = show::machine_address(&machine, snapshot);
         let groups = address
@@ -445,7 +445,7 @@ impl Render for MachinePane {
                 ),
                 self.render_snapshots(&machine, colors, cx),
                 Self::render_commands(&machine, colors, cx),
-                group("Machine", colors).children(facts),
+                group("Machine", colors).children(facts).children(ssh),
             ])
             .chain(self.render_ssh(colors, cx))
             .collect();

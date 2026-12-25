@@ -543,7 +543,16 @@ fn labels(value: &Value) -> Labels {
 /// counts it ([`held`]).
 pub(crate) fn memory_held(stats: &Value) -> Option<u64> {
     let current = stats["usage"].as_u64()?;
-    Some(held(current, |name| stats["stats"][name].as_u64()))
+    let stats = &stats["stats"];
+    Some(held(current, |name| {
+        // As the first version of control groups has it, which older servers use.
+        let old = match name {
+            "file" => "total_cache",
+            "shmem" => "total_shmem",
+            _ => name,
+        };
+        stats[name].as_u64().or_else(|| stats[old].as_u64())
+    }))
 }
 
 #[cfg(test)]
@@ -551,6 +560,17 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn memory_of_both_versions_of_control_groups() {
+        let new = json!({ "usage": 1000, "stats": { "file": 500, "shmem": 20, "cache": 1 } });
+        assert_eq!(memory_held(&new), Some(520));
+        let old = json!({ "usage": 1000, "stats": {
+            "cache": 400, "total_cache": 500, "total_shmem": 20,
+        } });
+        assert_eq!(memory_held(&old), Some(520));
+        assert_eq!(memory_held(&json!({})), None);
+    }
 
     #[test]
     fn what_an_engine_says_is_shown_as_it_is() {

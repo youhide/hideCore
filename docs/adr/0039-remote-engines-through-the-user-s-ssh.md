@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-23
-- **Amended:** 2026-12-24, with steps 1 to 6 built. [What differs](#as-built) from the text below.
+- **Amended:** 2026-12-24, with all seven steps built. [What differs](#as-built) from the text below.
 
 ## Context
 
@@ -171,7 +171,7 @@ Each is useful by itself.
 
 ## As built
 
-Steps 1 to 6 are there. Where this says something else than the text above, this holds.
+All seven steps are there. Where this says something else than the text above, this holds.
 
 - **It is off until the user sets one up, in Settings,** under "Other computers". There every context over
   `ssh://` is listed with a switch, and Add. Only one that is switched on is in the sidebar, and without any
@@ -217,10 +217,19 @@ Steps 1 to 6 are there. Where this says something else than the text above, this
 - **What touches this computer is left out:** folders and compose files, *Files*, saving and loading, a volume's copies
   and exports, pages in the browser, builds, making a container again, updating a project. A new container takes
   volumes and no folder. This holds by itself for what is added later: an item of a menu that calls code of its
-  own is not there unless it says that it is of use for a server. Volumes have no sizes. Activity, Commands and
-  Machines are not there.
+  own is not there unless it says that it is of use for a server. Volumes have no sizes. Commands and Machines are
+  not there.
 - **Each computer has its own lists and its own connection,** so what was asked for one cannot reach another. The
   socket is in a folder that no other connection gets. `live.rs` refuses what is not Docker's, also if a page asked for it.
+- **Activity shows the server's containers,** and what they use together "of 16.9 GB on server". It is the page of the
+  computer that is chosen, and stays when another one is. Without a connection the last numbers stay, dimmed, under the
+  line that says so. When it is back the curves begin again, because nobody looked in between. The disk's column comes with the
+  first container that the engine counts it for.
+- **Docker is asked for its version once for each connection,** not before every request, which was one more way there and
+  back each time. A connection that is made again asks again: the engine may be another version by then.
+- **BuildKit may send 1 MB before we say that it came,** here too. HTTP/2 has 64 KB unless told otherwise, and over
+  100 ms that is 640 KB a second at best.
+- **An engine that does not tell of its builds is said not to,** on the page of Builds.
 - **Without a connection nothing is asked, and nothing waits to be.** The verbs come back with the connection.
 - **The shell is the user's own `ssh` with a terminal,** and `docker --host unix://SOCKET exec` over there, not
   `docker --context NAME exec` here. Docker's command starts an `ssh` for each request, which asks for a code each time;

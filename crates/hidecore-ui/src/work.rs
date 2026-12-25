@@ -91,7 +91,7 @@ impl Job {
         run: impl FnOnce(&Engine, &Path, &Worker) -> io::Result<()> + Send + 'static,
     ) -> Self {
         Self::new(doing, what, |sockets, worker| {
-            run(&Engine::connect(&sockets.docker)?, &sockets.control, worker)
+            run(&sockets.engine()?, &sockets.control, worker)
         })
     }
 }
@@ -189,6 +189,7 @@ impl Work {
             watch: "watch".into(),
             docker: "docker".into(),
             held: Default::default(),
+            known: Default::default(),
         };
         Self::begin(job, Some(nowhere), cx)
     }

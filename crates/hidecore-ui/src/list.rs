@@ -182,6 +182,11 @@ pub trait Kind: Sized + 'static {
     /// What to try when there are none.
     const HINT: &'static str;
 
+    /// Why the engine of another computer does not tell of any, if it never does.
+    fn untold(_: &Snapshot) -> Option<&'static str> {
+        None
+    }
+
     /// The items `filter` finds, in order.
     fn find(
         snapshot: &Snapshot,
@@ -689,7 +694,10 @@ impl<K: Kind> List<K> {
         let colors = Colors::get(cx);
         let message = match self.store.read(cx).elsewhere() {
             // The hint is about this computer.
-            Some(far) => engine::message(format!("No {} on {}", K::NAME, far.name), "", colors),
+            Some(far) => {
+                let text = K::untold(self.store.read(cx).snapshot()).unwrap_or_default();
+                engine::message(format!("No {} on {}", K::NAME, far.name), text, colors)
+            }
             None => engine::message(format!("No {} yet", K::NAME), K::HINT, colors),
         };
         if !self.can_make(cx) {

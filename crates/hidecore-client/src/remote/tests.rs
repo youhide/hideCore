@@ -22,6 +22,7 @@ use crate::live::{Action, Live};
 use crate::testing::Daemon;
 
 const PATIENCE: Duration = Duration::from_secs(30);
+const BUSYBOX: &str = "public.ecr.aws/docker/library/busybox:stable";
 
 /// Another computer, which is this one, and the settings of the user that goes there.
 struct Server {
@@ -158,6 +159,14 @@ impl Server {
             let _ = tell.send(state);
         });
         (remote.unwrap(), told)
+    }
+
+    /// The Docker behind the socket at `path`, followed as the app does.
+    fn live(&self, path: &str) -> Live {
+        let folder = self.folder.path().join("run");
+        let place = Place::by(&folder, vec![self.path("ssh_config").into()]);
+        let address = Address::parse(&format!("ssh://far{path}")).unwrap();
+        Live::far_at("nas", address, place.unwrap(), || {}).unwrap()
     }
 
     /// The first state that is not only on its way.
@@ -408,18 +417,7 @@ fn the_lists_stay_when_the_server_goes() {
     let docker = Daemon::start(&[]);
     docker.docker(&["volume", "create", "kept"]);
     let mut server = Server::start("");
-    let place = Place::by(
-        &server.folder.path().join("run"),
-        vec![server.path("ssh_config").into()],
-    );
-    let address = format!("ssh://far{}", docker.socket().display());
-    let live = Live::far_at(
-        "nas",
-        Address::parse(&address).unwrap(),
-        place.unwrap(),
-        || {},
-    );
-    let live = live.unwrap();
+    let live = server.live(&docker.socket().display().to_string());
     let volumes = |live: &Live| {
         let volumes = &live.snapshot().volumes;
         volumes
@@ -447,6 +445,105 @@ fn the_lists_stay_when_the_server_goes() {
     assert_eq!(far(&live).seen, None);
     drop(live);
     eventually("nothing is left", || server.left().is_empty());
+}
+
+#[test]
+#[ignore = "needs root, sshd and dockerd"]
+fn what_containers_use_on_a_server() {
+    let docker = Daemon::start(&[]);
+    docker.have(BUSYBOX);
+    for number in 0..10 {
+        let name = format!("one-{number}");
+        docker.docker(&[
+            "run", "--detach", "--name", &name, "--init", BUSYBOX, "sleep", "1000",
+        ]);
+    }
+    let mut server = Server::start("");
+    let live = server.live(&docker.socket().display().to_string());
+    let (tell, told) = mpsc::channel();
+    let looking = live.activity(move |sample| tell.send(sample).unwrap());
+    let next = || told.recv_timeout(PATIENCE).unwrap();
+    let first = next();
+    assert!(first.begins && first.loads.len() == 10, "{first:?}");
+    assert!(first.processors > 0 && first.memory > 0);
+    // They would be of this computer.
+    assert!(first.vm.is_none() && first.inside.is_none() && first.machines.is_empty());
+    let begun = Instant::now();
+    assert!(!next().begins);
+    assert!(
+        begun.elapsed() > Duration::from_secs(4),
+        "it looks less often"
+    );
+
+    server.fall();
+    eventually("it is away", || live.snapshot().engine.is_none());
+    while told.try_recv().is_ok() {}
+    assert!(told.recv_timeout(Duration::from_secs(6)).is_err());
+    server.wake();
+    live.look();
+    let first = next();
+    assert!(first.begins && first.loads.len() == 10, "{first:?}");
+    drop(looking);
+    drop(live);
+    eventually("nothing is left", || server.left().is_empty());
+}
+
+#[test]
+#[ignore = "needs root and sshd"]
+fn an_engine_without_a_history_of_builds_says_so() {
+    let server = Server::start("");
+    let socket = server.path("podman.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let versions = Arc::new(AtomicU16::new(0));
+    let asked = versions.clone();
+    thread::spawn(move || {
+        for client in listener.incoming() {
+            let mut client = client.unwrap();
+            let asked = asked.clone();
+            thread::spawn(move || {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    client.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                let request = String::from_utf8(request).unwrap();
+                let answer = if request.contains("/version") {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    r#"200 OK\r\n\r\n{"ApiVersion":"1.41"}"#
+                } else if request.contains("/events") {
+                    client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+                    thread::sleep(PATIENCE);
+                    return;
+                } else if request.contains("/grpc") {
+                    r#"404 Not Found\r\n\r\n{"message":"no"}"#
+                } else if request.contains("/volumes") {
+                    r#"200 OK\r\n\r\n{"Volumes":[]}"#
+                } else {
+                    r"200 OK\r\n\r\n[]"
+                };
+                let answer = answer.replace(r"\r\n", "\r\n");
+                let _ = write!(client, "HTTP/1.1 {answer}");
+            });
+        }
+    });
+    let live = server.live(&socket);
+    eventually("the lists and the word about builds", || {
+        let now = live.snapshot();
+        now.loaded && now.no_builds
+    });
+    // The three that begin together may each ask. Later ones know.
+    let before = versions.load(Ordering::SeqCst);
+    assert!(before <= 3, "{before}");
+    let (tell, told) = mpsc::channel();
+    live.docker(
+        |engine| engine.get("/networks", &[]),
+        move |done| {
+            tell.send(done).unwrap();
+        },
+    );
+    told.recv_timeout(PATIENCE).unwrap().unwrap();
+    assert_eq!(versions.load(Ordering::SeqCst), before);
 }
 
 /// Asks for something, and waits for how it went.

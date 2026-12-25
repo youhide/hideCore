@@ -145,6 +145,11 @@ impl Kind for Builds {
         (Column::Started, true)
     }
 
+    fn untold(snapshot: &Snapshot) -> Option<&'static str> {
+        let none = "Its engine does not tell of them. Docker's does, and Podman's does not.";
+        snapshot.no_builds.then_some(none)
+    }
+
     fn moves(snapshot: &Snapshot) -> bool {
         let running = |build: &Build| build.state == BuildState::Running;
         snapshot.builds.iter().any(running)

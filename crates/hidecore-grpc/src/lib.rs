@@ -41,6 +41,10 @@ fn next_message<Answer: Message + Default>(came: &mut BytesMut) -> io::Result<Op
     Answer::decode(message).map(Some).map_err(io::Error::other)
 }
 
+/// How much may be on its way before we said that the last of it came. With HTTP/2's own
+/// 64 KB, a connection to a server 100 ms away brings no more than that ten times a second.
+const WINDOW: u32 = 1024 * 1024;
+
 /// Makes a call of `path` (`/package.Service/Method`) on a connection of its
 /// own, and gives each message of the answer to `on` until it says that this
 /// was enough. Runs inside a tokio runtime.
@@ -52,7 +56,10 @@ pub async fn call<Answer: Message + Default>(
     mut on: impl FnMut(Answer) -> bool,
 ) -> io::Result<()> {
     let body = frame(request);
-    let (requests, connection) = h2::client::handshake(connection)
+    let (requests, connection) = h2::client::Builder::new()
+        .initial_window_size(WINDOW)
+        .initial_connection_window_size(WINDOW)
+        .handshake(connection)
         .await
         .map_err(io::Error::other)?;
     // It ends with the requests, dropped at the end of the call.

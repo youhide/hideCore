@@ -12,7 +12,6 @@ use hidecore_client::config;
 use hidecore_client::containers::{
     self, Mount, NewContainer as Asked, Published, Restart, Settings, Variable,
 };
-use hidecore_client::docker::Engine;
 use hidecore_client::model::Container;
 use hidecore_core::config::Config;
 use hidecore_core::paths::Paths;
@@ -531,7 +530,7 @@ impl NewContainer {
             format!("run {image}"),
             move |sockets, worker| {
                 let run = || {
-                    let engine = Engine::connect(&sockets.docker)?;
+                    let engine = sockets.engine()?;
                     containers::pull(&engine, &sockets.docker, &asked.image, None, worker)?;
                     worker.step("Starting");
                     containers::run(&engine, &asked).map(drop)
@@ -585,7 +584,7 @@ impl NewContainer {
             format!("Making {name} again"),
             format!("make {name} again"),
             move |sockets, worker| {
-                let engine = Engine::connect(&sockets.docker);
+                let engine = sockets.engine();
                 let result = engine.and_then(|engine| {
                     containers::make_again(&engine, &sockets.docker, &id, &asked, worker)
                 });
