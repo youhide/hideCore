@@ -196,7 +196,11 @@ async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: std::sync::Weak<Clust
         };
         let problem = tokio::select! {
             ended = follow(&engine, &tell) => match ended {
-                Ok(()) => continue,
+                // One that ends every feed at once is not to be asked without a pause.
+                Ok(()) => {
+                    tokio::time::sleep(AGAIN).await;
+                    continue;
+                }
                 Err(error) => error,
             },
             () = off => continue,
@@ -550,7 +554,8 @@ fn pod(object: &Value, state: Option<&str>) -> Option<(String, Pod)> {
         ("containerStatuses", false),
     ] {
         for container in each(&status[which]) {
-            restarts += number::<u32>(&container["restartCount"]).unwrap_or(0);
+            let times = number::<u32>(&container["restartCount"]).unwrap_or(0);
+            restarts = u32::saturating_add(restarts, times);
             let (waiting, ended) = (
                 &container["state"]["waiting"],
                 &container["state"]["terminated"],

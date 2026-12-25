@@ -270,7 +270,8 @@ impl Settings {
         }
     }
 
-    /// How something long goes, or what came of it, while the page about it is not to be seen: the settings are not, unless they are `open`.
+    /// How something long goes, or what came of it, while the page about it is not to be
+    /// seen: the settings are not, unless they are `open`.
     pub fn away(&self, open: bool, cx: &App) -> Option<(String, Tone)> {
         if open && self.acknowledgements.is_none() {
             // The page or its row says it.
