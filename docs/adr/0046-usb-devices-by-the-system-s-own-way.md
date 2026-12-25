@@ -15,7 +15,7 @@ What follows was read in the makers' documentation on 2026-12-25, unless it is m
 - **[reported]:** others say so, and the maker's documentation does not.
 - **[unknown]:** nobody was found who says it, and it was not tried.
 
-Nothing here was tried on a Mac or on Windows.
+What was tried on a Mac since is at the end of *Open*. Nothing was tried on Windows.
 
 ### What macOS lets an app hand to a VM
 
@@ -308,6 +308,18 @@ On an M5 with macOS 27, with a signed build:
 9. A keyboard and a disk, handed over against the advice: that both come back to macOS whole.
 
 On Windows: whether usbipd-win attaches to a VM in which only our distribution runs. It has none of USB/IP's tools.
+
+**On the Intel Mac, with made-up ports,** the way from a container through the agent to the daemon was tried, on
+2026-12-25: what is written comes back; a port that sends without end, or takes nothing, slows neither the copying
+of 1 GB from a published port nor a pull; after a `kill -9` of the daemon with the port in use, the next
+start has it once. Starting took as long as before, within what it varies by.
+
+It showed one fault. Linux may send the taking back of a command before the command itself: `vhci_hcd` has a
+queue for each. The adapter answered that it knew no such command, and answered the command when it came. Linux then
+dropped the device, in one of some 1,800 closings of a port with bytes on the way. The adapter now keeps the
+taking back until its command is there, and held through 12,500 closings.
+
+A real port, sleep and an M5 are still to be tried.
 
 ## In which order
 

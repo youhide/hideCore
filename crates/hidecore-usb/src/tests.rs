@@ -369,12 +369,46 @@ async fn what_was_answered_cannot_be_taken_back() {
     assert_eq!(read, Some(waits[1]));
     assert!(!linux.taken_back(waits[1]).await);
     assert!(!linux.taken_back(wrote).await);
-    assert!(!linux.taken_back(77_777).await);
     assert!(linux.taken_back(waits[2]).await);
     linux.submit(BYTES, Way::Out(b"again"), [0; 8]).await;
     let numbers = [linux.hear().await.number];
     // Not for the one that was taken back.
     assert!(!numbers.contains(&waits[2]));
+}
+
+/// Linux does so when it gives a command up before it has sent it.
+#[tokio::test]
+async fn a_command_may_be_taken_back_before_it_comes() {
+    let (mut linux, _served) = Linux::of(MadeUp::Endless);
+    linux.submit(NOTES, Way::In(10), [0; 8]).await;
+    let first = linux.submit(BYTES, Way::In(4), [0; 8]).await;
+    let answer = linux.hear().await;
+    assert_eq!((answer.kind, answer.number, answer.len), (3, first, 4));
+    linux.bytes(4).await;
+
+    linux.number += 2;
+    let (late, by) = (linux.number - 1, linux.number);
+    linux.say(&unlink(by, late)).await;
+    linux.silence().await;
+    linux.say(&submit(late, BYTES, Way::In(4), [0; 8])).await;
+    let answer = linux.hear().await;
+    assert_eq!((answer.kind, answer.number, answer.status), (4, by, -104));
+    // It is not answered itself, and what comes after it is.
+    linux.silence().await;
+    let next = linux.submit(BYTES, Way::In(4), [0; 8]).await;
+    let answer = linux.hear().await;
+    assert_eq!((answer.kind, answer.number), (3, next));
+    assert_eq!(linux.bytes(4).await, [4, 5, 6, 7]);
+
+    // Nor does it hold any number of those that never come.
+    let (mut linux, served) = Linux::of(MadeUp::Stuck);
+    for of in 0..200 {
+        if linux.stream.write_all(&unlink(1, 1000 + of)).await.is_err() {
+            break;
+        }
+    }
+    let ended = timeout(PATIENCE, served).await.expect("it ends").unwrap();
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::InvalidData);
 }
 
 #[tokio::test]

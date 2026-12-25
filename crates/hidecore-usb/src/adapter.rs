@@ -42,6 +42,8 @@ where
         writes: VecDeque::new(),
         written: 0,
         asked: Vec::new(),
+        newest: 0,
+        early: Vec::new(),
         opening: false,
         line: None,
     };
@@ -171,6 +173,10 @@ struct Adapter<'a, L> {
     written: usize,
     /// Those that the port's thread has, with how many bytes each brought.
     asked: Vec<(u32, usize)>,
+    /// The number of the last command that was no taking back.
+    newest: u32,
+    /// The commands that were taken back before they came, with the number of what did that.
+    early: Vec<(u32, u32)>,
     /// The thread opens the port.
     opening: bool,
     line: Option<(ReadHalf<L>, WriteHalf<L>)>,
@@ -181,12 +187,26 @@ impl<L: AsyncRead + AsyncWrite> Adapter<'_, L> {
         let submit = match command {
             Command::Submit(submit) => submit,
             Command::Unlink { number, of } => {
+                // Linux numbers commands in the order in which it sends them. But it sends those that
+                // take back from a queue of their own, which may be ahead. An answer now would
+                // have it forget the command, and then the answer to that would have it drop the
+                // device: both wait until the command is there.
+                if of.wrapping_sub(self.newest) as i32 > 0 {
+                    self.early.push((of, number));
+                    return self.check_waiting();
+                }
                 let in_time = self.take_back(of);
                 wire::unlinked(&mut self.says, number, in_time);
                 return Ok(());
             }
         };
         let Submit { number, wants, .. } = submit;
+        self.newest = number;
+        if let Some(at) = self.early.iter().position(|(of, _)| *of == number) {
+            let (_, by) = self.early.swap_remove(at);
+            wire::unlinked(&mut self.says, by, true);
+            return Ok(());
+        }
         match (submit.endpoint, wants) {
             (0, _) => self.control(&submit),
             (NOTES, Some(_)) => {
@@ -207,13 +227,19 @@ impl<L: AsyncRead + AsyncWrite> Adapter<'_, L> {
             }),
             (other, _) => return Err(wrong(format!("something for the endpoint {other}"))),
         }
-        let waiting = self.notes.len() + self.reads.len() + self.writes.len() + self.asked.len();
-        if waiting > WAITING {
-            return Err(wrong(format!("{waiting} commands at once")));
-        }
+        self.check_waiting()?;
         let held: usize = self.writes.iter().map(|write| write.bytes.len()).sum();
         if held > HELD {
             return Err(wrong(format!("{held} bytes at once")));
+        }
+        Ok(())
+    }
+
+    fn check_waiting(&self) -> io::Result<()> {
+        let bytes = self.reads.len() + self.writes.len();
+        let waiting = self.notes.len() + bytes + self.asked.len() + self.early.len();
+        if waiting > WAITING {
+            return Err(wrong(format!("{waiting} commands at once")));
         }
         Ok(())
     }
