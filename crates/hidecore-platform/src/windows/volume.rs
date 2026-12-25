@@ -44,19 +44,24 @@ pub fn keeps_rights(path: &Path) -> io::Result<bool> {
 
 /// Bytes that the user may still fill on the drive that has the folder `path`.
 pub fn free_space(path: &Path) -> io::Result<u64> {
+    space(path).map(|(free, _)| free)
+}
+
+/// The same, and how many the user may have there in all.
+pub fn space(path: &Path) -> io::Result<(u64, u64)> {
     let path = wide(std::path::absolute(path)?);
-    let mut free = 0;
-    // SAFETY: the name ends with a zero, the answer lives until the call is over, and what is
+    let (mut free, mut whole) = (0, 0);
+    // SAFETY: the name ends with a zero, the answers live until the call is over, and what is
     // not asked for may be left out.
     unsafe {
         worked(GetDiskFreeSpaceExW(
             path.as_ptr(),
             &raw mut free,
-            null_mut(),
+            &raw mut whole,
             null_mut(),
         ))?;
     }
-    Ok(free)
+    Ok((free, whole))
 }
 
 /// Which file it is: of which drive, and of the files there. Another one that takes its name

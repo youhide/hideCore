@@ -32,15 +32,15 @@ pub fn own_folders(paths: &Paths) -> io::Result<Vec<PathBuf>> {
 
 /// What may be taken of this computer's disk, where the engine cannot see how full that is: in
 /// the VM its own is a file here, and may have room that is not there.
-pub fn room(data: &Path) -> Option<u64> {
+pub fn room(disk: &Path) -> Option<u64> {
     if cfg!(target_os = "linux") {
         return None;
     }
-    let disk = rustix::fs::statvfs(data);
-    let disk = disk.inspect_err(|error| log!("{}: {error}", data.display()));
-    let disk = disk.ok()?;
-    let bytes = |blocks: u64| blocks * disk.f_frsize;
-    Some(machine::room(bytes(disk.f_bavail), bytes(disk.f_blocks)))
+    let on = rustix::fs::statvfs(disk);
+    let on = on.inspect_err(|error| log!("{}: {error}", disk.display()));
+    let on = on.ok()?;
+    let bytes = |blocks: u64| blocks * on.f_frsize;
+    Some(machine::room(bytes(on.f_bavail), bytes(on.f_blocks)))
 }
 
 /// This computer's folders as the engine has them: at the same paths.

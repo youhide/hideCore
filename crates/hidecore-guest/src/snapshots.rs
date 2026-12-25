@@ -145,6 +145,11 @@ impl Beside {
         copy::counted(from.as_fd(), &self.root(), whose, stop, count)
     }
 
+    /// Waits until what was copied is on the disk.
+    pub fn settle(&self) -> io::Result<()> {
+        settle(&self.0)
+    }
+
     /// Its files are a snapshot of the machine in the folder `machine` from here on.
     pub fn become_snapshot(self, machine: &Path, taken: &Taken) -> io::Result<()> {
         self.describe(machine, taken)?;

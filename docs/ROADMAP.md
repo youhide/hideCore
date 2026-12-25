@@ -428,9 +428,10 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       on Linux, and not on Windows. Tried on Fedora 45: a container with `--device /dev/kvm` ran a small VM, one
       without it had no device and could make none, and with the device closed to the user
       hideCore started without it.*
-- [ ] A full disk loses nothing. Below 3 GB hideCore says so, and on a Mac the VM stands still while there is
-      next to no room, and goes on by itself. *Tried on an Intel Mac: a disk got full while a container wrote
-      4.5 GB, and all of it was there in the end. Missing: the same on Windows, which so far only tells.*
+- [ ] A full disk loses nothing. Below 3 GB hideCore says so, and on a Mac and on Windows the engine stands still
+      while there is next to no room, and goes on by itself. *Tried on an Intel Mac: a disk got full while a
+      container wrote 4.5 GB, and all of it was there in the end. Tried on a Windows computer: that it stands still
+      and goes on. Missing: this version of it there.*
 - [ ] USB devices in Linux, shown in the app's Devices section
       ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md), proposed): serial ports on every Mac, and other
       devices from macOS 27 on, which runs on Apple silicon only. Cameras and sound are said not to work

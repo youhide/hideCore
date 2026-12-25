@@ -9,7 +9,9 @@ use std::cell::Cell;
 use std::sync::TryLockError;
 
 use hidecore_core::cgroups::Frozen;
-use hidecore_core::machine::{MachineJob, Measured, STARTING, Snapshot, check_snapshot_name};
+use hidecore_core::machine::{
+    MachineJob, Measured, STARTING, Snapshot, WRITING, check_snapshot_name,
+};
 use hidecore_guest::copy::{Amount, measure};
 use hidecore_guest::snapshots::{self, Beside, ROOT, Taken};
 
@@ -224,6 +226,9 @@ impl Machines {
         // Nothing is at work with a snapshot: the machine runs until the copy is there.
         let from = snapshots::folder(&machine, snapshot).join(ROOT);
         let (beside, _) = self.beside(&from, &|id| id, asker)?;
+        asker.step(WRITING);
+        // While it still runs: there is less to wait for once it is off.
+        beside.settle()?;
 
         let mut run = kept.run.lock().expect("never poisoned");
         let again = self.halt(&kept, &mut run, asker)?;
@@ -260,15 +265,19 @@ impl Machines {
             whose,
             stop,
         } = copy;
+        let then = |beside, size, asker: &mut Asker| {
+            asker.step(WRITING);
+            then(beside, size)
+        };
         let name = &kept.settings.name;
         if from != folder().join(name).join(ROOT) {
             let (beside, size) = self.beside(&from, whose, asker)?;
-            return then(beside, size);
+            return then(beside, size, asker);
         }
         let mut run = kept.run.lock().expect("never poisoned");
         if run.is_none() {
             let (beside, size) = self.beside(&from, whose, asker)?;
-            return then(beside, size);
+            return then(beside, size, asker);
         }
         if self.clones() {
             // What it wrote, while it goes on: there is less to write while it stands still.
@@ -278,7 +287,7 @@ impl Machines {
             drop(still);
             drop(run);
             let (beside, size) = copied?;
-            return then(beside, size);
+            return then(beside, size, asker);
         }
         if !stop {
             return Err(io::Error::other(format!(
@@ -293,7 +302,7 @@ impl Machines {
         let started = self.go_on(kept, &mut run, again, asker, Ok(()));
         drop(run);
         let (beside, size) = copied?;
-        then(beside, size)?;
+        then(beside, size, asker)?;
         started
     }
 

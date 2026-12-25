@@ -129,7 +129,7 @@ pub fn at_work(control: &Path, job: MachineJob, worker: &Worker) -> io::Result<(
     let mut is_done = false;
     let ended = work(&mut client, job, |progress| match progress {
         Progress::Step { text } => {
-            is_done = text.starts_with(STARTING);
+            is_done |= text.starts_with(STARTING);
             worker.step(text);
         }
         Progress::Bytes { done, total } => worker.part(Part::Bytes { done, total }),
@@ -273,8 +273,8 @@ pub const FOLDERS: &str = if cfg!(target_os = "linux") {
 
 /// What it means that a machine's programs may run commands here.
 pub const COMMANDS: &str = "A program in it that can run commands on this computer is a program \
-                            on this computer: it can do all that you can. So can a container \
-                            started with --privileged.";
+                            on this computer: it can do all that you can. So can a \
+                            privileged container.";
 
 /// Whether the programs in a machine may run commands here, as the user.
 pub fn allow_commands(client: &mut Client, name: &str, on: bool) -> io::Result<()> {

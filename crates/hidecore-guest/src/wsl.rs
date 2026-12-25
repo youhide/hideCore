@@ -24,6 +24,7 @@ use hidecore_core::boxed::{self as shared_box, DOOR, Spec};
 use hidecore_core::cgroups;
 use hidecore_core::guest::{AGENT_PORT, STREAM_PORT};
 use hidecore_core::kvm;
+use hidecore_core::room::UNWRITTEN;
 use hidecore_core::subids::{self, Both, Given, Range};
 use hidecore_core::wsl::{
     self as shared, Answer, Ask, Folder, HOLD, INSTALL, LAUNCHER, LOOK, OWNER, Place, TRIM,
@@ -350,6 +351,10 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
     };
     let vm = vm()?;
     let cgroup = make_cgroup(memory, cpus)?;
+    if let Err(error) = limit_unwritten(Path::new(ROOM)) {
+        // Then more is written once the box stands still for want of room.
+        log!("box: {error}");
+    }
     leave_drives()?;
     be_mount(guest)?;
     if let Err(error) = settle(Path::new(SETTINGS), WANTED) {
@@ -426,6 +431,20 @@ fn settle(file: &Path, wanted: &str) -> io::Result<()> {
         .and_then(|()| fs::set_permissions(&partial, fs::Permissions::from_mode(0o644)))
         .and_then(|()| fs::rename(&partial, file));
     written.map_err(|error| failed(file.display(), error))
+}
+
+/// Has Linux keep no more than [`UNWRITTEN`] of what is still to be written to the disk of `folder`.
+/// The limit is that disk's: the user's other distributions have theirs as they were. It goes with the
+/// disk, which has another number at the next start.
+fn limit_unwritten(folder: &Path) -> io::Result<()> {
+    let device = fs::metadata(folder)?.dev();
+    let (major, minor) = (major(device), minor(device));
+    let limits = PathBuf::from(format!("/sys/class/bdi/{major}:{minor}"));
+    for (file, value) in [("max_bytes", UNWRITTEN), ("strict_limit", 1)] {
+        let file = limits.join(file);
+        fs::write(&file, value.to_string()).map_err(|error| failed(file.display(), error))?;
+    }
+    Ok(())
 }
 
 /// The IDs of the box's others: next to its owner, and as many as machines can have.

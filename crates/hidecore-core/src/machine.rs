@@ -322,6 +322,10 @@ pub struct Snapshot {
 /// What was asked for is done by then, or was given up.
 pub const STARTING: &str = "Starting ";
 
+/// The step in which what was copied gets to the disk, where only then it counts. It may come after
+/// [`STARTING`]: the machine does not wait for it.
+pub const WRITING: &str = "Writing it to the disk";
+
 /// What takes a while with a machine that is there (ADR 0037). Answered with
 /// [`Progress`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

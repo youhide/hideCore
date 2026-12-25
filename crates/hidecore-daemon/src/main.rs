@@ -190,12 +190,17 @@ mod run {
                 ..share
             }
         });
+        #[cfg(windows)]
+        let disk = paths.wsl_dir();
+        #[cfg(not(windows))]
+        let disk = paths.data_dir.clone();
         let for_machines = Arc::new(ForMachines {
             shares: shares.collect(),
             hidden: folders.every(&os::own_folders(&paths)?),
             ssh: Some(Ssh::beside_this_program(paths.data_dir.join("ssh"))?),
             folders: Some(folders),
             data: paths.data_dir.clone(),
+            disk: disk.clone(),
         });
         let here = Arc::new(Here::new(paths.clone(), config.kubernetes.port));
         tokio::spawn(control::serve(
@@ -256,12 +261,7 @@ mod run {
             tokio::spawn(files::forward(engine.clone()));
         }
         tokio::spawn(engine.clone().watch_idle(config.idle.clone()));
-        // Where the engine's disk is.
-        #[cfg(windows)]
-        let on = paths.wsl_dir();
-        #[cfg(not(windows))]
-        let on = paths.data_dir.clone();
-        let free = move || migrate::free_space(&on);
+        let free = move || migrate::free_space(&disk);
         tokio::spawn(engine.clone().watch_room(free, room::look_again));
         tokio::spawn(machines::watch_idle(
             engine.clone(),

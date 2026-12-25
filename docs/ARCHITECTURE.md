@@ -234,7 +234,9 @@ The macOS backend uses Virtualization.framework directly, through
   own. While the engine runs, the daemon looks at the room on the computer's disk, the sooner again the less there
   is, and says so below 3 GB, in the app and in `hidecore status`: a disk of the engine that cannot grow fails in
   the middle of a write, and Windows takes it away from WSL. On a Mac it freezes the VM below 512 MB, and has it
-  go on by itself from 1 GB: Linux would get an error for what a program had written long before. Clients hear
+  go on by itself from 1 GB: Linux would get an error for what a program had written long before. On Windows it
+  freezes the box, below 1.5 GB, until there are 2. That stops programs, and not what WSL's Linux still has to write
+  for them, so the launcher has the kernel keep no more than 1 GB of that for hideCore's disk. Clients hear
   why meanwhile, and the user can still stop the engine. On Linux a program hears of a full disk itself.
 - **Certificates:** what was added to the computer the engine trusts too. The daemon reads it at
   each start of the engine (`trust.rs`) and tells the agent, and Docker's environment waits for

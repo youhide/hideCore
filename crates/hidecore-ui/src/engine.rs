@@ -8,6 +8,7 @@ use hidecore_client::show::{self, HOST, Mood};
 use hidecore_core::disk::COMPACTING;
 use hidecore_core::kubernetes::State as Cluster;
 use hidecore_core::model::EngineState;
+use hidecore_core::room::RoomLeft;
 
 use crate::daemon::{self, Start};
 use crate::pane;
@@ -37,6 +38,9 @@ pub fn state(snapshot: &Snapshot, start: &Start) -> (&'static str, Mood) {
         Some(EngineState::Starting) => ("Waking up", Mood::Going),
         Some(EngineState::Running) if snapshot.problem.is_some() => ("Trouble", Mood::Bad),
         Some(EngineState::Running) => ("Running", Mood::Good),
+        Some(EngineState::Frozen) if snapshot.room == RoomLeft::None => {
+            ("Waits for room", Mood::Waiting)
+        }
         Some(EngineState::Frozen) => ("Paused while idle", Mood::Quiet),
         Some(EngineState::Stopping) => ("Going to sleep", Mood::Going),
     }
@@ -344,4 +348,21 @@ fn told(
                 .text_center()
                 .child(text),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standing_still_for_room_is_not_idling() {
+        let mut snapshot = Snapshot {
+            engine: Some(EngineState::Frozen),
+            ..Snapshot::default()
+        };
+        let said = |snapshot: &Snapshot| state(snapshot, &Start::default()).0;
+        assert_eq!(said(&snapshot), "Paused while idle");
+        snapshot.room = RoomLeft::None;
+        assert_eq!(said(&snapshot), "Waits for room");
+    }
 }

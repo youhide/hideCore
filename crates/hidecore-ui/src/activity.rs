@@ -19,6 +19,7 @@ use gpui::{
 use hidecore_client::activity::{self, Load, Looking, Part, Sample, Taken};
 use hidecore_client::show::{self, Size};
 use hidecore_core::model::EngineState;
+use hidecore_core::room::RoomLeft;
 
 use crate::engine;
 use crate::icons::{Icon, icon};
@@ -777,7 +778,12 @@ impl Render for Activity {
         }
         let colors = Colors::get(cx);
         // The lists stay as last seen while the VM rests, but it uses nothing.
-        let resting = match self.store.read(cx).snapshot().engine {
+        let snapshot = self.store.read(cx).snapshot();
+        let resting = match snapshot.engine {
+            Some(EngineState::Frozen) if snapshot.room == RoomLeft::None => Some((
+                "Waits for room",
+                "Containers and machines stand still until this computer's disk has some.",
+            )),
             Some(EngineState::Frozen) => Some((
                 "Paused while idle",
                 "The containers use no CPU, and keep their memory.",

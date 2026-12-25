@@ -31,5 +31,5 @@ pub use rights::{new_file, only_users};
 pub use trust::trusted;
 pub use user::{environment, is_raised};
 pub use version::version_of;
-pub use volume::{free_space, identity, keeps_rights};
+pub use volume::{free_space, identity, keeps_rights, space};
 pub use zone::zone;

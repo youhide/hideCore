@@ -10,11 +10,19 @@ use serde::{Deserialize, Serialize};
 pub const LITTLE: u64 = 3 << 30;
 /// This much is enough again. More than [`LITTLE`], so that it is not said over and over.
 const ENOUGH: u64 = 4 << 30;
+/// How much of what its programs wrote Linux may still have to write to the engine's disk on
+/// Windows. It goes on with that when they are frozen: what it runs in is WSL's, which nobody
+/// here can stop. Without a limit it is a fifth of WSL's memory.
+pub const UNWRITTEN: u64 = 1 << 30;
 /// Less than this is as good as none. What the engine still has to write when it is stopped
 /// fits in it.
-pub const NONE: u64 = 512 << 20;
+pub const NONE: u64 = if cfg!(windows) {
+    UNWRITTEN + (512 << 20)
+} else {
+    512 << 20
+};
 /// With this much the engine goes on.
-const SOME: u64 = 1 << 30;
+const SOME: u64 = if cfg!(windows) { 2 << 30 } else { 1 << 30 };
 
 /// How much is written at most in a second: a fast disk of its own.
 const A_SECOND: u64 = 2 << 30;
@@ -39,6 +47,10 @@ impl RoomLeft {
             Self::Little => Some(
                 "This computer's disk has less than 3 GB left. When it is full, containers fail, \
                  and what they were writing may be lost.",
+            ),
+            Self::None if cfg!(windows) => Some(
+                "This computer's disk is almost full. Containers and machines stand still, so \
+                 that they lose nothing, and go on by themselves once 2 GB are free.",
             ),
             Self::None => Some(
                 "This computer's disk is full. Containers and machines stand still, so that they \

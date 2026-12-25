@@ -5,9 +5,10 @@ use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 
+use hidecore_core::machine;
 use hidecore_core::paths::Paths;
 pub use hidecore_core::shared::{Folders, path_here};
-use hidecore_platform::windows::{hold_alone, write_errors_to};
+use hidecore_platform::windows::{hold_alone, space, write_errors_to};
 use hidecore_session::own;
 use socket2::Socket;
 use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
@@ -31,10 +32,13 @@ pub fn own_folders(paths: &Paths) -> io::Result<Vec<PathBuf>> {
     Ok(vec![paths.data_dir.clone(), around])
 }
 
-/// What may be taken of this computer's disk, which the engine's is a file on. Not looked at:
-/// the engine goes by its own.
-pub fn room(_: &Path) -> Option<u64> {
-    None
+/// What may be taken of the drive that has the folder of the engine's disk: that one is a file, and
+/// says it has room that is not there. What is free inside the file is not counted. Linux may well
+/// write where it never did.
+pub fn room(disk: &Path) -> Option<u64> {
+    let space = space(disk).inspect_err(|error| log!("{}: {error}", disk.display()));
+    let (free, whole) = space.ok()?;
+    Some(machine::room(free, whole))
 }
 
 /// Nothing here is as scarce as elsewhere.

@@ -115,6 +115,11 @@ impl Backend for Host {
         Ok(held)
     }
 
+    /// Windows takes a disk away from WSL that cannot grow any more.
+    fn waits_for_room(&self) -> bool {
+        true
+    }
+
     fn lacks_kvm(&self) -> Option<Lacks> {
         let has = *self.kvm.lock().expect("never poisoned");
         has.is_some_and(|has| !has).then_some(Lacks::Wsl)

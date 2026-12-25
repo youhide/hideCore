@@ -16,6 +16,7 @@ use hidecore_core::model::{EngineState, EnvironmentKind, Https};
 use hidecore_core::open_files;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
+use hidecore_core::room::RoomLeft;
 
 use hidecore_client::activity;
 use hidecore_client::config::{self, TEMPLATE};
@@ -230,6 +231,7 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
         EngineState::Stopped => "starts when Docker is used",
         EngineState::Starting => "is starting",
         EngineState::Running => "",
+        EngineState::Frozen if status.room == RoomLeft::None => "stands still until there is room",
         EngineState::Frozen => "is paused until it is used",
         EngineState::Stopping => "is stopping",
     };

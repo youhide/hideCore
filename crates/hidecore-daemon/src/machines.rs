@@ -41,6 +41,8 @@ pub struct ForMachines {
     pub folders: Option<Folders>,
     /// hideCore's own folder, with what the engine keeps.
     pub data: PathBuf,
+    /// The folder that the engine's disk is in.
+    pub disk: PathBuf,
 }
 
 impl ForMachines {
@@ -238,7 +240,7 @@ pub async fn measure<B: Backend>(
     match reply(agent, HostMessage::MeasureMachine { name }).await? {
         AgentMessage::Measured(Measured { size, room }) => Ok(Measured {
             size,
-            room: os::room(&host.data).map_or(room, |here| here.min(room)),
+            room: os::room(&host.disk).map_or(room, |here| here.min(room)),
         }),
         other => Err(io::Error::other(format!("unexpected {other:?}"))),
     }
@@ -322,7 +324,7 @@ pub async fn work<B: Backend>(
         MachineJob::Copy { to, .. } => Some(to.clone()),
         _ => None,
     };
-    let room = os::room(&host.data);
+    let room = os::room(&host.disk);
     follow(client, engine, StreamTarget::MachineJob { job, room }, new).await
 }
 
