@@ -14,7 +14,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt, chown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -336,6 +336,8 @@ struct Held {
     door: PathBuf,
     /// Whether the box has a `/dev/kvm`.
     kvm: bool,
+    /// `None`: root could not open it, and has said why.
+    unwritten: Option<Unwritten>,
 }
 
 /// All that takes root, and the box. Whoever comes back from here with one is root no more.
@@ -387,6 +389,10 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
         sealed: true,
     };
     let mut child = boxed::start(&spec, ids(), Some(OWNER))?;
+    // Only root may open it, and the box is not to have it: it runs already.
+    let unwritten = Unwritten::of(room)
+        .inspect_err(|error| log!("box: {error}"))
+        .ok();
     sys::become_user(OWNER)?;
     let agent = shared_box::socket(&door, STREAM_PORT.max(AGENT_PORT));
     let deadline = Instant::now() + BOOT_TIMEOUT;
@@ -407,6 +413,7 @@ fn begin(guest: &Path, start: Ask) -> io::Result<(Held, Started)> {
         cgroup,
         door,
         kvm,
+        unwritten,
     };
     Ok((held, child))
 }
@@ -429,24 +436,52 @@ fn settle(file: &Path, wanted: &str) -> io::Result<()> {
     written.map_err(|error| failed(file.display(), error))
 }
 
-/// Has Linux keep no more than [`UNWRITTEN`] of what is still to be written to the disk of `folder`,
-/// or as much as for any other. The limit is that disk's: the user's other distributions have theirs as they
-/// were. It goes with the disk, which has another number at the next start.
-fn make_haste(folder: &Path, on: bool) -> io::Result<()> {
-    let device = fs::metadata(folder)?.dev();
-    let (major, minor) = (major(device), minor(device));
-    let limits = PathBuf::from(format!("/sys/class/bdi/{major}:{minor}"));
-    let values = if on {
-        [("max_bytes", UNWRITTEN), ("strict_limit", 1)]
-    } else {
-        // In percent of what all disks together may have.
-        [("strict_limit", 0), ("max_ratio", 100)]
-    };
-    for (file, value) in values {
-        let file = limits.join(file);
-        fs::write(&file, value.to_string()).map_err(|error| failed(file.display(), error))?;
+/// How much Linux may keep of what is still to be written to hideCore's disk. The limit is that
+/// disk's: the user's other distributions have theirs as they were. It goes with the disk, which has
+/// another number at the next start.
+///
+/// The files are open from when the launcher was root: it is asked for this long after.
+struct Unwritten {
+    max_bytes: File,
+    max_ratio: File,
+    strict_limit: File,
+}
+
+impl Unwritten {
+    /// That of the disk of `folder`.
+    fn of(folder: &Path) -> io::Result<Self> {
+        let device = fs::metadata(folder)?.dev();
+        let (major, minor) = (major(device), minor(device));
+        Self::open(&PathBuf::from(format!("/sys/class/bdi/{major}:{minor}")))
     }
-    Ok(())
+
+    fn open(limits: &Path) -> io::Result<Self> {
+        let open = |name: &str| {
+            let file = limits.join(name);
+            let opened = File::options().write(true).open(&file);
+            opened.map_err(|error| failed(file.display(), error))
+        };
+        Ok(Self {
+            max_bytes: open("max_bytes")?,
+            max_ratio: open("max_ratio")?,
+            strict_limit: open("strict_limit")?,
+        })
+    }
+
+    /// Has Linux keep no more than [`UNWRITTEN`], or as much as for any other disk.
+    fn make_haste(&self, on: bool) -> io::Result<()> {
+        let values = if on {
+            [(&self.max_bytes, UNWRITTEN), (&self.strict_limit, 1)]
+        } else {
+            // In percent of what all disks together may have.
+            [(&self.strict_limit, 0), (&self.max_ratio, 100)]
+        };
+        for (file, value) in values {
+            // Each time from the start: the kernel takes one number for one write.
+            file.write_all_at(value.to_string().as_bytes(), 0)?;
+        }
+        Ok(())
+    }
 }
 
 /// The most that Linux keeps to be written later, in bytes.
@@ -721,7 +756,10 @@ impl Held {
             Ok(Ask::Usage) => Answer::Usage {
                 usage: cgroups::usage(&self.cgroup),
             },
-            Ok(Ask::Haste { on }) => done(make_haste(Path::new(ROOM), on)),
+            Ok(Ask::Haste { on }) => done(match &self.unwritten {
+                Some(unwritten) => unwritten.make_haste(on),
+                None => Err(io::Error::other("the disk's limits could not be opened")),
+            }),
             Ok(Ask::Start { .. }) => done(Err(io::Error::other("it runs already"))),
             Err(error) => done(Err(io::Error::other(error))),
         }
@@ -787,6 +825,26 @@ mod tests {
             "/dev/sdd / ext4 rw 0 0",
         ] {
             assert_eq!(ours(others), None, "{others}");
+        }
+    }
+
+    #[test]
+    fn a_disk_has_its_limit_and_loses_it_again() {
+        let limits = tempfile::tempdir().unwrap();
+        let there = |name: &str| fs::read_to_string(limits.path().join(name)).unwrap();
+        assert!(Unwritten::open(limits.path()).is_err());
+        for name in ["max_bytes", "max_ratio", "strict_limit"] {
+            fs::write(limits.path().join(name), "").unwrap();
+        }
+        let unwritten = Unwritten::open(limits.path()).unwrap();
+        // More than once: it comes and goes with the room on the drive.
+        for _ in 0..2 {
+            unwritten.make_haste(true).unwrap();
+            assert_eq!(there("max_bytes"), UNWRITTEN.to_string());
+            assert_eq!(there("strict_limit"), "1");
+            unwritten.make_haste(false).unwrap();
+            assert_eq!(there("max_ratio"), "100");
+            assert_eq!(there("strict_limit"), "0");
         }
     }
 
