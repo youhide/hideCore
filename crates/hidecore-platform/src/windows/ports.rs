@@ -29,7 +29,7 @@ fn here(port: u32) -> u16 {
 
 /// How many rows there are, and then the rows, which are all of whole words.
 fn udp_table(family: ADDRESS_FAMILY) -> io::Result<Vec<u32>> {
-    let mut table = Vec::new();
+    let mut table: Vec<u32> = Vec::new();
     let mut size = 0;
     // It may grow between two calls.
     for _ in 0..8 {
