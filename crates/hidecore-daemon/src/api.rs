@@ -23,7 +23,7 @@ use hyper::body::{Bytes, Frame, Incoming, SizeHint};
 use hyper::client::conn::http1::SendRequest;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::service::service_fn;
-use hyper::{Request, Response, StatusCode, upgrade};
+use hyper::{Method, Request, Response, StatusCode, upgrade};
 use hyper_util::rt::TokioIo;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
@@ -143,6 +143,16 @@ pub async fn carry(
     Ok(())
 }
 
+/// Whether the engine's connection ends with this answer: it does not say how long it is, as
+/// after `attach` without an upgrade.
+fn is_the_last(response: &Response<Incoming>) -> bool {
+    let status = response.status();
+    let is_empty = status.is_informational()
+        || matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
+    let says = |name| response.headers().contains_key(name);
+    !is_empty && !says(header::CONTENT_LENGTH) && !says(header::TRANSFER_ENCODING)
+}
+
 /// What to say where the engine did not answer, or not to the end.
 fn gone(error: hyper::Error) -> (StatusCode, String) {
     let why = if error.is_parse() {
@@ -187,6 +197,7 @@ impl Through {
         let asks = drives::asks(method, path);
         let asks = asks.filter(|holds| self.reads.translate || *holds == Holds::Container);
         let answers = drives::answers(method, path).filter(|_| self.reads.translate);
+        let has_body = request.method() != Method::HEAD;
         let ours = request
             .headers()
             .contains_key(header::UPGRADE)
@@ -228,6 +239,11 @@ impl Through {
                 }
             });
             *self.after.lock().expect("never poisoned") = Some(after);
+        }
+        if has_body && is_the_last(&response) {
+            // Or the client would ask the next on a connection that nobody is behind.
+            let close = HeaderValue::from_static("close");
+            response.headers_mut().insert(header::CONNECTION, close);
         }
         match answers.filter(|_| response.status().is_success()) {
             Some(holds) => {
@@ -515,6 +531,36 @@ mod tests {
         says(&mut engine, "9 bytes").await;
         drop(engine);
         assert_eq!(hears(&mut client, "").await, "9 bytes");
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_ends_the_connection_says_so() {
+        // As `attach` is answered to a client that asks for no upgrade.
+        let (mut client, mut engine) = between();
+        let ask = "POST /containers/web/attach?stdout=1&stream=1 HTTP/1.1\r\nHost: docker\r\n\r\n";
+        says(&mut client, ask).await;
+        hears(&mut engine, "\r\n\r\n").await;
+        says(&mut engine, "HTTP/1.1 200 OK\r\n\r\nout").await;
+        drop(engine);
+        let answer = hears(&mut client, "").await.to_lowercase();
+        assert!(answer.contains("connection: close\r\n"), "{answer}");
+        assert!(answer.contains("out"), "{answer}");
+
+        // After any other the client asks again, also after one that has nothing to say.
+        let (mut client, mut engine) = between();
+        for (method, answer) in [
+            ("GET", "200 OK\r\nContent-Length: 0"),
+            ("GET", "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0"),
+            ("POST", "204 No Content\r\nServer: Docker"),
+            ("HEAD", "200 OK\r\nServer: Docker"),
+        ] {
+            let ask = format!("{method} /_ping HTTP/1.1\r\nHost: docker\r\n\r\n");
+            says(&mut client, &ask).await;
+            hears(&mut engine, "\r\n\r\n").await;
+            says(&mut engine, &format!("HTTP/1.1 {answer}\r\n\r\n")).await;
+            let heard = hears(&mut client, "\r\n\r\n").await.to_lowercase();
+            assert!(!heard.contains("connection: close"), "{heard}");
+        }
     }
 
     #[tokio::test]
