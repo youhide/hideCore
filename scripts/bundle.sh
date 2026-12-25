@@ -26,7 +26,7 @@ done
 flags=()
 [[ $profile == release ]] && flags=(--release)
 cargo build "${flags[@]}" -p hidecore-cli -p hidecore-daemon -p hidecore-ui -p hidecore-computer \
-    --manifest-path "$root/Cargo.toml"
+    -p hidecore-screen --manifest-path "$root/Cargo.toml"
 
 target=${CARGO_TARGET_DIR:-$root/target}/$profile
 arch=$(uname -m | sed 's/arm64/aarch64/')
@@ -46,7 +46,8 @@ done
 add_guest "$app" "$arch" "$guest"
 "$here/fetch-docker-cli.sh" "$arch" "$app/Contents/Resources/docker"
 id=io.github.youhide.hidecore
-sed -i '' "s/<string>$id/<string>$id.dev/" "$app/Contents/Info.plist" \
-    "$app/Contents/Helpers/$app_computer/Contents/Info.plist"
+app_plists "$app" | while IFS= read -r plist; do
+    sed -i '' "s/<string>$id/<string>$id.dev/" "$plist"
+done
 sign_app "$app" --sign -
 echo "$app"
