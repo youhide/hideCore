@@ -34,6 +34,7 @@ mirror=https://dl-cdn.alpinelinux.org/alpine/v$ALPINE
 # `git@…`), which it fetches with the system's git. QEMU runs the other
 # architecture's images (ADR 0014): static, with its binfmt rule. GNU's tar
 # copies volumes (ADR 0044): busybox's knows no attributes and no holes.
+# `kubectl port-forward` goes through socat, which cri-dockerd runs (ADR 0038).
 case $alpine_arch in
   x86_64) foreign=qemu-aarch64 ;;
   aarch64) foreign=qemu-x86_64 ;;
@@ -43,7 +44,7 @@ apk.static --quiet --root "$root" --arch "$alpine_arch" --initdb --no-cache --no
   --repository "$mirror/main" --repository "$mirror/community" \
   add alpine-baselayout busybox busybox-binsh ca-certificates-bundle e2fsprogs git iproute2-minimal \
   iptables musl \
-  openssh-client-default tar "$foreign"
+  openssh-client-default socat tar "$foreign"
 cp -r "/usr/share/apk/keys/$alpine_arch/." "$root/etc/apk/keys/"
 # busybox's applets, from the list its package ships.
 while read -r applet; do

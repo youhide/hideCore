@@ -3,14 +3,14 @@
 # to be run at each new k3s (`VERSION` in crates/hidecore-core/src/kubernetes.rs). hideCore
 # has to run with Kubernetes on. The check turns it off and on again, so not on a cluster
 # that somebody works in. What it makes it removes.
-# Needs docker, hidecore and kubectl.
+# Needs docker, hidecore, kubectl and curl.
 # Usage: scripts/check-kubernetes.sh
 set -eu
 registry=${REGISTRY:-public.ecr.aws/docker/library}
 small=$registry/alpine:3
 export DOCKER_CONTEXT=hidecore
 unset DOCKER_HOST
-for tool in docker hidecore kubectl; do
+for tool in docker hidecore kubectl curl; do
   command -v "$tool" >/dev/null || { echo "it needs $tool" >&2; exit 2; }
 done
 
@@ -20,12 +20,15 @@ broke() { echo "FAILED  $1"; failed=1; }
 is() { if [ "$2" = "$3" ]; then passed "$1"; else broke "$1: $2, not $3"; fi; }
 
 name=hidecore-check-$$
+forward=$(mktemp)
 k() { kubectl --context hidecore "$@"; }
 in_ours() { k --namespace "$name" "$@"; }
 clean() {
   k delete namespace "$name" --wait=false >/dev/null 2>&1 || true
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker rmi -f "$name" >/dev/null 2>&1 || true
+  kill "${forwards:-}" 2>/dev/null || true
+  rm -f "$forward"
 }
 trap clean EXIT
 trap 'exit 1' INT TERM
@@ -98,6 +101,16 @@ for try in $(seq 20); do
   sleep 2
 done
 is "a service answers by its name" "$answer" hello
+# On this computer it answers through kubectl, which takes `socat` in the engine.
+in_ours port-forward service/server :80 >"$forward" 2>&1 & forwards=$!
+for try in $(seq 20); do
+  port=$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\) .*/\1/p' "$forward")
+  [ -z "$port" ] || break
+  sleep 0.5
+done
+is "and on this computer through kubectl port-forward" \
+  "$(curl -s -m 10 "http://127.0.0.1:$port" || cat "$forward")" hello
+kill "$forwards" 2>/dev/null || true
 in_ours apply -f - >/dev/null <<'IN'
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
