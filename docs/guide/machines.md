@@ -86,7 +86,8 @@ From then on:
 ssh ubuntu.hidecore
 ```
 
-In the app, **Copy ssh Command** in a machine's menu has that ready to paste. The first time it asks whether to
+In the app, **Copy ssh Command** in a machine's menu has that ready to paste, and so has the button beside it in
+the machine's details. The first time it asks whether to
 add the line.
 
 There is no port to open and no key to make. `scp`, `git` and other programs that use `ssh` reach it by the
@@ -128,7 +129,8 @@ A machine is as separate as a container is, and not as a computer of its own.
 ## Reach what runs in it
 
 A server in a machine answers on your computer's `localhost`, on the same port, unless something else has
-that port. Its pages also have a name: `http://ubuntu.hidecore.localhost`.
+that port. Its pages also have a name: `http://ubuntu.hidecore.localhost`. In the app, **Open in the Browser** in
+the machine's menu has them.
 
 On Windows, `ping` of the internet gets no answer from a machine. Everything over TCP and UDP works: to see whether it is
 online, use `curl` or `wget`.
