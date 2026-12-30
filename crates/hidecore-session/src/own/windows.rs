@@ -313,8 +313,9 @@ mod tests {
 
     #[test]
     fn what_it_leaves_running_does_not_hold_it() {
-        // The other one has the same output, and says nothing for a while.
-        let script = "$i = New-Object Diagnostics.ProcessStartInfo ping, '-n 6 -w 1000 127.0.0.1'; \
+        // The other one has the same output, and goes on for a minute. A busy computer may need
+        // many seconds to start PowerShell.
+        let script = "$i = New-Object Diagnostics.ProcessStartInfo ping, '-n 60 -w 1000 127.0.0.1'; \
                       $i.UseShellExecute = $false; $p = [Diagnostics.Process]::Start($i); \
                       Start-Sleep 1; \"PID $($p.Id).\"";
         let begin = Instant::now();
@@ -322,7 +323,7 @@ mod tests {
         let (output, _, code) = all_of(&mut stream);
         assert_eq!(code, 0);
         assert!(
-            begin.elapsed() < Duration::from_secs(5),
+            begin.elapsed() < Duration::from_secs(40),
             "{:?}",
             begin.elapsed()
         );
@@ -331,6 +332,9 @@ mod tests {
         let filter = format!("PID eq {pid}");
         let list = Command::new(system("tasklist.exe"))
             .args(["/FI", &filter])
+            .output();
+        let _ = Command::new(system("taskkill.exe"))
+            .args(["/F", "/PID", pid])
             .output();
         let list = String::from_utf8_lossy(&list.unwrap().stdout).into_owned();
         assert!(list.contains(pid), "it was ended: {list}");
