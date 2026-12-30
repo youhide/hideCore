@@ -13,6 +13,11 @@ pub const PLACE: &str = "/run/hidecore/windows";
 /// What the socket is called in there.
 pub const SOCKET: &str = "wayland-0";
 
+/// The folder in there for X11 programs, which they know as `/tmp/.X11-unix`, and the socket of the
+/// screen `:0`.
+pub const X11: &str = "x11";
+pub const X11_SOCKET: &str = "X0";
+
 /// Whom a socket is for. Each has one of its own, by which the desktop knows them.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum For {
