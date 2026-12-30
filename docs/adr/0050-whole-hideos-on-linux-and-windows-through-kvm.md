@@ -31,10 +31,37 @@ on the Mac does, starts QEMU with KVM, and ends with it. The machine gets what i
 disks, network, graphics, sound, console and the port `os.hide.Install1`, a USB keyboard and pointer. So hideOS
 needs no other image, and its installer works without a change.
 
+Three things make the installer and the desktop work as on a Mac, and each was found by trying
+([what was seen](../spikes/m10-hideos-qemu.md)):
+
+- **The disk has the first place in the order that the firmware starts from, and the installer the second.** OVMF
+  starts from nothing that has no place once anything has one.
+- **A restart in hideOS is a restart.** QEMU says on its monitor whether the system inside turned itself off or
+  began anew. Only the first ends the program.
+- **The network is `passt`,** which hideCore already brings for containers under its other name, `pasta`. QEMU's own
+  would let the system inside reach what listens only on this computer's 127.0.0.1, by the address 10.0.2.2. On a Mac
+  it cannot, and what listens there relies on it. passt is told to give no address for that, and a test asks for
+  each that there could be. In hideCore's box on Windows it is the same program, and 127.0.0.1 is the box's.
+
+What listens on **all** of this computer's addresses is reached from inside at those that hideOS does not have
+itself, as it is from any other computer in the same network. passt gives hideOS the computer's own main
+address, so under that one it finds itself. How the Mac's NAT does this was not looked at.
+
+QEMU is born with the other ends of the sockets that it is spoken to on: its monitor, the network and the
+installer's port. They have no name, so nobody else can open them. It may not start programs or gain rights
+(`-sandbox`), and the kernel ends it if `hidecore-computer` ends in any way.
+
+**An update of hideCore does not turn a computer off,** as on a Mac. With systemd the program is a service of its own,
+`hidecore-computer-NAME`, that is gone once it has ended. At the end of the session systemd tells it, it presses the
+power button, and the system inside has 90 seconds. With oxinit it runs in a cgroup beside hideCore's, and
+nobody tells it yet that the session ends.
+
 QEMU is started as a separate program and is not linked with ours. ADR 0042 refused it for Macs, where it would have been
 a second one beside the framework's. Here there is no first.
 
 - **On Linux it is the distribution's own** QEMU and firmware (OVMF), which the distribution keeps safe. The
+  firmware is found by the descriptions that distributions install for it, as other programs do. A QEMU before 8.2
+  has no virtio sound, and gives the machine another sound card. The
   packages recommend it. Without it, *New Machine* says which package is missing, as hideCore does with other
   things that need a password.
 - **On Windows it is in hideCore's distribution,** fetched when the first hideOS is made and not before: who has no
@@ -66,7 +93,11 @@ Each can end it or change it:
 4. **Memory on Windows**: WSL has half of the computer's at the most as installed, and Docker is in there too.
 
 If 2 is too slow, Windows gets QEMU as a Windows program, with Windows' own hypervisor. That needs a Windows feature
-turned on and a restart, and a second build to keep, which is why it is not the first choice.
+turned on and a restart, and a second build to keep, which is why it is not the first choice. There is no passt for
+Windows either, so the way to 127.0.0.1 would have to be closed by other means.
+
+Of 1, all but KVM was seen by emulation, with QEMU 8.2.2: the installation, the login, the desktop, turning off and
+restarting. How fast it is was not.
 
 ## Alternatives considered
 
@@ -74,6 +105,8 @@ turned on and a restart, and a second build to keep, which is why it is not the 
 - **crosvm.** In Rust, with graphics, and safer by its design. Hardly any distribution has it, so hideCore would build
   and mend it itself, for one kind of machine.
 - **libvirt.** One more service, with rules of its own about users and networks, to start one program.
+- **QEMU's own network** (`-netdev user`). Nothing more to bring, but it has the hole above, and no switch for it alone:
+  `restrict=on` takes the Internet as well.
 - **Hyper-V** on Windows. Not in every edition, asks for an administrator, and nothing of it could be used on Linux.
 - **The light kind with a desktop in a window**, once Linux programs have windows everywhere
   ([ADR 0040](0040-linux-programs-have-windows-of-the-computer-s.md)). Cheaper in memory, and worth trying later. It is not
