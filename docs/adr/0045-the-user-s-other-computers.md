@@ -121,7 +121,8 @@ Its own user chooses, for each, on the computer that is used:
 - **The gate for builds is a list of what is let through,** and all else is refused, also what a later Docker adds.
   hideCore has such a gate already, for the socket that only watches.
 - A build gets no privileges over there and no network of the host's, whatever it asks for.
-- **It is limited** in processors, memory and disk, so that nobody's build stops the computer of another.
+- **It is limited** in processors, memory and disk, so that nobody's build stops the computer of another. Processors and
+  memory are for all paired computers together, the disk is for each.
 - **A build reaches the Internet, and nothing of that computer, its containers, machines and cluster, nor of private
   networks.** That computer's user can open the private networks for one pair, below a sentence that says why one would: a
   company's own registry or package server. The computer itself, its containers, machines and cluster stay closed then too.
@@ -132,8 +133,9 @@ Its own user chooses, for each, on the computer that is used:
 
 Who sends a build trusts the computer that does it:
 
-- **It sees the project's files, the secrets given to the build and the logins of registries that it needs.** The app
-  says so where a computer is chosen for builds.
+- **It sees the project's files, the secrets given to the build and the logins of registries that the user has in Docker.**
+  It gets those that it asks for, not only those that the build needs: `docker buildx` answers for any registry. The app says so
+  where a computer is chosen for builds.
 - **The image that comes back is that computer's word.** So a build goes only where the user chose. If that computer is
   away it runs here. It never goes to another.
 - Its answers have limits, as in ADR 0039: no list or line without an end, and nothing that it says is opened or run.
@@ -242,7 +244,7 @@ in a registry. It speaks gRPC and nothing of Docker's API, so one connection of 
   that is built from another. Ctrl-C ended the `RUN` over there, and so did a lost connection.
 - **Both entitlements are refused** as it comes, `network.host` and `security.insecure`, also when the sender allows them.
   What a `RUN` has are Docker's usual capabilities and a seccomp filter.
-- **It needs a list too.** The connection offers the store of contents, the history and pruning here as well. These calls were
+- **It needs a list too** ([as built](#its-list)). The connection offers the store of contents, the history and pruning here as well. These calls were
   enough for all of the above, and the rest was refused: `Solve`, `Status`, `Session`, `Info` and `ListWorkers` of
   `moby.buildkit.v1.Control`, and `Ping`, `Return`, `Solve` and `Evaluate` of `LLBBridge`. Others of `LLBBridge` that a Dockerfile's program may
   ask for (`ResolveSourceMeta`, `ResolveImageConfig`, `ReadFile`) did not come up. `NewContainer` and `ExecProcess` are for a
@@ -296,12 +298,35 @@ Tried on 2026-12-30 on Debian 13, with BuildKit 0.35.2 as a program in a Linux m
   stays off. The guide says what is downloaded, and its licenses. `runc` and `git` are the engine's.
 - **Its disk is limited by looking.** A user without rights can give a folder on Linux no limit: quotas, and a disk in a file, want root. So
   the engine looks at two things while a builder runs, and stops it: how much is free on the disk, a few times in a second, which costs
-  nothing, and how much the builder's folder has, less often. The first is what keeps the computer going, whoever fills the disk. It is
-  done the same way on all three systems. What a build writes between two looks is over the limit.
+  nothing, and how much the builder's folder has, less often: when the disk lost as much as the builder may still have, and once
+  a minute, since what somebody else deletes at the same moment hides what a build writes. The first is what keeps the computer
+  going, whoever fills the disk. It is done the same way on all three systems. What a build writes between two looks is over the limit.
+- **Over its limit, a builder ends and begins again empty.** BuildKit keeps its cache below seven tenths of the limit by
+  itself, so what goes beyond is mostly the build that runs. The other computer reads why in the build's own output.
+- **It is there only while it is needed.** It starts with the first connection, in about two seconds, and ends five minutes after the last. It
+  has 16,384 processes at most.
+- **What the engine opens in the builder's folder it does not trust.** Root in there can put anything in the place of BuildKit's socket, also
+  a link to Docker's own. So the engine connects to the very file that it looked at, and only if that is a socket.
 - **It is not on the machines' bridge.** What goes between two on one bridge passes no rule of the engine's network. It has a
   line of its own to the engine.
 
+### Its list
+
+The engine takes the builder's connection apart, up to the calls, and passes on those of its list. All else gets the answer that gRPC has for a
+call that is not there, with a sentence, and BuildKit does not hear of it.
+
+- `Info`, `ListWorkers`, `Session`, `Solve` and `Status` of `moby.buildkit.v1.Control`.
+- `Evaluate`, `Inputs`, `Ping`, `ReadDir`, `ReadFile`, `ResolveImageConfig`, `ResolveSourceMeta`, `Return`, `Solve`, `StatFile`
+  and `Warn` of `LLBBridge`, with which the program that reads a Dockerfile asks for more. buildx itself asks for `StatFile` when it
+  builds from a git address.
+
+Tried with buildx 0.39.1 on Debian 13: secrets, the ssh agent, cache mounts, a cache as output and as input, `linux/arm64` on x86_64, images, folders and
+archives as output, and Compose. Refused were `docker buildx du`, `prune` and `history`, both entitlements and devices.
+
 ### Its network
+
+Each builder has a network of its own, and between it and the engine's another one, in which nothing runs. The rules are in that one, and a second
+time, shorter, where it meets the engine: from there only what the first one passed goes on, and only to the outside.
 
 The rules stand outside of the builder's box, where nothing in it can change them, and go by the address that is
 called in the end. Tried with the builder in a network of its own on Linux:
@@ -338,9 +363,10 @@ name of the context.** buildx then takes that one. It has to be made before the 
 - **Builds without a context** go to the computer that is chosen in Settings, by the same default for hideCore's own address and
   context. What the user had chosen before is put back when that ends.
 - **If the other computer is away, the build runs here,** through the same builder: hideCore passes the connection on to
-  the user's own Docker (`/grpc`). A build with a secret and one of Compose's worked that way. The app says it. A line in the build's own
-  output is better, since the app may be closed: hideCore passes on what BuildKit says of its steps, and can add one of its own. To be tried
-  with the list of calls, which stands at the same place.
+  the user's own Docker (`/grpc`). A build with a secret and one of Compose's worked that way. The app says it, and so does the build's own
+  output, since the app may be closed: `[hideCore] pc does not answer: building on this computer` is its first step. hideCore puts one
+  message of its own before BuildKit's in the answer to `Status`, with a step's name and time and nothing else, and leaves
+  BuildKit's as they are. Tried with buildx in its plain, terminal, `rawjson` and quiet output, with Compose, and with a build that fails.
 - **`DOCKER_BUILDKIT=0`** is the old builder. It never goes there, and the list refuses it.
 
 Without a builder at the other end of the socket buildx waited 20 seconds before it gave up. So hideCore has to know sooner.
