@@ -7,6 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use hidecore_core::boxed::{self, DOOR, Spec};
@@ -23,7 +24,7 @@ use hidecore_platform::ipc::BlockingStream;
 use rustix::process::{Resource, getgid, getrlimit, getuid};
 
 use crate::desktop;
-use crate::engine::{Backend, Machine};
+use crate::engine::{Backend, Machine, stopping};
 
 /// What a machine is called in the log.
 pub const HOST: &str = "engine";
@@ -281,7 +282,7 @@ impl Backend for Host {
         }
     }
 
-    fn boot(&self, _: &crate::engine::Waits) -> io::Result<Box> {
+    fn boot(&self, _: &crate::engine::Waits, ends: &AtomicBool) -> io::Result<Box> {
         self.unpack()?;
         let place = self.place();
         place.clear()?;
@@ -328,9 +329,16 @@ impl Backend for Host {
                 said.end();
                 return Err(io::Error::other(boxed::why(&self.console)));
             }
-            if Instant::now() >= deadline {
+            let gives_up = if ends.load(Ordering::SeqCst) {
+                Some(stopping())
+            } else if Instant::now() >= deadline {
+                Some(io::Error::other("the box did not start in time"))
+            } else {
+                None
+            };
+            if let Some(why) = gives_up {
                 machine.kill()?;
-                return Err(io::Error::other("the box did not start in time"));
+                return Err(why);
             }
             std::thread::sleep(Duration::from_millis(2));
         }

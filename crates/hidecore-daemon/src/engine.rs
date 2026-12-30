@@ -45,8 +45,8 @@ pub trait Backend: Send + Sync + 'static {
     type Machine: Machine;
 
     /// Creates and starts a machine; returns once it runs. Blocking. Whoever waits for it finds
-    /// in `waits` what that takes long for.
-    fn boot(&self, waits: &Waits) -> io::Result<Self::Machine>;
+    /// in `waits` what that takes long for. It is given up soon after `ends` is set.
+    fn boot(&self, waits: &Waits, ends: &AtomicBool) -> io::Result<Self::Machine>;
 
     /// Leaves its place as it was. Nothing runs in it any more, nor will.
     fn leave(&self) -> io::Result<()> {
@@ -490,7 +490,7 @@ impl<B: Backend> Engine<B> {
     async fn boot_machine(&self) -> io::Result<(Arc<B::Machine>, Agent)> {
         // The backend is borrowed, not moved: boot it on this task's thread
         // through block_in_place, which the multi-threaded runtime allows.
-        let booted = tokio::task::block_in_place(|| self.backend.boot(&self.waits));
+        let booted = tokio::task::block_in_place(|| self.backend.boot(&self.waits, &self.ends));
         self.waits.send_replace(None);
         let machine = Arc::new(booted?);
         let mut last = None;
@@ -520,7 +520,7 @@ impl<B: Backend> Engine<B> {
         while Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(200)).await;
             if self.ends.load(Ordering::SeqCst) {
-                return io::Error::other("hideCore is stopping");
+                return stopping();
             }
             let machine = machine.clone();
             if let Ok(Some(why)) = blocking(move || Ok(machine.broke())).await {
@@ -1183,6 +1183,11 @@ async fn set_clock<M: Machine>(machine: &Arc<M>) -> io::Result<()> {
     }
 }
 
+/// Why a start is given up at the daemon's end.
+pub fn stopping() -> io::Error {
+    io::Error::other("hideCore is stopping")
+}
+
 /// The agent of a machine that starts, once it answers. Until then `last` is why it does not.
 async fn greet<M: Machine>(machine: &Arc<M>, last: &mut Option<io::Error>) -> io::Result<Agent> {
     loop {
@@ -1234,6 +1239,8 @@ pub(crate) mod tests {
         pub cluster: Arc<FakeCluster>,
         /// Its machines never answer, as after a kernel panic, and say this of it.
         pub broken: std::sync::Mutex<Option<Option<String>>>,
+        /// Its machines do not even get as far as running.
+        pub hangs: AtomicBool,
     }
 
     /// Where the API of its cluster is, and who may ask it.
@@ -1253,7 +1260,13 @@ pub(crate) mod tests {
     impl Backend for Arc<FakeBackend> {
         type Machine = FakeMachine;
 
-        fn boot(&self, _: &Waits) -> io::Result<FakeMachine> {
+        fn boot(&self, _: &Waits, ends: &AtomicBool) -> io::Result<FakeMachine> {
+            while self.hangs.load(Ordering::SeqCst) {
+                if ends.load(Ordering::SeqCst) {
+                    return Err(stopping());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
             self.boots.fetch_add(1, Ordering::SeqCst);
             Ok(FakeMachine {
                 machines: self.machines.clone(),
@@ -1520,20 +1533,25 @@ pub(crate) mod tests {
         );
         assert_eq!(engine.status().state, EngineState::Stopped);
 
-        // One that says nothing of it does not hold the end of the daemon up.
+        // One that says nothing of it does not hold the end of the daemon up, nor does one that
+        // does not even run.
         *backend.broken.lock().unwrap() = Some(None);
-        let starts = tokio::spawn({
-            let engine = engine.clone();
-            async move { engine.connect(STREAM_PORT).await.map(|_| ()) }
-        });
-        let mut state = engine.state();
-        let starting = state
-            .wait_for(|state| *state == EngineState::Starting)
-            .await;
-        drop(starting.unwrap());
-        let ended = tokio::time::timeout(soon, engine.end()).await;
-        ended.expect("at once").unwrap();
-        assert!(starts.await.unwrap().is_err());
+        for hangs in [false, true] {
+            backend.hangs.store(hangs, Ordering::SeqCst);
+            let engine = Engine::new(backend.clone());
+            let starts = tokio::spawn({
+                let engine = engine.clone();
+                async move { engine.connect(STREAM_PORT).await.map(|_| ()) }
+            });
+            let mut state = engine.state();
+            let starting = state
+                .wait_for(|state| *state == EngineState::Starting)
+                .await;
+            drop(starting.unwrap());
+            let ended = tokio::time::timeout(soon, engine.end()).await;
+            ended.expect("at once").unwrap();
+            assert!(starts.await.unwrap().is_err());
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

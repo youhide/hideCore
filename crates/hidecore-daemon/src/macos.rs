@@ -4,6 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use hidecore_client::config::whole_mib;
@@ -193,7 +194,7 @@ impl Backend for Host {
         })
     }
 
-    fn boot(&self, _: &crate::engine::Waits) -> io::Result<VzMachine> {
+    fn boot(&self, _: &crate::engine::Waits, _: &AtomicBool) -> io::Result<VzMachine> {
         let begin = std::time::Instant::now();
         let vm = Vm::new(&self.spec).map_err(io::Error::other)?;
         let configured = begin.elapsed();

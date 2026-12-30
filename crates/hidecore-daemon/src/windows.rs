@@ -7,6 +7,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use hidecore_core::config::Config;
@@ -109,14 +110,14 @@ impl Backend for Host {
         Some(self)
     }
 
-    fn boot(&self, waits: &Waits) -> io::Result<Held> {
+    fn boot(&self, waits: &Waits, ends: &AtomicBool) -> io::Result<Held> {
         let mut tell = |why: String| {
             log!("{why}");
             waits.send_replace(Some(why));
         };
         let held = self
             .distribution
-            .start(&self.start, &self.console, &mut tell)?;
+            .start(&self.start, &self.console, &mut tell, ends)?;
         *self.kvm.lock().expect("never poisoned") = Some(held.kvm());
         Ok(held)
     }

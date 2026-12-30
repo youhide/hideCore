@@ -724,7 +724,7 @@ async fn send(mut client: TcpStream, page: &Page, only_head: bool) -> io::Result
 pub(crate) mod tests {
     use std::io::{Read, Write};
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use hidecore_core::guest::{
         AGENT_PORT, AgentMessage, GUEST_PROTOCOL_VERSION, HostMessage, Protocol, PublishedPort,
@@ -911,7 +911,7 @@ pub(crate) mod tests {
     impl Backend for FakeBackend {
         type Machine = FakeMachine;
 
-        fn boot(&self, _: &crate::engine::Waits) -> io::Result<FakeMachine> {
+        fn boot(&self, _: &crate::engine::Waits, _: &AtomicBool) -> io::Result<FakeMachine> {
             self.guest.boots.fetch_add(1, Ordering::SeqCst);
             Ok(FakeMachine {
                 guest: self.guest.clone(),
