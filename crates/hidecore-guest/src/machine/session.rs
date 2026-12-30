@@ -130,9 +130,7 @@ impl Machines {
         let mut desktop = Vec::new();
         if windows.join(SOCKET).exists() {
             desktop.push(way_to_windows());
-            if !Path::new(GRAPHICS).exists() {
-                desktop.push(DRAWS_ITSELF.to_owned());
-            }
+            desktop.extend(drawing(&root));
         }
         if windows.join(X11).join(X11_SOCKET).exists() {
             match x11::link(&root, ids.outside(0)) {
@@ -242,8 +240,11 @@ fn way_to_windows() -> String {
 const GRAPHICS: &str = "/dev/dri";
 
 /// Without one, programs with GTK 4 have Mesa play one, and take much longer for a whole picture than
-/// if they draw by themselves (docs/spikes/linux-windows.md).
-const DRAWS_ITSELF: &str = "GSK_RENDERER=cairo";
+/// if they draw by themselves (docs/spikes/linux-windows.md). What the machine has counts, and
+/// not what the agent sees. Set before the user's profile, as [`BROWSER`].
+fn drawing(root: &Root) -> Option<String> {
+    (!root.is_folder(GRAPHICS)).then(|| "GSK_RENDERER=cairo".to_owned())
+}
 
 /// The same for those that know only X11, once [`x11::link`] was there.
 const X11_SCREEN: &str = "DISPLAY=:0";
@@ -455,6 +456,39 @@ mod tests {
                 assert_eq!(set, number < there);
             }
         }
+    }
+
+    #[test]
+    fn programs_draw_by_themselves_where_nothing_else_does() {
+        let machine = tempfile::tempdir().unwrap();
+        let root = Root::at(machine.path()).unwrap();
+        let desktop: Vec<_> = drawing(&root).into_iter().collect();
+        assert_eq!(desktop, ["GSK_RENDERER=cairo"]);
+        std::fs::create_dir_all(machine.path().join("dev/dri")).unwrap();
+        assert_eq!(drawing(&root), None);
+
+        let home = tempfile::tempdir().unwrap();
+        let user = User {
+            id: 1000,
+            group: 1000,
+            name: "ana",
+            home: home.path().to_str().unwrap(),
+            shell: "/bin/sh",
+        };
+        let program = ["sh", "-c", "echo $GSK_RENDERER"].map(str::to_owned);
+        let run = by_ourselves(&user, "/", None, &desktop, &program);
+        let said = || {
+            let output = std::process::Command::new(&run[0])
+                .args(&run[1..])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert_eq!(said(), "cairo\n");
+        std::fs::write(home.path().join(".profile"), "export GSK_RENDERER=ngl\n").unwrap();
+        assert_eq!(said(), "ngl\n");
     }
 
     #[test]
