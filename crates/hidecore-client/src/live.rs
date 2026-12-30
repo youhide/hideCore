@@ -5,7 +5,8 @@
 //! That socket never starts the VM, never resumes it and does not count as
 //! use, so an open window costs nothing: the VM idles as if nobody looked.
 //! Only what the user asks for ([`Action`]) goes through the Docker socket,
-//! which wakes the VM.
+//! which wakes the VM. The one exception: a frozen VM of which nothing is
+//! known yet is resumed once, to read what is in it.
 //!
 //! Everything arrives as whole [`Snapshot`]s. `changed` is called, on one of
 //! this module's threads, whenever there is a new one or a [`Logs`] grew.
@@ -236,6 +237,11 @@ pub struct All {
 }
 
 impl Snapshot {
+    /// Frozen before anybody here read what is in it.
+    fn is_unread(&self) -> bool {
+        self.engine == Some(EngineState::Frozen) && !self.loaded
+    }
+
     pub fn container(&self, id: &str) -> Option<&Container> {
         self.containers.iter().find(|container| container.id == id)
     }
@@ -1342,9 +1348,31 @@ impl Shared {
     fn follow_docker(&self) {
         let mut retry = RETRY.0;
         while self.wait(None, |snapshot| {
-            snapshot.engine == Some(EngineState::Running)
+            snapshot.engine == Some(EngineState::Running) || snapshot.is_unread()
         }) {
             let begun = Instant::now();
+            if self.state().snapshot.is_unread() {
+                let resumed = act(&self.sockets, Action::StartEngine);
+                if let Err(error) = &resumed {
+                    let problem = Some(error.to_string());
+                    self.update(|snapshot| {
+                        let new = snapshot.is_unread() && snapshot.problem != problem;
+                        if new {
+                            snapshot.problem = problem;
+                        }
+                        new
+                    });
+                }
+                // The daemon says by itself that it runs.
+                let limit = if resumed.is_ok() { RETRY.1 } else { retry };
+                if !self.wait(Some(limit), |snapshot| !snapshot.is_unread()) {
+                    return;
+                }
+                if resumed.is_err() {
+                    retry = (retry * 2).min(RETRY.1);
+                }
+                continue;
+            }
             let ended = self.docker_session();
             self.state().events = None;
             self.sockets.known.forget();

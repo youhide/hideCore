@@ -493,6 +493,23 @@ fn what_all_of_them_use() {
 
 #[test]
 #[ignore = "starts a Docker engine"]
+fn a_window_opened_while_the_engine_is_frozen_reads_it_once() {
+    let docker = Daemon::start(&[]);
+    docker.have(BUSYBOX);
+    let daemon = FakeDaemon::start(&docker, EngineState::Frozen);
+    let window = Window::open(&daemon);
+    let first = window.until("the lists", |now| now.loaded);
+    assert_eq!(first.images[0].tags, [BUSYBOX]);
+
+    // From then on it is left alone.
+    daemon.set(EngineState::Frozen);
+    window.until("the freeze", |now| now.engine == Some(EngineState::Frozen));
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!((daemon.uses(), daemon.state()), (0, EngineState::Frozen));
+}
+
+#[test]
+#[ignore = "starts a Docker engine"]
 fn builds_as_they_happen() {
     let docker = Daemon::start(&[]);
     docker.have(BUSYBOX);
