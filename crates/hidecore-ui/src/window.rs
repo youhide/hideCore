@@ -43,7 +43,7 @@ use crate::quit;
 use crate::remembered::Remembered;
 use crate::scroll_bar;
 use crate::services::Services;
-use crate::settings::{Settings, SettingsEvent};
+use crate::settings::{Part, Settings, SettingsEvent};
 use crate::shown;
 use crate::sidebar::Sidebar;
 use crate::store::{Store, WorkNews};
@@ -744,7 +744,11 @@ impl MainWindow {
                 });
             }
             About::Containers => self.select(Section::Containers, cx),
-            About::Disk => self.select(Section::Settings, cx),
+            About::Disk => {
+                self.select(Section::Settings, cx);
+                self.settings
+                    .update(cx, |settings, cx| settings.show_part(Part::Resources, cx));
+            }
             // As any with a list, it says there how the engine is.
             About::Engine => self.select(Section::Projects, cx),
             About::Work(kind) => {
@@ -1094,6 +1098,8 @@ impl MainWindow {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
+        let room = self.room(window);
+        self.settings.update(cx, |settings, _| settings.room = room);
         let (section, pane) = self.content(cx);
         let this = cx.weak_entity();
         let close = move |_: &mut Window, cx: &mut App| {

@@ -40,12 +40,14 @@ mod compact;
 mod computers;
 mod docker;
 mod kubernetes;
+mod parts;
 mod usb;
 
 use compact::Compact;
 use computers::Adding;
 use docker::Known;
 use kubernetes::Kubernetes;
+pub use parts::Part;
 
 const REVEAL: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
@@ -120,6 +122,9 @@ pub struct Settings {
     /// Those that a shell can open in.
     terminals: Vec<String>,
     filter: String,
+    part: Part,
+    /// How wide the settings are, as the window last had it.
+    pub room: f32,
     problem: Option<SharedString>,
     /// The folders of each project, to be typed.
     projects: BTreeMap<String, (Entity<TextField>, Subscription)>,
@@ -191,6 +196,8 @@ impl Settings {
             host: hidecore_platform::detect(),
             terminals: Vec::new(),
             filter: String::new(),
+            part: Part::default(),
+            room: 0.,
             problem: None,
             projects: BTreeMap::new(),
             known: None,
@@ -1227,7 +1234,7 @@ impl Settings {
         let sleep = self.row(
             SLEEP,
             "A machine without an open shell, anything a shell left running or a port it listens \
-             on stops after the time above. The next shell or ssh wakes it.",
+             on stops after the time that Resources has under Wait. The next shell or ssh wakes it.",
             None,
             control,
             cx,
@@ -1546,8 +1553,13 @@ fn path_text(path: String) -> Div {
         .child(path)
 }
 
-/// A title over its rows, in one card.
-fn group(title: &'static str, rows: Vec<Div>, colors: Colors) -> Option<AnyElement> {
+/// A title over its rows, in one card. Without the caption only a screen reader has it.
+fn group(
+    title: &'static str,
+    rows: Vec<Div>,
+    captioned: bool,
+    colors: Colors,
+) -> Option<AnyElement> {
     let last = rows.len().checked_sub(1)?;
     let rows = rows.into_iter().enumerate().map(|(index, row)| {
         row.when(index != last, |row| {
@@ -1559,7 +1571,7 @@ fn group(title: &'static str, rows: Vec<Div>, colors: Colors) -> Option<AnyEleme
             .flex()
             .flex_col()
             .gap_2()
-            .child(caption(title, colors))
+            .children(captioned.then(|| caption(title, colors)))
             .child(
                 div()
                     .id(title)
@@ -1589,38 +1601,42 @@ impl Render for Settings {
         let (notice, groups) = match self.config.clone() {
             None => (None, Vec::new()),
             Some(Ok(config)) => {
+                let mut app: Vec<_> = self.theme_row(&config, cx).into_iter().collect();
+                app.extend(self.login_row(&config, cx));
+                app.extend(self.menu_bar_row(&config, cx));
+                let mut network = self.domains(&config, cx);
+                network.extend(self.certificates_row(&config, cx));
+                let engine = if OWN_VM { "Linux VM" } else { "Engine" };
                 let groups = [
+                    (Part::General, "The app", app),
+                    (Part::General, "Shells", self.shells(&config, cx)),
+                    (Part::General, "Configuration file", self.file_row(cx)),
+                    (Part::General, "Help", self.help(cx)),
+                    (Part::Resources, engine, self.machine(&config, cx)),
+                    (Part::Resources, "When idle", self.idle(&config, cx)),
+                    (Part::Resources, "Serial ports", self.usb_rows(cx)),
+                    (Part::Docker, "Docker", self.docker(cx)),
+                    (Part::Network, "Network", network),
+                    (Part::Folders, "Shared folders", self.shares(&config, cx)),
                     (
-                        if OWN_VM { "Linux VM" } else { "Engine" },
-                        self.machine(&config, cx),
+                        Part::Folders,
+                        "Fast folders",
+                        self.hybrid(&config, window, cx),
                     ),
-                    ("Docker", self.docker(cx)),
-                    ("Kubernetes", self.kubernetes_rows(cx)),
-                    ("Serial ports", self.usb_rows(cx)),
-                    ("Other computers", self.computers(cx)),
-                    ("When idle", self.idle(&config, cx)),
-                    ("Network", {
-                        let mut rows = self.domains(&config, cx);
-                        rows.extend(self.certificates_row(&config, cx));
-                        rows
-                    }),
-                    ("Shells", self.shells(&config, cx)),
+                    (Part::Machines, "Linux machines", self.machines(&config, cx)),
                     (
-                        "The app",
-                        self.theme_row(&config, cx)
-                            .into_iter()
-                            .chain(self.login_row(&config, cx))
-                            .chain(self.menu_bar_row(&config, cx))
-                            .collect(),
+                        Part::Machines,
+                        "Windows of Linux programs",
+                        self.windows(&config, cx),
                     ),
-                    ("Notifications", self.notifications(&config, cx)),
-                    ("Updates", self.new_versions(&config, cx)),
-                    ("Shared folders", self.shares(&config, cx)),
-                    ("Linux machines", self.machines(&config, cx)),
-                    ("Windows of Linux programs", self.windows(&config, cx)),
-                    ("Fast folders", self.hybrid(&config, window, cx)),
-                    ("Configuration file", self.file_row(cx)),
-                    ("Help", self.help(cx)),
+                    (Part::Kubernetes, "Kubernetes", self.kubernetes_rows(cx)),
+                    (Part::Computers, "Other computers", self.computers(cx)),
+                    (
+                        Part::Notifications,
+                        "Notifications",
+                        self.notifications(&config, cx),
+                    ),
+                    (Part::Updates, "Updates", self.new_versions(&config, cx)),
                 ];
                 (
                     self.render_notice(&config, cx),
@@ -1644,17 +1660,37 @@ impl Render for Settings {
                 (
                     None,
                     vec![
-                        ("A mistake in the file", wrong),
-                        ("Configuration file", self.file_row(cx)),
+                        (Part::General, "A mistake in the file", wrong),
+                        (Part::General, "Configuration file", self.file_row(cx)),
                     ],
                 )
             }
         };
         let read = self.config.is_some();
+        // Nothing else can be set until the file is right.
+        let wrong = matches!(self.config, Some(Err(_)));
+        let searching = !self.filter.is_empty();
+        let has = |part: &Part| {
+            let mut groups = groups.iter();
+            groups.any(|(of, _, rows)| of == part && !rows.is_empty())
+        };
+        let there: Vec<_> = Part::ALL.into_iter().filter(has).collect();
+        // One that this system or this engine has not, or not any more.
+        if read && !searching && !wrong && !there.contains(&self.part) {
+            self.part = Part::default();
+        }
+        let part = self.part;
+        let parts = (read && !wrong).then(|| self.render_parts(&there, cx));
         let groups: Vec<_> = groups
             .into_iter()
-            .filter_map(|(title, rows)| group(title, rows, colors))
+            .filter(|(of, ..)| searching || wrong || *of == part)
+            .filter_map(|(_, title, rows)| {
+                // What is at the head of the page already.
+                let named = !searching && !wrong && title == part.title();
+                group(title, rows, !named, colors)
+            })
             .collect();
+        let head = (read && !searching && !wrong).then(|| part.render_head(colors));
         let empty = read && groups.is_empty();
         let list = div()
             .flex()
@@ -1663,6 +1699,7 @@ impl Render for Settings {
             .p_6()
             .max_w(px(900.))
             .children(self.render_problem(cx))
+            .children(head)
             .children(groups)
             .when(empty, |list| {
                 list.child(engine::message(
@@ -1672,12 +1709,19 @@ impl Render for Settings {
                 ))
             });
         let list = scroll_bar::page("settings", "Settings", list).with(&self.scroll);
-        div()
-            .size_full()
+        let page = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .flex()
             .flex_col()
             .child(list)
-            .children(notice)
+            .children(notice);
+        div()
+            .size_full()
+            .flex()
+            .children(parts)
+            .child(page)
             .into_any_element()
     }
 }
@@ -1699,6 +1743,16 @@ mod tests {
             assert_eq!(has_an_item(&of(wanted), Some(!wanted)), wanted);
             assert_eq!(has_an_item(&wrong, Some(wanted)), wanted);
         }
+    }
+
+    #[test]
+    fn each_part_has_a_name_of_its_own() {
+        let mut titles: Vec<_> = Part::ALL.iter().map(|part| part.title()).collect();
+        // The engine's messages send people there.
+        assert!(titles.contains(&"Shared folders"));
+        titles.sort_unstable();
+        titles.dedup();
+        assert_eq!(titles.len(), Part::ALL.len());
     }
 
     #[test]
