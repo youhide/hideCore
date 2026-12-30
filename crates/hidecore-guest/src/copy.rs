@@ -10,10 +10,10 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 
 use rustix::fs::{
-    AtFlags, CWD, Dir, FileType, Gid, Mode, OFlags, SeekFrom as To, Stat, Timespec, Timestamps,
-    Uid, XattrFlags, chownat, fchmod, fchown, fgetxattr, flistxattr, fsetxattr, futimens,
-    ioctl_ficlone, linkat, mkdirat, mknodat, open, openat, readlinkat, seek, statat, symlinkat,
-    utimensat,
+    AtFlags, CWD, Dir, FileType, Gid, IFlags, Mode, OFlags, SeekFrom as To, Stat, Timespec,
+    Timestamps, Uid, XattrFlags, chownat, fchmod, fchown, fgetxattr, flistxattr, fsetxattr,
+    futimens, ioctl_ficlone, ioctl_getflags, ioctl_setflags, linkat, mkdirat, mknodat, open,
+    openat, readlinkat, seek, statat, symlinkat, utimensat,
 };
 use rustix::io::Errno;
 
@@ -208,6 +208,8 @@ fn one(from: &OwnedFd, to: &OwnedFd, name: &CStr, copying: &mut Copying<'_>) -> 
             let source = openat(from, name, folder, Mode::empty())?;
             mkdirat(to, name, Mode::from_raw_mode(0o700))?;
             let copy = openat(to, name, folder, Mode::empty())?;
+            // What is made in it later is as in the original. No disk but Btrfs knows of it.
+            let _ = overwritten_as(&source, &copy);
             contents(&source, &copy, copying)?;
             // Last, since what goes into it changes its time.
             dress(&source, &copy, &stat, copying.whose)?;
@@ -240,7 +242,7 @@ fn content(
     copying: &Copying<'_>,
 ) -> io::Result<(OwnedFd, OwnedFd)> {
     let all = Amount::of(stat);
-    if stat.st_size == 0 || ioctl_ficlone(&to, &from).is_ok() {
+    if stat.st_size == 0 || clone(&from, &to).is_ok() {
         (copying.count)(all);
         return Ok((from, to));
     }
@@ -282,6 +284,27 @@ fn content(
         bytes: all.bytes - told,
     });
     Ok((reader.into(), writer.into()))
+}
+
+/// Has the empty file `to` have the same blocks as `from`.
+fn clone(from: &OwnedFd, to: &OwnedFd) -> rustix::io::Result<()> {
+    match ioctl_ficlone(to, from) {
+        // Btrfs shares blocks only between files that it overwrites in the same way.
+        Err(Errno::INVAL) if overwritten_as(from, to)? => ioctl_ficlone(to, from),
+        cloned => cloned,
+    }
+}
+
+/// Has the disk write over the blocks of `to` in place if it does so with those of `from`, and
+/// not if not: `chattr +C`. Whether that is a change.
+fn overwritten_as(from: &OwnedFd, to: &OwnedFd) -> rustix::io::Result<bool> {
+    let in_place = ioctl_getflags(from)? & IFlags::NOCOW;
+    let now = ioctl_getflags(to)?;
+    if now & IFlags::NOCOW == in_place {
+        return Ok(false);
+    }
+    ioctl_setflags(to, (now - IFlags::NOCOW) | in_place)?;
+    Ok(true)
 }
 
 /// Gives a copy that is open what the original has besides its content.
@@ -472,6 +495,60 @@ mod tests {
         assert!(same("sparse") && same("large") && same("empty"));
         let gone = fs::symlink_metadata(to.join("gone")).unwrap();
         assert_eq!((gone.mode() & 0o170_000, gone.rdev()), (0o020_000, 0));
+    }
+
+    /// `TMPDIR` has to be on a Btrfs, or there is nothing to see: `chattr +C` is of that alone.
+    #[test]
+    fn files_that_are_overwritten_in_place_are_cloned_too() {
+        let place = tempfile::tempdir().unwrap();
+        let from = place.path().join("from");
+        for folder in ["in-place", "other"] {
+            fs::create_dir_all(from.join(folder)).unwrap();
+        }
+        let is_in_place = |path: &Path| {
+            let file = File::open(path).unwrap();
+            ioctl_getflags(&file).is_ok_and(|flags| flags.contains(IFlags::NOCOW))
+        };
+        let folder = File::open(from.join("in-place")).unwrap();
+        if ioctl_setflags(&folder, IFlags::NOCOW).is_err() {
+            return;
+        }
+        fs::write(from.join("in-place/one"), vec![1; 5 << 20]).unwrap();
+        fs::write(from.join("other/one"), vec![2; 5 << 20]).unwrap();
+        // One of each that is not as its folder is.
+        for (path, flags) in [
+            ("other/two", IFlags::NOCOW),
+            ("in-place/two", IFlags::empty()),
+        ] {
+            let file = File::create(from.join(path)).unwrap();
+            ioctl_setflags(&file, flags).unwrap();
+            fs::write(from.join(path), vec![3; 5 << 20]).unwrap();
+        }
+        rustix::fs::sync();
+
+        let to = place.path().join("to");
+        let before = rustix::fs::statvfs(place.path()).unwrap().f_bfree;
+        let source = super::folder(&from).unwrap();
+        tree(source.as_fd(), &to, &|id| id, &|| false).unwrap();
+        rustix::fs::sync();
+        let after = rustix::fs::statvfs(place.path()).unwrap();
+        let takes = (before - after.f_bfree) * after.f_frsize;
+        assert!(takes < 5 << 20, "{takes} bytes");
+        for path in [
+            "in-place",
+            "in-place/one",
+            "in-place/two",
+            "other",
+            "other/one",
+            "other/two",
+        ] {
+            assert_eq!(
+                is_in_place(&from.join(path)),
+                is_in_place(&to.join(path)),
+                "{path}"
+            );
+        }
+        assert_eq!(fs::read(to.join("in-place/two")).unwrap(), vec![3; 5 << 20]);
     }
 
     #[test]
