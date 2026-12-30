@@ -43,9 +43,10 @@ use smithay::wayland::shell::xdg::{
     XdgShellState, XdgToplevelSurfaceData,
 };
 use smithay::wayland::tablet_manager::TabletSeatHandler;
+use smithay::wayland::viewporter::ViewporterState;
 use smithay::{
     delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_output,
-    delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell,
 };
 
 use crate::clipboard::{Clipboard, Offer};
@@ -135,6 +136,7 @@ impl App {
         let _ = OutputManagerState::new_with_xdg_output::<Self>(display);
         let _ = XdgDecorationState::new::<Self>(display);
         let _ = CursorShapeManagerState::new::<Self>(display);
+        let _ = ViewporterState::new::<Self>(display);
         let can = [
             WmCapabilities::Fullscreen,
             WmCapabilities::Maximize,
@@ -473,11 +475,11 @@ fn picture_of(surface: &WlSurface) -> Option<(Cursor, Vec<u8>)> {
         let stride = width as usize * PIXEL;
         let part = picture::pack(&drawn.pixels, stride, [0, 0, width, height], &mut bytes);
         let (x, y) = hotspot.map_or((0, 0), Into::into);
-        let points = |at: i32, most: u32| short(at.saturating_mul(drawn.scale)).min(most - 1);
+        let points = |at: i32, most: u32| short(at.saturating_mul(drawn.scale())).min(most - 1);
         let cursor = Cursor::Picture {
             width,
             height,
-            scale: short(drawn.scale),
+            scale: short(drawn.scale()),
             x: points(x, width),
             y: points(y, height),
             packed: part.packed,
@@ -836,6 +838,7 @@ delegate_xdg_decoration!(App);
 delegate_cursor_shape!(App);
 delegate_data_device!(App);
 delegate_output!(App);
+delegate_viewporter!(App);
 
 /// Whether the window is asked to be so.
 pub fn states(toplevel: &ToplevelSurface, wanted: [(State, bool); 4], size: Option<Size>) {
