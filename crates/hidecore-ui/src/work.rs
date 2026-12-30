@@ -25,6 +25,7 @@ use hidecore_client::work::{self, News, Part, Worker, Working};
 use crate::chrome;
 use crate::engine;
 use crate::icons::Icon;
+use crate::list;
 use crate::pane::{self, code_line};
 use crate::scroll_bar;
 use crate::theme::Colors;
@@ -432,10 +433,7 @@ impl Render for Work {
         } else {
             self.render_lines(cx).into_any_element()
         };
-        let count = match self.lines.len() + self.dropped {
-            1 => "1 line".to_owned(),
-            count => format!("{count} lines"),
-        };
+        let count = list::count("lines", self.lines.len() + self.dropped);
         let stop = (self.state == State::Going).then(|| {
             button("stop-work", "Stop", colors)
                 .debug_selector(|| "stop-work".into())

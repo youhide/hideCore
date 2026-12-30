@@ -97,11 +97,15 @@ async fn run<F: Future>(
         Some(Err(error)) => log::warn!("the tray's icons: {error}"),
         None => {}
     }
+    // What was wrong last: a session without a bus is asked again every other second, and
+    // the log is not to say the same each time.
+    let mut said = None;
     loop {
         let (refused, mut refusal) = mpsc::unbounded();
         tray.refused = Some(refused);
         match tray.again().assume_sni_available(true).spawn().await {
             Ok(handle) => {
+                said = None;
                 handle.update(|tray| tray.say()).await;
                 loop {
                     match select(news.next(), refusal.next()).await {
@@ -119,7 +123,13 @@ async fn run<F: Future>(
                     }
                 }
             }
-            Err(error) => log::warn!("no item in the tray yet: {error}"),
+            Err(error) => {
+                let why = Some(error.to_string());
+                if why != said {
+                    log::warn!("no item in the tray yet: {error}");
+                    said = why;
+                }
+            }
         }
         wait().await;
         loop {
