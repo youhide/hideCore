@@ -69,18 +69,45 @@ The **+** of **Volumes** makes an empty one. Containers mount it by its name.
 **Duplicate…**, in the menu under the right button, makes a new volume with all that is in this one. The copy
 belongs to no project, so taking the project down leaves it alone.
 
+## Keep a volume as it is now, and go back
+
+Before a migration of a database, or anything else you may regret, choose **Take a Snapshot…** in the volume's
+menu. If it goes wrong, open the volume and press **Go Back…** beside the snapshot. In a terminal:
+
+```bash
+hidecore volume snapshot shop_db before-migration
+```
+
+```bash
+hidecore volume back shop_db before-migration
+```
+
+- **Going back stops the containers that have the volume,** and starts them again after. hideCore names them first.
+  What changed since the snapshot is lost, unless you leave **Keep it as it is now, too** on, or say `--keep`.
+- **A snapshot stays when its volume is deleted,** also by `docker compose down -v`. The volume then shows as
+  "Deleted, 2 snapshots" in **Volumes**, and going back makes it again, for the same project.
+- **New Volume…**, beside a snapshot, makes a second volume of it and leaves this one alone.
+- **It takes space.** On Linux with Btrfs or XFS it shares its files with the volume and takes little. On a Mac, on
+  Windows, and on Linux with ext4 it takes as much as the volume. Nothing deletes snapshots but you: **Delete…**
+  beside one, or **Delete its snapshots, too** when you delete the volume.
+- **It is no backup.** It is on the same disk as the volume. Nor does it help with a new major version of a
+  database, which does not open the files of the one before: for that use the database's own export, such as
+  `pg_dump`.
+
 ### While containers write to it
 
-A copy of files that change may be of no single moment, and a database may not open it. If containers that
-have the volume are running, hideCore says which ones and asks what they do meanwhile:
+A copy is to be of one moment, or a database may not open it. So the containers that write to the volume stand
+still while it is copied, for some seconds at most. The copy is as a power cut would leave it, which databases can
+start from. If the volume is larger than 1 GB and has to be copied in full, hideCore asks what they do:
 
-- **Pause:** they stand still until it is copied. The copy is as a power cut would leave it, which databases
-  can start from.
-- **Stop and Start Again:** the safest copy. A container that Docker deletes when it stops (`--rm`) can only
-  be paused.
-- **Leave Running:** nothing stands still.
+- **Stop and Start Again:** the safest copy.
+- **Pause:** they stand still. It is given up if it takes longer than 30 seconds. A container that Docker
+  deletes when it stops (`--rm`) can only be paused.
 
-Keep hideCore open until the copy is done: it has them go on.
+If a container writes to other volumes too, hideCore names them: they are not in this copy. A database whose
+journal is in another volume needs both of the same moment, so stop it before you take them.
+
+**Duplicate…** does the same. An export still asks each time, and lets you leave them running.
 
 ## Take a volume to another computer
 
