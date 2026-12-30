@@ -19,7 +19,7 @@ use rustix::fs::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::copy::{self, Amount};
+use crate::copy::{self, How};
 use crate::ids::Owner;
 
 /// In a machine's folder and in a snapshot's: its files.
@@ -134,15 +134,9 @@ impl Beside {
     }
 
     /// Copies a machine's or a snapshot's files into it. See [`copy::counted`].
-    pub fn fill(
-        &self,
-        from: &Path,
-        whose: &dyn Fn(u32) -> u32,
-        stop: &dyn Fn() -> bool,
-        count: &dyn Fn(Amount),
-    ) -> io::Result<()> {
+    pub fn fill(&self, from: &Path, how: &How) -> io::Result<()> {
         let from = copy::folder(from)?;
-        copy::counted(from.as_fd(), &self.root(), whose, stop, count)
+        copy::counted(from.as_fd(), &self.root(), how)
     }
 
     /// Waits until what was copied is on the disk.
