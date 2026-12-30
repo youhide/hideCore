@@ -17,6 +17,8 @@ ours = [
     "usr/lib/apk/",
     "sbin/hidecore-guest",
     "usr/bin/hidecore-compositor",
+    "usr/libexec/x11/bin/",
+    "usr/libexec/x11/xkb/",
     "usr/lib/os-release",
 ]
 
@@ -77,7 +79,7 @@ alpine = ["compiler-rt"]
 
 # Rust's musl targets bring their own.
 [[linked]]
-files = ["hidecore-guest", "hidecore-compositor"]
+files = ["hidecore-guest", "hidecore-compositor", "xwayland-satellite"]
 name = "musl in Rust"
 version = "1.2.5"
 license = "MIT"
@@ -105,5 +107,191 @@ alpine = true
 
 [[linked]]
 files = ["qemu-aarch64", "qemu-x86_64"]
+name = "zlib"
+alpine = true
+
+# For X11 programs. guest/build-x11.sh builds them from these, and takes the addresses and
+# checksums from here.
+[[linked]]
+files = ["Xwayland"]
+name = "Xwayland"
+version = "24.1.15"
+license = "MIT"
+from = "https://wayland.freedesktop.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/xserver/xwayland-24.1.15.tar.xz", sha256 = "7311b4bcda22cfc19cb99680eb1c35cfc1ea885981310639f0429fe2948c122e" },
+]
+
+[[linked]]
+files = ["xwayland-satellite"]
+name = "xwayland-satellite"
+version = "0.8.1"
+license = "MPL-2.0"
+from = "https://github.com/Supreeeme/xwayland-satellite"
+sources = [
+    { url = "https://github.com/Supreeeme/xwayland-satellite/archive/v0.8.1/xwayland-satellite-0.8.1.tar.gz", sha256 = "44d4ed941f99b88be6655d9c31db90d2a44e2deec52da7446237354508369caf" },
+]
+patches = ["guest/x11/xwayland-satellite.patch"]
+
+[[linked]]
+files = ["xkbcomp"]
+name = "xkbcomp"
+version = "1.5.0"
+license = "MIT"
+from = "https://www.x.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/app/xkbcomp-1.5.0.tar.xz", sha256 = "2ac31f26600776db6d9cd79b3fcd272263faebac7eb85fb2f33c7141b8486060" },
+]
+
+[[linked]]
+files = ["xkbcomp"]
+name = "libX11"
+version = "1.8.14"
+license = "X11"
+from = "https://www.x.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/libX11-1.8.14.tar.xz", sha256 = "bbc78c46217174655c2b32b138ad119f3ac15f50808b4d0b3a2677a4b1afc950" },
+]
+
+[[linked]]
+files = ["Xwayland", "xkbcomp", "xwayland-satellite"]
+name = "libXau"
+version = "1.0.12"
+license = "MIT"
+from = "https://www.x.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/libXau-1.0.12.tar.xz", sha256 = "74d0e4dfa3d39ad8939e99bda37f5967aba528211076828464d2777d477fc0fb" },
+]
+
+[[linked]]
+files = ["Xwayland"]
+name = "libXfont2"
+version = "2.0.10"
+license = "MIT"
+from = "https://www.x.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/libXfont2-2.0.10.tar.xz", sha256 = "cef1f4ad9cd69f439bb1ac484bdc8f9d7f8e70215b92d8ca86b96e31513e5f9c" },
+]
+
+[[linked]]
+files = ["Xwayland"]
+name = "libfontenc"
+version = "1.1.10"
+license = "MIT"
+from = "https://www.x.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/libfontenc-1.1.10.tar.xz", sha256 = "daa186a49e3cc2b6fc585ca09971351e6f010f618abc6a164eda82e42e4aa4d6" },
+]
+
+[[linked]]
+files = ["xkbcomp", "xwayland-satellite"]
+name = "libxcb"
+version = "1.17.0"
+license = "MIT"
+from = "https://xcb.freedesktop.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/libxcb-1.17.0.tar.xz", sha256 = "599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55" },
+]
+
+[[linked]]
+files = ["Xwayland"]
+name = "libxcvt"
+version = "0.1.3"
+license = "MIT"
+from = "https://www.x.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/libxcvt-0.1.3.tar.xz", sha256 = "a929998a8767de7dfa36d6da4751cdbeef34ed630714f2f4a767b351f2442e01" },
+]
+
+[[linked]]
+files = ["Xwayland", "xkbcomp"]
+name = "libxkbfile"
+version = "1.2.0"
+license = "MIT"
+from = "https://www.x.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/libxkbfile-1.2.0.tar.xz", sha256 = "7f71884e5faf56fb0e823f3848599cf9b5a9afce51c90982baeb64f635233ebf" },
+]
+
+[[linked]]
+files = ["Xwayland"]
+name = "pixman"
+version = "0.46.4"
+license = "MIT"
+from = "https://www.pixman.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/pixman-0.46.4.tar.xz", sha256 = "a098c33924754ad43f981b740f6d576c70f9ed1006e12221b1845431ebce1239" },
+]
+
+[[linked]]
+files = ["Xwayland"]
+name = "wayland"
+version = "1.26.0"
+license = "MIT"
+from = "https://wayland.freedesktop.org"
+sources = [
+    { url = "https://distfiles.alpinelinux.org/distfiles/v3.25/wayland-1.26.0.tar.xz", sha256 = "64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3" },
+]
+
+[[linked]]
+files = ["xwayland-satellite"]
+name = "xcb-util"
+version = "0.4.1"
+license = "MIT"
+from = "https://xcb.freedesktop.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/xcb-util-0.4.1.tar.xz", sha256 = "5abe3bbbd8e54f0fa3ec945291b7e8fa8cfd3cccc43718f8758430f94126e512" },
+]
+
+[[linked]]
+files = ["xwayland-satellite"]
+name = "xcb-util-cursor"
+version = "0.1.5"
+license = "MIT"
+from = "https://xcb.freedesktop.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/xcb-util-cursor-0.1.5.tar.xz", sha256 = "0caf99b0d60970f81ce41c7ba694e5eaaf833227bb2cbcdb2f6dc9666a663c57" },
+]
+
+[[linked]]
+files = ["xwayland-satellite"]
+name = "xcb-util-image"
+version = "0.4.1"
+license = "MIT"
+from = "https://xcb.freedesktop.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/xcb-util-image-0.4.1.tar.xz", sha256 = "ccad8ee5dadb1271fd4727ad14d9bd77a64e505608766c4e98267d9aede40d3d" },
+]
+
+[[linked]]
+files = ["xwayland-satellite"]
+name = "xcb-util-renderutil"
+version = "0.3.10"
+license = "MIT"
+from = "https://xcb.freedesktop.org"
+sources = [
+    { url = "https://www.x.org/releases/individual/lib/xcb-util-renderutil-0.3.10.tar.xz", sha256 = "3e15d4f0e22d8ddbfbb9f5d77db43eacd7a304029bf25a6166cc63caa96d04ba" },
+]
+
+# The font of the title bars that it can draw. hideCore's windows have the Mac's.
+[[linked]]
+files = ["xwayland-satellite"]
+name = "Open Sans"
+version = "3.003"
+license = "OFL-1.1"
+from = "https://github.com/googlefonts/opensans"
+
+[[linked]]
+files = ["Xwayland"]
+name = "libffi"
+alpine = true
+
+[[linked]]
+files = ["Xwayland"]
+name = "libmd"
+alpine = true
+
+[[linked]]
+files = ["Xwayland"]
 name = "zlib"
 alpine = true

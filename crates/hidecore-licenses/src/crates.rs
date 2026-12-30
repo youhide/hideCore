@@ -45,9 +45,22 @@ struct Package {
 
 /// Lists what is linked into `programs` for each of `targets`.
 pub fn gather(gathered: &mut Gathered, programs: &[&str], targets: &[&str]) -> io::Result<()> {
+    gather_of(gathered, Part::HideCore, Path::new("."), programs, targets)?;
+    rust(gathered)
+}
+
+/// The same for programs whose sources are in `folder`, which are not listed themselves.
+pub fn gather_of(
+    gathered: &mut Gathered,
+    part: Part,
+    folder: &Path,
+    programs: &[&str],
+    targets: &[&str],
+) -> io::Result<()> {
     let mut linked = BTreeSet::new();
     for target in targets {
         let mut cargo = Command::new("cargo");
+        cargo.current_dir(folder);
         // Not what only runs while they are built.
         cargo.args(["tree", "--locked", "--edges", "normal,no-proc-macro"]);
         cargo.args(["--prefix", "none", "--format", "{p}", "--target", target]);
@@ -63,6 +76,7 @@ pub fn gather(gathered: &mut Gathered, programs: &[&str], targets: &[&str]) -> i
         }
     }
     let mut cargo = Command::new("cargo");
+    cargo.current_dir(folder);
     cargo.args(["metadata", "--locked", "--format-version", "1"]);
     let metadata = output(&mut cargo)?;
     let metadata: Metadata = serde_json::from_slice(&metadata).map_err(io::Error::other)?;
@@ -75,7 +89,7 @@ pub fn gather(gathered: &mut Gathered, programs: &[&str], targets: &[&str]) -> i
         .collect();
     for id in linked {
         match packages.get(&id) {
-            Some(package) if package.source.is_some() => one(gathered, package, &lock)?,
+            Some(package) if package.source.is_some() => one(gathered, part, package, &lock)?,
             Some(_) => {}
             None => gathered.problem(format!(
                 "the crate {} {} is not in Cargo's list",
@@ -83,10 +97,10 @@ pub fn gather(gathered: &mut Gathered, programs: &[&str], targets: &[&str]) -> i
             )),
         }
     }
-    rust(gathered)
+    Ok(())
 }
 
-fn one(gathered: &mut Gathered, package: &Package, lock: &Lock) -> io::Result<()> {
+fn one(gathered: &mut Gathered, part: Part, package: &Package, lock: &Lock) -> io::Result<()> {
     let (name, version) = (&package.name, &package.version);
     let folder = package
         .manifest_path
@@ -130,7 +144,7 @@ fn one(gathered: &mut Gathered, package: &Package, lock: &Lock) -> io::Result<()
         }
     }
     let program = Program {
-        part: Part::HideCore,
+        part,
         name: name.clone(),
         version: version.clone(),
         license,

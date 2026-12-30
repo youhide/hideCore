@@ -99,6 +99,8 @@ pub fn gather(
                 several.join(" AND ")
             }
         };
+        // SPDX's list has no name for it, and takes any that says so.
+        let license = license.replace("Public Domain", "LicenseRef-Public-Domain");
         let repository = index.iter().find(|(_, one)| one.origin == *origin);
         let repository = repository.map_or("main", |(repository, _)| repository);
         let recipe = recipe(gathered, repository, origin, commit, release)?;
