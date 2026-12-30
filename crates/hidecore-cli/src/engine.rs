@@ -1,7 +1,7 @@
 //! The commands about the engine as a whole: starting it, stopping it, how it is.
 
 use std::fs;
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -386,13 +386,7 @@ fn logs(paths: &Paths, follow: bool, console: bool) -> io::Result<()> {
     }
     loop {
         std::thread::sleep(Duration::from_millis(200));
-        // A new boot starts the console log over.
-        let length = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-        if length < file.stream_position()? {
-            file.rewind()?;
-        }
-        let mut buffer = Vec::new();
-        file.read_to_end(&mut buffer)?;
+        let buffer = log::read_on(&path, &mut file)?;
         let written = out.write_all(&buffer).and_then(|()| out.flush());
         written.unwrap_or_else(|error| crate::end_unread(&error));
     }

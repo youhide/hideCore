@@ -82,6 +82,24 @@ pub fn keep_small(file: &Path) -> io::Result<()> {
     shorten(file, MOST)
 }
 
+/// What was written since `reader` last read from `file`, which it has open.
+pub fn read_on(file: &Path, reader: &mut File) -> io::Result<Vec<u8>> {
+    let mut new = Vec::new();
+    let at = reader.stream_position()?;
+    if reader.metadata()?.len() < at {
+        // What was in it moved, with some that was not read yet. If it began anew, nothing did.
+        if let Ok(mut old) = File::open(before(file))
+            && old.metadata()?.len() >= at
+        {
+            old.seek(SeekFrom::Start(at))?;
+            old.read_to_end(&mut new)?;
+        }
+        reader.rewind()?;
+    }
+    reader.read_to_end(&mut new)?;
+    Ok(new)
+}
+
 fn shorten(file: &Path, most: u64) -> io::Result<()> {
     if fs::metadata(file)?.len() <= most {
         return Ok(());
@@ -168,6 +186,36 @@ mod tests {
         assert!(old.len() < 220 && new.len() < 220, "{old}{new}");
         assert!(all.ends_with(&(old + &new)));
         assert_eq!(folder.path().read_dir().unwrap().count(), 2);
+    }
+
+    #[test]
+    fn whoever_follows_it_misses_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.log");
+        let mut to = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&file)
+            .unwrap();
+        let mut reader = File::open(&file).unwrap();
+        let (mut all, mut read) = (Vec::<u8>::new(), Vec::<u8>::new());
+        for at in 0..200 {
+            let line = format!("line {at}\n");
+            to.write_all(line.as_bytes()).unwrap();
+            all.extend(line.as_bytes());
+            shorten(&file, 300).unwrap();
+            if at % 7 == 0 {
+                read.extend(read_on(&file, &mut reader).unwrap());
+            }
+        }
+        read.extend(read_on(&file, &mut reader).unwrap());
+        assert_eq!(read, all);
+
+        // One that began anew has nothing of before.
+        fs::remove_file(before(&file)).unwrap();
+        File::create(&file).unwrap();
+        to.write_all(b"new\n").unwrap();
+        assert_eq!(read_on(&file, &mut reader).unwrap(), b"new\n");
     }
 
     #[test]
