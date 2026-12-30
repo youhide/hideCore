@@ -138,7 +138,7 @@ pub fn ports(service: &Service, snapshot: &Snapshot) -> String {
 }
 
 /// How many characters of ports the list has room for, beside an open pane too.
-const ROOM: usize = 32;
+const ROOM: usize = 22;
 
 /// The same for the list, which would cut a long one anywhere: whole ports as far as there is
 /// room, and how many more there are. The ones that do not answer come first then.
@@ -453,6 +453,8 @@ mod tests {
         let nothing = Snapshot::default();
         assert_eq!(ports(&one, &nothing), "80, 53/udp, 8443");
         assert_eq!(some_ports(&one, &nothing), "80, 53/udp, 8443");
+        let many = service("many", &[8443, 9090, 9091, 9092].map(|port| (port, "TCP")));
+        assert_eq!(some_ports(&many, &nothing), "8443, 9090 and 2 more");
         let forward = "kubectl --context hidecore -n default port-forward service/web";
         let way = |here, ports: &str| Way {
             is_named: false,
