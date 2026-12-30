@@ -344,6 +344,11 @@ impl App {
         if self.over == Some(number) {
             self.over = None;
         }
+        // The screen's side has yet to hear of it. Until then its program could paste.
+        if self.focused == Some(number) {
+            self.focused = None;
+            self.direct_keys();
+        }
         self.draw_on_later(callbacks);
         if self.menus.contains(&number) {
             self.menus.retain(|menu| *menu != number);

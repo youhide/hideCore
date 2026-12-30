@@ -73,6 +73,22 @@ fn what_a_program_copies_is_the_macs() {
 }
 
 #[test]
+fn what_a_program_without_a_window_copied_before_is_the_macs() {
+    let mut desk = Desk::new(1, LINGER);
+    let mut program = Program::new(&desk.display());
+    let (window, number) = one_window(&mut desk, &mut program);
+    focus(&mut desk, Some(number), &mut [&mut program]);
+    program.copies(&[TEXT], Some("Olá".as_bytes()));
+    window.toplevel.destroy();
+    window.shell.destroy();
+    window.surface.destroy();
+    program.talk();
+    program.talk();
+    desk.until("the Mac has it", |desk| desk.copied == ["Olá"]);
+    assert!(desk.windows[&number].gone);
+}
+
+#[test]
 fn a_program_that_does_not_give_what_it_copied_keeps_nobody() {
     let mut desk = Desk::new(1, LINGER);
     let mut program = Program::new(&desk.display());
@@ -131,15 +147,48 @@ fn a_program_with_the_focus_pastes_what_the_mac_has() {
     let from = program.pastes(&offer, TEXT);
     desk.until("it is asked for", |desk| desk.pastes.len() == 2);
     // The Mac says no.
-    let number = desk.pastes[1];
-    desk.paste(number, b"");
+    let asked = desk.pastes[1];
+    desk.paste(asked, b"");
     assert_eq!(all_of(from), "");
+
+    // Nobody has the focus.
+    let offer = program.heard.offer.clone().unwrap();
+    focus(&mut desk, None, &mut [&mut program, &mut other]);
+    assert_eq!(all_of(program.pastes(&offer, TEXT)), "");
+    assert_eq!((desk.pastes.len(), desk.not_pasted), (2, 0));
+    focus(&mut desk, Some(number), &mut [&mut program, &mut other]);
+    let offer = program.heard.offer.clone().unwrap();
 
     // A picture is in it now.
     has(&mut desk, false);
     settles(&mut desk, &mut [&mut program, &mut other]);
     assert!(program.heard.offer.is_none());
     assert_eq!(all_of(program.pastes(&offer, TEXT)), "");
+}
+
+#[test]
+fn a_program_that_pastes_and_goes_gets_the_text() {
+    let mut desk = Desk::new(1, LINGER);
+    let mut program = Program::new(&desk.display());
+    let (window, number) = one_window(&mut desk, &mut program);
+    has(&mut desk, true);
+    focus(&mut desk, Some(number), &mut [&mut program]);
+    // In one breath, as command lines do: it needs the window only to have the focus.
+    let offer = program.heard.offer.clone().unwrap();
+    let from = program.pastes(&offer, TEXT);
+    window.toplevel.destroy();
+    window.shell.destroy();
+    window.surface.destroy();
+    program.talk();
+    // Now it has no window, and gets nothing more, though the Mac has not said so yet.
+    let late = program.pastes(&offer, TEXT);
+    program.talk();
+    desk.until("the window is gone", |desk| desk.windows[&number].gone);
+    assert_eq!((desk.pastes.len(), desk.not_pasted), (1, 0));
+    let asked = desk.pastes[0];
+    desk.paste(asked, "Olá".as_bytes());
+    assert_eq!(all_of(from), "Olá");
+    assert_eq!(all_of(late), "");
 }
 
 #[test]

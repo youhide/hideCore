@@ -218,8 +218,14 @@ impl App {
                 .map(|window| Focus(window.surface().clone()))
         });
         let keyboard = self.seat.get_keyboard().expect("it has one");
+        let is_none = to.is_none();
         if keyboard.current_focus() != to {
             keyboard.set_focus(self, to, SERIAL_COUNTER.next_serial());
+        }
+        // Smithay says who has the focus now, and not that nobody has.
+        if is_none {
+            let seat = self.seat.clone();
+            self.may_paste(&seat, None);
         }
     }
 

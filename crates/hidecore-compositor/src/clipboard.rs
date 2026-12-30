@@ -186,11 +186,15 @@ impl Clipboard {
         self.copied.is_some() || self.is_not_copied || !self.asks.is_empty()
     }
 
-    /// Writes one message's worth of text to `out`, and whatever is short.
-    pub fn next(&mut self, out: &mut Vec<u8>) {
+    /// Asks for what programs paste.
+    pub fn ask(&mut self, out: &mut Vec<u8>) {
         for number in self.asks.drain(..) {
             wire::encode(&FromGuest::Paste { number }, &[], out);
         }
+    }
+
+    /// Writes one message's worth of text to `out`, and whatever is short.
+    pub fn next(&mut self, out: &mut Vec<u8>) {
         if std::mem::take(&mut self.is_not_copied) {
             wire::encode(&FromGuest::NotCopied, &[], out);
         }
@@ -335,12 +339,14 @@ impl App {
         }
         set_data_device_focus(&self.display, seat, None);
         self.clipboard.client.clone_from(&client);
-        if self.clipboard.is_given && self.is_copier_gone() {
-            self.has_clipboard(true);
-        } else if self.clipboard.is_computers {
+        if self.clipboard.is_computers {
             self.offers();
         }
+        // This is when Smithay forgets what a program copied that has ended.
         set_data_device_focus(&self.display, seat, client);
+        if self.clipboard.is_given && self.is_copier_gone() {
+            self.has_clipboard(true);
+        }
     }
 
     /// Whoever copied something may have ended since. The computer still has it.

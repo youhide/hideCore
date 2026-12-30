@@ -58,8 +58,12 @@ pub struct Desk {
     pub copied: Vec<String>,
     copying: Vec<u8>,
     pub not_copied: u32,
-    /// What was asked for to be pasted.
+    /// What was asked for to be pasted while a window had the focus.
     pub pastes: Vec<u64>,
+    /// How often something was, while none had it. Nothing is the answer to that.
+    pub not_pasted: u32,
+    /// The window that has the focus, as the Mac sees it.
+    focused: Option<u32>,
 }
 
 /// The kernel's own numbers of a few keys.
@@ -168,6 +172,8 @@ impl Desk {
             copying: Vec::new(),
             not_copied: 0,
             pastes: Vec::new(),
+            not_pasted: 0,
+            focused: None,
         };
         desk.hello();
         desk
@@ -192,6 +198,7 @@ impl Desk {
         self.stream = Self::hand_over_screen(&self.agent);
         self.came = Decoder::default();
         self.windows.clear();
+        self.focused = None;
         self.hello();
     }
 
@@ -241,7 +248,13 @@ impl Desk {
                     continue;
                 }
                 FromGuest::Paste { number } => {
-                    self.pastes.push(*number);
+                    let number = *number;
+                    if self.focused.is_some() {
+                        self.pastes.push(number);
+                    } else {
+                        self.not_pasted += 1;
+                        self.paste(number, b"");
+                    }
                     continue;
                 }
                 FromGuest::Window(facts) => facts.window,
@@ -258,7 +271,12 @@ impl Desk {
             match message {
                 FromGuest::Window(facts) => shown.facts = Some(facts),
                 _ if shown.facts.is_none() => panic!("a window that was not named first"),
-                FromGuest::Gone { .. } => shown.gone = true,
+                FromGuest::Gone { window } => {
+                    shown.gone = true;
+                    if self.focused == Some(window) {
+                        self.focus(None, &[]);
+                    }
+                }
                 FromGuest::Picture {
                     number,
                     width,
@@ -368,6 +386,7 @@ impl Desk {
     }
 
     pub fn focus(&mut self, window: Option<u32>, keys: &[u32]) {
+        self.focused = window;
         let keys = keys.to_vec();
         self.say(&FromScreen::Focus {
             window,
