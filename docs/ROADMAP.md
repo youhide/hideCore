@@ -366,8 +366,16 @@ There are two ways to have it, and the app says which one a machine is:
   starts at once, sees the user's folders and shares the memory, on macOS, Linux and Windows. It
   has no boot of its own, so neither the seal nor the updates that go back by themselves: hideCore
   brings a new image, and keeps `/etc`, `/var` and `/home`.
-- **Whole**, on a Mac: a virtual machine of its own that starts as a computer does, from UEFI
-  through hideBoot, with the seal, the updates and the way back, and the desktop in a window.
+- **Whole**: a virtual machine of its own that starts as a computer does, from UEFI
+  through hideBoot, with the seal, the updates and the way back, and the desktop in a window. It
+  is there on Macs with Intel, and is to come to Apple silicon, Windows and Linux.
+
+| | Light | Whole |
+|---|---|---|
+| Mac, Intel | waits for the image | works |
+| Mac, Apple silicon | waits for the image, for ARM | waits for hideOS for ARM |
+| Linux | waits for the image | QEMU with KVM, to be tried |
+| Windows | waits for the image | the same, in WSL 2, to be tried |
 
 - [ ] **The image.** hideOS is already at `ghcr.io/youhide/hideos`, by edition and channel. For a
       light machine hideCore needs it without kernel, firmware and modules, which are most of
@@ -386,6 +394,10 @@ There are two ways to have it, and the app says which one a machine is:
       its installer is fetched and does its work without questions, tried with the real one: from
       nothing to its first start in two minutes, without the download. The choice is not shown
       until hideOS publishes that installer.*
+- [ ] **Workstation, whole, on Linux and Windows**
+      ([ADR 0050](adr/0050-whole-hideos-on-linux-and-windows-through-kvm.md), proposed): the
+      same machine in QEMU with KVM, with its window drawn by hideCore. Tried first on Linux, then
+      in WSL 2 on a Windows computer, where it runs in a virtual machine within one.
 - [ ] **From elsewhere.** A hideOS machine is reached from another computer over SSH, and its
       screen too, only when the user turns that on, and never open to the network without a key.
 - [ ] **A hideOS computer in hideCore.** One on the network is shown beside the machines: its
@@ -463,9 +475,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 
 ## Not planned
 
-- **Virtual machines with a desktop on Linux hosts.** Linux has good programs for that
-  already, and Linux machines (M7) cover the rest: hideCore's own would add little.
-  Whole hideOS (M10) is for Macs for the same reason.
+- **Virtual machines with a desktop, for any system.** There are good programs for that
+  already, and Linux machines (M7) cover the rest. hideOS (M10) is the one that hideCore
+  runs so.
 - **Android and iOS as hosts.** Neither lets third-party apps create VMs
   (Android's Virtualization Framework needs a system permission), and
   emulating Linux there would be too slow to keep hideCore's promise. GPUI

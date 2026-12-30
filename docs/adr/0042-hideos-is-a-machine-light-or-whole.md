@@ -117,6 +117,7 @@ answers it.
   Workstation: "A computer of its own, with its desktop in a window. It takes 4 GB of this Mac's memory
   while it runs." The amount is the one that is chosen in the form, and changes with it.
 - Workstation is not offered on Linux and Windows, where hideCore has no virtual machine of its own.
+  [ADR 0050](0050-whole-hideos-on-linux-and-windows-through-kvm.md) proposes one.
 - What cannot be had on this computer is not in the list: no hideOS on a Mac with Apple silicon until it
   is published for that processor.
 - The channel is `stable` once there is one, and `edge` in *More*, with the word for what it is.
