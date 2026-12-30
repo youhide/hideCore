@@ -396,7 +396,9 @@ There are two ways to have it, and the app says which one a machine is:
       its installer is fetched and does its work without questions, tried with the real one: from
       nothing to its first start in two minutes, without the download. hideOS publishes that
       installer, and with its version 132 all of it worked on the Intel Mac, also turning off at
-      the login screen, so New Machine offers it. Left: an update inside it, sound, the
+      the login screen, so New Machine offers it. 140, with Linux 7.3, installs, starts and
+      turns off there too. The power button is lost on a system that is still starting: hideCore
+      then says that it is still on, and it has to be pressed again. Left: an update inside it, sound, the
       clipboard, the Mac's folders, resizing and snapshots.*
 - [ ] **Workstation, whole, on Linux and Windows**
       ([ADR 0050](adr/0050-whole-hideos-on-linux-and-windows-through-kvm.md), proposed): the
