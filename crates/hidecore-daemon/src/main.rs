@@ -9,7 +9,7 @@
 //! In the app, the guest image comes from the bundle's resources.
 
 macro_rules! log {
-    ($($arg:tt)*) => { eprintln!("hidecored: {}", format_args!($($arg)*)) };
+    ($($arg:tt)*) => { hidecore_platform::log::line(format_args!($($arg)*)) };
 }
 
 mod agent;
@@ -64,6 +64,7 @@ fn main() -> ExitCode {
         eprintln!("hidecored: {error}");
         return ExitCode::from(126);
     }
+    hidecore_platform::log::begin("hidecored");
     let args = Args::parse();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -99,6 +100,7 @@ mod run {
     use hidecore_core::service::Manager;
     use hidecore_platform::files::private_folder;
     use hidecore_platform::ipc::{self, Listener};
+    use hidecore_platform::log;
     use tokio::sync::Notify;
 
     use crate::api::Reads;
@@ -141,7 +143,7 @@ mod run {
         login::ask(&paths.run_dir)?;
         // An older hideCore must not touch what a newer one changed (ADR 0022).
         data::claim(&paths.data_dir)?;
-        os::log_to_file(&paths.daemon_log())?;
+        log::to_file(&paths.daemon_log())?;
         if let Some(passed_over) = &config.passed_over {
             log!("{passed_over}");
         }
@@ -149,7 +151,10 @@ mod run {
         os::prepare();
 
         let host = hidecore_platform::detect();
-        let engine = Engine::new(Host::new(&config, &paths, &guest, host.memory)?);
+        let place = Host::new(&config, &paths, &guest, host.memory)?;
+        #[cfg(target_os = "linux")]
+        tokio::spawn(place.console());
+        let engine = Engine::new(place);
         *engine.config.lock().expect("never poisoned") = Some(text);
         engine.note_kubernetes(|now| now.wanted = config.kubernetes.enabled);
         if config.certificates.from_computer {
@@ -306,8 +311,7 @@ mod run {
     /// themselves, and say the same.
     fn give_up(paths: &Paths, wrong: &io::Error) -> ExitCode {
         // At a login nobody sees what this says elsewhere.
-        let kept =
-            private_folder(&paths.data_dir).and_then(|()| os::log_to_file(&paths.daemon_log()));
+        let kept = private_folder(&paths.data_dir).and_then(|()| log::to_file(&paths.daemon_log()));
         if let Err(error) = kept {
             log!("the log: {error}");
         }

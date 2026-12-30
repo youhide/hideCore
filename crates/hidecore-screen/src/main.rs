@@ -8,6 +8,7 @@ fn main() -> std::process::ExitCode {
     use std::os::fd::AsFd;
     use std::os::unix::net::UnixStream;
 
+    hidecore_platform::log::begin("hidecore-screen");
     // The daemon has the other end. There is no path to it that somebody else could take.
     let stream = std::io::stdin().as_fd().try_clone_to_owned();
     let stream = stream.map(UnixStream::from).and_then(|stream| {
@@ -15,7 +16,7 @@ fn main() -> std::process::ExitCode {
         Ok(stream)
     });
     let Err(error) = stream.and_then(hidecore_screen::show);
-    eprintln!("hidecore-screen: {error}");
+    hidecore_platform::log::line(format_args!("{error}"));
     std::process::ExitCode::FAILURE
 }
 

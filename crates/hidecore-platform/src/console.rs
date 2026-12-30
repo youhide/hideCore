@@ -16,7 +16,7 @@ pub fn keep(file: &Path) -> io::Result<UnixStream> {
     let file = file.to_owned();
     std::thread::spawn(move || {
         if let Err(error) = write(ours, &file, first, MOST) {
-            eprintln!("hidecore: {}: {error}", file.display());
+            crate::log::line(format_args!("{}: {error}", file.display()));
         }
     });
     Ok(theirs)

@@ -11,6 +11,7 @@ use hidecore_core::machine::check_name;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{FrameDecoder, encode};
 use hidecore_platform::ipc::{Listener, Stream, forget};
+use hidecore_platform::log;
 #[cfg(target_os = "macos")]
 use hidecore_platform::macos::{
     Disk, DiskSync,
@@ -42,16 +43,20 @@ struct Args {
 pub fn main() -> ExitCode {
     let args = Args::parse();
     if let Err(error) = check_name(&args.name) {
-        eprintln!("hidecore-computer: {error}");
+        log!("{error}");
         return ExitCode::FAILURE;
     }
     let paths = Paths::for_home(&args.home);
+    // Where the daemon writes, too: `hidecore logs` shows both.
+    if let Err(error) = log::to_file(&paths.daemon_log()) {
+        log!("the log: {error}");
+    }
     let folder = paths.computer(&args.name);
     let _lock = match computer::lock(&folder) {
         Ok(lock) => lock,
         // The other one says how it ends.
         Err(error) => {
-            eprintln!("hidecore-computer: {error}");
+            log!("{error}");
             return ExitCode::FAILURE;
         }
     };
@@ -68,7 +73,7 @@ fn note_end(folder: &Path, error: Option<String>) {
         .map_err(io::Error::other)
         .and_then(|text| std::fs::write(folder.join(ENDED), text));
     if let Err(error) = written {
-        eprintln!("hidecore-computer: {error}");
+        log!("{error}");
     }
 }
 
@@ -191,7 +196,7 @@ async fn serve(mut listener: Listener, now: watch::Receiver<Now>) {
                 tokio::spawn(talk(client, now.clone()));
             }
             Err(error) => {
-                eprintln!("hidecore-computer: {error}");
+                log!("{error}");
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }

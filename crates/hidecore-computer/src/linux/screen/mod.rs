@@ -330,7 +330,7 @@ impl Shown {
         let (width, height, [x, y], colors) = pointer.colors(times);
         match CustomCursor::from_rgba(colors, width, height, x, y) {
             Ok(cursor) => self.window.set_cursor(events.create_custom_cursor(cursor)),
-            Err(error) => eprintln!("hidecore-computer: {error}"),
+            Err(error) => log!("{error}"),
         }
     }
 }
@@ -582,7 +582,7 @@ fn keep(folder: &Path, window: &Window) {
         .map_err(io::Error::other)
         .and_then(|text| std::fs::write(folder.join(KEPT), text))
     {
-        eprintln!("hidecore-computer: {error}");
+        log!("{error}");
     }
 }
 

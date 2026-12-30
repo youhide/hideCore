@@ -451,7 +451,10 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       while there is next to no room, and goes on by itself. *Tried on an Intel Mac: a disk got full while a
       container wrote 4.5 GB, and all of it was there in the end. Tried on a Windows computer, with eight files at once:
       the drive kept 1 GB at the least, and the files were whole.*
-- [ ] The engine's log says when each thing was: a line has no time today, on any system.
+- [x] The engine's log says when each thing was, in the user's time and how far that is from everybody's. The
+      programs of whole computers and of windows write to it too, and it has a limit of 1 MiB, with as much from
+      before beside it. *Tried on Debian 13, where what Linux and Docker write
+      down has the limit too. On a Mac and on Windows that has none yet.*
 - [ ] USB devices in Linux, shown in the app's Devices section
       ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md), proposed): serial ports on every Mac, and other
       devices from macOS 27 on, which runs on Apple silicon only. Cameras and sound are said not to work

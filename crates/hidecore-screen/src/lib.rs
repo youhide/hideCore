@@ -14,6 +14,7 @@ use hidecore_desktop::wire::{Decoder, encode};
 use hidecore_desktop::{
     CLIPBOARD, Cursor, FAR, FromGuest, FromScreen, Place, Pointer, TEXT, VERSION, WINDOWS, Window,
 };
+use hidecore_platform::log;
 use hidecore_platform::macos::desktop::{self, Desk, Order, Picture, Text};
 
 use frames::Frames;
@@ -44,7 +45,7 @@ pub fn show(stream: UnixStream) -> io::Result<Infallible> {
 }
 
 fn end(error: &io::Error) {
-    eprintln!("hidecore-screen: {error}");
+    log::line(format_args!("{error}"));
     std::process::exit(1);
 }
 

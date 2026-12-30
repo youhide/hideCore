@@ -25,6 +25,7 @@ use hidecore_client::migrate::{Side, find_source};
 use hidecore_client::show::{Size, trusted, why_lost};
 use hidecore_client::terminal::Found;
 use hidecore_client::{computers, kubeconfig, kubernetes, usb};
+use hidecore_platform::log;
 
 use crate::migrate;
 use crate::{Command, service, tools};
@@ -374,7 +375,11 @@ fn logs(paths: &Paths, follow: bool, console: bool) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     let mut out = io::stdout().lock();
-    let written = io::copy(&mut file, &mut out).and_then(|_| out.flush());
+    let old = fs::File::open(log::before(&path)).and_then(|mut old| io::copy(&mut old, &mut out));
+    let written = match old {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => io::copy(&mut file, &mut out).and_then(|_| out.flush()),
+    };
     written.unwrap_or_else(|error| crate::end_unread(&error));
     if !follow {
         return Ok(());

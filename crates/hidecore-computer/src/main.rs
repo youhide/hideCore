@@ -3,19 +3,29 @@
 //! ([`hidecore_core::computer`]). It outlives the daemon, which finds it again.
 
 #[cfg(unix)]
+macro_rules! log {
+    ($($arg:tt)*) => { hidecore_platform::log::line(format_args!($($arg)*)) };
+}
+
+#[cfg(unix)]
 mod install;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(unix)]
 mod run;
 
+#[cfg(unix)]
+const NAME: &str = "hidecore-computer";
+
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
+    hidecore_platform::log::begin(NAME);
     run::main()
 }
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
+    hidecore_platform::log::begin(NAME);
     let mut words = std::env::args_os().skip(1);
     let first = words.next();
     let is = |word: &str| first.as_ref().is_some_and(|first| first == word);
@@ -29,7 +39,7 @@ fn main() -> std::process::ExitCode {
     match ended {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("hidecore-computer: {error}");
+            log!("{error}");
             std::process::ExitCode::FAILURE
         }
     }

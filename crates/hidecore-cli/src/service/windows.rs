@@ -15,6 +15,7 @@ use hidecore_core::paths::{Paths, app_pipe};
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_core::wsl::DISTRIBUTION;
 use hidecore_platform::ipc::BlockingStream;
+use hidecore_platform::log;
 use hidecore_platform::windows::start_apart;
 use hidecore_wsl::{Deletion, Wsl};
 use serde::de::IgnoredAny;
@@ -96,12 +97,14 @@ pub fn start(paths: &Paths, app: &Path) -> io::Result<()> {
 /// The last thing the daemon wrote down after `begin`, without its name.
 fn last_line(log: &Path, begin: u64) -> Option<String> {
     let mut file = fs::File::open(log).ok()?;
-    file.seek(SeekFrom::Start(begin)).ok()?;
+    // It was emptied meanwhile if it is shorter.
+    let begin = Some(begin).filter(|&begin| begin <= file.metadata().map_or(0, |m| m.len()));
+    file.seek(SeekFrom::Start(begin.unwrap_or(0))).ok()?;
     let mut said = Vec::new();
     file.read_to_end(&mut said).ok()?;
     let said = String::from_utf8_lossy(&said);
     let last = said.lines().rfind(|line| !line.trim().is_empty())?;
-    Some(last.strip_prefix("hidecored: ").unwrap_or(last).to_owned())
+    Some(log::without_head(last, "hidecored").to_owned())
 }
 
 /// Stops the daemon. `false` where none runs.
@@ -308,9 +311,12 @@ mod tests {
         assert_eq!(last_line(&log, begin), None);
         fs::write(
             &log,
-            format!("{before}hidecored: one\nhidecored: no guest\n\n"),
+            format!(
+                "{before}hidecored: one\n2026-12-30 14:03:07.042-03:00 hidecored: no guest\n\n"
+            ),
         )
         .unwrap();
         assert_eq!(last_line(&log, begin).as_deref(), Some("no guest"));
+        assert_eq!(last_line(&log, 5000).as_deref(), Some("no guest"));
     }
 }

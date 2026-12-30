@@ -16,10 +16,15 @@ pub const LOOKS: u32 = 6000;
 const TRIES: u32 = 5;
 
 const SCRIPT: &str = r#"
+# As every line of that log.
+say() {
+    zone=$(date +%z)
+    echo "$(date '+%Y-%m-%d %H:%M:%S')${zone%??}:${zone#???} hidecore: $1" >&2
+}
 looks=0
 while kill -0 "$1" 2>/dev/null; do
     if [ "$looks" -ge "$4" ]; then
-        echo "hideCore was updated and did not quit: quit it and open it again" >&2
+        say "hideCore was updated and did not quit: quit it and open it again"
         exit 1
     fi
     looks=$((looks + 1))
@@ -29,7 +34,7 @@ tries=0
 until "$2" "$3"; do
     tries=$((tries + 1))
     if [ "$tries" -ge "$5" ]; then
-        echo "hideCore was updated and could not be opened again: open it" >&2
+        say "hideCore was updated and could not be opened again: open it"
         exit 1
     fi
     sleep 1
