@@ -300,11 +300,16 @@ Tried on 2026-12-30 on Debian 13, with BuildKit 0.35.2 as a program in a Linux m
   the engine looks at two things while a builder runs, and stops it: how much is free on the disk, a few times in a second, which costs
   nothing, and how much the builder's folder has, less often: when the disk lost as much as the builder may still have, and once
   a minute, since what somebody else deletes at the same moment hides what a build writes. The first is what keeps the computer
-  going, whoever fills the disk. It is done the same way on all three systems. What a build writes between two looks is over the limit.
+  going, whoever fills the disk, and is looked at also while the folder is added up. Counted are the files in the folder and those that were
+  deleted but are still open. A builder may have two million files, and leaves a twentieth of the disk's own number of files free. It is done
+  the same way on all three systems. What a build writes between two looks is over the limit.
 - **Over its limit, a builder ends and begins again empty.** BuildKit keeps its cache below seven tenths of the limit by
   itself, so what goes beyond is mostly the build that runs. The other computer reads why in the build's own output.
-- **It is there only while it is needed.** It starts with the first connection, in about two seconds, and ends five minutes after the last. It
-  has 16,384 processes at most.
+- **It is there only while it is needed.** It starts with the first connection, in about two seconds, and ends five minutes after the last. All
+  builders together have 16,384 processes at most.
+- **Nothing in it can hold up or bring down the engine.** A build can nest folders and cgroups without end, fill the queue of its
+  socket, or not end when it is told to. So the engine walks through folders without recursion, waits for nobody without a limit, and a builder that is
+  to stop does so also while it starts. The folder that it shares with the engine is 1 MB of memory.
 - **What the engine opens in the builder's folder it does not trust.** Root in there can put anything in the place of BuildKit's socket, also
   a link to Docker's own. So the engine connects to the very file that it looked at, and only if that is a socket.
 - **It is not on the machines' bridge.** What goes between two on one bridge passes no rule of the engine's network. It has a
@@ -342,8 +347,10 @@ A git source is fetched by the same way, and was refused. `--network=host` was r
 
 - **Refused are** the addresses that are [not of the Internet](https://www.iana.org/assignments/iana-ipv4-special-registry/): private
   ones, `100.64.0.0/10`, `169.254.0.0/16`, multicast and the rest of that list.
-- **Also the computer's own addresses and the networks that it is in,** which hideCore looks up and keeps up to date. A computer can have an
+- **Also the computer's own addresses and the networks that it is in,** which hideCore looks up at each new connection. A computer can have an
   address of the Internet, and its neighbors too.
+- **A builder that has more than 8,192 connections is ended.** Linux has one table of them for the builders, the containers and the machines, and
+  no way to give a part of it to each.
 - **A build has no IPv6.** There every device at home has an address of the Internet, and the rule above would hang on
   that list alone.
 - **Names** are answered by the engine's resolver, as for any container. A build can so learn that a name exists in the private network, and

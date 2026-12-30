@@ -124,7 +124,8 @@ pub enum StreamTarget {
     /// The BuildKit of its own that another computer has here. The agent starts it if it does not
     /// run, and says first, with [`AgentMessage::Done`] or an error, whether it does. Then the
     /// stream is a gRPC connection to it, for the calls that a build makes. `limits` and `reach`
-    /// are for all of its connections: the last ones count.
+    /// are for all of its connections, and the last ones count: at once, but for the cache's share of
+    /// the disk, which BuildKit reads when it starts.
     Builder {
         whose: Whose,
         limits: Limits,

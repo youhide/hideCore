@@ -233,7 +233,8 @@ enum Side {
     To,
 }
 
-/// Passes a body on, with what comes after it. No more is taken in than goes out.
+/// Passes a body on, with what comes after it. What does not go out is not taken in either, but for
+/// what the windows allow.
 async fn carry(
     mut from: RecvStream,
     to: &mut SendStream<Bytes>,
