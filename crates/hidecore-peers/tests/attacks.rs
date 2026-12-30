@@ -6,9 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use hidecore_peers::door::{
-    AT_ONCE, Asked, Caller, Door, FOR_KNOWN, FROM_ONE, HANDSHAKE, Networks,
-};
+use hidecore_peers::door::{AT_ONCE, Asked, Caller, Door, FROM_ONE, HANDSHAKE, Networks};
 use hidecore_peers::key::{InMemory, Key, PublicKey};
 use hidecore_peers::page::{FAILED, Page};
 use hidecore_peers::pairing::{About, Paired, Pairing};
@@ -795,7 +793,7 @@ async fn a_few_addresses_do_not_keep_a_paired_computer_out() {
         }
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    for _ in 0..FOR_KNOWN * 2 {
+    for _ in 0..hidecore_peers::door::FOR_KNOWN * 2 {
         desktop.work(&laptop).await.unwrap();
     }
     // The strangers have all the places that are theirs.
