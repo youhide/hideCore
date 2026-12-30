@@ -109,9 +109,40 @@ containers stand still while they are copied into memory. Three times each. Post
   fails with `device or resource busy`. When it is a link, with `unable to remove a directory outside of the local volume root`. A
   volume made with the option `device=` can be removed, and its files stay. So all volumes move, or none.
 
+## On an Intel Mac
+
+- **Date:** 2026-12-30. **Machine:** MacBook Pro 2018, i7-8750H, 16 GB, macOS 15, with other programs at work: only what is
+  far apart counts.
+- **With:** hideCore as it is built for macOS, its data on an external SSD, and Alpine machines.
+
+| | |
+|---|---|
+| From nothing to an answer of Docker, the VM included, without the second disk | 4.1 and 4.7 s, and 5.7 s the first time |
+| With it | 3.9, 4.3 and 4.5 s |
+| Formatting the disk, once | 0.14 s |
+| Mounting it, and after the engine was killed | 0.02 s, 0.21 s |
+| A machine of 1.7 GB moves, with two snapshots | 21 s |
+| A snapshot of it while it runs, from then on | 0.5 s |
+| One with a database of 3 GB at work | 2.7 s |
+| Going back to a snapshot of 1.6 GB, and keeping what is there | 1.9 s |
+| A second machine of 1.6 GB | 1.2 s |
+
+The second disk's file shrank by the 2 GB of a machine that was deleted, not at once but within a minute: XFS tells of free blocks
+as it writes its journal.
+
+**A database after a snapshot.** PostgreSQL 19 with 2 GB of tables, `pgbench` with 8 clients for 10 s, in turns on both disks:
+
+| Transactions a second | ext4 | XFS |
+|---|---|---|
+| Before any snapshot | 1,268, 1,015, 1,134 | 1,234, 1,026, 1,097 |
+| After one, on XFS | 1,208, 1,118, 1,101, 772 | 618, 575, 562, 641, 309 |
+| After it was deleted | 1,065, 931, 960 | 630, 357, 661 |
+| After its files were copied anew | 968, 1,061 | 1,381, 1,173 |
+
+Three of its tables' files were in 92,682 pieces, and the write-ahead log, 47 files, in 112. With only the tables copied anew and the old
+log it was fast again (1,120 and 1,646). So it is the tables: a changed page goes to a place of its own.
+
 ## Not tried
 
-- Anything on a Mac: Virtualization.framework with a second disk, what it adds to the start, the room that comes back to
-  macOS, a clone's time there, and `pgbench` on both disks.
-- arm64.
+- Apple silicon, and arm64 at all.
 - A real drive that loses its cache. The third kind of cut is made up, and worse than any one drive.

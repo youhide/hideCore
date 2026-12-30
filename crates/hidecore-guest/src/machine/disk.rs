@@ -272,6 +272,7 @@ pub fn room() -> io::Result<u64> {
             let size = size_of(&device)?;
             Ok(hidecore_core::machine::room(size, size))
         }
+        State::Broken(why) => Err(io::Error::other(broken(&why))),
         _ => snapshots::room(&for_new()),
     }
 }

@@ -80,6 +80,10 @@ before they begin. The copy learns to leave holes as they are.
   is made meanwhile: it could get the name of a missing one.
 - **On a full disk a machine that has a snapshot can fail to write into its own files,** since a
   shared block needs room for a copy of its own. Going back and deleting a snapshot work there.
+- **A database that is written to after a snapshot becomes slower, and stays so.** Each page that it changes goes
+  to another place, and its files end up in tens of thousands of pieces. On the Intel Mac `pgbench` fell from about
+  1,100 transactions a second to 600, also once the snapshot was deleted. Copying the database's files anew brought all of it
+  back. Without a snapshot this disk is as fast as the other. The guide has to say so.
 - Two disks do not share their free space inside the VM. On the Mac both are sparse, so they
   share the Mac's. A disk is not full before the Mac is, unless one alone reaches `vm.disk`.
 - The base image gets `xfsprogs` and two small libraries: 1.5 MB. Alpine 3.25 has 7.3.0, as
@@ -233,8 +237,8 @@ has to read the files again.
   for each GB on the cloud VM. It has to be all of them: Docker refuses to delete a volume whose folder is
   mounted from elsewhere, or is a link.
 - **The data's format goes up once more,** for everybody who has a volume there.
-- What gets worse, and has to be said: a database writes at two thirds of its speed for a while after a
-  snapshot, on a full disk it can fail to write into its own files, and one volume that fills the disk stops the
+- What gets worse, and has to be said: after a snapshot a database writes at half to two thirds of its speed, and not
+  only for a while (see above), on a full disk it can fail to write into its own files, and one volume that fills the disk stops the
   machines too.
 
 Images and containers' own layers stay on ext4: nothing of ours clones them.
@@ -340,5 +344,11 @@ text in Settings says so.
   lose files, and XFS did not mount in 4: ext4 always did.
 - **The move** was tried in hideCore's guest in QEMU, on x86_64, with a real machine and with the power going
   while the files were copied and right after. The machine was there once each time, and whole.
-- Not tried: a Mac with the second disk, and arm64. The conversion in place was left out on purpose: it could
+- **On an Intel Mac,** in hideCore itself: the second disk adds nothing to the start that could be told from the
+  noise. A machine from before with 1.7 GB went back to a snapshot, was given up half way through its move, lost the
+  whole engine half way through the next one, and then moved in 21 s: each time it was there once, whole, and with its snapshots.
+  From then on a snapshot takes 0.5 s, one of a machine with a database of 3 GB at work 2.7 s, going back 1.9 s and a second machine 1.2 s.
+  What a deleted machine took was macOS's again within a minute. An older hideCore refuses the data, and with
+  the disk's first block gone Docker starts, and both the list and `hidecore status` say why machines are missing.
+- Not tried: Apple silicon, and arm64 at all. The conversion in place was left out on purpose: it could
   not have changed the decision.
