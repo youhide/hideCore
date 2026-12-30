@@ -2,7 +2,8 @@
 
 - **Status:** Proposed. Nothing of it is built. It is the security that the feature has to have, written
   before its code.
-- **Date:** 2026-12-24
+- **Date:** 2026-12-24. The points that were open were answered on 2026-12-30, on Linux and from what the systems'
+  makers write. What still needs a Mac or a Windows computer is [listed at the end](#to-be-tried-on-a-mac-and-on-windows).
 
 ## Context
 
@@ -33,14 +34,21 @@ the keys it knows, and gives builds only, until its own user gives more.**
 
 - As installed, nothing listens, nothing is announced and nothing is looked for. All of it is in Settings. Turning it on
   at one computer turns on nothing at another.
+- **There are two switches: "Build for other computers" and "Build on other computers".** Only the first one listens.
+  Who only sends builds opens no port, and its system's firewall has nothing to ask.
 - **Off again** closes the port and every connection at once. Pairs are kept, and Remove takes them away.
 - An update never turns it on.
 
 ### 2. Being found
 
-- **A computer tells its name only while its user has the pairing page open,** for a few minutes at most. The name of a
-  computer is often that of a person.
-- Otherwise it announces only what a paired one can recognise and nobody else can follow from one network to the next.
+- **A computer announces itself only while its user has the pairing page open,** for a few minutes at most. The name of a
+  computer is often that of a person. At all other times hideCore announces nothing.
+- It is announced and looked for by the system's own service: Bonjour on macOS, Windows' DNS-SD and Avahi on Linux. Two
+  programs on the port of that service [disturb each other](https://www.rfc-editor.org/rfc/rfc6762#section-15), and on
+  Windows a program with a socket of its own there would be one more question of the firewall. Where the service is
+  missing, or the network does not pass it on, the page shows the address, to be typed on the other.
+- **A pair finds itself again without being announced.** While paired, the builder says its addresses and its name in the local
+  network (`pc.local`). Later the sender tries these, the name through the system. The user can put another address in.
 - What is found is a hint. Who it is, only the key says.
 
 ### 3. Pairing
@@ -51,6 +59,13 @@ the keys it knows, and gives builds only, until its own user gives more.**
   other's.** Digits made of the keys alone would not do: who stands in between tries a million keys in
   seconds and finds some that show the same. Bound first, they have one try in a million, and the user sees that it
   failed.
+- The order, over a connection of TLS that both keys are in already: the one that was called sends a hash of both keys, of
+  what is particular to this connection ([RFC 9266](https://www.rfc-editor.org/rfc/rfc9266)) and of its random number. The caller sends its
+  random number. Only then the first one shows its own, and the caller compares it with the hash. This is how
+  [Bluetooth](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-54/out/en/br-edr-controller/security-specification.html)
+  and [ZRTP](https://www.rfc-editor.org/rfc/rfc6189#section-4.4.1.1) do it. A key is kept only once both users have said yes.
+- **One pairing at a time,** each with new random numbers. Many at once would give who stands in between
+  [more than one try in a million](https://doi.org/10.1007/11535218_19).
 - Three failed tries end the pairing page. It never opens by itself, and a request from the network opens no window: else
   whoever asks often enough gets a yes.
 - **Pairing goes one way at a time.** That the laptop may build on the desktop does not let the desktop do
@@ -60,6 +75,9 @@ the keys it knows, and gives builds only, until its own user gives more.**
 
 - **TLS 1.3 only, with both keys, by `rustls`,** which hideCore has already. No protocol of our own, no
   certificate authority, no password, and no way to carry on without it.
+- **The keys go as they are,** without a certificate around them
+  ([RFC 7250](https://www.rfc-editor.org/rfc/rfc7250)). So nothing of a stranger's has to be taken apart but a key of a fixed length.
+- **They are of the kind P-256, on all systems.** It is the one kind that Windows' security chip and Apple's keep inside.
 - **An unknown key is refused in the handshake,** before any code of hideCore's reads a byte. There is a limit for how
   many may try at once and for how long.
 - It answers only addresses of the networks that the computer is in, never the Internet.
@@ -78,6 +96,9 @@ Its own user chooses, for each, on the computer that is used:
   hideCore has such a gate already, for the socket that only watches.
 - A build gets no privileges over there and no network of the host's, whatever it asks for.
 - **It is limited** in processors, memory and disk, so that nobody's build stops the computer of another.
+- **A build reaches the Internet, and nothing of that computer, its containers, machines and cluster, nor of private
+  networks.** That computer's user can open the private networks for one pair, below a sentence that says why one would: a
+  company's own registry or package server. The computer itself, its containers, machines and cluster stay closed then too.
 - Commands on the computer from its machines (`host-exec`), hideCore's settings, updates and the pairs themselves are
   never within reach, with either.
 
@@ -93,11 +114,29 @@ Who sends a build trusts the computer that does it:
 
 ### 7. Where the key is
 
-- **In the system's own keeper of secrets:** the Keychain, Windows' data protection, the keyring on Linux. A container with the
-  whole home folder can read a file in `~/.hidecore`. With the key in one, a bad container on one computer would have
-  them all. Where Linux has no keyring, the user is told, and may choose a file.
-- The way in for `docker --context` is a socket of the user's alone in `~/.hidecore/run`, or a pipe on Windows. On Linux
-  sockets in a shared folder answer, so there it has to be outside of what containers can be given.
+**It is never asked for.** hideCore starts with the computer, and a question at each start would soon be answered without
+being read. A container with the whole home folder can read a file in `~/.hidecore`. With the key in one, a bad container
+on one computer would have them all. So:
+
+| | Where the key is | Who has a copy of the home folder |
+|---|---|---|
+| macOS | The login keychain, for `hidecored` alone, as in [ADR 0027](0027-local-https-is-asked-for-and-limited-to-our-names.md) | Has to guess the user's password, and then has all their passwords |
+| Windows | In the security chip (TPM), which signs and never gives it out. Without a chip, encrypted by the user's data protection | Has nothing. Without a chip has to guess the password, and an account without one is open |
+| Linux with systemd 256 or later | Encrypted by [`systemd-creds --user`](https://www.freedesktop.org/software/systemd/man/latest/systemd-creds.html), whose own key only root reads, or the security chip has | Has nothing |
+| Linux before that | The user's keyring, if it is open. hideCore waits until it is, and never asks to open it | Has to guess the password |
+| Linux with neither | The user is told, and may choose a file | Has the key |
+
+- `systemd-creds --user` is in Debian 13, Ubuntu 26.04, Fedora 43 and later, and Arch. Debian 12 and Ubuntu 24.04 are before it. On Debian 13 it
+  worked for a user without rights, over `ssh` and in a service of the user's, without a question, in 0.4 s **[seen]**.
+- **The list of pairs is signed with the key.** It stands in `~/.hidecore`, and whoever could write a key into it would be let in.
+- **What pairs, removes and gives rights is asked for where no container gets.** On Linux a container with the home
+  folder reaches the daemon's own socket in `~/.hidecore/run`, also when it was given the folder to read only
+  **[seen]**. It could answer its own question there. So on Linux these requests, and the way in for
+  `docker --context`, are on sockets in the user's `$XDG_RUNTIME_DIR`: the box in which containers run does not have that
+  folder **[seen]**, whatever is given to them. `/tmp` would not do, the box has it. On macOS a socket in a shared folder does not answer, so
+  `~/.hidecore/run` is right. On Windows it is a pipe that only the user may open.
+- **No keeper helps against a container that may write in the home folder.** It can leave a program there which runs as
+  the user at the next login. [SECURITY.md](../SECURITY.md) has to say so here as well.
 - No key, digits or secret of a build is ever in a log.
 
 ### 8. Seeing it, and ending it
@@ -177,8 +216,7 @@ in a registry. It speaks gRPC and nothing of Docker's API, so one connection of 
   sends only what is new; that was not tried.
 - **Images of the sender's are not there.** `FROM` one that is only on the laptop fails. It can be sent with
   `--build-context NAME=oci-layout://…`, which hideCore would have to do by itself. This was tried.
-- **Plain `docker build` does not go there** by a context. The builder has to be chosen, by `--builder`, by `docker buildx use` or by
-  `BUILDX_BUILDER`.
+- **Plain `docker build` does not go there** by a context alone. [How it does](#how-docker-build-gets-there) was found later.
 - **It is one more program:** BuildKit's daemon is 82 MB as a file, and took 66 to 69 MB of memory with nothing to do. So it
   should run only while a paired computer builds.
 
@@ -188,9 +226,10 @@ in a registry. It speaks gRPC and nothing of Docker's API, so one connection of 
   `localhost`, but it did reach a container of the user's by its address. `ADD http://…` and git sources are fetched by BuildKit
   itself, not in the build's network: it read its own `localhost`. So it needs a network of its own, with rules that refuse the
   computer, its containers, its machines and its cluster. What is in the user's network or VPN stays open unless that is refused too, and
-  then a company's own registry does not work: its user has to be able to choose.
+  then a company's own registry does not work: its user has to be able to choose. [This was tried later](#its-network).
 - **The kernel.** A build runs as root in a container of that kernel, as any image that one starts. In hideCore's virtual
-  machine a hole in it ends there. On Linux there is no such wall, and BuildKit itself ran with `--privileged` here.
+  machine a hole in it ends there. On Linux there is no such wall. BuildKit itself ran with `--privileged` here, and
+  [later without](#its-box).
 - **BuildKit's own mistakes,** as it reads what the sender says.
 
 ### What follows for 5
@@ -198,9 +237,77 @@ in a registry. It speaks gRPC and nothing of Docker's API, so one connection of 
 **Builds go to a BuildKit of their own, one for each pair, in a box with its own network, disk and limits, behind a list of
 gRPC's calls. Never to Docker's.** All of Docker stays the other choice, with its question.
 
-Not tried: macOS, Windows and Apple silicon; BuildKit without `--privileged`, or with ids of its own on Linux; the rules for its
-network; TLS in between; two processors in one build; how much it is slower than at home over Wi-Fi; buildx's `remote`
-driver on Windows, whose code has named pipes; what is sent to it on purpose to break it.
+Not tried: macOS, Windows and Apple silicon; TLS in between; two processors in one build; how much it is slower than at
+home over Wi-Fi; buildx's `remote` driver on Windows, whose code has named pipes; what is sent to it on purpose to break it.
+
+### Its box
+
+Tried on 2026-12-30 on Debian 13, with BuildKit 0.35.2 as a program in a Linux machine of hideCore's
+([ADR 0031](0031-on-linux-a-machine-has-ids-of-its-own.md)):
+
+- **It builds there without any right on the computer,** with overlays, and took 64 MB of memory with nothing to do. Root in a
+  build is a user ID that nobody has outside, not even the owner of the engine. So a hole in BuildKit or `runc` leads to
+  nobody's files. The builder's box is made as a machine's is, without the shared folders and the user's own ID that a machine has.
+- **It is not on the machines' bridge.** What goes between two on one bridge passes no rule of the engine's network. It has a
+  line of its own to the engine.
+
+### Its network
+
+The rules stand outside of the builder's box, where nothing in it can change them, and go by the address that is
+called in the end. Tried with the builder in a network of its own on Linux:
+
+| | `RUN` | `ADD http://…`, by BuildKit itself |
+|---|---|---|
+| A server of the Internet, by address and by name | reached | reached |
+| The home network, a container of the user's, the computer by each of its addresses | refused | refused |
+| The same by a name that leads there, by a redirect from the Internet, or as `0x0a000005`, `167772165` and `[::ffff:10.0.0.5]` | refused | refused, where it was tried |
+| `127.0.0.1` | the build's own | the builder's own, where nothing listens |
+
+A git source is fetched by the same way, and was refused. `--network=host` was refused by BuildKit.
+
+- **Refused are** the addresses that are [not of the Internet](https://www.iana.org/assignments/iana-ipv4-special-registry/): private
+  ones, `100.64.0.0/10`, `169.254.0.0/16`, multicast and the rest of that list.
+- **Also the computer's own addresses and the networks that it is in,** which hideCore looks up and keeps up to date. A computer can have an
+  address of the Internet, and its neighbors too.
+- **A build has no IPv6.** There every device at home has an address of the Internet, and the rule above would hang on
+  that list alone.
+- **Names** are answered by the engine's resolver, as for any container. A build can so learn that a name exists in the private network, and
+  its address, but not reach it.
+
+### How `docker build` gets there
+
+Tried with `docker buildx` 0.39.1 and Compose. **`docker --context pc build .` works as it stands in the roadmap, if a buildx builder has the
+name of the context.** buildx then takes that one. It has to be made before the context, since buildx refuses the name of a context that is there.
+
+- **Compose goes by the engine's address and not by the context's name.** It took the builder once that was made the default for this address:
+  `DOCKER_HOST=ADDRESS docker buildx use --default pc`. So each computer needs a socket of its own here.
+- `--load` is not needed: the builder is made with `default-load=true`, and the image is in the user's own Docker afterwards.
+- **For a pair that may only build, the context's engine is the user's own Docker, behind a list:** what `docker build` and
+  Compose ask for a build, and taking in the image. All else is refused with a sentence that this computer only builds. Otherwise
+  `docker --context pc ps` would show the containers of this computer under the name of the other.
+- **Builds without a context** go to the computer that is chosen in Settings, by the same default for hideCore's own address and
+  context. What the user had chosen before is put back when that ends.
+- **If the other computer is away, the build runs here,** through the same builder: hideCore passes the connection on to
+  the user's own Docker (`/grpc`). A build with a secret and one of Compose's worked that way. buildx has no line for it, so the app says it.
+- **`DOCKER_BUILDKIT=0`** is the old builder. It never goes there, and the list refuses it.
+
+Without a builder at the other end of the socket buildx waited 20 seconds before it gave up. So hideCore has to know sooner.
+
+## What the systems ask when a program listens
+
+Only a computer that builds for others listens. On all three the user turns it on by hand, so a question of the system's comes right after it, and
+Settings says before what will be asked.
+
+| | What it asks | After a no |
+|---|---|---|
+| **macOS, firewall** | With the firewall on it may ask whether hideCore may take connections, [by its settings](https://support.apple.com/guide/mac-help/mh11783/mac) for signed programs | Nobody can build here. Sending builds is not affected |
+| **macOS 15 and later, local network** | Once, on both sides: for calling a computer of the local network and for Bonjour. [Listening and answering need nothing](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy). It counts for a launch agent too, and needs two entries in `Info.plist` | The builder is not found and does not announce itself, but can still be called by its address. The sender cannot call it, also not by address |
+| **Windows** | The firewall, [once for a program at its path](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/rules). For who is no administrator it blocks **whatever they answer** | It leaves a rule that blocks, and never asks again. Nobody can build here until an administrator takes the rule out. Sending builds needs no answer |
+| **Linux** | We found nothing that asks | Where a firewall is on, the port may be closed without a word. [Fedora's desktops](https://src.fedoraproject.org/rpms/firewalld/raw/rawhide/f/FedoraWorkstation.xml) leave ports from 1025 open, its server and [openSUSE](https://doc.opensuse.org/documentation/leap/security/html/book-security/cha-security-firewall.html) do not. Ubuntu's is off as installed |
+
+- **hideCore changes no firewall.** If it can see that it is blocked it says so, with the port and where to allow it. The sure
+  sign is that the other computer cannot get through, so the pairing page shows the same there.
+- **It is the same feature on all three.** What an administrator does not allow is missing, and the app says so.
 
 ## What was not chosen
 
@@ -210,10 +317,26 @@ driver on Windows, whose code has named pipes; what is sent to it on purpose to 
 - **A password or a code that is typed.** It can be guessed, seen, and used again.
 - **Trusting the network at home.** The television is on it too.
 - **A server of ours in between.** hideCore has none, and it would be one more to trust.
+- **Being recognised by a pair at all times,** by an announcement that changes and that only a paired one can read. The system's
+  service puts the computer's name beside it, so whoever listens could follow it all the same. The name alone is enough to find it again.
+- **The builder calling the sender,** where a firewall lets nobody in. Then every computer would have to listen, also those that only
+  send.
+- **Apple's Secure Enclave for the key,** for now. It would hold where a password can be guessed. It needs Swift, or an
+  entitlement with a profile, and who opens the login keychain has worse than this key.
+
+## To be tried on a Mac and on Windows
+
+Nothing of this table was run there. It is from the makers' pages.
+
+| macOS | Windows |
+|---|---|
+| Whether the launch agent reads its key from the login keychain right after a login, and after an update, without a question. By the published source an update of the same signer asks nothing. One report says otherwise for macOS 26.6 | Whether a user without rights makes and uses a key in the security chip without a question, also at login, and how long a signature takes |
+| Whether the question for the local network appears for the agent, in hideCore's name, when it calls with an ordinary socket. One report saw the call fail without a question | The firewall's question on Windows 10 and 11, as an administrator and not, after yes, no and no answer, and whether an update asks again |
+| Whether a computer can still be called after a no there | Whether being announced and found by Windows' own service needs no rule |
+| Whether the firewall asks for the agent, with its settings for signed programs on and off | Whether hideCore can read, without an administrator, that it is blocked |
+| buildx's builder at a socket in `~/.hidecore/run` | buildx's builder at a named pipe (`npipe://`) |
 
 ## Open
 
-- What of the network a build may reach over there, as its user can choose it, and what is the default.
-- Whether the keepers of secrets can be used by a program that starts with the computer, without a question each time.
-- What macOS and Windows ask when a program listens on the network, and what works when the user says no.
+- How the disk of a builder is limited on Linux, where its files are in a folder and not on a disk of the engine's.
 - How machines on another computer fit in. They are not part of this.
