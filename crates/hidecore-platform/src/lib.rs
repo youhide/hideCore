@@ -15,6 +15,7 @@ mod detect;
 mod drives;
 pub mod files;
 pub mod ipc;
+pub mod log;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(windows)]

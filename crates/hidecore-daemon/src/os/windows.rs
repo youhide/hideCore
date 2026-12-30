@@ -1,14 +1,13 @@
 //! Windows (ADR 0033).
 
 use std::ffi::OsString;
-use std::fs;
-use std::io::{self, IsTerminal};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use hidecore_core::machine;
 use hidecore_core::paths::Paths;
 pub use hidecore_core::shared::{Folders, path_here};
-use hidecore_platform::windows::{self, hold_alone, space, write_errors_to};
+use hidecore_platform::windows::{self, hold_alone, space};
 use hidecore_session::own;
 use socket2::Socket;
 use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
@@ -59,20 +58,6 @@ pub async fn told_to_end() -> io::Result<()> {
         _ = shutdown.recv() => {}
     }
     Ok(())
-}
-
-/// Started at login there is no console: the log goes to a file, which `hidecore logs`
-/// shows.
-pub fn log_to_file(path: &Path) -> io::Result<()> {
-    if io::stderr().is_terminal() {
-        return Ok(());
-    }
-    fs::create_dir_all(path.parent().expect("the logs' folder"))?;
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    write_errors_to(file)
 }
 
 /// The system's own way to open an address, which takes the rest of its line for one: what

@@ -1,7 +1,6 @@
 //! macOS and Linux.
 
 use std::ffi::OsString;
-use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -86,21 +85,6 @@ pub async fn told_to_end() -> io::Result<()> {
         _ = term.recv() => {}
         _ = interrupt.recv() => {}
     }
-    Ok(())
-}
-
-/// Under launchd there is no terminal: the log goes to a file, which
-/// `hidecore logs` shows.
-pub fn log_to_file(path: &Path) -> io::Result<()> {
-    if rustix::termios::isatty(std::io::stderr()) {
-        return Ok(());
-    }
-    fs::create_dir_all(path.parent().expect("the logs' folder"))?;
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    rustix::stdio::dup2_stderr(&file)?;
     Ok(())
 }
 

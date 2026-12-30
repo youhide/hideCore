@@ -91,7 +91,7 @@ impl<F: Fn(News)> Listener<F> {
         let mut seen = self.seen.lock().expect("never poisoned");
         // It goes on without what cannot be read.
         if let Err(error) = change(&mut seen) {
-            eprintln!("hidecore-computer: {error}");
+            log!("{error}");
             return;
         }
         if !std::mem::replace(&mut seen.is_told, true) {

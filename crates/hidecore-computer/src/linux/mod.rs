@@ -295,7 +295,7 @@ impl<F: Fn(Event)> Machine<F> {
     }
 
     fn no_window(&mut self, why: &str) {
-        eprintln!("hidecore-computer: it has no window: {why}");
+        log!("it has no window: {why}");
         self.trouble(Trouble::Window, true);
     }
 
