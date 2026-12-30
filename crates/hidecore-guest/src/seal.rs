@@ -194,13 +194,44 @@ pub fn against_log() -> Vec<sock_filter> {
 /// attributes of files, which Linux has under one name with much else
 /// (`CAP_SYS_ADMIN`): with this it cannot make use of the rest.
 pub fn against_leaving() -> Vec<sock_filter> {
+    let own = own();
+    // As a pipe answers it: `tar` asks whether it has a tape.
+    let mut refused = when(number(libc::SYS_ioctl), vec![refuse(libc::ENOTTY)]);
+    for socket in own.sockets {
+        refused.extend(when(socket, vec![refuse(libc::EPERM)]));
+    }
+    without_ways_out(&own, refused)
+}
+
+/// The same for a program that needs sockets and what is asked of files (ADR 0040, 6), but none of
+/// vsock.
+pub fn against_leaving_with_sockets() -> Vec<sock_filter> {
+    let own = own();
+    let refused = own.vsock();
+    without_ways_out(&own, refused)
+}
+
+fn own() -> Kind {
+    if cfg!(target_arch = "x86_64") {
+        X86_64
+    } else {
+        AARCH64
+    }
+}
+
+fn number(call: libc::c_long) -> u32 {
+    u32::try_from(call).expect("a small number")
+}
+
+/// `refused` and what leads out of a program's namespaces, or into another program.
+fn without_ways_out(own: &Kind, mut refused: Vec<sock_filter>) -> Vec<sock_filter> {
     // `libc` does not have it for arm64.
     const KEXEC_FILE_LOAD: libc::c_long = if cfg!(target_arch = "x86_64") {
         320
     } else {
         294
     };
-    const REFUSED: [libc::c_long; 43] = [
+    const REFUSED: [libc::c_long; 41] = [
         libc::SYS_mount,
         libc::SYS_umount2,
         libc::SYS_pivot_root,
@@ -224,8 +255,6 @@ pub fn against_leaving() -> Vec<sock_filter> {
         libc::SYS_perf_event_open,
         libc::SYS_userfaultfd,
         libc::SYS_io_uring_setup,
-        libc::SYS_socket,
-        libc::SYS_socketpair,
         libc::SYS_add_key,
         libc::SYS_request_key,
         libc::SYS_keyctl,
@@ -245,14 +274,6 @@ pub fn against_leaving() -> Vec<sock_filter> {
         libc::SYS_settimeofday,
         libc::SYS_clock_settime,
     ];
-    let own = if cfg!(target_arch = "x86_64") {
-        X86_64
-    } else {
-        AARCH64
-    };
-    let number = |call: libc::c_long| u32::try_from(call).expect("a small number");
-    // As a pipe answers it: `tar` asks whether it has a tape.
-    let mut refused = when(number(libc::SYS_ioctl), vec![refuse(libc::ENOTTY)]);
     for call in REFUSED {
         refused.extend(when(number(call), vec![refuse(libc::EPERM)]));
     }
@@ -316,10 +337,28 @@ mod tests {
     }
 
     #[test]
+    fn sockets_and_nothing_that_leads_out() {
+        let tried = std::thread::spawn(|| {
+            crate::sys::filter_calls(&against_leaving_with_sockets(), true).expect("filters");
+            let pair = std::os::unix::net::UnixStream::pair().expect("sockets");
+            let waiting = rustix::io::ioctl_fionread(&pair.0).expect("asks how much is there");
+            let kind = rustix::net::AddressFamily::VSOCK;
+            let vsock = rustix::net::socket(kind, rustix::net::SocketType::STREAM, None);
+            let folder = rustix::mount::unmount("/", rustix::mount::UnmountFlags::DETACH);
+            (waiting, vsock.map(drop), folder)
+        });
+        let (waiting, vsock, folder) = tried.join().expect("runs");
+        assert_eq!(waiting, 0);
+        assert_eq!(vsock, Err(rustix::io::Errno::AFNOSUPPORT));
+        assert_eq!(folder, Err(rustix::io::Errno::PERM));
+    }
+
+    #[test]
     fn it_is_short_enough() {
         // A jump is a byte, and the kernel takes 4,096.
         assert!(against_vsock().len() < 100);
         assert!(against_log().len() < 100);
         assert!(against_leaving().len() < 200);
+        assert!(against_leaving_with_sockets().len() < 200);
     }
 }
