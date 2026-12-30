@@ -14,6 +14,7 @@ use hidecore_client::docker::Engine;
 use hidecore_client::live::{Action, Far, Live, Snapshot, Sockets};
 use hidecore_client::remote::{self, Address, Answer, State, Stuck};
 use hidecore_client::shell::Place;
+use hidecore_client::unused::{Unused, What};
 use hidecore_core::disk::DiskUse;
 use hidecore_core::kubernetes::Room;
 use hidecore_core::paths::Paths;
@@ -562,6 +563,15 @@ impl Store {
         let (tell, done) = answer();
         if let Some(live) = &self.live {
             live.docker(ask, tell);
+        }
+        done
+    }
+
+    /// What nothing uses now.
+    pub fn unused(&self, what: What) -> impl Future<Output = io::Result<Vec<Unused>>> + 'static {
+        let (tell, done) = answer();
+        if let Some(live) = &self.live {
+            live.unused(what, tell);
         }
         done
     }

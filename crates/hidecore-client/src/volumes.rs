@@ -17,11 +17,13 @@ use serde_json::{Value, json};
 
 use crate::answer::COUNT;
 use crate::carry::{self, CHANGED, Definition, Helper, remove_container};
+use crate::control::Client;
 use crate::docker::{Engine, Payload, text};
 use crate::model::{Container, ContainerState, array};
 use crate::show::Size;
 use crate::tape::Tape;
 use crate::unfinished::Unfinished;
+use crate::volume_snapshots;
 use crate::work::{Part, Worker};
 
 /// On a container that reads; its value is the volume's name.
@@ -92,7 +94,7 @@ pub fn duplicate(
         name: to.to_owned(),
         labels: labels_of_copy(&source.definition.labels),
     };
-    let size = size(engine, from)?;
+    let size = size(engine, control, from)?;
     let (copied, left) = quietly(engine, from, care, worker, || {
         worker.step(format!("Copying {from}"));
         let mut progress = Progress::new(worker, size);
@@ -127,7 +129,11 @@ pub fn export(
     worker: &Worker,
 ) -> io::Result<()> {
     let source = Source::find(engine, name, worker)?;
-    let size = if gzip { None } else { size(engine, name)? };
+    let size = if gzip {
+        None
+    } else {
+        size(engine, control, name)?
+    };
     // What is in a volume was for its containers only.
     let mut file = Unfinished::private(to)?;
     let (copied, left) = quietly(engine, name, care, worker, || {
@@ -219,8 +225,14 @@ fn labels_of_copy(labels: &Value) -> HashMap<String, String> {
     hidecore_core::volumes::labels_of_copy(carry::labels(labels))
 }
 
-/// The bytes of its files, where Docker knows them.
-fn size(engine: &Engine, name: &str) -> io::Result<Option<u64>> {
+/// The bytes of its files, where they are known: what they take on this computer's disk, and on
+/// another one what Docker says, which counts the holes of sparse files.
+fn size(engine: &Engine, control: &Path, name: &str) -> io::Result<Option<u64>> {
+    let here = Client::connect(control).ok().flatten();
+    let now = here.and_then(|mut here| volume_snapshots::now(&mut here, name).ok());
+    if let Some(now) = now.filter(|now| now.refused.is_none()) {
+        return Ok(Some(now.size));
+    }
     let usage = engine.get_within("/system/df", &[("type", "volume")], COUNT)?;
     let mut volumes = array(&usage["Volumes"]).iter();
     let volume = volumes.find(|volume| volume["Name"] == name);

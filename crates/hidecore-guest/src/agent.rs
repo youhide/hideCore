@@ -1104,6 +1104,9 @@ fn handle(
         HostMessage::KeptVolumes => AgentMessage::KeptVolumes {
             volumes: agent.volumes.all(&wait_for_engine()?)?,
         },
+        HostMessage::VolumeSizes => AgentMessage::VolumeSizes {
+            sizes: agent.volumes.sizes(&wait_for_engine()?)?,
+        },
         HostMessage::VolumeNow { volume } => {
             let now = agent.volumes.now(&wait_for_engine()?, &volume)?;
             AgentMessage::VolumeNow(Box::new(now))

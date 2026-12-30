@@ -16,6 +16,7 @@
 //! the benchmarks and the M1 spike drive them, and they stay useful for
 //! testing how the guest behaves under load.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::Ipv4Addr;
 use std::time::Duration;
@@ -231,6 +232,8 @@ pub enum HostMessage {
     },
     /// Asks for the snapshots of all volumes: [`AgentMessage::KeptVolumes`].
     KeptVolumes,
+    /// Adds up what the files of each volume take: [`AgentMessage::VolumeSizes`].
+    VolumeSizes,
     /// Looks at a volume, for [`AgentMessage::VolumeNow`].
     VolumeNow {
         volume: String,
@@ -279,6 +282,10 @@ pub enum AgentMessage {
     Measured(Measured),
     KeptVolumes {
         volumes: Vec<KeptVolume>,
+    },
+    /// In bytes, by name.
+    VolumeSizes {
+        sizes: BTreeMap<String, u64>,
     },
     VolumeNow(Box<VolumeNow>),
     KernelLog {

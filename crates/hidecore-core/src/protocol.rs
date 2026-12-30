@@ -8,6 +8,8 @@
 //! [`FrameDecoder`] does no I/O: feed it whatever bytes arrived, take whole
 //! messages out. Blocking and async code use it the same way.
 
+use std::collections::BTreeMap;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -72,6 +74,8 @@ pub enum ClientMessage {
     },
     /// Asks for [`ServerMessage::KeptVolumes`].
     KeptVolumes,
+    /// Asks for [`ServerMessage::VolumeSizes`].
+    VolumeSizes,
     /// A volume as it is now, before something is done with it. Answered with
     /// [`ServerMessage::VolumeNow`].
     VolumeNow {
@@ -221,6 +225,11 @@ pub enum ServerMessage {
     /// The volumes that have snapshots, also those that are gone.
     KeptVolumes {
         volumes: Vec<KeptVolume>,
+    },
+    /// What the files of each volume take on the disk, in bytes. Docker's own sizes count the
+    /// holes of sparse files too, which take nothing. Those whose files are elsewhere have none.
+    VolumeSizes {
+        sizes: BTreeMap<String, u64>,
     },
     VolumeNow(Box<VolumeNow>),
     Disk(DiskUse),

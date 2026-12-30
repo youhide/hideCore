@@ -59,6 +59,7 @@ use crate::remote::{Address, Answer, State as Connection};
 use crate::remote::{Ending, Place as Folder, Remote};
 use crate::shell;
 use crate::time::Time;
+use crate::unused::{self, Unused, What};
 use crate::usb;
 use crate::volume_snapshots;
 
@@ -140,6 +141,15 @@ impl Sockets {
     /// Docker, to do something. This wakes the VM.
     pub fn engine(&self) -> io::Result<Engine> {
         self.known.get(&self.docker)
+    }
+
+    /// What the files of this computer's volumes take on the disk. `None` on another one, where
+    /// only Docker can be asked, and with an older daemon.
+    fn measured(&self) -> Option<BTreeMap<String, u64>> {
+        let mut client = connect(&self.control).ok()?;
+        let sizes = volume_snapshots::sizes(&mut client).ok()?;
+        let sizes = sizes.into_iter();
+        Some(sizes.map(|(name, size)| (shown(&name), size)).collect())
     }
 
     /// Docker, to look.
@@ -589,6 +599,23 @@ impl Live {
         });
     }
 
+    /// What nothing uses now, by name. This is use: it wakes the VM.
+    pub fn unused(&self, what: What, done: impl FnOnce(io::Result<Vec<Unused>>) + Send + 'static) {
+        let sockets = self.sockets();
+        let find = move |engine: &Engine| {
+            let mut all = unused::find(engine, what)?;
+            if what == What::Volumes
+                && let Some(sizes) = sockets.measured()
+            {
+                for one in &mut all {
+                    one.size = sizes.get(&one.id).copied();
+                }
+            }
+            Ok(all)
+        };
+        self.docker(find, done);
+    }
+
     /// The daemon's sockets, for [work](crate::work) that goes on by itself. The connection to
     /// another computer stays for as long as they do.
     pub fn sockets(&self) -> Sockets {
@@ -828,13 +855,19 @@ impl Live {
         }
     }
 
-    /// Reads [`Snapshot::volume_sizes`] again. Docker adds up every volume's
-    /// files for it, so it is only read when asked. With them, [`Snapshot::kept_volumes`].
+    /// Reads [`Snapshot::volume_sizes`] again. Every volume's files are added
+    /// up for it, so it is only read when asked. With them, [`Snapshot::kept_volumes`].
     pub fn read_volume_sizes(&self) {
         let shared = self.shared.clone();
         shared.read_kept();
         spawn("sizes", move || {
-            let sizes = (shared.sockets.watched()).and_then(|engine| volume_sizes(&engine));
+            // To look is no reason to start the engine.
+            let runs = shared.state().snapshot.engine == Some(EngineState::Running);
+            let measured = runs.then(|| shared.sockets.measured()).flatten();
+            let sizes = measured.map_or_else(
+                || (shared.sockets.watched()).and_then(|engine| volume_sizes(&engine)),
+                Ok,
+            );
             // Without them, the lists do as before.
             if let Ok(sizes) = sizes {
                 shared.update(|snapshot| {

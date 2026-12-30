@@ -54,9 +54,7 @@ impl UnusedPane {
         lost: String,
         cx: &mut Context<Self>,
     ) -> Self {
-        let found = store
-            .read(cx)
-            .docker(move |engine| unused::find(engine, of.what));
+        let found = store.read(cx).unused(of.what);
         let reading = cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this: &mut Self, cx| this.show(found, cx));
