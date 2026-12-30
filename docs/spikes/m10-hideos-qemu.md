@@ -126,9 +126,46 @@ its package puts it. Without hideOS: an emulator within an emulator is too slow 
   larger it went on within 4 s, and the script ended without an error.
 - passt ended by hand: the window's title and the page say that the network is lost.
 
+## The installation, with the window open
+
+hideOS 132 from its published image, by emulation, 4 processors and 4 GB, on X11: 3 min 21 s from the start to the power-off.
+The window was opened after 4 s, closed with its button at 18 %, and opened again. The installer went on, and its lines were
+all there. The window closed with the computer, the installer's image was gone, and the first start came up in a window of
+the same size, with hideOS's welcome.
+
+`console.log` has the firmware's two or three lines and nothing of hideOS, neither from the installer nor from the installed
+system. The machine has `hvc0` and no `ttyS0`, and hideOS 132 names `ttyS0` and `tty0` to its kernel.
+
+## In the packages
+
+The `.deb`, `.rpm` and AppImage for x86-64, as `packaging/linux/package.sh` builds them, beside those of 0.8.0:
+
+| MB (10⁶ bytes) | 0.8.0 | with hideOS |
+|---|---|---|
+| `.deb` | 142.1 | 144.5 |
+| `.rpm` | 154.3 | 157.5 |
+| AppImage | 164.2 | 167.9 |
+
+- `hidecore-computer` is 7.3 MB of it, 2.7 MB packed. The rest is what the other programs have grown by.
+- The base system had brought 10 MB more, 4.5 MB packed: the compositor and the X server for windows on a Mac, which nothing on
+  Linux starts. The packages leave them out.
+- `hidecore-computer` and `hidecored` start on a bare Debian 13, without any library for windows. The app does not, as before:
+  it needs `libxcb`, `libxkbcommon` and `libxkbcommon-x11`.
+- The window opens its libraries late. Each was taken away in turn, in a folder that had only them:
+
+| Without | On X11 | On Wayland |
+|---|---|---|
+| `libX11`, `libX11-xcb`, `libXcursor` or `libXi` | no window | not needed (tried with `libX11`) |
+| `libxkbcommon` | no window | no window |
+| `libxkbcommon-x11` | no window | not tried |
+| `libwayland-client` | not needed | no window, also where X11 is there |
+
+  Without its window the computer goes on, the app says so, and the log names the library. The `.deb` and `.rpm` ask for all of
+  them. Nothing else had named `libXcursor` and `libXi`. The AppImage brings none.
+
 ## Not tried
 
 KVM, how fast it is, sound that is heard, the other sound card for QEMU before 8.2 (it is from the documentation), what
-`free-page-reporting` gives back, the installation with the window open, a GNOME or KDE session around the window,
+`free-page-reporting` gives back, the installation with the window open on Wayland, a GNOME or KDE session around the window,
 the names of the packages outside of Ubuntu (they are from the distributions' lists, and openSUSE's from its
 pattern), and Windows.
