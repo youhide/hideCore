@@ -206,6 +206,15 @@ With the daemon, the app and the command line, on the same Mac and with a copy o
 
 Not tried with it: turning off from a session.
 
+With the installer that hideOS publishes, version 132, on 2026-12-29, while other builds ran on the Mac:
+
+- `hidecore machine create hideos` fetched 1.9 GB, installed it with nobody answering anything, and had it started after
+  4 min 32 s. The installer was gone after that, and the new computer took 3.7 GB of the disk.
+- Told to turn off at its login screen three times, it was off each time, after 1.5 s in the one that was timed, and
+  stayed off. It started again after each.
+
+Not tried with it: a session, and an update inside it, because there is no older installer to begin from.
+
 ## What it changes
 
 - The size of the screen has to be ours to choose. The view's own way (`automaticallyReconfiguresDisplay`) gives every

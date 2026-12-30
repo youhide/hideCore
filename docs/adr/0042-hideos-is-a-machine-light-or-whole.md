@@ -257,7 +257,7 @@ that single programs are to be shown: worth a look after those exist, and it is 
 | The kernel options that containers need, on aarch64 | Whole, with hideCore or Docker inside | hideOS |
 | An SSH server, off until asked for, keys only, that can serve one connection from its input | `hidecore ssh`, reaching it from elsewhere | hideOS |
 | A signature on the image, and the key | Light | hideOS |
-| Its installer as an image, published, with the file that names it. *The installer takes its answers from hideCore; nothing is published yet* | Whole | hideOS |
+| Its installer as an image, published, with the file that names it. *Published since version 132* | Whole | hideOS |
 | An agent for the clipboard and the window's size | Whole | hideOS |
 
 ### 7. What is tried first, in this order

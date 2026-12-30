@@ -392,8 +392,10 @@ There are two ways to have it, and the app says which one a machine is:
       ([spike](spikes/m10-hideos.md)). Built: it is on the Machines page, in the menu bar and in
       `hidecore machine`, with its window, its choices and its end. One is made in *New Machine*:
       its installer is fetched and does its work without questions, tried with the real one: from
-      nothing to its first start in two minutes, without the download. The choice is not shown
-      until hideOS publishes that installer.*
+      nothing to its first start in two minutes, without the download. hideOS publishes that
+      installer, and with its version 132 all of it worked on the Intel Mac, also turning off at
+      the login screen, so New Machine offers it. Left: an update inside it, sound, the
+      clipboard, the Mac's folders, resizing and snapshots.*
 - [ ] **Workstation, whole, on Linux and Windows**
       ([ADR 0050](adr/0050-whole-hideos-on-linux-and-windows-through-kvm.md), proposed): the
       same machine in QEMU with KVM, with its window drawn by hideCore. Tried first on Linux, then

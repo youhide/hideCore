@@ -35,8 +35,8 @@ pub const DISK_SIZE: u64 = 64 << 30;
 /// last is the first start, which who asked for it asks for.
 pub const STEPS: [&str; 3] = ["Getting the system", "Installing it", "Starting it"];
 
-/// Where hideOS says which installer there is: `None` for as long as it publishes none.
-const HIDEOS: Option<&str> = None;
+/// Where hideOS says which installer there is.
+const HIDEOS: &str = "https://youhide.github.io/hideOS/installer/edge/workstation-x86_64.json";
 
 /// The address that says which installer there is, if this computer can have hideOS. Another
 /// one can be named in `HIDECORE_HIDEOS`, to try an image.
@@ -45,7 +45,7 @@ pub fn feed() -> Option<String> {
         return None;
     }
     let named = std::env::var("HIDECORE_HIDEOS").ok();
-    named.or_else(|| HIDEOS.map(str::to_owned))
+    named.or_else(|| Some(HIDEOS.to_owned()))
 }
 
 /// One to make.
