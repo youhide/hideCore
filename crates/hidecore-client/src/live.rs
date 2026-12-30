@@ -24,7 +24,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hidecore_core::computer::{self, Computer, NewComputer, Order};
 use hidecore_core::config::Config;
 use hidecore_core::desktop::NoWindows;
 use hidecore_core::disk::{Compacted, DiskUse};
@@ -43,7 +42,6 @@ pub use crate::answer::MOST_ITEMS;
 use crate::answer::{self, COUNT, shown};
 use crate::builds::{self, Build, BuildState, History, Progress};
 use crate::compact;
-use crate::computers;
 use crate::config;
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
@@ -215,8 +213,6 @@ pub struct Snapshot {
     pub machines: Arc<Vec<Machine>>,
     /// Why some of them may be missing.
     pub machines_trouble: Option<String>,
-    /// The whole computers, by name: machines that have a screen (ADR 0042).
-    pub computers: Arc<Vec<Computer>>,
     /// The port of the names under `hidecore.localhost`, when there are any.
     pub domains: Option<u16>,
     /// The same over HTTPS, if the user set it up.
@@ -319,10 +315,6 @@ pub enum Action {
     AllowCommands(String, bool),
     /// Deletes a snapshot of a machine.
     ForgetSnapshot(String, String),
-    /// Has a whole computer do something. To be shown, it is started.
-    OrderComputer(String, Order),
-    SetComputer(String, computer::Choices),
-    DeleteComputer(String),
     /// Turns Kubernetes off. The cluster is kept.
     TurnOffKubernetes,
     /// The same, and deletes the cluster.
@@ -369,9 +361,6 @@ impl Action {
             | Self::ForgetSnapshot(..)
             | Self::RemoveVolumeAndSnapshots(..)
             | Self::ForgetVolumeSnapshots(..)
-            | Self::OrderComputer(..)
-            | Self::SetComputer(..)
-            | Self::DeleteComputer(_)
             | Self::TurnOffKubernetes
             | Self::DeleteKubernetes
             | Self::WantUsb(_)
@@ -754,49 +743,21 @@ impl Live {
     pub fn make_machine(
         &self,
         machine: NewMachine,
-        on: impl FnMut(Make) + Send + 'static,
-    ) -> Making {
-        let name = machine.name.clone();
-        self.make(
-            |client, tell| machines::create(client, machine, tell),
-            move |client| machines::start(client, &name),
-            on,
-        )
-    }
-
-    /// Makes a whole computer and opens its window, and tells how it goes. Dropping the
-    /// [`Making`] gives it up.
-    pub fn make_computer(
-        &self,
-        computer: NewComputer,
-        on: impl FnMut(Make) + Send + 'static,
-    ) -> Making {
-        let name = computer.name.clone();
-        self.make(
-            |client, tell| computers::create(client, computer, tell),
-            move |client| computers::order(client, &name, Order::Show),
-            on,
-        )
-    }
-
-    fn make(
-        &self,
-        create: impl FnOnce(&mut Client, &mut dyn FnMut(MachineProgress)) -> io::Result<()>
-        + Send
-        + 'static,
-        start: impl FnOnce(&mut Client) -> io::Result<()> + Send + 'static,
         mut on: impl FnMut(Make) + Send + 'static,
     ) -> Making {
         let following = Arc::new(Mutex::new(Following::default()));
         let control = self.shared.sockets.control.clone();
         let making = following.clone();
         spawn("machine", move || {
-            let make = || {
+            let mut make = || {
                 let mut client = connect_until(&control, &making)?;
-                create(&mut client, &mut |progress| on(Make::Going(progress)))?;
+                let name = machine.name.clone();
+                machines::create(&mut client, machine.clone(), |progress| {
+                    on(Make::Going(progress));
+                })?;
                 on(Make::Starting);
                 // The first connection was for the making alone.
-                start(&mut connect(&control)?)
+                machines::start(&mut connect(&control)?, &name)
             };
             let result = make();
             on(Make::Ended(result));
@@ -1159,10 +1120,8 @@ impl Shared {
                             || snapshot.kubernetes != status.kubernetes
                             || snapshot.usb != status.usb
                             || *snapshot.lacking != status.lacking
-                            || *snapshot.machines != status.machines
-                            || *snapshot.computers != status.computers;
+                            || *snapshot.machines != status.machines;
                         snapshot.machines = Arc::new(status.machines);
-                        snapshot.computers = Arc::new(status.computers);
                         snapshot.domains = status.domains;
                         snapshot.https = status.https;
                         snapshot.lost_ports = status.lost_ports;
@@ -2057,13 +2016,6 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
             (sockets.engine()?).delete(&format!("/volumes/{volume}"), &[])?;
             return machine(&|client| volume_snapshots::forget_all(client, volume, snapshots));
         }
-        Action::OrderComputer(name, order) => {
-            return machine(&|client| computers::order(client, name, *order));
-        }
-        Action::SetComputer(name, choices) => {
-            return machine(&|client| computers::choose(client, name, choices.clone()));
-        }
-        Action::DeleteComputer(name) => return machine(&|client| computers::delete(client, name)),
         Action::TurnOffKubernetes => return machine(&kubernetes::turn_off),
         Action::DeleteKubernetes => return machine(&kubernetes::delete),
         Action::WantUsb(on) => return machine(&|client| usb::want(client, *on)),
@@ -2096,9 +2048,6 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         | Action::ForgetSnapshot(..)
         | Action::ForgetVolumeSnapshots(..)
         | Action::RemoveVolumeAndSnapshots(..)
-        | Action::OrderComputer(..)
-        | Action::SetComputer(..)
-        | Action::DeleteComputer(_)
         | Action::TurnOffKubernetes
         | Action::DeleteKubernetes
         | Action::WantUsb(_)

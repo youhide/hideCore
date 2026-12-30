@@ -340,7 +340,6 @@ impl Fake {
             vm: None,
             kubernetes: Default::default(),
             usb: Default::default(),
-            computers: Vec::new(),
             room: Default::default(),
         }
     }

@@ -71,7 +71,7 @@ const FREEZE: [(FreezePolicy, &str); 3] = [
 ];
 
 /// The step after `now`, up or down.
-pub fn step(steps: impl DoubleEndedIterator<Item = u64>, now: u64, up: bool) -> Option<u64> {
+fn step(steps: impl DoubleEndedIterator<Item = u64>, now: u64, up: bool) -> Option<u64> {
     let mut steps = steps;
     if up {
         steps.find(|step| *step > now)

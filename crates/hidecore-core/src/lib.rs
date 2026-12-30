@@ -14,7 +14,6 @@ pub mod asks;
 pub mod autostart;
 pub mod boxed;
 pub mod cgroups;
-pub mod computer;
 pub mod config;
 pub mod costs;
 pub mod data;
@@ -33,7 +32,6 @@ pub mod model;
 pub mod open_files;
 pub mod paths;
 pub mod protocol;
-pub mod qemu;
 pub mod room;
 #[cfg(target_os = "linux")]
 pub mod service;

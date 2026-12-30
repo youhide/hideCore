@@ -180,8 +180,7 @@ impl Kind for Containers {
     fn action(verb: Verb, item: &Container) -> Deed {
         let id = item.id.clone();
         let action = match verb {
-            // Only a machine has a screen.
-            Verb::Shell | Verb::Screen => Action::OpenShell(Place::Container(item.name.clone())),
+            Verb::Shell => Action::OpenShell(Place::Container(item.name.clone())),
             Verb::Start => Action::StartContainer(id),
             Verb::Resume => Action::UnpauseContainer(id),
             Verb::Stop => Action::StopContainer(id),

@@ -71,7 +71,6 @@ icons! {
     Plus => "plus",
     Reset => "reset",
     Restart => "restart",
-    Screen => "screen",
     Search => "search",
     Settings => "settings",
     Sidebar => "sidebar",

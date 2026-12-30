@@ -1,17 +1,13 @@
 //! `hidecore machine` and `hidecore shell`.
 
 use std::io::{self, IsTerminal, Write};
-use std::num::NonZero;
 use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Subcommand, ValueEnum};
-use hidecore_client::computers::HIDEOS;
 use hidecore_client::control::Client;
-use hidecore_client::live::Snapshot;
-use hidecore_client::show::{AnyMachine, MachineColumn};
-use hidecore_client::{computers, machines, show, ssh};
-use hidecore_core::computer::{Computer, Order};
+use hidecore_client::machines;
+use hidecore_client::{show, ssh};
 use hidecore_core::config::Config;
 use hidecore_core::machine::{
     Choices, InUse, Machine, MachineJob, Progress, Session, check_name, check_snapshot_name,
@@ -30,8 +26,7 @@ pub enum MachineCommand {
         /// Its name, which is also its host name.
         name: String,
         /// ubuntu, debian, fedora, arch or alpine, or a release of one, as
-        /// ubuntu:24.04. Without it, what the name says, or Ubuntu. Or hideos: a whole
-        /// computer with a desktop, on a Mac.
+        /// ubuntu:24.04. Without it, what the name says, or Ubuntu.
         #[arg(long)]
         distro: Option<String>,
         /// A folder it sees, instead of those in the settings: at the same path, on
@@ -86,22 +81,12 @@ pub enum MachineCommand {
     /// The machines there are.
     #[command(visible_alias = "ls")]
     List,
-    /// Starts a machine.
-    Start { name: String },
-    /// Opens the window with the screen of a machine that has one, such as hideOS. Closing it
-    /// leaves the machine on.
-    // On Linux there is none until hideOS is offered there.
-    #[cfg(unix)]
-    #[command(hide = cfg!(target_os = "linux"))]
-    Show { name: String },
+    Start {
+        name: String,
+    },
     /// Shuts a machine down.
     Stop {
         name: String,
-        /// Of a machine with a screen: end it at once, as when the power goes. What its
-        /// programs have not saved is lost.
-        #[cfg(unix)]
-        #[arg(long, hide = cfg!(target_os = "linux"))]
-        cut: bool,
     },
     /// Keeps a machine's files as they are, to go back to later. Before an upgrade, for
     /// example. It is no backup: it is on the same disk, and goes with the machine.
@@ -114,7 +99,9 @@ pub enum MachineCommand {
         stop: bool,
     },
     /// The snapshots of a machine.
-    Snapshots { name: String },
+    Snapshots {
+        name: String,
+    },
     /// Has a machine's files be as they were in a snapshot. What changed since is lost.
     Back {
         name: String,
@@ -167,30 +154,6 @@ pub enum What {
     Commands,
     VirtualMachines,
     Devices,
-}
-
-/// Makes a whole computer with hideOS, and opens its window.
-fn create_computer(client: &mut Client, paths: &Paths, name: &str) -> io::Result<()> {
-    let cpus = std::thread::available_parallelism().map_or(1, NonZero::get);
-    let choices = computers::choices(cpus);
-    let new = computers::new(name, choices)?;
-    let status = client.status()?;
-    let machines = status.machines.iter().map(|one| &one.name);
-    let mut all = machines.chain(status.computers.iter().map(|one| &one.name));
-    if all.any(|taken| taken == name) {
-        let taken = format!("a machine called {name} exists already");
-        return Err(io::Error::other(taken));
-    }
-    println!("{}", computers::takes(new.kept.choices.memory));
-    let mut line = Line::default();
-    let made = computers::create(client, new, |progress| line.show(&progress));
-    line.end();
-    made?;
-    println!("Starting {name}");
-    // The other connection was the making's.
-    computers::show(&mut connect(paths)?, name)?;
-    println!("{name} is on, in a window of its own: hidecore machine show {name}");
-    Ok(())
 }
 
 /// Takes one choice as the command line has it.
@@ -254,16 +217,6 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
         } => {
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             let no_windows = false;
-            let of_that_name = distro.is_none() && name == HIDEOS;
-            if of_that_name || distro.as_deref() == Some(HIDEOS) {
-                let apart = no_share || no_ports || keep_running || virtual_machines;
-                if apart || !share.is_empty() {
-                    return Err(io::Error::other(
-                        "hideOS is a whole computer, which these options are not for",
-                    ));
-                }
-                return create_computer(&mut client, paths, &name);
-            }
             let shares = share
                 .iter()
                 .map(|share| machines::share(share, home))
@@ -299,13 +252,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             println!("{name} is running. A shell in it: hidecore shell {name}");
         }
         MachineCommand::List => {
-            let status = client.status()?;
-            let snapshot = Snapshot {
-                machines: status.machines.into(),
-                computers: status.computers.into(),
-                ..Snapshot::default()
-            };
-            let machines = show::machines(&snapshot, "", MachineColumn::Name, false);
+            let machines = machines::list(&mut client)?;
             if machines.is_empty() {
                 println!("No machines yet: hidecore machine create ubuntu makes one.");
                 return Ok(());
@@ -313,26 +260,28 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             let widest = |title: &str, lengths: &mut dyn Iterator<Item = usize>| {
                 lengths.max().unwrap_or(0).max(title.len())
             };
-            let name = widest("NAME", &mut machines.iter().map(|one| one.name().len()));
-            let kind = widest("SYSTEM", &mut machines.iter().map(|one| one.system().len()));
+            let name = widest("NAME", &mut machines.iter().map(|one| one.name.len()));
+            let kind = widest(
+                "SYSTEM",
+                &mut machines.iter().map(|one| show::system(one).len()),
+            );
             println!(
-                "{:name$}  {:kind$}  {:11}  {:12}  PORTS",
+                "{:name$}  {:kind$}  {:7}  {:12}  PORTS",
                 "NAME", "SYSTEM", "STATE", "IN USE BY"
             );
             for machine in &machines {
-                let state = machine.state().0.to_lowercase();
+                let state = show::machine_state(machine).0.to_lowercase();
                 // Its ports say more in their own column.
-                let used = match machine {
-                    AnyMachine::Linux(one) if matches!(one.in_use(true), Some(InUse::Port(_))) => {
-                        String::new()
-                    }
-                    _ => machine.used(true),
+                let used = match machine.in_use(true) {
+                    Some(InUse::Port(_)) | None => String::new(),
+                    Some(_) if !machine.running => String::new(),
+                    Some(used) => used.to_string(),
                 };
                 let line = format!(
-                    "{:name$}  {:kind$}  {state:11}  {used:12}  {}",
-                    machine.name(),
-                    machine.system(),
-                    machine.ports()
+                    "{:name$}  {:kind$}  {state:7}  {used:12}  {}",
+                    machine.name,
+                    show::system(machine),
+                    show::machine_ports(machine)
                 );
                 println!("{}", line.trim_end());
             }
@@ -382,38 +331,8 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 _ => {}
             }
         }
-        MachineCommand::Start { name } => match computer(&mut client, &name)? {
-            // It has its window as it starts.
-            Some(_) => computers::start(&mut client, &name, || {
-                println!("{name} turns off, and starts then.");
-            })?,
-            None => machines::start(&mut client, &name)?,
-        },
-        #[cfg(unix)]
-        MachineCommand::Show { name } => {
-            if computer(&mut client, &name)?.is_none() {
-                find(&mut client, &name)?;
-                let shell = format!("{name} has no screen: hidecore shell {name}");
-                return Err(io::Error::other(shell));
-            }
-            computers::show(&mut client, &name)?;
-        }
-        MachineCommand::Stop {
-            name,
-            #[cfg(unix)]
-            cut,
-        } => {
-            #[cfg(not(unix))]
-            let cut = false;
-            match computer(&mut client, &name)? {
-                Some(_) if cut => computers::cut(&mut client, &name)?,
-                Some(_) => {
-                    println!("{name} was told to turn off. It may ask something on its screen.");
-                    computers::order(&mut client, &name, Order::TurnOff)?;
-                }
-                None => machines::stop(&mut client, &name)?,
-            }
-        }
+        MachineCommand::Start { name } => machines::start(&mut client, &name)?,
+        MachineCommand::Stop { name } => machines::stop(&mut client, &name)?,
         MachineCommand::Snapshot {
             name,
             snapshot,
@@ -536,19 +455,6 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             println!("{snapshot} is gone.");
         }
         MachineCommand::Delete { name, yes } => {
-            if let Some(computer) = computer(&mut client, &name)? {
-                if computer.now.is_some() {
-                    let on = format!("{name} is on: hidecore machine stop {name}");
-                    return Err(io::Error::other(on));
-                }
-                if !yes && !sure(&name, 0)? {
-                    println!("Nothing deleted.");
-                    return Ok(());
-                }
-                computers::delete(&mut client, &name)?;
-                println!("{name} is gone.");
-                return Ok(());
-            }
             let snapshots = find(&mut client, &name)?.snapshots.len();
             if !yes && !sure(&name, snapshots)? {
                 println!("Nothing deleted.");
@@ -564,17 +470,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
 fn find(client: &mut Client, name: &str) -> io::Result<Machine> {
     let machines = machines::list(client)?;
     let machine = machines.into_iter().find(|machine| machine.name == name);
-    if machine.is_none() && computer(client, name)?.is_some() {
-        let whole = format!("{name} is a whole computer: hideCore cannot do that with it");
-        return Err(io::Error::other(whole));
-    }
     machine.ok_or_else(|| io::Error::other(format!("no machine called {name}")))
-}
-
-/// The whole computer of that name, if there is one.
-fn computer(client: &mut Client, name: &str) -> io::Result<Option<Computer>> {
-    let mut all = client.status()?.computers.into_iter();
-    Ok(all.find(|computer| computer.name == name))
 }
 
 pub fn agrees(question: &str) -> io::Result<bool> {

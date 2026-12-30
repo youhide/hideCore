@@ -52,7 +52,7 @@ moving the boundary between crates, or defining a protocol.
 | [0039](0039-remote-engines-through-the-user-s-ssh.md) | Remote engines through the user's own ssh | Proposed |
 | [0040](0040-linux-programs-have-windows-of-the-computer-s.md) | Linux programs have windows of the computer's | Proposed |
 | [0041](0041-virtual-machines-in-containers-and-machines.md) | Virtual machines run in containers and machines where the processor allows it | Accepted |
-| [0042](0042-hideos-is-a-machine-light-or-whole.md) | hideOS is one more system for a machine, light or whole | Proposed |
+| [0042](0042-hideos-is-a-machine-light-or-whole.md) | hideOS is one more system for a machine, light or whole | Withdrawn |
 | [0043](0043-who-starts-hidecored-on-linux.md) | Who starts hidecored on Linux: systemd, oxinit, or another | Accepted |
 | [0044](0044-a-volume-is-copied-by-the-guest-s-own-tar.md) | A volume is copied by the guest's own tar, without an image | Accepted |
 | [0045](0045-the-user-s-other-computers.md) | The user's other computers: paired by hand, and for builds unless told otherwise | Proposed |
@@ -60,7 +60,7 @@ moving the boundary between crates, or defining a protocol.
 | [0047](0047-folders-on-a-windows-drive-keep-no-linux-owners.md) | Folders on a Windows drive keep no Linux owners, and a database goes into a volume | Accepted |
 | [0048](0048-docker-s-usual-pipe-on-windows-when-asked.md) | On Windows hideCore listens on Docker's usual pipe too, when asked | Proposed |
 | [0049](0049-notifications.md) | Notifications follow one pattern in hideCore, hideTerm and hideGit | Proposed |
-| [0050](0050-whole-hideos-on-linux-and-windows-through-kvm.md) | A whole hideOS on Linux and Windows runs in QEMU, with KVM | Proposed |
+| [0050](0050-whole-hideos-on-linux-and-windows-through-kvm.md) | A whole hideOS on Linux and Windows runs in QEMU, with KVM | Withdrawn |
 | [0051](0051-a-volume-s-snapshot-is-taken-while-its-containers-stand-still.md) | A volume's snapshot is taken while its containers stand still | Accepted |
 
 ## Template

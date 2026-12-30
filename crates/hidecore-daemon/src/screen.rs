@@ -4,6 +4,7 @@
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +15,6 @@ use rustix::process::{Pid, Signal};
 use tokio::sync::oneshot;
 
 use crate::agent::Agent;
-use crate::computers::program_of;
 use crate::engine::{Backend, Engine};
 use crate::ports;
 
@@ -24,10 +24,21 @@ const LAST_WORDS: Duration = Duration::from_secs(5);
 /// Starts the program that shows windows, with its end of the stream.
 type Start = fn(OwnedFd) -> io::Result<Child>;
 
+/// Where that program is: in an app inside of hideCore's.
+fn program() -> io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let here = exe.parent().unwrap_or(Path::new("/"));
+    let inside = here.join("../Helpers/Linux Programs.app/Contents/MacOS/hidecore-screen");
+    // Of a build that is in no app, beside this one.
+    Ok(inside
+        .canonicalize()
+        .unwrap_or_else(|_| here.join("hidecore-screen")))
+}
+
 /// An app of its own inside of hideCore's: it has the windows, and its place in the Dock while there
 /// are some.
 pub fn start(stream: OwnedFd) -> io::Result<Child> {
-    let mut command = Command::new(program_of("Linux Programs", "hidecore-screen")?);
+    let mut command = Command::new(program()?);
     // launchd ends what is in the daemon's own group together with it.
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command.stdin(stream).spawn()

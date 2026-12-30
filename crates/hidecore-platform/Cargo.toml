@@ -41,7 +41,7 @@ objc2-quartz-core.workspace = true
 objc2-security.workspace = true
 objc2-service-management.workspace = true
 objc2-user-notifications.workspace = true
-objc2-virtualization = { workspace = true, features = ["objc2-app-kit"] }
+objc2-virtualization.workspace = true
 raw-window-handle.workspace = true
 
 [target.'cfg(windows)'.dependencies]

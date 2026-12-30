@@ -63,7 +63,7 @@ pub(crate) fn download(
     out.flush()
 }
 
-pub(crate) fn hex(hash: Sha256) -> String {
+fn hex(hash: Sha256) -> String {
     let hash = hash.finalize();
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }

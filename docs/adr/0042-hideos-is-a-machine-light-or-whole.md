@@ -1,7 +1,12 @@
 # 0042. hideOS is one more system for a machine, light or whole
 
-- **Status:** Accepted for the whole kind, on Macs. The light kind is proposed
+- **Status:** Withdrawn on 2026-12-30
 - **Date:** 2026-12-24
+
+**Withdrawn, and why.** All of this was built or tried, and then taken out before any release. It needed a second kind of
+virtual machine, with a window of its own, and another one on each system. That made hideCore larger and slower to
+finish, for something that containers and Linux machines do not need. The code, its trials and the spikes named below are in
+the branch [`archive/whole-computers`](https://github.com/youhide/hideCore/tree/archive/whole-computers). What follows is the decision as it stood.
 
 ## Context
 
@@ -36,7 +41,7 @@ The published image `ghcr.io/youhide/hideos:minimal-edge` on 2026-12-24
 
 hideOS's own side answered questions about this. All of it is from reading its source and oxinit's, but
 for what is marked as tested. Since then trials 1 to 3 below were run on Linux, and what they
-showed is in the decision and in [the spike](../spikes/m10-hideos.md).
+showed is in the decision and in [the spike](https://github.com/youhide/hideCore/blob/archive/whole-computers/docs/spikes/m10-hideos.md).
 
 - **`/etc` is not empty on a computer.** `hide install` fills it from the image's own `/etc`.
 - **`hide setup` is the first unit of every start**: machine ID, system users, what packages need in
@@ -64,7 +69,7 @@ showed is in the decision and in [the spike](../spikes/m10-hideos.md).
 ### Tried since, on Linux
 
 The published Minimal image without firmware and modules, in hideCore's own box, with a changed copy of
-its agent ([the spike](../spikes/m10-hideos.md)):
+its agent ([the spike](https://github.com/youhide/hideCore/blob/archive/whole-computers/docs/spikes/m10-hideos.md)):
 
 - **oxinit works as a machine's PID 1**, with shifted user IDs. SIGTERM ends it in 0.9 s with exit code 0,
   and a `reboot` inside does come out as 133.
@@ -77,7 +82,7 @@ its agent ([the spike](../spikes/m10-hideos.md)):
 
 ### Tried since, on a Mac
 
-Workstation on the Intel Mac, in a virtual machine of its own ([the spike](../spikes/m10-hideos.md)):
+Workstation on the Intel Mac, in a virtual machine of its own ([the spike](https://github.com/youhide/hideCore/blob/archive/whole-computers/docs/spikes/m10-hideos.md)):
 
 - **It starts by itself from UEFI**, and is at its login in 3.4 s.
 - **It can be used without 3D.** At 1440×900 a key is answered in 14 ms and a window is dragged at 29 frames

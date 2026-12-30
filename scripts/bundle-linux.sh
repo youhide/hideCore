@@ -27,13 +27,11 @@ cargo build --locked $release -p hidecore-cli -p hidecore-daemon
 # shellcheck disable=SC2086
 cargo build --locked $release -p hidecore-ui
 # shellcheck disable=SC2086
-cargo build --locked $release -p hidecore-computer
-# shellcheck disable=SC2086
 cargo build --locked $release -p hidecore-guest --target "$musl"
 
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/guest"
-for program in hidecore hidecored hidecore-ui hidecore-computer; do
+for program in hidecore hidecored hidecore-ui; do
   cp "$target/$profile/$program" "$out/bin/"
 done
 cp "$target/$musl/$profile/hidecore-guest" "$out/guest/"

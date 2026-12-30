@@ -13,7 +13,6 @@ mod builds;
 mod choices;
 mod chosen;
 mod chrome;
-mod computer;
 mod container;
 mod containers;
 mod daemon;

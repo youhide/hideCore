@@ -19,7 +19,7 @@ use crate::extra::Does;
 use crate::files::Browser;
 use crate::icons::Icon;
 use crate::list::{Kind, Verb};
-use crate::machines::{Machines, config, folders, verbs};
+use crate::machines::{Machines, config, folders};
 use crate::pane::{self, FILES, Pane, PaneEvent, group, pair};
 use crate::snapshots::Purpose;
 use crate::store::Store;
@@ -476,7 +476,7 @@ impl Render for MachinePane {
                     self.store.read(cx),
                     Machines::NAME,
                     &machine.name,
-                    verbs(&machine),
+                    Machines::verbs(&machine),
                 ),
                 window,
                 cx,

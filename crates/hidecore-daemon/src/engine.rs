@@ -31,7 +31,6 @@ use tokio::sync::{Mutex, RwLock, watch};
 use crate::agent::Agent;
 use crate::commands::Commands;
 use crate::compact;
-use crate::computers::Computers;
 use crate::files::Mounts;
 use crate::host::HOST;
 use crate::os::path_here;
@@ -208,8 +207,6 @@ pub struct Engine<B: Backend> {
     usb: watch::Sender<Usb>,
     /// Which machines may run commands here. Without it, none.
     pub commands: OnceLock<Commands>,
-    /// The whole computers (ADR 0042), where there can be any.
-    pub computers: OnceLock<Arc<Computers>>,
 }
 
 impl<B: Backend> Engine<B> {
@@ -248,7 +245,6 @@ impl<B: Backend> Engine<B> {
             kubernetes: watch::Sender::default(),
             usb: watch::Sender::default(),
             commands: OnceLock::new(),
-            computers: OnceLock::new(),
         })
     }
 
@@ -279,11 +275,6 @@ impl<B: Backend> Engine<B> {
             }))
             .collect(),
             machines: self.machines.borrow().clone(),
-            computers: self
-                .computers
-                .get()
-                .map(|computers| computers.all().borrow().clone())
-                .unwrap_or_default(),
             domains: self.domains.get().copied(),
             https: self.https.get().cloned(),
             lost_ports: self.lost_ports.borrow().clone(),

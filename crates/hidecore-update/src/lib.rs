@@ -2,8 +2,6 @@
 //! the running app without stopping anything, and then puts it in its place in
 //! one step. The app says when, and shows how it goes; every call here blocks.
 
-#[cfg(unix)]
-pub mod image;
 pub mod kubectl;
 #[cfg(target_os = "linux")]
 pub mod linux;

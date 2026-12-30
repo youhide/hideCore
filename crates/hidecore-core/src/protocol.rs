@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::computer;
 use crate::costs::Costs;
 use crate::disk::{Compacted, DiskUse};
 use crate::files::Place;
@@ -93,10 +92,6 @@ pub enum ClientMessage {
     NewMachine {
         machine: NewMachine,
     },
-    /// Makes a whole computer, as [`Self::NewMachine`] makes a machine.
-    NewComputer {
-        computer: computer::NewComputer,
-    },
     StartMachine {
         name: String,
     },
@@ -132,20 +127,6 @@ pub enum ClientMessage {
     AllowCommands {
         name: String,
         on: bool,
-    },
-    /// Has a whole computer do something (ADR 0042). To be shown, it is started.
-    OrderComputer {
-        name: String,
-        order: computer::Order,
-    },
-    /// Changes what was chosen for a whole computer, from its next start.
-    SetComputer {
-        name: String,
-        choices: computer::Choices,
-    },
-    /// Deletes a whole computer that is off, with its disk.
-    DeleteComputer {
-        name: String,
     },
     /// Turns Kubernetes on (ADR 0038), now and whenever the engine starts. Answered as for
     /// [`Self::NewMachine`].
@@ -324,7 +305,6 @@ mod tests {
                     running: true,
                 }],
                 machines: Vec::new(),
-                computers: Vec::new(),
                 domains: None,
                 https: None,
                 lost_ports: Vec::new(),
