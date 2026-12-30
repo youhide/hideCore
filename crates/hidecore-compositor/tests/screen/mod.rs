@@ -112,6 +112,14 @@ pub fn keyboard() -> Keyboard {
     }
 }
 
+pub fn screen(width: u32, height: u32, scale: u32) -> Screen {
+    Screen {
+        size: Size { width, height },
+        scale,
+        rate: 60,
+    }
+}
+
 impl Desk {
     /// With one screen of so many pixels for each point.
     pub fn new(scale: u32, linger: Duration) -> Self {
@@ -172,17 +180,9 @@ impl Desk {
     }
 
     fn hello(&mut self) {
-        let scale = self.scale;
         self.say(&FromScreen::Hello {
             version: VERSION,
-            screens: vec![Screen {
-                size: Size {
-                    width: 1440,
-                    height: 875,
-                },
-                scale,
-                rate: 60,
-            }],
+            screens: vec![screen(1440, 875, self.scale)],
             keyboard: keyboard(),
         });
     }
