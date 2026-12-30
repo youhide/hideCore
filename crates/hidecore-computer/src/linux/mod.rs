@@ -449,7 +449,7 @@ fn start(computer: &Computer, qemu: &Qemu, complaints: &Path) -> io::Result<(Chi
     let (network, its_network) = UnixStream::pair()?;
     let gone = || tell(Message::NoNetwork);
     network::start(network.into(), &folder.join(NETWORK), gone)?;
-    let its_console = console::keep(&folder.join("console.log"))?;
+    let its_console = console::socket(&folder.join("console.log"))?;
     let mut inherited: Vec<OwnedFd> =
         vec![its_monitor.into(), its_network.into(), its_console.into()];
     for port in &computer.ports {

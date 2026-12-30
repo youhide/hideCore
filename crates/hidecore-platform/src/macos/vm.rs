@@ -14,15 +14,15 @@ use objc2::{AllocAnyThread, sel};
 use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use objc2_virtualization::{
     VZDirectorySharingDeviceConfiguration, VZDiskImageCachingMode,
-    VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode, VZFileSerialPortAttachment,
-    VZLinuxBootLoader, VZLinuxRosettaAvailability, VZLinuxRosettaDirectoryShare,
-    VZNATNetworkDeviceAttachment, VZSharedDirectory, VZSingleDirectoryShare,
-    VZStorageDeviceConfiguration, VZVirtioBlockDeviceConfiguration,
-    VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioEntropyDeviceConfiguration,
-    VZVirtioFileSystemDeviceConfiguration, VZVirtioNetworkDeviceConfiguration,
-    VZVirtioSocketConnection, VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration,
-    VZVirtioTraditionalMemoryBalloonDevice, VZVirtioTraditionalMemoryBalloonDeviceConfiguration,
-    VZVirtualMachine, VZVirtualMachineConfiguration, VZVirtualMachineState,
+    VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode, VZLinuxBootLoader,
+    VZLinuxRosettaAvailability, VZLinuxRosettaDirectoryShare, VZNATNetworkDeviceAttachment,
+    VZSharedDirectory, VZSingleDirectoryShare, VZStorageDeviceConfiguration,
+    VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
+    VZVirtioEntropyDeviceConfiguration, VZVirtioFileSystemDeviceConfiguration,
+    VZVirtioNetworkDeviceConfiguration, VZVirtioSocketConnection, VZVirtioSocketDevice,
+    VZVirtioSocketDeviceConfiguration, VZVirtioTraditionalMemoryBalloonDevice,
+    VZVirtioTraditionalMemoryBalloonDeviceConfiguration, VZVirtualMachine,
+    VZVirtualMachineConfiguration, VZVirtualMachineState,
 };
 
 /// What to boot, and with which devices.
@@ -347,16 +347,11 @@ fn configuration(spec: &VmSpec) -> Result<Retained<VZVirtualMachineConfiguration
         config.setCPUCount(spec.cpus);
         config.setMemorySize(spec.memory);
 
-        std::fs::write(&spec.console_log, b"")
+        // Not by the framework itself, whose file would grow for as long as the VM runs.
+        let log = crate::console::socket(&spec.console_log)
             .map_err(|e| format!("{}: {e}", spec.console_log.display()))?;
         let console = VZVirtioConsoleDeviceSerialPortConfiguration::new();
-        let attachment = VZFileSerialPortAttachment::initWithURL_append_error(
-            VZFileSerialPortAttachment::alloc(),
-            &url(&spec.console_log),
-            true,
-        )
-        .map_err(|e| describe(Retained::as_ptr(&e).cast_mut()))?;
-        console.setAttachment(Some(&attachment.into_super()));
+        console.setAttachment(Some(&super::computer::through(log)));
         config.setSerialPorts(&NSArray::from_retained_slice(&[console.into_super()]));
 
         config.setEntropyDevices(&NSArray::from_retained_slice(&[

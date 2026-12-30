@@ -152,8 +152,6 @@ mod run {
 
         let host = hidecore_platform::detect();
         let place = Host::new(&config, &paths, &guest, host.memory)?;
-        #[cfg(target_os = "linux")]
-        tokio::spawn(place.console());
         let engine = Engine::new(place);
         *engine.config.lock().expect("never poisoned") = Some(text);
         engine.note_kubernetes(|now| now.wanted = config.kubernetes.enabled);
