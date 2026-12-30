@@ -296,11 +296,17 @@ same limits, and the compositor knows no X11.
   which brings LLVM: 251 MB on Alpine. Ours is built without 3D, without the X server's own network and without what is only
   for a screen of its own, and is static.
 - **What it costs.** Xwayland, the satellite and `xkbcomp`, which Xwayland runs for each keyboard layout, are 6.9 MB for
-  Intel and 6.2 MB for ARM, and 4.6 and 4.3 MB in the compressed system of 124 and 116 MB. While an X11
-  program is open they have 8 MB of memory together, and use no processor time when nothing happens. Otherwise they do not run.
+  Intel and 6.2 MB for ARM, which adds 4.6 and 4.3 MB to the compressed system's 124 and 116 MB. While an X11
+  program is open they have 8 MB of memory together with a small terminal, and 14 MB with an editor in the pixels of a Retina
+  display. They use no processor time when nothing happens. Otherwise they do not run.
 - **Only for a program that needs them.** The agent listens at the X11 socket itself. When somebody connects it starts the
   pair, and hands over the socket with whoever waits there. The first window is there 0.3 s later than a Wayland
   program's, and the next ones at once. Three seconds after the last X11 program the X server ends by itself.
+  For that the satellite has to tell it not to wait for the satellite as well, which is the one thing we change in it
+  (`guest/x11/xwayland-satellite.patch`).
+- **If it cannot start,** whoever waits for it hears at once that there is no display, and the reason is in the guest's log.
+- **When the Mac's program that shows the windows ends,** X11 programs that are there keep their server. The next one gets another
+  server, because only then somebody is asked to show the windows again.
 - **Where programs find it.** In a machine as `DISPLAY=:0`, in every session, with a link in `/tmp/.X11-unix`, where each X11
   library looks. If something else of the machine's has that place, it stays, and `DISPLAY` is not set. A program that
   knows both takes Wayland. A container is given it by the user, as with 2:
@@ -413,5 +419,5 @@ On Linux it can be the same pair in front of the desktop's own socket. That is n
    is there. `cargo run --release -p hidecore-screen --example try` tries it on a Mac without a compositor, with
    simulated keys and clicks. The compositor is there as well, the agent starts it, and the daemon starts the Mac's
    program. A terminal in an Alpine machine and one in a container, also as a user without any capability, had their windows
-   on a client without a screen, from the guest's own image in QEMU. Menus and text on the clipboard are there. Next is
-   the first window on a Mac, and then X11.
+   on a client without a screen, from the guest's own image in QEMU. Menus and text on the clipboard are there, and
+   X11 programs, tried in the same way. Next is the first window on a Mac.
