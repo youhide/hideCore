@@ -472,8 +472,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] Notifications, for what happens while the user looks at something else
       ([ADR 0049](adr/0049-notifications.md)): a container that fell by itself, a disk that is nearly full,
       Docker that stopped, a new version, a long task that ended. *Built for macOS, Windows and Linux,
-      and seen on a Mac, with the click that opens a container's logs. Missing: a look at them on Windows
-      and on Linux.*
+      and seen on a Mac and on Windows, with the click that opens a container's logs. Missing: a look at
+      them on Linux.*
 - [ ] The user's other computers. hideCores on the same network find each other, once that is
       turned on, and two are paired by a number that both show. Each is a Docker context, so
       `docker --context pc build .` works from any terminal.

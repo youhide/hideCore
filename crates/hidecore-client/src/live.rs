@@ -635,9 +635,10 @@ impl Live {
 
     /// Looks closer at a container, on a thread of its own.
     pub fn details(&self, id: &str, done: impl FnOnce(io::Result<Details>) + Send + 'static) {
-        let (sockets, id) = (self.shared.sockets.clone(), id.to_owned());
+        let (shared, id) = (self.shared.clone(), id.to_owned());
         spawn("details", move || {
-            done((sockets.watched()).and_then(|engine| details(&engine, &id)));
+            shared.resume();
+            done((shared.sockets.watched()).and_then(|engine| details(&engine, &id)));
         });
     }
 
@@ -655,7 +656,10 @@ impl Live {
                 name: name.as_str().into(),
                 tail: tail.to_string(),
             };
-            spawn("logs", move || shared.follow_logs(&source, &weak));
+            spawn("logs", move || {
+                shared.resume();
+                shared.follow_logs(&source, &weak);
+            });
         }
         Logs { shared: logs }
     }
@@ -666,22 +670,28 @@ impl Live {
         let building = Arc::new(BuildingShared::default());
         let (shared, followed) = (self.shared.clone(), building.clone());
         let id = id.to_owned();
-        spawn("build", move || shared.follow_build(&id, &followed));
+        spawn("build", move || {
+            shared.resume();
+            shared.follow_build(&id, &followed);
+        });
         Building { shared: building }
     }
 
     /// Reads what is in a folder of a [`Place`], on a thread of its
-    /// own. It does not wake the VM: while that sleeps, it is an error.
+    /// own. It has a paused VM go on, but does not start one: while that
+    /// sleeps, it is an error.
     pub fn folder(
         &self,
         place: &Place,
         path: &[Name],
         done: impl FnOnce(io::Result<Vec<Entry>>) + Send + 'static,
     ) {
-        let control = self.shared.sockets.control.clone();
+        let shared = self.shared.clone();
         let (place, path) = (place.clone(), path.to_vec());
         spawn("folder", move || {
-            done(Files::open(&control, &place, false).and_then(|mut files| files.list(&path)));
+            shared.resume();
+            let files = Files::open(&shared.sockets.control, &place, false);
+            done(files.and_then(|mut files| files.list(&path)));
         });
     }
 
@@ -692,9 +702,12 @@ impl Live {
         path: &[Name],
         done: impl FnOnce(io::Result<Shown>) + Send + 'static,
     ) {
-        let control = self.shared.sockets.control.clone();
+        let shared = self.shared.clone();
         let (place, path) = (place.clone(), path.to_vec());
-        spawn("file", move || done(files::show(&control, &place, &path)));
+        spawn("file", move || {
+            shared.resume();
+            done(files::show(&shared.sockets.control, &place, &path));
+        });
     }
 
     /// Saves a copy of a file or a folder as `to`, and tells how it goes now
@@ -1388,6 +1401,18 @@ impl Shared {
         });
         building.progress().end(result);
         (self.changed)();
+    }
+
+    /// Has a paused engine go on, for what the user just opened: that is use of it, and takes a few
+    /// milliseconds. One that sleeps goes on sleeping, and so does one that waits for room.
+    fn resume(&self) {
+        let paused = |snapshot: &Snapshot| {
+            snapshot.engine == Some(EngineState::Frozen) && snapshot.room != RoomLeft::None
+        };
+        if self.is(paused) {
+            // If that fails, what is asked next says so.
+            let _ = act(&self.sockets, Action::StartEngine);
+        }
     }
 
     fn follow_docker(&self) {

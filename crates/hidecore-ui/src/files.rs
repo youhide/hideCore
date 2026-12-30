@@ -575,8 +575,10 @@ impl Browser {
     }
 }
 
+/// Whether files can be read: also of a paused engine, which goes on for it.
 fn running(store: &Entity<Store>, cx: &gpui::App) -> bool {
-    store.read(cx).snapshot().engine == Some(EngineState::Running)
+    let engine = store.read(cx).snapshot().engine;
+    engine.is_some_and(EngineState::is_up)
 }
 
 /// The file or folder an entry is or points to. `None` when it is neither.
