@@ -92,9 +92,11 @@ impl Machines {
             whose: &|id| id,
             stop,
         };
+        let gone = asker.gone.clone();
         self.copied(copy, asker, |beside, size| {
             let owner = kept.later.lock().expect("never poisoned").owner;
-            beside.become_snapshot(&machine, &Taken::new(snapshot, size, owner))?;
+            let taken = Taken::new(snapshot, size, owner);
+            beside.become_snapshot(&machine, &taken, &|| self.gives_up(&gone))?;
             kept.look_up_snapshots();
             self.tell();
             Ok(())
@@ -132,9 +134,10 @@ impl Machines {
             stop,
         };
         let mut file = None;
+        let gone = asker.gone.clone();
         let made = self.copied(copy, asker, |beside, _| {
             file = Some(self.second(&kept, &beside, to, &ids, number)?);
-            beside.become_machine(&folder().join(to))
+            beside.become_machine(&folder().join(to), &|| self.gives_up(&gone))
         });
         let mut making = self.making.lock().expect("never poisoned");
         making.retain(|(name, _)| name != to);
@@ -196,7 +199,8 @@ impl Machines {
         let kept = self.get(name)?;
         let _work = kept.begin()?;
         let taken = kept.find(snapshot)?;
-        let stop = || asker.gone.load(Ordering::SeqCst) || self.closing();
+        let gone = asker.gone.clone();
+        let stop = || self.gives_up(&gone);
         let machine = folder().join(name);
         let now = match keep {
             Some(keep) => {
@@ -217,7 +221,7 @@ impl Machines {
         let exchange = || {
             // The last moment at which it can be given up.
             if stop() {
-                return Err(io::Error::other("stopped"));
+                return Err(snapshots::given_up());
             }
             let owner = kept.later.lock().expect("never poisoned").owner;
             let now = now.map(|(name, size)| Taken::new(name, size, owner));
@@ -231,6 +235,11 @@ impl Machines {
         kept.look_up_ssh();
         kept.look_up_snapshots();
         self.go_on(&kept, &mut run, again, asker, gone_back)
+    }
+
+    /// Whether what takes a while is to end: nobody waits for it any more, or the engine ends.
+    fn gives_up(&self, gone: &AtomicBool) -> bool {
+        gone.load(Ordering::SeqCst) || self.closing()
     }
 
     /// Copies files into a folder beside the machines, and has `then` do something with it and
@@ -302,7 +311,7 @@ impl Machines {
         };
         asker.step("Copying its files");
         let gone = asker.gone;
-        let stop = || gone.load(Ordering::SeqCst) || self.closing();
+        let stop = || self.gives_up(gone);
         let beside = Beside::new(&folder())?;
         let how = How {
             whose,
@@ -317,7 +326,8 @@ impl Machines {
     /// Fails if a whole copy of `from` leaves too little of the disk free. Returns what it
     /// takes.
     fn has_room(&self, from: &Path, asker: &Asker) -> io::Result<u64> {
-        let stop = || asker.gone.load(Ordering::SeqCst) || self.closing();
+        let gone = asker.gone.clone();
+        let stop = || self.gives_up(&gone);
         let size = measure(from, &stop)?.bytes;
         asker.has_room(size, &folder())?;
         Ok(size)

@@ -122,7 +122,7 @@ fn work(what: &str, machines: &Path) -> io::Result<()> {
     let kept = Taken::new("kept", 2, Owner::Machine);
     match what {
         "volume, take" | "volume, its first" => {
-            filled(machines, &files)?.become_snapshot(&machine, &kept)
+            filled(machines, &files)?.become_snapshot(&machine, &kept, &|| false)
         }
         "volume, back" => filled(machines, &then)?.become_files(&files, &machine, None),
         "volume, back, and keep" => {
@@ -132,14 +132,16 @@ fn work(what: &str, machines: &Path) -> io::Result<()> {
             step();
             delete(machines, &machine, "then")
         }
-        "take" => filled(machines, &machine.join(ROOT))?.become_snapshot(&machine, &kept),
+        "take" => {
+            filled(machines, &machine.join(ROOT))?.become_snapshot(&machine, &kept, &|| false)
+        }
         "back" => filled(machines, &then)?.become_files_of(&machine, None),
         "back, and keep" => filled(machines, &then)?.become_files_of(&machine, Some(&kept)),
         "copy" => {
             let beside = filled(machines, &then)?;
             write(&beside.path().join("machine.json"), &"second")?;
             step();
-            beside.become_machine(&machines.join("second"))
+            beside.become_machine(&machines.join("second"), &|| false)
         }
         "recover" => {
             for left in recover(machines)? {
@@ -291,11 +293,25 @@ fn one_that_is_given_up_leaves_nothing() {
 }
 
 #[test]
+fn what_is_given_up_once_it_is_copied_is_not_there_either() {
+    let machines = machines();
+    let machine = machines.path().join(THE_MACHINE);
+    let kept = Taken::new("kept", 2, Owner::Machine);
+    let copied = || filled(machines.path(), &machine.join(ROOT)).unwrap();
+    let snapshot = copied().become_snapshot(&machine, &kept, &|| true);
+    assert_eq!(snapshot.unwrap_err().to_string(), "stopped");
+    assert!(!folder(&machine, "kept").exists());
+    let second = machines.path().join("second");
+    assert!(copied().become_machine(&second, &|| true).is_err());
+    assert!(!second.exists());
+}
+
+#[test]
 fn a_snapshot_never_takes_the_place_of_another() {
     let machines = machines();
     let machine = machines.path().join(THE_MACHINE);
     let beside = filled(machines.path(), &machine.join(ROOT)).unwrap();
-    let again = beside.become_snapshot(&machine, &Taken::new("then", 2, Owner::Machine));
+    let again = beside.become_snapshot(&machine, &Taken::new("then", 2, Owner::Machine), &|| false);
     assert_eq!(again.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(time_of(&folder(&machine, "then").join(ROOT)), "then");
 }

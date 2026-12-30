@@ -107,6 +107,11 @@ impl Asker<'_> {
     }
 }
 
+/// Whoever asked for it left, or the engine ends.
+pub fn given_up() -> io::Error {
+    io::Error::other("stopped")
+}
+
 /// A snapshot, as its folder says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Taken {
@@ -215,19 +220,32 @@ impl Beside {
         settle(&self.0)
     }
 
-    /// Its files are a snapshot of the machine in the folder `machine` from here on.
-    pub fn become_snapshot(self, machine: &Path, taken: &Taken) -> io::Result<()> {
+    /// Its files are a snapshot of the machine in the folder `machine` from here on, unless
+    /// `stop` says to give it up. That it is on the disk may take a while.
+    pub fn become_snapshot(
+        self,
+        machine: &Path,
+        taken: &Taken,
+        stop: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
         self.describe(machine, taken)?;
         settle(&self.0)?;
+        if stop() {
+            return Err(given_up());
+        }
         step();
         self.move_to(&folder(machine, &taken.snapshot.name))?;
         self.stay();
         Ok(())
     }
 
-    /// It is a machine of its own from here on, in the folder `machine`.
-    pub fn become_machine(self, machine: &Path) -> io::Result<()> {
+    /// It is a machine of its own from here on, in the folder `machine`, unless `stop` says to
+    /// give it up.
+    pub fn become_machine(self, machine: &Path, stop: &dyn Fn() -> bool) -> io::Result<()> {
         settle(&self.0)?;
+        if stop() {
+            return Err(given_up());
+        }
         step();
         self.move_to(machine)?;
         self.stay();

@@ -66,6 +66,27 @@ off for it ran again with the next start.
 With real Docker, also in the tests (`crates/hidecore-client/tests/volume_snapshots.rs`): several containers, one
 that only reads, one that is paused, one that comes in the middle, and a copy that takes longer than 30 s.
 
+## On a Mac
+
+The same on the Intel MacBook Pro of 2018, whose volumes are on ext4 in hideCore's VM. The Mac was busy, with a
+load of 7, so these are no benchmarks.
+
+| | From the command to its end |
+|---|---|
+| PostgreSQL 18, 41 to 62 MB, one client that commits a row after another: by itself, `--pause` | 0.5 s each |
+| The same with `--stop` | 1.1 s |
+| Back to each of the three, with `--keep` | 1.1–1.5 s |
+| 1.4 GB in 26 files, `--pause` | 5.5 s, of which its container stood still for about 4 |
+| The same with `--stop` | 5.3 s |
+
+- All three copies started, with no gap in the numbers, the index right, and every row that the client had been
+  told was committed before the command began.
+- With nothing at work, a snapshot, a volume made of it, a copy of the volume and the volume after going back
+  had the same sums for all 28 files.
+- Ctrl+C while it stopped, and while it copied: the container ran again within a second or two, and nothing was
+  left. **While it was written to the disk it was too late, and the snapshot was there though it had been given
+  up.** That was so with machines, too. It counts until the snapshot is in its place now.
+
 ## Not tried
 
-This code on a Mac, on WSL and on XFS, and databases that are not PostgreSQL.
+This code on WSL and on XFS, and databases that are not PostgreSQL.

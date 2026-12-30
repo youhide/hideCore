@@ -36,7 +36,7 @@ use super::{Room, check_new, hand_to_docker};
 use crate::copy::{self, Devices, How, measure};
 use crate::ids::Owner;
 use crate::places::{Engine, refused};
-use crate::snapshots::{self, Asker, Beside, ROOT, Taken};
+use crate::snapshots::{self, Asker, Beside, ROOT, Taken, given_up};
 
 /// The longest that Docker may take for one thing: a container can be given hours to stop.
 const PATIENCE: Duration = Duration::from_secs(6 * 60 * 60);
@@ -339,10 +339,6 @@ fn fits_in_memory(size: u64) -> bool {
     hidecore_core::guest::MemInfo::parse(&all).available / 2 >= size
 }
 
-fn given_up() -> io::Error {
-    io::Error::other("stopped")
-}
-
 /// What there is to say at the end, of what was done and of containers that did not go on.
 fn settle<T>(done: io::Result<T>, left: &[String]) -> io::Result<T> {
     if left.is_empty() {
@@ -508,6 +504,11 @@ impl Volumes {
         self.closing.load(Ordering::SeqCst)
     }
 
+    /// Whether what takes a while is to end: nobody waits for it any more, or the engine ends.
+    fn gives_up(&self, gone: &AtomicBool) -> bool {
+        gone.load(Ordering::SeqCst) || self.closing()
+    }
+
     fn clones(&self, engine: &Engine) -> bool {
         *self
             .clones
@@ -564,7 +565,9 @@ impl Volumes {
             }),
             ..Taken::new(snapshot, size, Owner::default())
         };
-        settle(beside.become_snapshot(&place, &taken), &left)
+        let gone = asker.gone;
+        let made = beside.become_snapshot(&place, &taken, &|| self.gives_up(gone));
+        settle(made, &left)
     }
 
     fn copy(
@@ -597,7 +600,7 @@ impl Volumes {
                 name: to.to_owned(),
                 labels: labels_of_copy(found.labels),
             };
-            return settle(hand_over(at, new, room, asker), &left);
+            return settle(self.hand_over(at, new, room, asker), &left);
         };
         if !is_name(volume) {
             return Err(io::Error::other(NAMES));
@@ -621,14 +624,31 @@ impl Volumes {
         asker: &mut Asker,
     ) -> io::Result<()> {
         let gone = asker.gone.clone();
-        let stop = || gone.load(Ordering::SeqCst) || self.closing();
+        let stop = || self.gives_up(&gone);
         let from = snapshots::folder(&at.engine.snapshots.join(volume), snapshot).join(ROOT);
         let total = self.takes(at, &from, &stop, asker)?;
         let room = self.room_for(at, &new.name)?;
         asker.step(format!("Copying {snapshot}"));
         let (_, missing) = copy_files(&from, &room.files(), total, &stop, asker)?;
         say_missing(missing, asker);
-        hand_over(at, new, room, asker)
+        self.hand_over(at, new, room, asker)
+    }
+
+    /// Has Docker make a volume of the files in `room`.
+    fn hand_over(
+        &self,
+        at: &At,
+        new: NewVolume,
+        room: Arc<Room>,
+        asker: &mut Asker,
+    ) -> io::Result<()> {
+        asker.step(WRITING);
+        room.mark()?;
+        if self.gives_up(asker.gone) {
+            return Err(given_up());
+        }
+        let made = hand_to_docker(at.engine, &at.docker, new, &room);
+        at.runtime.block_on(made)
     }
 
     /// Where the files of a new volume go until it is whole.
@@ -672,7 +692,7 @@ impl Volumes {
         copy: impl FnOnce(&mut Asker, &dyn Fn() -> bool, Option<u64>) -> io::Result<T>,
     ) -> io::Result<(T, Vec<String>)> {
         let gone = asker.gone.clone();
-        let given_up = || gone.load(Ordering::SeqCst) || self.closing();
+        let given_up = || self.gives_up(&gone);
         let total = self.takes(at, files, &given_up, asker)?;
         let watching = at.watch(volume);
         let mut writers = at.having(volume)?;
@@ -745,7 +765,7 @@ impl Volumes {
             may_be_new(&place, volume, keep)?;
         }
         let gone = asker.gone.clone();
-        let stop = || gone.load(Ordering::SeqCst) || self.closing();
+        let stop = || self.gives_up(&gone);
         let up = || -> io::Result<Vec<Has>> {
             let mut all = at.having(volume)?;
             all.retain(Has::is_up);
@@ -1022,14 +1042,6 @@ fn say_missing(missing: u64, asker: &mut Asker) {
     if missing > 0 {
         asker.step(format!("{missing} {WITHOUT_DEVICES}"));
     }
-}
-
-/// Has Docker make a volume of the files in `room`.
-fn hand_over(at: &At, new: NewVolume, room: Arc<Room>, asker: &mut Asker) -> io::Result<()> {
-    asker.step(WRITING);
-    room.mark()?;
-    let made = hand_to_docker(at.engine, &at.docker, new, &room);
-    at.runtime.block_on(made)
 }
 
 /// Starts a container that runs once more. Returns what did not work.

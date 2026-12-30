@@ -168,7 +168,8 @@ in two places:
 | Before the exchange | the volume as it was |
 | After it | the volume as in the snapshot. What was to be kept becomes its snapshot |
 
-This is seen to before Docker starts. The client that goes away, and Cancel, give it up until the exchange.
+This is seen to before Docker starts. The client that goes away, and Cancel, give it up
+until the snapshot or the second volume is in its place, and going back until the exchange.
 The test that ends the agent at every step runs for volumes, too.
 
 ### 9. The words
@@ -223,6 +224,5 @@ than 1 GB that is in use needs `--stop` or `--pause`.
 - On a Mac a snapshot takes its volume's size again. Ten of a database of 5 GB are 50 GB, which the app has to show.
 - Space can be held by something that `docker system df` does not know.
 - It is on the same disk as the volume. It is no backup, and the app must not call it one.
-- Tried on Linux, with PostgreSQL 18 through hideCore and the engine killed at every step
-  ([the spike](../spikes/m9-volume-snapshots.md)). Not tried yet: this code on a Mac and on Windows, whose
-  disks do not clone; and other databases.
+- Tried on Linux, with PostgreSQL 18 through hideCore and the engine killed at every step, and on an Intel
+  Mac ([the spike](../spikes/m9-volume-snapshots.md)). Not tried yet: Windows, and other databases.

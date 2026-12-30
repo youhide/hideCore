@@ -402,9 +402,11 @@ fn containers_stand_still_for_a_snapshot() {
         (Quiet::Pause, "Pausing web"),
         (Quiet::Pause, "Pausing db"),
         (Quiet::Pause, "Copying data"),
+        (Quiet::Pause, "Writing it to the disk"),
         (Quiet::Stop, "Stopping web"),
         (Quiet::Stop, "Stopping db"),
         (Quiet::Stop, "Copying data"),
+        (Quiet::Stop, "Writing it to the disk"),
     ] {
         let (_, went) = agent.work_and(&take("data", "never", quiet), |step| {
             if step == at {
@@ -414,6 +416,15 @@ fn containers_stand_still_for_a_snapshot() {
         assert_eq!(went.unwrap_err().to_string(), "stopped", "{at}");
         assert_eq!(agent.states(), all_run, "{at}");
         assert!(!agent.is_noted(), "{at}");
+    }
+    for from in [None, Some("paused")] {
+        let (_, went) = agent.work_and(&copy("data", from, "never", Quiet::Pause), |step| {
+            if step == "Writing it to the disk" {
+                agent.gone.store(true, Ordering::SeqCst);
+            }
+        });
+        assert_eq!(went.unwrap_err().to_string(), "stopped", "{from:?}");
+        assert!(!docker.volumes().contains(&"never".to_owned()), "{from:?}");
     }
 
     // Not longer than it may be.

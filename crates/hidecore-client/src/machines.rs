@@ -5,11 +5,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use hidecore_core::config::Config;
-use hidecore_core::machine::STARTING;
 use hidecore_core::machine::{
     Choices, DISTROS, Machine, MachineJob, Measured, NewMachine, Progress, Session, Share,
     Snapshot, check_name, find,
 };
+use hidecore_core::machine::{STARTING, WRITING};
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_platform::ipc::BlockingStream as Socket;
 use jiff::ZonedDateTime;
@@ -135,11 +135,14 @@ pub(crate) fn follow_at_work(
     let client = Client::connect(control)?;
     let mut client = client.ok_or_else(|| io::Error::other("hideCore is not running"))?;
     worker.hold(client.stopper()?)?;
-    let mut is_done = false;
+    let (mut is_written, mut is_done) = (false, false);
     is_new(&client)?;
     let ended = client.follow(message, |progress| match progress {
         Progress::Step { text } => {
-            is_done |= text.starts_with(STARTING);
+            // What is off only for the copy starts before that is written, and it can be given
+            // up until then.
+            is_written |= text == WRITING;
+            is_done |= is_written && text.starts_with(STARTING);
             worker.step(text);
         }
         Progress::Bytes { done, total } => worker.part(Part::Bytes { done, total }),
