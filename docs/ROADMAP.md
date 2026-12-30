@@ -424,7 +424,7 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       next. Volumes have the same, and their containers stand still or stop for it
       ([ADR 0051](adr/0051-a-volume-s-snapshot-is-taken-while-its-containers-stand-still.md)): tried
       on Debian 13 with PostgreSQL, in the command line and the app, also killed at every step, and
-      in the command line on an Intel Mac.*
+      in the command line on an Intel Mac, where the app's pages were only looked at.*
 - [ ] Kubernetes (k3s) as an environment, off until asked for
       ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)). *On, off and delete are there, in
       the command line and in the app's Settings, and the app has the pages Pods and Services.
