@@ -6,7 +6,9 @@
 //! end gives the job up, and then nothing of it stays.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
+use crate::machine::Snapshot;
 use serde::{Deserialize, Serialize};
 
 /// The files of a tar go in pieces of this many bytes, or fewer.
@@ -59,6 +61,161 @@ pub enum VolumeReply {
     Error {
         message: String,
     },
+}
+
+/// What takes a while with a volume's snapshots (ADR 0051). Answered with
+/// [`Progress`](crate::machine::Progress).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SnapshotJob {
+    /// Keeps the volume's files as they are, as `snapshot`.
+    Take {
+        volume: String,
+        snapshot: String,
+        quiet: Quiet,
+    },
+    /// Puts the files of `snapshot` in the place of the volume's. The containers that have it are
+    /// stopped for that, and started again. A volume that is gone is made again.
+    Back {
+        volume: String,
+        snapshot: String,
+        /// The files that go away become a snapshot of this name.
+        keep: Option<String>,
+    },
+    /// Makes a second volume.
+    Copy {
+        volume: String,
+        /// Of this snapshot, or of the volume as it is.
+        from: Option<String>,
+        to: String,
+        quiet: Quiet,
+    },
+}
+
+/// What may be done to the containers that write to a volume while it is copied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quiet {
+    /// They may be paused, if that is [short](is_short).
+    #[default]
+    Short,
+    /// They may be paused, for [`HELD`] at most.
+    Pause,
+    /// They may be stopped, and are started again.
+    Stop,
+}
+
+/// The longest that containers are paused for a copy.
+pub const HELD: Duration = Duration::from_secs(30);
+
+/// How the message ends of a copy that took longer than [`HELD`].
+pub const TOO_LONG: &str = "was not copied within 30 s, and no container is paused for longer";
+
+/// How a step ends that says how many device files a copy does not have.
+pub const WITHOUT_DEVICES: &str =
+    "device files are missing: the system did not let hideCore make them";
+
+/// Whether containers are paused for a copy of `size` bytes without a question: it is over
+/// before anything that waits for them gives up.
+pub fn is_short(clones: bool, size: u64) -> bool {
+    clones || size <= 1_000_000_000
+}
+
+/// Whether a copy of `size` bytes is over within [`HELD`], also on a slow disk.
+pub fn is_over_in_time(clones: bool, size: u64) -> bool {
+    /// On the slowest Mac that was measured, from the disk to the disk (`docs/spikes/m9-volume-snapshots.md`).
+    const A_SECOND: u64 = 130_000_000;
+    clones || size <= A_SECOND * HELD.as_secs()
+}
+
+/// A volume's files as they were.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeSnapshot {
+    #[serde(flatten)]
+    pub snapshot: Snapshot,
+    #[serde(flatten)]
+    pub of: OfVolume,
+}
+
+/// What a snapshot says of the volume that it was taken of.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfVolume {
+    /// When that volume was made, in seconds since the Unix epoch. One of another time only has
+    /// the same name.
+    pub made: u64,
+    #[serde(default)]
+    pub labels: HashMap<String, String>,
+    /// The containers that had it then.
+    #[serde(default)]
+    pub containers: Vec<Program>,
+    /// How many device files are missing, which the system did not let hideCore make.
+    #[serde(default)]
+    pub without_devices: u64,
+}
+
+/// What a container runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Program {
+    pub container: String,
+    /// As it was asked for, such as `postgres:18`.
+    pub image: String,
+    /// Which one that was.
+    pub image_id: String,
+}
+
+/// The snapshots of a name, whether there is a volume of it now or not.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptVolume {
+    pub volume: String,
+    /// Whether Docker has it.
+    pub is_there: bool,
+    /// The oldest first.
+    pub snapshots: Vec<VolumeSnapshot>,
+}
+
+/// A volume as it is, before something is done with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeNow {
+    /// As in [`OfVolume::made`]. `None`: there is no such volume.
+    pub made: Option<u64>,
+    /// Why there can be no snapshot of it.
+    pub refused: Option<String>,
+    pub labels: HashMap<String, String>,
+    /// Whether a copy shares its blocks, and takes nothing at first.
+    pub clones: bool,
+    /// What its files take, in bytes.
+    pub size: u64,
+    /// What may be taken of the disk.
+    pub room: u64,
+    /// The containers that have it, the oldest first.
+    pub containers: Vec<User>,
+    pub snapshots: Vec<VolumeSnapshot>,
+}
+
+/// A container that has a volume.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct User {
+    #[serde(flatten)]
+    pub runs: Program,
+    /// Whether it is up, paused or not.
+    pub is_up: bool,
+    /// Whether it may write to the volume now.
+    pub writes: bool,
+    /// Whether Docker deletes it when it stops.
+    pub goes: bool,
+    /// The other volumes that it can write to.
+    pub also: Vec<String>,
+}
+
+/// The label with the name of a volume's project.
+pub const PROJECT: &str = "com.docker.compose.project";
+
+/// The labels that a second volume has. What says that one belongs to a project, or to a
+/// container alone, is not in it: it would be deleted with those.
+pub fn labels_of_copy(mut labels: HashMap<String, String>) -> HashMap<String, String> {
+    const NOT_COPIED: [&str; 2] = ["com.docker.compose.", "com.docker.volume.anonymous"];
+    labels.retain(|label, _| !NOT_COPIED.iter().any(|not| label.starts_with(not)));
+    labels
 }
 
 /// What a name has to be, for one that is not.

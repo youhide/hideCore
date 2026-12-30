@@ -33,6 +33,7 @@ fn engine_at(docker: &Path) -> places::Engine {
         system: "/".into(),
         // Docker mounts its folder on itself, and nothing moves from one mount to another.
         filling: folder.join("data/filling"),
+        snapshots: folder.join("data/snapshots"),
     }
 }
 

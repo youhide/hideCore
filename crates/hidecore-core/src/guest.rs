@@ -29,7 +29,7 @@ use crate::domains::Site;
 use crate::files::Place;
 use crate::kubernetes::{Cluster, Credentials, Room};
 use crate::machine::{Choices, Machine, MachineJob, Measured, NewMachine, Session, Share};
-use crate::volumes::VolumeJob;
+use crate::volumes::{KeptVolume, SnapshotJob, VolumeJob, VolumeNow};
 
 /// The vsock port the agent listens on.
 pub const AGENT_PORT: u32 = 1024;
@@ -38,7 +38,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 25;
+pub const GUEST_PROTOCOL_VERSION: u32 = 26;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -80,6 +80,8 @@ pub enum StreamTarget {
     /// for a new one, and the stream closed before that gives it up. `room` is what may be
     /// taken of the host's disk, where the guest cannot see how full that is.
     MachineJob { job: MachineJob, room: Option<u64> },
+    /// Does something with a volume's snapshots, as [`Self::MachineJob`] does with a machine.
+    SnapshotJob { job: SnapshotJob, room: Option<u64> },
     /// A program in a machine that runs. The agent says first, with
     /// [`AgentMessage::Done`] or an error, whether it could start it; then the
     /// stream carries [`crate::machine::Piece`]s.
@@ -227,6 +229,17 @@ pub enum HostMessage {
         name: String,
         snapshot: String,
     },
+    /// Asks for the snapshots of all volumes: [`AgentMessage::KeptVolumes`].
+    KeptVolumes,
+    /// Looks at a volume, for [`AgentMessage::VolumeNow`].
+    VolumeNow {
+        volume: String,
+    },
+    /// Deletes a snapshot of a volume.
+    ForgetVolumeSnapshot {
+        volume: String,
+        snapshot: String,
+    },
     /// Turns the cluster off, and leaves nothing of it running (ADR 0038).
     StopKubernetes,
     /// The same, and deletes it with its volumes.
@@ -264,6 +277,10 @@ pub enum AgentMessage {
     MemInfo(MemInfo),
     Costs(Inside),
     Measured(Measured),
+    KeptVolumes {
+        volumes: Vec<KeptVolume>,
+    },
+    VolumeNow(Box<VolumeNow>),
     KernelLog {
         records: Vec<KernelRecord>,
     },

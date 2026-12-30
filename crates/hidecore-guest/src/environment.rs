@@ -133,6 +133,7 @@ pub fn engine() -> io::Result<Engine> {
         here: kept_here,
         system: BASE.into(),
         filling: filling(),
+        snapshots: volume_snapshots(),
     })
 }
 
@@ -141,12 +142,28 @@ fn filling() -> PathBuf {
     kept_at("docker", "/var/lib/hidecore").join("volumes")
 }
 
-/// Sees to the volumes that were being made when the VM went, before Docker looks at them.
+/// Where the snapshots of volumes are, on that disk too.
+pub fn volume_snapshots() -> PathBuf {
+    kept_at("docker", "/var/lib/hidecore").join("volume-snapshots")
+}
+
+/// Sees to the volumes that were being made or went back when the VM went, before Docker looks at them.
 pub fn recover_volumes() {
     let volumes = kept_at("docker", "/var/lib/docker").join("volumes");
     match volumes::recover(&filling(), &volumes) {
         Ok(done) => done.iter().for_each(|done| log!("{done}")),
         Err(error) => log!("volumes that were being made: {error}"),
+    }
+    match volumes::kept::recover(&volume_snapshots()) {
+        // There may be much to delete.
+        Ok(left) => drop(std::thread::spawn(move || {
+            for folder in left {
+                if let Err(error) = fs::remove_dir_all(&folder) {
+                    log!("{}: {error}", folder.display());
+                }
+            }
+        })),
+        Err(error) => log!("snapshots of volumes: {error}"),
     }
 }
 

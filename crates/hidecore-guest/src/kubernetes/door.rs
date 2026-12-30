@@ -654,6 +654,7 @@ mod tests {
                 here: Path::to_path_buf,
                 system: folder.into(),
                 filling: folder.into(),
+                snapshots: folder.into(),
             },
             places: places.iter().map(|place| (*place).to_owned()).collect(),
             brought: folder.join("brought"),

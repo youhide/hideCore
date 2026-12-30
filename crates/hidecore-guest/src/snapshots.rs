@@ -1,7 +1,7 @@
-//! Snapshots of Linux machines, on the disk (ADR 0037): each is a folder in the machine's own
-//! with a copy of its files.
+//! Snapshots on the disk, of Linux machines (ADR 0037) and of Docker's volumes (ADR 0051): each
+//! is a folder with a copy of the files, in the machine's own folder or in one for the volume.
 //!
-//! What takes time is done in a folder beside the machines, whose name no machine can have.
+//! What takes time is done in a folder beside those, whose name none of them can have.
 //! It takes its place in one step, so that whatever ends the agent leaves every machine and
 //! every snapshot whole, and [`recover`] sees to the rest.
 
@@ -10,16 +10,18 @@ use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
-use hidecore_core::machine::{self, Snapshot};
+use hidecore_core::machine::{self, Progress, Snapshot};
+use hidecore_core::volumes::OfVolume;
 use rustix::fs::{
     AtFlags, CWD, RenameFlags, ioctl_ficlone, renameat_with, statat, statvfs, syncfs,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::copy::{self, How};
+use crate::copy::{self, Amount, How};
 use crate::ids::Owner;
 
 /// In a machine's folder and in a snapshot's: its files.
@@ -34,6 +36,77 @@ const ABOUT: &str = "snapshot.json";
 /// In a folder that a machine's files are exchanged with: what that is for.
 const BACK: &str = "back.json";
 
+/// Between two words about how much is copied.
+const TELL: Duration = Duration::from_millis(100);
+
+/// Whom to tell how it goes, and whether anyone still waits for it.
+pub struct Asker<'a> {
+    pub tell: &'a mut dyn FnMut(Progress),
+    pub gone: &'a Arc<AtomicBool>,
+    /// What may be taken of the host's disk, where that is another one.
+    pub room: Option<u64>,
+}
+
+impl Asker<'_> {
+    pub fn step(&mut self, text: impl Into<String>) {
+        (self.tell)(Progress::Step { text: text.into() });
+    }
+
+    /// Copies files into the new folder `to`, and tells how many of `total` bytes there are.
+    /// Returns what they take. The count of `how` is this one's.
+    pub fn copy(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        total: Option<u64>,
+        how: &How,
+    ) -> io::Result<u64> {
+        let copied = std::cell::Cell::new(Amount::default());
+        let told = std::cell::Cell::new(Instant::now());
+        let tell = std::cell::RefCell::new(&mut *self.tell);
+        let count = |more| {
+            let mut now = copied.get();
+            now += more;
+            copied.set(now);
+            if let Some(total) = total
+                && told.get().elapsed() >= TELL
+            {
+                told.set(Instant::now());
+                let done = now.bytes.min(total);
+                tell.borrow_mut()(Progress::Bytes { done, total });
+            }
+        };
+        let from = copy::folder(from)?;
+        copy::counted(
+            from.as_fd(),
+            to,
+            &How {
+                count: &count,
+                ..*how
+            },
+        )?;
+        Ok(copied.get().bytes)
+    }
+
+    /// Fails if `size` more bytes leave too little free of the disk that `folder` is on.
+    pub fn has_room(&self, size: u64, folder: &Path) -> io::Result<()> {
+        let here = room(folder)?;
+        let room = self.room.map_or(here, |room| room.min(here));
+        if size <= room {
+            return Ok(());
+        }
+        // As the app and the command round it.
+        let megabytes = (size + 500_000) / 1_000_000;
+        Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!(
+                "a copy of its files takes {megabytes} MB, and the disk has only {} MB for it",
+                room / 1_000_000
+            ),
+        ))
+    }
+}
+
 /// A snapshot, as its folder says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Taken {
@@ -42,6 +115,9 @@ pub struct Taken {
     /// Whose the files of the machine's user were.
     #[serde(default)]
     pub owner: Owner,
+    /// Of a volume: what that was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<OfVolume>,
 }
 
 impl Taken {
@@ -55,6 +131,7 @@ impl Taken {
                 size,
             },
             owner,
+            volume: None,
         }
     }
 }
@@ -133,12 +210,6 @@ impl Beside {
         self.0.join(ROOT)
     }
 
-    /// Copies a machine's or a snapshot's files into it. See [`copy::counted`].
-    pub fn fill(&self, from: &Path, how: &How) -> io::Result<()> {
-        let from = copy::folder(from)?;
-        copy::counted(from.as_fd(), &self.root(), how)
-    }
-
     /// Waits until what was copied is on the disk.
     pub fn settle(&self) -> io::Result<()> {
         settle(&self.0)
@@ -166,9 +237,19 @@ impl Beside {
     /// Its files are those of the machine in the folder `machine` from here on, which does not
     /// run. The ones it had become the snapshot `keep`, or go away.
     pub fn become_files_of(self, machine: &Path, keep: Option<&Taken>) -> io::Result<()> {
+        self.become_files(&machine.join(ROOT), machine, keep)
+    }
+
+    /// The same, for files that are in `files`, on the same disk as the folder of whose they are.
+    pub fn become_files(
+        self,
+        files: &Path,
+        machine: &Path,
+        keep: Option<&Taken>,
+    ) -> io::Result<()> {
         let back = Back {
             machine: machine.to_owned(),
-            was: number(&machine.join(ROOT))?,
+            was: number(files)?,
             keep: keep.map(|taken| taken.snapshot.name.clone()),
         };
         if let Some(taken) = keep {
@@ -179,9 +260,10 @@ impl Beside {
         settle(&self.0)?;
         step();
         let how = RenameFlags::EXCHANGE;
-        renameat_with(CWD, self.root(), CWD, machine.join(ROOT), how)?;
+        renameat_with(CWD, self.root(), CWD, files, how)?;
         step();
-        let kept = settle(machine).and_then(|()| {
+        // The folder that they are in may be all there is of a volume.
+        let kept = settle(files).and_then(|()| {
             step();
             back.keep
                 .map_or(Ok(()), |name| self.move_to(&folder(machine, &name)))
@@ -197,7 +279,11 @@ impl Beside {
     fn describe(&self, machine: &Path, taken: &Taken) -> io::Result<()> {
         let all = machine.join(SNAPSHOTS);
         if !all.is_dir() {
-            fs::DirBuilder::new().mode(0o700).create(&all)?;
+            // A volume has no folder here before its first one.
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(&all)?;
         }
         write(&self.0.join(ABOUT), taken)
     }
@@ -235,10 +321,10 @@ struct Back {
     keep: Option<String>,
 }
 
-/// Finishes what a crash interrupted, in the folder of all machines, and returns what is of no
-/// use any more. What goes back to a snapshot has gone back or has not; the files the machine
-/// had until then are still to become the snapshot that was asked for. Where they cannot, they
-/// stay where they are.
+/// Finishes what a crash interrupted, in the folder of all machines or in that of all volumes
+/// with snapshots, and returns what is of no use any more. What goes back to a snapshot has gone
+/// back or has not; the files that were there until then are still to become the snapshot that
+/// was asked for. Where they cannot, they stay where they are.
 pub fn recover(machines: &Path) -> io::Result<Vec<PathBuf>> {
     let mut left = Vec::new();
     for entry in fs::read_dir(machines)? {
@@ -273,6 +359,20 @@ pub fn recover(machines: &Path) -> io::Result<Vec<PathBuf>> {
         }
     }
     Ok(left)
+}
+
+/// Deletes a snapshot in the folder `machine`, which is one of `all`. It is gone at once, and
+/// its space comes back in the background.
+pub fn delete(all: &Path, machine: &Path, name: &str) -> io::Result<()> {
+    let beside = Beside::new(all)?;
+    fs::rename(folder(machine, name), beside.root())?;
+    step();
+    // Without the last one there is nothing to say of a volume.
+    if fs::remove_dir(machine.join(SNAPSHOTS)).is_ok() {
+        step();
+        let _ = fs::remove_dir(machine);
+    }
+    Ok(())
 }
 
 /// Which folder it is, whatever it is called.

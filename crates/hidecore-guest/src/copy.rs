@@ -124,6 +124,59 @@ impl Amount {
     }
 }
 
+/// Reads all files of a folder once, so that they are in memory. What cannot be read is passed
+/// over: something may be at work there.
+pub fn read(folder: &Path, stop: &dyn Fn() -> bool) -> io::Result<()> {
+    read_in(&self::folder(folder)?, &mut vec![0; 1 << 20], stop)
+}
+
+fn read_in(folder: &OwnedFd, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> io::Result<()> {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let folder = openat(folder, ".", flags | OFlags::DIRECTORY, Mode::empty())?;
+    for entry in Dir::read_from(&folder)?.flatten() {
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        if stop() {
+            return Err(io::Error::other("stopped"));
+        }
+        match entry.file_type() {
+            FileType::Directory => {
+                if let Ok(inner) = openat(&folder, name, flags | OFlags::DIRECTORY, Mode::empty()) {
+                    read_in(&inner, buffer, stop)?;
+                }
+            }
+            FileType::RegularFile => {
+                let Ok(file) = openat(&folder, name, flags, Mode::empty()) else {
+                    continue;
+                };
+                let mut file = File::from(file);
+                let mut at = 0;
+                // Not its holes, which would take memory for nothing.
+                while let Ok(data) = seek(&file, To::Data(at)) {
+                    let hole = seek(&file, To::Hole(data)).unwrap_or(u64::MAX);
+                    at = data;
+                    while at < hole && file.seek(SeekFrom::Start(at)).is_ok() {
+                        if stop() {
+                            return Err(io::Error::other("stopped"));
+                        }
+                        match file.read(buffer) {
+                            Ok(read @ 1..) => at += read as u64,
+                            _ => break,
+                        }
+                    }
+                    if at == data {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// What [`counted`] will tell of a folder, all in all. Files that go away meanwhile are not
 /// missed: something may be at work there.
 pub fn measure(folder: &Path, stop: &dyn Fn() -> bool) -> io::Result<Amount> {

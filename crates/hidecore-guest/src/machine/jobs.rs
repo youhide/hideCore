@@ -5,34 +5,16 @@
 //! for as long as its files are cloned. Elsewhere it has to be off, for as long as they are
 //! copied. Whatever goes wrong, it runs again if it did before.
 
-use std::cell::Cell;
 use std::sync::TryLockError;
 
 use hidecore_core::cgroups::Frozen;
 use hidecore_core::machine::{
     MachineJob, Measured, STARTING, Snapshot, WRITING, check_snapshot_name,
 };
-use hidecore_guest::copy::{Amount, Devices, How, measure};
-use hidecore_guest::snapshots::{self, Beside, ROOT, Taken};
+use hidecore_guest::copy::{Devices, How, measure};
+use hidecore_guest::snapshots::{self, Asker, Beside, ROOT, Taken};
 
 use super::*;
-
-/// Between two words about how much is copied.
-const TELL: Duration = Duration::from_millis(100);
-
-/// Whom to tell how it goes, and whether anyone still waits for it.
-pub struct Asker<'a> {
-    pub tell: &'a mut dyn FnMut(Progress),
-    pub gone: &'a Arc<AtomicBool>,
-    /// What may be taken of the host's disk, where that is another one.
-    pub room: Option<u64>,
-}
-
-impl Asker<'_> {
-    fn step(&mut self, text: impl Into<String>) {
-        (self.tell)(Progress::Step { text: text.into() });
-    }
-}
 
 /// A copy to make of files that something may be at work with.
 struct Copy<'a> {
@@ -322,29 +304,14 @@ impl Machines {
         let gone = asker.gone;
         let stop = || gone.load(Ordering::SeqCst) || self.closing();
         let beside = Beside::new(&folder())?;
-        let copied = Cell::new(Amount::default());
-        let told = Cell::new(Instant::now());
-        let tell = std::cell::RefCell::new(&mut *asker.tell);
-        let count = |more| {
-            let mut now = copied.get();
-            now += more;
-            copied.set(now);
-            if let Some(total) = all
-                && told.get().elapsed() >= TELL
-            {
-                told.set(Instant::now());
-                let done = now.bytes.min(total);
-                tell.borrow_mut()(Progress::Bytes { done, total });
-            }
-        };
         let how = How {
             whose,
             stop: &stop,
-            count: &count,
+            count: &|_| (),
             devices: Devices::LeftOut,
         };
-        beside.fill(from, &how)?;
-        Ok((beside, copied.get().bytes))
+        let size = asker.copy(from, &beside.root(), all, &how)?;
+        Ok((beside, size))
     }
 
     /// Fails if a whole copy of `from` leaves too little of the disk free. Returns what it
@@ -352,20 +319,7 @@ impl Machines {
     fn has_room(&self, from: &Path, asker: &Asker) -> io::Result<u64> {
         let stop = || asker.gone.load(Ordering::SeqCst) || self.closing();
         let size = measure(from, &stop)?.bytes;
-        let here = snapshots::room(&folder())?;
-        let room = asker.room.map_or(here, |room| room.min(here));
-        if size > room {
-            // As the app and the command round it.
-            let megabytes = (size + 500_000) / 1_000_000;
-            return Err(io::Error::new(
-                io::ErrorKind::StorageFull,
-                format!(
-                    "a copy of its files takes {} MB, and the disk has only {} MB for it",
-                    megabytes,
-                    room / 1_000_000
-                ),
-            ));
-        }
+        asker.has_room(size, &folder())?;
         Ok(size)
     }
 

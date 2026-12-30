@@ -37,6 +37,8 @@ pub struct Engine {
     pub system: PathBuf,
     /// Where volumes are filled before Docker has them: on the disk of Docker's.
     pub filling: PathBuf,
+    /// Where the snapshots of volumes are, on that disk too.
+    pub snapshots: PathBuf,
 }
 
 /// A place that is open. [`Self::close`] gives back what holds it.

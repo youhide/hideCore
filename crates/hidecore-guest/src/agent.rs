@@ -21,6 +21,8 @@ use hidecore_core::kubernetes::{API_PORT, Cluster, State};
 use hidecore_core::machine::{Progress, Session};
 use hidecore_core::protocol::{FrameDecoder, encode};
 use hidecore_core::volumes::{VolumeJob, VolumeReply};
+use hidecore_guest::snapshots::Asker;
+use hidecore_guest::volumes::kept::{Volumes, has_stopped};
 use hidecore_guest::{containers, files, volumes};
 use rustix::process::getpid;
 use rustix::system::uname;
@@ -30,7 +32,6 @@ use tokio::sync::watch;
 
 use crate::door::{Listener, Stream};
 use crate::kubernetes::{self, Kubernetes};
-use crate::machine::jobs::Asker;
 use crate::machine::{self, All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
 use crate::windows::Windows;
@@ -49,6 +50,7 @@ struct Agent {
     /// Memory held by [`HostMessage::Allocate`] until [`HostMessage::Free`].
     held: Mutex<Vec<Vec<u8>>>,
     machines: Arc<Machines>,
+    volumes: Arc<Volumes>,
     kubernetes: Arc<Kubernetes>,
     windows: Arc<Windows>,
 }
@@ -66,6 +68,7 @@ pub fn main() -> ExitCode {
         services: Mutex::default(),
         held: Mutex::default(),
         machines: Arc::default(),
+        volumes: Arc::default(),
         kubernetes: Arc::default(),
         windows,
     });
@@ -208,16 +211,15 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
         agent.machines.watch(),
         agent.windows.clone(),
     ));
-    let (machines, kubernetes) = (agent.machines.clone(), agent.kubernetes.clone());
-    let windows = agent.windows.clone();
+    tokio::spawn(start_again(agent.volumes.clone()));
+    let for_streams = agent.clone();
     tokio::spawn(async move {
         loop {
             match streams.accept().await {
                 Ok(stream) => {
-                    let (machines, kubernetes) = (machines.clone(), kubernetes.clone());
-                    let windows = windows.clone();
+                    let agent = for_streams.clone();
                     tokio::spawn(async move {
-                        if let Err(error) = forward(stream, machines, kubernetes, windows).await {
+                        if let Err(error) = forward(stream, &agent).await {
                             log!("stream: {error}");
                         }
                     });
@@ -244,6 +246,33 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
     }
 }
 
+/// Starts the containers that were off for a volume when the engine ended the last time.
+async fn start_again(volumes: Arc<Volumes>) {
+    /// How often it is asked for, for half a minute each time.
+    const TIMES: u32 = 10;
+
+    if !has_stopped(&environment::volume_snapshots()) {
+        return;
+    }
+    for _ in 0..TIMES {
+        let engine = match engine().await {
+            Ok(engine) => engine,
+            Err(error) => {
+                log!("containers that were off for a volume: {error}");
+                continue;
+            }
+        };
+        let started = tokio::task::spawn_blocking(move || volumes.start_again(&engine)).await;
+        match started.map_err(std::io::Error::other) {
+            Ok(Ok(said)) => said.iter().for_each(|said| log!("{said}")),
+            Ok(Err(error)) | Err(error) => {
+                log!("containers that were off for a volume: {error}");
+            }
+        }
+        return;
+    }
+}
+
 /// A connection could not be taken, for want of files or memory. It is still there: the
 /// next look a moment later, when others may have ended. Never the agent's end, which is
 /// the VM's.
@@ -253,12 +282,9 @@ async fn refused(what: &str, error: &std::io::Error) {
 }
 
 /// One stream: its target, then bytes both ways until either side closes.
-async fn forward(
-    mut stream: Stream,
-    machines: Arc<Machines>,
-    kubernetes: Arc<Kubernetes>,
-    windows: Arc<Windows>,
-) -> std::io::Result<()> {
+async fn forward(mut stream: Stream, agent: &Agent) -> std::io::Result<()> {
+    let (machines, kubernetes) = (agent.machines.clone(), agent.kubernetes.clone());
+    let (volumes_kept, windows) = (agent.volumes.clone(), agent.windows.clone());
     let mut decoder = FrameDecoder::new();
     let mut buffer = vec![0; 4096];
     let target = loop {
@@ -381,6 +407,15 @@ async fn forward(
                 machines.work(&job, &mut Asker { tell, gone, room })
             };
             tell_how_it_goes(stream, async { Ok(()) }, work).await?;
+        }
+        StreamTarget::SnapshotJob { job, room } => {
+            let work = move |up: std::io::Result<()>, tell: &mut dyn FnMut(Progress), gone: &_| {
+                up?;
+                let engine = environment::engine()?;
+                volumes_kept.work(&engine, &job, &mut Asker { tell, gone, room })
+            };
+            // The VM may have been woken for it.
+            tell_how_it_goes(stream, async { engine().await.map(drop) }, work).await?;
         }
         StreamTarget::Session { session } => begin(stream, early, session, machines).await?,
         StreamTarget::Asked { id } => answer_ask(stream, early, id, machines).await?,
@@ -818,6 +853,11 @@ pub async fn engine() -> std::io::Result<hidecore_guest::places::Engine> {
     Ok(engine)
 }
 
+/// [`engine`], on a thread of the runtime that may wait.
+fn wait_for_engine() -> std::io::Result<hidecore_guest::places::Engine> {
+    tokio::runtime::Handle::current().block_on(engine())
+}
+
 /// Connects to one of the Docker engine's sockets, waiting up to half a minute
 /// for it.
 async fn connect(socket: &Path) -> std::io::Result<tokio::net::UnixStream> {
@@ -975,6 +1015,7 @@ async fn follow_machines(mut machines: watch::Receiver<All>, windows: Arc<Window
 /// Stops every service, the last started first: the environments before the
 /// network.
 fn stop_services(agent: &Agent) {
+    agent.volumes.close();
     // It works on Docker, so it goes first.
     agent.kubernetes.stop_with_the_engine();
     let services = std::mem::take(&mut *agent.services.lock().expect("never poisoned"));
@@ -1057,6 +1098,19 @@ fn handle(
         }
         HostMessage::ForgetSnapshot { name, snapshot } => {
             agent.machines.forget(&name, &snapshot)?;
+            AgentMessage::Done
+        }
+        HostMessage::KeptVolumes => AgentMessage::KeptVolumes {
+            volumes: agent.volumes.all(&wait_for_engine()?)?,
+        },
+        HostMessage::VolumeNow { volume } => {
+            let now = agent.volumes.now(&wait_for_engine()?, &volume)?;
+            AgentMessage::VolumeNow(Box::new(now))
+        }
+        HostMessage::ForgetVolumeSnapshot { volume, snapshot } => {
+            agent
+                .volumes
+                .forget(&wait_for_engine()?, &volume, &snapshot)?;
             AgentMessage::Done
         }
         HostMessage::Ping => AgentMessage::Pong,
