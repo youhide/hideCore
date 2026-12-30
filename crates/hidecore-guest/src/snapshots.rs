@@ -5,6 +5,7 @@
 //! It takes its place in one step, so that whatever ends the agent leaves every machine and
 //! every snapshot whole, and [`recover`] sees to the rest.
 
+use crate::remove::remove_all;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::fd::AsFd;
@@ -323,7 +324,7 @@ impl Drop for Beside {
         let folder = std::mem::take(&mut self.0);
         std::thread::spawn(move || {
             // The next start of the agent sees to what cannot go now.
-            let _ = fs::remove_dir_all(folder);
+            let _ = remove_all(&folder);
         });
     }
 }

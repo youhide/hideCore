@@ -180,20 +180,74 @@ fn read_in(folder: &OwnedFd, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> io::
 /// What [`counted`] will tell of a folder, all in all. Files that go away meanwhile are not
 /// missed: something may be at work there.
 pub fn measure(folder: &Path, stop: &dyn Fn() -> bool) -> io::Result<Amount> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut all = Amount::default();
-    let folder = open(folder, flags, Mode::empty())?;
+    let folder = open(folder, FOLDER, Mode::empty())?;
     measure_in(&folder, &mut HashSet::new(), &mut all, stop)?;
     all += Amount::of(&rustix::fs::fstat(&folder)?);
     Ok(all)
 }
 
+const FOLDER: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+/// A folder on the way down to where [`measure_in`] is.
+struct Level {
+    /// In the folder above.
+    name: CString,
+    /// Which folder it is, to know it again.
+    id: (u64, u64),
+    /// The folders in it that are still to be measured.
+    waiting: Vec<CString>,
+}
+
+/// Without recursion, and with only the deepest folder open besides the top: folders may be
+/// nested without end by programs that are not trusted.
 fn measure_in(
-    folder: &OwnedFd,
+    top: &OwnedFd,
     links: &mut HashSet<(u64, u64)>,
     all: &mut Amount,
     stop: &dyn Fn() -> bool,
 ) -> io::Result<()> {
+    let mut levels = vec![Level {
+        name: CString::default(),
+        id: id(&rustix::fs::fstat(top)?),
+        waiting: measure_files(top, links, all, stop)?,
+    }];
+    // The deepest level's folder, if that is not the top.
+    let mut open: Option<OwnedFd> = None;
+    while let Some(level) = levels.last_mut() {
+        let Some(name) = level.waiting.pop() else {
+            levels.pop();
+            open = back(top, open, &mut levels)?;
+            continue;
+        };
+        let above = open.as_ref().unwrap_or(top);
+        let folder = match openat(above, &name, FOLDER, Mode::empty()) {
+            Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => continue,
+            folder => folder?,
+        };
+        let stat = rustix::fs::fstat(&folder)?;
+        *all += Amount::of(&stat);
+        levels.push(Level {
+            name,
+            id: id(&stat),
+            waiting: measure_files(&folder, links, all, stop)?,
+        });
+        open = Some(folder);
+    }
+    Ok(())
+}
+
+/// Counts what is in `folder` except the folders, and returns the names of those.
+fn measure_files(
+    folder: &OwnedFd,
+    links: &mut HashSet<(u64, u64)>,
+    all: &mut Amount,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<Vec<CString>> {
+    let mut folders = Vec::new();
     for entry in Dir::read_from(folder)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -207,20 +261,57 @@ fn measure_in(
             Err(Errno::NOENT) => continue,
             stat => stat?,
         };
-        let kind = FileType::from_raw_mode(stat.st_mode);
-        if kind == FileType::Directory {
-            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-            match openat(folder, name, flags, Mode::empty()) {
-                Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => continue,
-                inner => measure_in(&inner?, links, all, stop)?,
-            }
-        } else if stat.st_nlink > 1 && !links.insert((stat.st_dev, stat.st_ino)) {
-            // Another name of what was counted.
-            continue;
+        if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
+            folders.push(name.to_owned());
+        } else if stat.st_nlink == 1 || links.insert(id(&stat)) {
+            // Not another name of what was counted.
+            *all += Amount::of(&stat);
         }
-        *all += Amount::of(&stat);
     }
-    Ok(())
+    Ok(folders)
+}
+
+/// Opens the folder of the last level, coming from `gone`, a folder in it. `None` is the top.
+/// Levels that are not where they were any more are dropped.
+fn back(
+    top: &OwnedFd,
+    gone: Option<OwnedFd>,
+    levels: &mut Vec<Level>,
+) -> io::Result<Option<OwnedFd>> {
+    if levels.len() <= 1 {
+        return Ok(None);
+    }
+    let wanted = levels[levels.len() - 1].id;
+    // No path, which might be too long. It may lead elsewhere if a folder was moved.
+    if let Some(gone) = gone
+        && let Ok(above) = openat(&gone, c"..", FOLDER, Mode::empty())
+        && id(&rustix::fs::fstat(&above)?) == wanted
+    {
+        return Ok(Some(above));
+    }
+    // By the names then, from the top.
+    let mut open: Option<OwnedFd> = None;
+    for depth in 1..levels.len() {
+        let above = open.as_ref().unwrap_or(top);
+        let folder = match openat(above, &levels[depth].name, FOLDER, Mode::empty()) {
+            Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => None,
+            folder => Some(folder?),
+        };
+        match folder {
+            Some(folder) if id(&rustix::fs::fstat(&folder)?) == levels[depth].id => {
+                open = Some(folder);
+            }
+            _ => {
+                levels.truncate(depth);
+                break;
+            }
+        }
+    }
+    Ok(open)
+}
+
+fn id(stat: &Stat) -> (u64, u64) {
+    (stat.st_dev, stat.st_ino)
 }
 
 fn contents(from: &OwnedFd, to: &OwnedFd, copying: &mut Copying<'_>) -> io::Result<()> {
@@ -769,5 +860,122 @@ mod tests {
         tree(source.as_fd(), &to, &|id| id, &|| ours() > 4).unwrap();
         let last = fs::metadata(to.join("99/b")).unwrap();
         assert_eq!(last.nlink(), 2);
+    }
+
+    /// A chain of folders, made step by step: its path would be too long. Beside each folder
+    /// of it are a file and an empty folder.
+    fn chain(top: &Path, depth: usize) {
+        let mut folder = open(top, FOLDER, Mode::empty()).unwrap();
+        let mode = Mode::from_raw_mode(0o700);
+        for _ in 0..depth {
+            mkdirat(&folder, "d", mode).unwrap();
+            mkdirat(&folder, "e", mode).unwrap();
+            let new = OFlags::WRONLY | OFlags::CREATE | OFlags::CLOEXEC;
+            openat(&folder, "f", new, mode).unwrap();
+            folder = openat(&folder, "d", FOLDER, Mode::empty()).unwrap();
+        }
+    }
+
+    fn on_a_small_stack(run: impl FnOnce() + Send) {
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(256 << 10)
+                .spawn_scoped(scope, run)
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn very_deep_folders_are_measured_and_removed() {
+        const DEPTH: usize = 20_000;
+        let place = tempfile::tempdir().unwrap();
+        let top = place.path().join("top");
+        fs::create_dir(&top).unwrap();
+        chain(&top, DEPTH);
+        on_a_small_stack(|| {
+            let (calls, most) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+            let watch = || {
+                calls.set(calls.get() + 1);
+                if calls.get() % 1000 == 0 {
+                    let open = fs::read_dir("/proc/self/fd").unwrap().count();
+                    most.set(most.get().max(open));
+                }
+                false
+            };
+            // The top, and at each level a file and two folders.
+            let all = measure(&top, &watch).unwrap();
+            assert_eq!(all.files, 3 * DEPTH as u64 + 1);
+            assert_eq!(calls.get(), 3 * DEPTH);
+            // Other tests have some open too.
+            assert!(most.get() < 500, "{} open", most.get());
+            crate::remove::remove_all(&top).unwrap();
+        });
+        assert!(!top.exists());
+    }
+
+    #[test]
+    fn all_that_is_in_a_tree_is_counted_once() {
+        let place = tempfile::tempdir().unwrap();
+        let (tree, outside) = (place.path().join("tree"), place.path().join("outside"));
+        fs::create_dir_all(tree.join("a/b/empty")).unwrap();
+        fs::create_dir_all(tree.join("c")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("stays"), vec![1; 10_000]).unwrap();
+        fs::write(tree.join("a/one"), vec![1; 10_000]).unwrap();
+        fs::write(tree.join("a/b/two"), "2").unwrap();
+        fs::hard_link(tree.join("a/one"), tree.join("c/one")).unwrap();
+        symlink(&outside, tree.join("c/out")).unwrap();
+        std::os::unix::net::UnixListener::bind(tree.join("c/socket")).unwrap();
+
+        // Each once: the folders, the two files, the link and the socket.
+        let counted = [
+            "",
+            "a",
+            "a/b",
+            "a/b/empty",
+            "c",
+            "a/one",
+            "a/b/two",
+            "c/out",
+            "c/socket",
+        ];
+        let takes = |name: &&str| fs::symlink_metadata(tree.join(name)).unwrap().blocks() * 512;
+        let expected = Amount {
+            files: counted.len() as u64,
+            bytes: counted.iter().map(takes).sum(),
+        };
+        assert_eq!(measure(&tree, &|| false).unwrap(), expected);
+        assert!(measure(&tree, &|| true).is_err());
+        let calls = std::cell::Cell::new(0);
+        let later = || {
+            calls.set(calls.get() + 1);
+            calls.get() == 5
+        };
+        assert!(measure(&tree, &later).is_err());
+        assert_eq!(calls.get(), 5);
+
+        crate::remove::remove_all(&tree).unwrap();
+        assert!(!tree.exists());
+        assert_eq!(fs::read(outside.join("stays")).unwrap().len(), 10_000);
+    }
+
+    #[test]
+    fn a_folder_that_moves_while_it_is_measured_is_passed_over() {
+        // Early, halfway down, and on the way back.
+        for when in [2, 100, 160, 250] {
+            let place = tempfile::tempdir().unwrap();
+            let top = place.path().join("top");
+            fs::create_dir(&top).unwrap();
+            chain(&top, 100);
+            let calls = std::cell::Cell::new(0);
+            let moving = || {
+                calls.set(calls.get() + 1);
+                if calls.get() == when {
+                    fs::rename(top.join("d/d/d"), place.path().join("away")).unwrap();
+                }
+                false
+            };
+            assert!(measure(&top, &moving).unwrap().files <= 301);
+        }
     }
 }

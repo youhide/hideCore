@@ -12,6 +12,7 @@ pub mod images;
 mod layers;
 pub mod owners;
 pub mod places;
+pub mod remove;
 pub mod root;
 pub mod seal;
 pub mod signed;
