@@ -405,7 +405,7 @@ impl ChoicesEditor {
                 .child(switch)
         });
         Some(
-            group("Devices", colors)
+            group("Serial ports", colors)
                 .child(about(text, colors))
                 .children(rows),
         )

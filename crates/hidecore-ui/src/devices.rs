@@ -28,7 +28,8 @@ impl Kind for Devices {
         (Column::File, "On this computer", Width::Fixed(230.)),
     ];
     const VERBS: usize = 1;
-    const HINT: &'static str = "A board or serial adapter shows up here when you plug it in.";
+    const HINT: &'static str =
+        "A board or serial adapter shows up here when you plug it in. Other USB devices do not.";
 
     fn find(snapshot: &Snapshot, filter: &str, column: Column, descending: bool) -> Vec<Device> {
         usb::devices(snapshot, filter, column, descending)

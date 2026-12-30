@@ -136,7 +136,7 @@ impl Section {
             Self::Pods => "Pods",
             Self::Services => "Services",
             Self::Machines => "Machines",
-            Self::Devices => "Devices",
+            Self::Devices => "Serial Ports",
             Self::Activity => "Activity",
             Self::Settings => "Settings",
         }
@@ -170,7 +170,7 @@ impl Section {
             Self::Pods => "Search pods",
             Self::Services => "Search services",
             Self::Machines => "Search machines",
-            Self::Devices => "Search devices",
+            Self::Devices => "Search serial ports",
             Self::Activity => "Search activity",
             Self::Settings => crate::settings::SEARCH_HINT,
         }
