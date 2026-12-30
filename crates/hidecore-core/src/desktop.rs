@@ -13,9 +13,10 @@ pub const PLACE: &str = "/run/hidecore/windows";
 /// What the socket is called in there.
 pub const SOCKET: &str = "wayland-0";
 
-/// The folder in there for X11 programs, which they know as `/tmp/.X11-unix`, and the socket of the
-/// screen `:0`.
-pub const X11: &str = "x11";
+/// The same for X11 programs, which know it as `/tmp/.X11-unix`, and the socket of the screen `:0`.
+/// Not below [`PLACE`]: those who share an X server can read each other's keys, and who was given
+/// the way for Wayland was not given that.
+pub const X11_PLACE: &str = "/run/hidecore/x11";
 pub const X11_SOCKET: &str = "X0";
 
 /// Whom a socket is for. Each has one of its own, by which the desktop knows them.
@@ -92,6 +93,12 @@ pub struct Windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neither_way_is_part_of_the_other() {
+        let (wayland, x11) = (Path::new(PLACE), Path::new(X11_PLACE));
+        assert!(!x11.starts_with(wayland) && !wayland.starts_with(x11));
+    }
 
     #[test]
     fn a_machine_cannot_have_the_folder_of_the_containers() {

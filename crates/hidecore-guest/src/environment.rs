@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use hidecore_core::desktop::{For, PLACE};
+use hidecore_core::desktop::{For, PLACE, X11_PLACE};
 use hidecore_guest::places::Engine;
 use hidecore_guest::volumes;
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -31,7 +31,8 @@ use rustix::process::{chroot, getpid, pivot_root};
 use rustix::thread::UnshareFlags;
 
 use crate::init::{
-    self, AGENT, BASE, DATA, HOLD, NETWORK, TRUST, WINDOWS, delegate_controllers, mount_fs, shared,
+    self, AGENT, BASE, DATA, HOLD, NETWORK, TRUST, WINDOWS, X11, delegate_controllers, mount_fs,
+    shared,
 };
 use crate::reaper::{reaper, supervise};
 use crate::trust;
@@ -309,10 +310,12 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
         mount_bind(folder, inside(folder))?;
         mount_remount_readonly(&inside(folder))?;
     }
-    if Path::new(WINDOWS).is_dir()
-        && let Err(error) = give_windows(&inside(PLACE))
-    {
-        log!("environment {name}: windows of Linux programs: {error}");
+    for (sockets, place) in [(WINDOWS, PLACE), (X11, X11_PLACE)] {
+        if Path::new(sockets).is_dir()
+            && let Err(error) = give_windows(sockets, &inside(place))
+        {
+            log!("environment {name}: windows of Linux programs: {error}");
+        }
     }
     fs::write(inside("/etc/hostname"), format!("{name}\n"))?;
     fs::write(
@@ -408,13 +411,13 @@ pub fn remove_cgroup(dir: &Path) -> io::Result<()> {
         .map_err(|error| io::Error::other(format!("removing {}: {error}", dir.display())))
 }
 
-/// Has the containers' folder with the desktop's socket at `target`. A container is given it
-/// only when the user says so.
-fn give_windows(target: &Path) -> io::Result<()> {
-    let windows = For::Containers.folder(Path::new(WINDOWS));
-    fs::create_dir_all(&windows)?;
+/// Has the containers' folder of those with the desktop's `sockets` at `target`. A container is
+/// given it only when the user says so.
+fn give_windows(sockets: &str, target: &Path) -> io::Result<()> {
+    let folder = For::Containers.folder(Path::new(sockets));
+    fs::create_dir_all(&folder)?;
     fs::create_dir_all(target)?;
-    mount_bind(&windows, target)?;
+    mount_bind(&folder, target)?;
     mount_remount_readonly(target)
 }
 

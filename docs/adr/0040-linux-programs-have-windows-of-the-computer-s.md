@@ -310,10 +310,11 @@ same limits, and the compositor knows no X11.
   server, because only then somebody is asked to show the windows again.
 - **Where programs find it.** In a machine as `DISPLAY=:0`, in every session, with a link in `/tmp/.X11-unix`, where each X11
   library looks. If something else of the machine's has that place, it stays, and `DISPLAY` is not set. A program that
-  knows both takes Wayland. A container is given it by the user, as with 2:
+  knows both takes Wayland. The sockets lie in `/run/x11-sockets` of the VM and at `/run/hidecore/x11` in a machine, apart
+  from those for Wayland, so that who is given the one has not been given the other. A container is given it by the user, as with 2:
 
   ```bash
-  docker run -v /run/hidecore/windows/x11:/tmp/.X11-unix -e DISPLAY=:0 IMAGE
+  docker run -v /run/hidecore/x11:/tmp/.X11-unix -e DISPLAY=:0 IMAGE
   ```
 
 **What X11 programs can do to each other.** An X server lets each of its programs see the windows of the others, read the
@@ -324,7 +325,8 @@ keys that go to them, and send them some. That is how X11 is and cannot be taken
   programs in the same machine.
 - **All containers that were given the socket share one.** A socket does not say which container connects, and
   containers are given it one by one, by hand. The guide has to say that they can read each other's keys, and that
-  a container that is not to be trusted with that takes Wayland alone.
+  a container that is not to be trusted with that takes Wayland alone. That is what `/run/hidecore/windows` is: no way
+  to X11 is in there.
 - The keys come from the compositor, and only while one of that server's windows is the one in front. The clipboard's text too.
 
 **How they are confined.** Both read what strangers send, and Xwayland is old C. They get nothing that a program in the machine

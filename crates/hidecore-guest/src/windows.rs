@@ -137,9 +137,8 @@ impl Windows {
     pub fn prepare(&self) -> io::Result<()> {
         make_folder(&self.folder)?;
         // What a container can be given has to be there.
-        let containers = For::Containers.folder(&self.folder);
-        make_folder(&containers)?;
-        x11::make_folder(&containers)
+        make_folder(&For::Containers.folder(&self.folder))?;
+        self.x11.prepare()
     }
 
     pub fn watch(&self) -> watch::Receiver<Now> {
@@ -324,7 +323,7 @@ impl Windows {
         // Any user of the machine: whoever finds it is meant.
         fs::set_permissions(&path, fs::Permissions::from_mode(0o666))?;
         // Programs that know Wayland have windows without.
-        if let Err(error) = self.x11.open(whose, &folder) {
+        if let Err(error) = self.x11.open(whose, &path) {
             log!("X11 programs: {error}");
         }
         Ok(door)
@@ -337,9 +336,8 @@ impl Windows {
     }
 
     fn take_down(&self, whose: &For) {
-        let folder = whose.folder(&self.folder);
-        self.x11.close(whose, &folder);
-        let path = folder.join(SOCKET);
+        self.x11.close(whose);
+        let path = whose.folder(&self.folder).join(SOCKET);
         if let Err(error) = fs::remove_file(&path)
             && error.kind() != io::ErrorKind::NotFound
         {
@@ -593,7 +591,7 @@ impl Runs for InACgroup {
 mod tests {
     use std::io::Read;
 
-    use hidecore_core::desktop::{X11, X11_SOCKET};
+    use hidecore_core::desktop::X11_SOCKET;
 
     use super::*;
 
@@ -648,7 +646,8 @@ mod tests {
             let compositor = Fake::default();
             let runs = Box::new(compositor.clone());
             let x11 = x11::tests::Fake::default();
-            let servers = x11::Servers::with(Box::new(x11.clone())).unwrap();
+            let sockets = folder.path().join("x11");
+            let servers = x11::Servers::with(sockets, Box::new(x11.clone())).unwrap();
             let windows = Windows::with(folder.path().join("windows"), runs, servers).unwrap();
             windows.prepare().unwrap();
             Self {
@@ -663,6 +662,12 @@ mod tests {
             whose
                 .folder(&self.folder.path().join("windows"))
                 .join(SOCKET)
+        }
+
+        fn x11_socket(&self, whose: &For) -> PathBuf {
+            whose
+                .folder(&self.folder.path().join("x11"))
+                .join(X11_SOCKET)
         }
 
         fn program(&self, whose: &For) -> UnixStream {
@@ -790,11 +795,11 @@ mod tests {
     #[test]
     fn an_x11_program_is_one_more_of_its_machine() {
         let guest = Guest::new();
-        let containers = For::Containers.folder(&guest.folder.path().join("windows"));
-        assert!(containers.join(X11).is_dir());
+        let containers = guest.x11_socket(&For::Containers);
+        assert!(containers.parent().unwrap().is_dir());
         guest.windows.of_machines(["work".to_owned()].into_iter());
         guest.windows.turn(true).unwrap();
-        let socket = guest.socket(&work()).with_file_name(X11).join(X11_SOCKET);
+        let socket = guest.x11_socket(&work());
         let mut program = UnixStream::connect(&socket).unwrap();
         guest.until("somebody waits", |now| now.waits == Some(1));
         assert_eq!(guest.x11.running(), [1]);
@@ -815,6 +820,21 @@ mod tests {
         assert!(!socket.exists());
         assert_eq!(guest.x11.running(), [0; 0]);
         assert!(is_turned_away(&mut program));
+    }
+
+    #[test]
+    fn with_the_way_for_wayland_comes_none_for_x11() {
+        let guest = Guest::new();
+        guest.windows.of_machines(["work".to_owned()].into_iter());
+        guest.windows.turn(true).unwrap();
+        for whose in [For::Containers, work()] {
+            assert!(guest.x11_socket(&whose).exists());
+            let socket = guest.socket(&whose);
+            // All that a container or a machine is given with that folder.
+            let there = fs::read_dir(socket.parent().unwrap()).unwrap();
+            let there: Vec<_> = there.map(|entry| entry.unwrap().path()).collect();
+            assert_eq!(there, [socket]);
+        }
     }
 
     #[test]

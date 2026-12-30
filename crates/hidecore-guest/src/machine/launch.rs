@@ -18,7 +18,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-use hidecore_core::desktop::{For, PLACE};
+use hidecore_core::desktop::{For, PLACE, X11_PLACE};
 use hidecore_core::machine::Share;
 use hidecore_core::usb::NAMES;
 use hidecore_guest::root::Root;
@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use super::gifts::{Gift, Table};
 use super::net::{Address, allow_ping, interface};
 use super::{CGROUPS, HELPERS, PATH, STATE, asks, devices, ssh};
-use crate::init::{AGENT, HOST, NETWORK, WINDOWS, boxed, mount_fs};
+use crate::init::{AGENT, HOST, NETWORK, WINDOWS, X11, boxed, mount_fs};
 use crate::{seal, sys};
 use hidecore_guest::ids::{self, Ids};
 
@@ -203,11 +203,14 @@ fn give(launch: &Launch) -> io::Result<()> {
     if devices.is_dir() {
         table.add_what_changes(&devices, NAMES)?;
     }
-    if Path::new(WINDOWS).is_dir() {
+    for (sockets, place) in [(WINDOWS, PLACE), (X11, X11_PLACE)] {
+        if !Path::new(sockets).is_dir() {
+            continue;
+        }
         // Whether the socket is in there is the user's choice, at any time.
-        let windows = For::Machine(launch.name.clone()).folder(Path::new(WINDOWS));
+        let folder = For::Machine(launch.name.clone()).folder(Path::new(sockets));
         if let Err(error) =
-            fs::create_dir_all(&windows).and_then(|()| table.add(&windows, PLACE, true))
+            fs::create_dir_all(&folder).and_then(|()| table.add(&folder, place, true))
         {
             log!("machine {}: windows of its programs: {error}", launch.name);
         }

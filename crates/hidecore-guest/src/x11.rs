@@ -2,7 +2,7 @@
 //! runs only while there is a program for it.
 //!
 //! An X server and what turns its windows into Wayland ones are one more program that comes in by
-//! the Wayland socket beside it. So all that [`crate::windows`] does for programs, it does for them.
+//! the Wayland socket of the same machine. So all that [`crate::windows`] does for programs, it does for them.
 
 use std::collections::BTreeMap;
 use std::ffi::CString;
@@ -18,7 +18,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use hidecore_core::desktop::{For, PLACE, SOCKET, X11, X11_SOCKET};
+use hidecore_core::desktop::{For, X11_PLACE, X11_SOCKET};
 use hidecore_guest::root::Root;
 use hidecore_guest::{seal, sys};
 use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
@@ -30,8 +30,9 @@ use rustix::process::{Gid, Uid};
 use rustix::thread::{set_thread_res_gid, set_thread_res_uid};
 
 use crate::environment::{kill_cgroup, remove_cgroup};
-use crate::init::AGENT;
+use crate::init::{AGENT, X11};
 use crate::reaper::{Exit, reaper};
+use crate::windows::make_folder;
 
 /// What the X server and the satellite are in the base image, and the user that they are, whom
 /// nobody else is.
@@ -56,6 +57,8 @@ pub trait Runs: Send + Sync {
 }
 
 pub struct Servers {
+    /// With all the sockets, in a folder for each machine and one for the containers.
+    folder: PathBuf,
     runs: Box<dyn Runs>,
     state: Mutex<State>,
     /// Has the thread look again at what it waits for.
@@ -72,7 +75,8 @@ struct State {
 }
 
 struct Door {
-    folder: PathBuf,
+    /// The socket for the Wayland programs of the same.
+    wayland: PathBuf,
     socket: Arc<UnixListener>,
     /// Who takes the programs that come to it.
     server: Option<u64>,
@@ -85,19 +89,27 @@ struct Server {
 
 impl Servers {
     pub fn new() -> io::Result<Self> {
-        Self::with(Box::new(Alone))
+        Self::with(PathBuf::from(X11), Box::new(Alone))
     }
 
-    pub fn with(runs: Box<dyn Runs>) -> io::Result<Self> {
+    pub fn with(folder: PathBuf, runs: Box<dyn Runs>) -> io::Result<Self> {
         Ok(Self {
+            folder,
             runs,
             state: Mutex::default(),
             changed: eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?,
         })
     }
 
-    /// Has the socket for X11 programs in `folder`, beside the one for Wayland's.
-    pub fn open(self: &Arc<Self>, whose: &For, folder: &Path) -> io::Result<()> {
+    /// Makes the folder for the sockets, with that of the containers. Before anything starts that
+    /// has it mounted.
+    pub fn prepare(&self) -> io::Result<()> {
+        make_folder(&self.folder)?;
+        make_folder(&For::Containers.folder(&self.folder))
+    }
+
+    /// Has a socket for X11 programs. Their server uses the one at `wayland`.
+    pub fn open(self: &Arc<Self>, whose: &For, wayland: &Path) -> io::Result<()> {
         let mut state = self.state();
         if !state.is_watched {
             let servers = self.clone();
@@ -106,8 +118,8 @@ impl Servers {
             state.is_watched = true;
         }
         let door = Door {
-            folder: folder.to_owned(),
-            socket: Arc::new(put_up(folder)?),
+            wayland: wayland.to_owned(),
+            socket: Arc::new(put_up(&whose.folder(&self.folder))?),
             server: None,
         };
         state.doors.insert(whose.clone(), door);
@@ -116,10 +128,10 @@ impl Servers {
     }
 
     /// Takes the socket away, and ends the X servers behind it.
-    pub fn close(&self, whose: &For, folder: &Path) {
+    pub fn close(&self, whose: &For) {
         let mut state = self.state();
         state.doors.remove(whose);
-        let path = folder.join(X11).join(X11_SOCKET);
+        let path = whose.folder(&self.folder).join(X11_SOCKET);
         if let Err(error) = fs::remove_file(&path)
             && error.kind() != io::ErrorKind::NotFound
         {
@@ -137,8 +149,9 @@ impl Servers {
     /// next ones get another: only then it is noticed that somebody came.
     pub fn renew(&self) {
         let mut state = self.state();
-        for door in state.doors.values_mut().filter(|one| one.server.is_some()) {
-            match put_up(&door.folder) {
+        let served = state.doors.iter_mut();
+        for (whose, door) in served.filter(|(_, door)| door.server.is_some()) {
+            match put_up(&whose.folder(&self.folder)) {
                 Ok(socket) => {
                     door.socket = Arc::new(socket);
                     door.server = None;
@@ -215,7 +228,7 @@ impl Servers {
         state.last += 1;
         let number = state.last;
         let door = state.doors.get_mut(whose).expect("somebody came to it");
-        let way = way_in(&door.folder.join(SOCKET))?;
+        let way = way_in(&door.wayland)?;
         let begun = self
             .runs
             .start(number, door.socket.try_clone()?.into(), way)
@@ -278,15 +291,9 @@ fn name(whose: &For) -> &str {
     }
 }
 
-/// Makes the folder that X11 programs are given as `/tmp/.X11-unix`.
-pub fn make_folder(folder: &Path) -> io::Result<()> {
-    crate::windows::make_folder(&folder.join(X11))
-}
-
 /// A new socket, in the place of the one that is there.
 fn put_up(folder: &Path) -> io::Result<UnixListener> {
     make_folder(folder)?;
-    let folder = folder.join(X11);
     let (path, new) = (folder.join(X11_SOCKET), folder.join("new"));
     let _ = fs::remove_file(&new);
     let socket = UnixListener::bind(&new)?;
@@ -321,7 +328,7 @@ pub fn link(root: &Root, owner: u32) -> io::Result<bool> {
 }
 
 fn link_as_root(root: &Root) -> io::Result<bool> {
-    let target = format!("{PLACE}/{X11}/{X11_SOCKET}");
+    let target = format!("{X11_PLACE}/{X11_SOCKET}");
     let temporary = root.open("/tmp", OFlags::PATH | OFlags::DIRECTORY, Mode::empty())?;
     const NAME: &str = ".X11-unix";
     let is_new = match mkdirat(&temporary, NAME, Mode::from_raw_mode(0o755)) {
@@ -522,9 +529,12 @@ pub mod tests {
         fn new() -> Self {
             let folder = tempfile::tempdir().unwrap();
             let fake = Fake::default();
-            let servers = Arc::new(Servers::with(Box::new(fake.clone())).unwrap());
-            let wayland = UnixListener::bind(folder.path().join(SOCKET)).unwrap();
-            servers.open(&WORK, folder.path()).unwrap();
+            let x11 = folder.path().join("x11");
+            let servers = Arc::new(Servers::with(x11, Box::new(fake.clone())).unwrap());
+            servers.prepare().unwrap();
+            let path = folder.path().join("wayland");
+            let wayland = UnixListener::bind(&path).unwrap();
+            servers.open(&WORK, &path).unwrap();
             Self {
                 folder,
                 wayland,
@@ -533,9 +543,13 @@ pub mod tests {
             }
         }
 
+        fn socket(&self) -> PathBuf {
+            WORK.folder(&self.folder.path().join("x11"))
+                .join(X11_SOCKET)
+        }
+
         fn program(&self) -> UnixStream {
-            let path = self.folder.path().join(X11).join(X11_SOCKET);
-            UnixStream::connect(path).unwrap()
+            UnixStream::connect(self.socket()).unwrap()
         }
 
         fn running(&self) -> Vec<u64> {
@@ -626,7 +640,7 @@ pub mod tests {
         // Without a compositor's socket there is none.
         guest.ends(2, true);
         guest.until_running(&[]);
-        fs::remove_file(guest.folder.path().join(SOCKET)).unwrap();
+        fs::remove_file(guest.folder.path().join("wayland")).unwrap();
         assert!(is_turned_away(&mut guest.program()));
     }
 
@@ -660,12 +674,13 @@ pub mod tests {
         guest.servers.renew();
         let _new = guest.program();
         guest.until_running(&[1, 2]);
-        guest.servers.close(&WORK, guest.folder.path());
+        guest.servers.close(&WORK);
         assert_eq!(guest.running(), [0; 0]);
-        let path = guest.folder.path().join(X11).join(X11_SOCKET);
+        let path = guest.socket();
         assert!(!path.exists() && path.parent().unwrap().is_dir());
         // Again, as for a machine that was made anew.
-        guest.servers.open(&WORK, guest.folder.path()).unwrap();
+        let wayland = guest.folder.path().join("wayland");
+        guest.servers.open(&WORK, &wayland).unwrap();
         let mode = fs::metadata(path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o666);
         let _program = guest.program();
@@ -684,7 +699,7 @@ pub mod tests {
             assert!(link(&root, owner).unwrap());
         }
         let leads = fs::read_link(at("tmp/.X11-unix/X0")).unwrap();
-        assert_eq!(leads, Path::new("/run/hidecore/windows/x11/X0"));
+        assert_eq!(leads, Path::new("/run/hidecore/x11/X0"));
         let mode = |path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode(at("tmp/.X11-unix")), 0o1777);
         // A server of the machine's own.

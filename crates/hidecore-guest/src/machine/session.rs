@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
-use hidecore_core::desktop::{For, PLACE, SOCKET, X11, X11_SOCKET};
+use hidecore_core::desktop::{For, PLACE, SOCKET, X11_SOCKET};
 use hidecore_core::machine::{Session, Size, Terminal};
 use hidecore_guest::root::Root;
 use hidecore_guest::users::{USER, User, groups_of, user_in};
@@ -24,7 +24,7 @@ use super::launch::Beside;
 use super::look::each_process;
 use super::system::Init;
 use super::{Kept, Machines};
-use crate::init::WINDOWS;
+use crate::init::{WINDOWS, X11};
 use crate::reaper::{Exit, reaper, signal};
 use crate::x11;
 
@@ -126,13 +126,13 @@ impl Machines {
                 _ => "linux",
             }
         });
-        let windows = For::Machine(session.machine.clone()).folder(Path::new(WINDOWS));
+        let machine = For::Machine(session.machine.clone());
         let mut desktop = Vec::new();
-        if windows.join(SOCKET).exists() {
+        if machine.folder(Path::new(WINDOWS)).join(SOCKET).exists() {
             desktop.push(way_to_windows());
             desktop.extend(drawing(&root));
         }
-        if windows.join(X11).join(X11_SOCKET).exists() {
+        if machine.folder(Path::new(X11)).join(X11_SOCKET).exists() {
             match x11::link(&root, ids.outside(0)) {
                 Ok(true) => desktop.push(X11_SCREEN.to_owned()),
                 Ok(false) => {}

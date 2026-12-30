@@ -39,6 +39,9 @@ pub const NETWORK: &str = "/run/network";
 /// machine, and one for the containers. Not there where windows have no other way yet.
 pub const WINDOWS: &str = "/run/windows";
 
+/// The same for X11 programs. Only where the X servers are ours: not in the box.
+pub const X11: &str = "/run/x11-sockets";
+
 /// The certificates that the host gave the engine to trust.
 pub const TRUST: &str = "/run/trust";
 

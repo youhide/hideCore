@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::environment;
-use crate::init::{AGENT, WINDOWS, boxed};
+use crate::init::{AGENT, WINDOWS, X11, boxed};
 use crate::reaper::{reaper, signal};
 use crate::usb;
 use launch::{AGAIN, Launch};
@@ -1046,9 +1046,12 @@ fn remove(path: &Path) {
     }
 }
 
-/// The way of a machine that is gone to the computer's desktop.
+/// The ways of a machine that is gone to the computer's desktop.
 fn remove_windows(name: &str) {
-    remove(&For::Machine(name.to_owned()).folder(Path::new(WINDOWS)));
+    let machine = For::Machine(name.to_owned());
+    for sockets in [WINDOWS, X11] {
+        remove(&machine.folder(Path::new(sockets)));
+    }
 }
 
 /// The user's name in new machines, from the host's.
