@@ -7,7 +7,7 @@ use hidecore_client::control::Client;
 use hidecore_client::usb;
 use hidecore_core::model::Status;
 use hidecore_core::paths::Paths;
-use hidecore_core::usb::{Device, NAMES, Usb};
+use hidecore_core::usb::{Device, NAMES, ONLY_MAC, Usb};
 
 use crate::machines::connect;
 
@@ -30,6 +30,10 @@ pub enum DeviceCommand {
 
 pub fn run(command: DeviceCommand, paths: &Paths) -> io::Result<()> {
     let mut client = connect(paths)?;
+    let status = client.status()?;
+    if !status.usb.can {
+        return Err(io::Error::other(ONLY_MAC));
+    }
     match command {
         DeviceCommand::On => {
             usb::want(&mut client, true)?;
@@ -40,7 +44,6 @@ pub fn run(command: DeviceCommand, paths: &Paths) -> io::Result<()> {
             println!("Serial ports stay with this computer.");
         }
         DeviceCommand::List => {
-            let status = client.status()?;
             list(&status);
         }
         DeviceCommand::Give { device } => {

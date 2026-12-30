@@ -1157,7 +1157,7 @@ impl Settings {
         let sleep = self.row(
             SLEEP,
             "A machine without an open shell, anything a shell left running or a port it listens \
-             on stops after the time above. The next shell wakes it.",
+             on stops after the time above. The next shell or ssh wakes it.",
             None,
             control,
             cx,

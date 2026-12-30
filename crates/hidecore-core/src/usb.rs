@@ -52,6 +52,9 @@ pub enum At {
 /// Where the names are, which `docker run --device` takes.
 pub const NAMES: &str = "/dev/serial/by-id";
 
+/// Said to who asks for it where [`Usb::can`] is off.
+pub const ONLY_MAC: &str = "only on a Mac can a serial port be given to Linux by hideCore";
+
 impl Device {
     /// Its file in Linux, while it is there.
     pub fn there(&self) -> Option<String> {

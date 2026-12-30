@@ -1,6 +1,7 @@
 //! Snapshots of Docker's volumes (ADR 0051), as the app and the command line ask for them, and
 //! what both say about it.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
@@ -44,6 +45,15 @@ pub fn kept(client: &mut Client) -> io::Result<Vec<KeptVolume>> {
     is_new(client)?;
     match client.ask(&ClientMessage::KeptVolumes)? {
         ServerMessage::KeptVolumes { volumes } => Ok(volumes),
+        _ => Err(unexpected()),
+    }
+}
+
+/// What the files of each volume take on the disk, in bytes, by name. Starts the engine.
+pub fn sizes(client: &mut Client) -> io::Result<BTreeMap<String, u64>> {
+    is_new(client)?;
+    match client.ask(&ClientMessage::VolumeSizes)? {
+        ServerMessage::VolumeSizes { sizes } => Ok(sizes),
         _ => Err(unexpected()),
     }
 }

@@ -142,6 +142,7 @@ async fn session<B: Backend>(
                     return volumes::work(client, engine, job, &host.disk).await;
                 }
                 ClientMessage::KeptVolumes => or_error(volumes::kept(engine).await),
+                ClientMessage::VolumeSizes => or_error(volumes::sizes(engine).await),
                 ClientMessage::VolumeNow { volume } => {
                     or_error(volumes::now(engine, volume, &host.disk).await)
                 }

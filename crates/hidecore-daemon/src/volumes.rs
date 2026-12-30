@@ -42,6 +42,14 @@ pub async fn kept<B: Backend>(engine: &Arc<Engine<B>>) -> io::Result<ServerMessa
     }
 }
 
+/// What the files of each volume take.
+pub async fn sizes<B: Backend>(engine: &Arc<Engine<B>>) -> io::Result<ServerMessage> {
+    match question(engine, HostMessage::VolumeSizes).await? {
+        AgentMessage::VolumeSizes { sizes } => Ok(ServerMessage::VolumeSizes { sizes }),
+        other => Err(io::Error::other(format!("unexpected {other:?}"))),
+    }
+}
+
 /// A volume as it is now, with what there is of `disk` for a copy.
 pub async fn now<B: Backend>(
     engine: &Arc<Engine<B>>,
