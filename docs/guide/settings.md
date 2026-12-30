@@ -30,6 +30,8 @@ memory = "8 GiB"
 disk = "128 GiB"
 ```
 
+On a Mac there are two disks, one for Docker and one for Linux machines, and `disk` is what each may grow to.
+
 You can raise the disk's at any time, and keep what is in it. It does not shrink: one that is already larger
 stays as it is.
 

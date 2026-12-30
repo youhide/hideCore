@@ -211,6 +211,7 @@ Until then hideCore does not compact the disk again. Its name is `hideCore-disk-
 back to it, stop hideCore, and put the copy in the place of `ext4.vhdx` in `%LOCALAPPDATA%\hideCore\wsl`, under
 that name.
 
-Everything is in `~/.hidecore`. On a Mac its disk takes only what it uses, and may grow to 64 GiB:
+Everything is in `~/.hidecore`. On a Mac its two disks, for Docker and for Linux machines, take only what they use, and
+each may grow to 64 GiB:
 [raise that](settings.md#processors-memory-and-disk) if you need more.
 [Settings](settings.md#processors-memory-and-disk) changes that.
