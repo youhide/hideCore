@@ -771,6 +771,31 @@ async fn a_thousand_at_once_stop_nobody_from_elsewhere() {
     }
 }
 
+/// All of them are there before the door looks at the first.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn a_burst_from_one_address_leaves_places_for_others() {
+    let desktop = Desktop::new().await;
+    let laptop = new_key();
+    desktop.know(&laptop);
+    // Without a wait, nothing else runs on this one thread.
+    let from = |last: u8| {
+        use socket2::{Domain, Socket, Type};
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        let address = std::net::SocketAddr::from(([127, 0, 0, last], 0));
+        socket.bind(&address.into()).unwrap();
+        socket.connect(&desktop.at.into()).unwrap();
+        std::net::TcpStream::from(socket)
+    };
+    let _crowd: Vec<_> = (0..AT_ONCE * 2).map(|_| from(1)).collect();
+    let stream = from(2);
+    stream.set_nonblocking(true).unwrap();
+    let stream = TcpStream::from_std(stream).unwrap();
+    let config = sender(laptop, Arc::new(desktop.key()), For::Work);
+    let mut stream = timeout(SOON, call(config, stream)).await.unwrap().unwrap();
+    echoes(&mut stream).await.unwrap();
+}
+
 /// Four computers, or one with four addresses, fill all places. One that was here before still
 /// comes in from where it was.
 #[cfg(not(target_os = "macos"))]
