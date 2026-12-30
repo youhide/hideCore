@@ -155,6 +155,9 @@ enum Over {
 /// Whether the engine runs in a VM of hideCore's own.
 const OWN_VM: bool = cfg!(target_os = "macos");
 
+/// Whether Linux programs can have windows on this system (ADR 0040).
+pub const WINDOWS: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
 pub const SEARCH_HINT: &str = "Search settings";
 
 pub enum SettingsEvent {
@@ -815,23 +818,29 @@ impl Settings {
         row.into_iter().chain(names).collect()
     }
 
-    /// ADR 0040. On the other systems there is no way for them yet.
+    /// ADR 0040. On Windows there is no way for them yet.
     fn windows(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
         const TITLE: &str = "Linux programs open windows here";
         const LIMITS: &str = "Also without limits";
-        if !cfg!(target_os = "linux") {
+        const TEXT: &str = if cfg!(target_os = "macos") {
+            "Among your Mac's own. Those in machines, which have a switch each, and in containers \
+             that are given /run/hidecore/windows. They can read the text you copied while one of \
+             their windows is in front. While one is open, hideCore does not go to sleep."
+        } else {
+            "Those in machines, which have a switch each, and in containers that are given \
+             /run/hidecore/windows."
+        };
+        if !WINDOWS {
             return Vec::new();
         }
         let colors = Colors::get(cx);
         let (on, all) = (config.desktop.windows, config.desktop.without_limits);
         let control = toggle("windows", TITLE, on, colors).on_click(cx.listener(
             move |this, _: &ClickEvent, _, cx| {
-                this.change(Change::DesktopWindows(on.then_some(false)), cx);
+                this.change(turn_windows(!on), cx);
             },
         ));
-        let text = "Those in machines, which have a switch each, and in containers that are given \
-                    /run/hidecore/windows.";
-        let row = self.row(TITLE, text, None, control, cx);
+        let row = self.row(TITLE, TEXT, None, control, cx);
         let why = self.no_windows.as_ref().filter(|_| on && row.is_some());
         let why = why.map(|why| {
             line().child(
@@ -842,8 +851,9 @@ impl Settings {
                     .child(why.to_string()),
             )
         });
-        // Only where it makes a difference, or was chosen.
-        let limits = all || self.no_windows == Some(NoWindows::NoLimits);
+        // Only where it makes a difference, or was chosen. On a Mac it means nothing.
+        let limits =
+            (all && cfg!(target_os = "linux")) || self.no_windows == Some(NoWindows::NoLimits);
         let limits = (on && limits).then(|| {
             let control = toggle("windows-limits", LIMITS, all, colors).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
@@ -1404,6 +1414,12 @@ impl Settings {
     }
 }
 
+/// Nothing in the file where it is as it would be anyway: on for Linux, and off for a Mac.
+fn turn_windows(on: bool) -> Change {
+    let usual = Config::default().desktop.windows;
+    Change::DesktopWindows((on != usual).then_some(on))
+}
+
 /// While the file makes no sense, what it said `before` holds. An app that opened with such a
 /// file has the item too, which says why nothing starts.
 fn has_an_item(config: &Result<Config, String>, before: Option<bool>) -> bool {
@@ -1612,6 +1628,17 @@ mod tests {
             assert_eq!(has_an_item(&of(wanted), Some(!wanted)), wanted);
             assert_eq!(has_an_item(&wrong, Some(wanted)), wanted);
         }
+    }
+
+    #[test]
+    fn windows_are_in_the_file_only_where_the_user_chose() {
+        let linux = cfg!(target_os = "linux");
+        let written = |on| match turn_windows(on) {
+            Change::DesktopWindows(written) => written,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(written(true), (!linux).then_some(true));
+        assert_eq!(written(false), linux.then_some(false));
     }
 
     #[test]

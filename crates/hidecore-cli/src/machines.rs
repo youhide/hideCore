@@ -66,11 +66,12 @@ pub enum MachineCommand {
         /// keep-running: on, off (it sleeps when nobody uses it) or default (as
         /// config.toml says). commands: on or off, whether its programs may
         /// run commands on this computer, as you. ports: on or off. windows: on or off, whether
-        /// its programs can open windows on this computer's desktop, on Linux. virtual-machines:
-        /// on or off, whether it gets /dev/kvm; for when it starts next. shares: default, none,
-        /// or its own folders, each PATH or PATH:ro; for when it starts next. devices: none, or
-        /// the serial ports that it gets while they are plugged in, as `hidecore device list`
-        /// calls them; one that this computer still has goes to Linux.
+        /// its programs can open windows on this computer's desktop, on Linux, and on a Mac once
+        /// Settings has them on. virtual-machines: on or off, whether it gets /dev/kvm; for when
+        /// it starts next. shares: default, none, or its own folders, each PATH or PATH:ro; for
+        /// when it starts next. devices: none, or the serial ports that it gets while they are
+        /// plugged in, as `hidecore device list` calls them; one that this computer still has
+        /// goes to Linux.
         #[arg(required = true)]
         value: Vec<String>,
     },

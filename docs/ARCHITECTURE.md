@@ -18,7 +18,7 @@ commit. Major decisions, and the reasons for them, live in the
 | Linux machines, `ssh` into them, their commands on the host, and snapshots and copies of them | Snapshots in a moment on a Mac ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)) |
 | Kubernetes on the same Docker, from the command line and in the app, with its services on this computer's ports and by name ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)) | Pausing a cluster that has nothing to do |
 | The Docker of a server, in the app, over the user's own `ssh` ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)) | The user's other computers ([ADR 0045](adr/0045-the-user-s-other-computers.md)) |
-| Windows of Linux programs on a Linux desktop, and `/dev/kvm` in machines on Linux and Windows | The same windows on macOS and Windows, `/dev/kvm` on Macs with an M3 or newer |
+| Windows of Linux programs on a Linux desktop, and on a Mac once Settings has them on; `/dev/kvm` in machines on Linux and Windows | The same windows on Windows, `/dev/kvm` on Macs with an M3 or newer |
 | Serial ports of the Mac in containers and machines, off until asked for ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)) | Other USB devices, and Windows |
 | hideOS as a computer in a window, on Intel Macs ([ADR 0042](adr/0042-hideos-is-a-machine-light-or-whole.md)) | hideOS as a light machine |
 | Names under `localhost`, and HTTPS with a certificate of the user's | HTTPS with a CA of hideCore's own; container IPs, and the privileged helper they need |
@@ -106,7 +106,7 @@ graph TD
 | `hidecore-usb` | A made-up USB serial adapter, for the guest's own driver of such adapters ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md), proposed). The daemon puts a serial port of the Mac behind it, or a made-up one for trials. | `tokio`. |
 | `hidecore-desktop` | What the guest's compositor and the Mac's program that shows its windows say to each other, and the pieces of pictures between them ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md), 5). On Linux also how the agent hands the compositor its sockets. | `lz4_flex`, `rustix`, `serde`. |
 | `hidecore-compositor` | Has the windows of Linux programs in the guest, and sends the Mac what is new of their pictures ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md), 5). Linux only. The agent starts it. | `smithay`, `rustix`, `hidecore-desktop`. |
-| `hidecore-screen` | Shows the windows of Linux programs as the Mac's own, in a process of its own. Not in the app yet. | `hidecore-desktop`, `hidecore-platform`. |
+| `hidecore-screen` | Shows the windows of Linux programs as the Mac's own, in a process of its own. The daemon starts it, once Settings has windows on. | `hidecore-desktop`, `hidecore-platform`. |
 | `hidecore-session` | Both ends of a program that runs somewhere else, with its terminal: a shell in a machine, and a command of the Mac's that a machine asked for. | `hidecore-core`, `rustix`, `signal-hook`. |
 | `hidecore-grpc` | One gRPC call over a connection that is already open: the client's to BuildKit, the agent's to containerd. | `h2`, `prost`, `tokio`. |
 | `hidecore-appimage` | What an AppImage of hideCore begins with: copies hideCore into the user's folder and starts it there ([ADR 0029](adr/0029-linux-packages-carry-one-folder.md)). | `hidecore-core`, `backhand`. |
