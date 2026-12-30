@@ -19,11 +19,11 @@ It is off until you want it: in Settings, **Give serial ports to Linux**, or:
 hidecore device on
 ```
 
-From then on the app has **Devices** in the sidebar, with what is plugged in and who has it.
+From then on the app has **Serial Ports** in the sidebar, with what is plugged in and who has it.
 
 ## Give one to Linux
 
-In **Devices**, press **+** beside it. Or look what it is called, and give it by its file, its serial number or
+In **Serial Ports**, press **+** beside it. Or look what it is called, and give it by its file, its serial number or
 its ID:
 
 ```bash
@@ -49,7 +49,7 @@ hideCore does not go to sleep while Linux has a device.
 
 ## Use it in a container
 
-In Linux it has a name that stays the same each time: `/dev/serial/by-id/usb-…`. Its details in **Devices** have it
+In Linux it has a name that stays the same each time: `/dev/serial/by-id/usb-…`. Its details in **Serial Ports** have it
 ready to copy, and `hidecore device list` has it too.
 
 ```bash
@@ -72,7 +72,7 @@ container again: it keeps looking at the port that is gone.
 ## Use it in a Linux machine
 
 A machine has only the ports that you choose for it. Open the machine in the app and turn the port on under
-**Devices**, or:
+**Serial ports**, or:
 
 ```bash
 hidecore machine set ubuntu devices cu.usbserial-1420
@@ -104,7 +104,7 @@ maker. Ports that do not come by USB, as those of Bluetooth, are not listed.
 **It says "Not in Linux".** The line below says why. If a program on the Mac has it open, such as a serial monitor, close
 that: hideCore tries again by itself.
 
-**Docker says that there is no such device.** Look in **Devices** whether it is "In Linux", and copy the name from
+**Docker says that there is no such device.** Look in **Serial Ports** whether it is "In Linux", and copy the name from
 there.
 
 ## On Linux and Windows

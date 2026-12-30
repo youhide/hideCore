@@ -158,7 +158,7 @@ enabled = true
 given = ["usb-FTDI_FT232R_USB_UART_A5069RR4-if00"]
 ```
 
-`given` are the IDs of those that go to Linux whenever they are plugged in. **Devices** writes them there, and
+`given` are the IDs of those that go to Linux whenever they are plugged in. **Serial Ports** writes them there, and
 `hidecore device list` says them.
 
 ## Fast folders

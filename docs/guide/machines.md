@@ -225,7 +225,7 @@ Your computer has to allow it:
 
 ## Give it a board or a serial adapter
 
-On a Mac, on the machine's page under **Devices**. [Boards and serial adapters](devices.md#use-it-in-a-linux-machine) has the
+On a Mac, on the machine's page under **Serial ports**. [Boards and serial adapters](devices.md#use-it-in-a-linux-machine) has the
 rest.
 
 ## Run a command on your computer from a machine
