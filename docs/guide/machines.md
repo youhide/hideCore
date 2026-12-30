@@ -292,6 +292,10 @@ is now becomes one more snapshot. In the app, both are in the machine's pane, un
   says how much that is, and asks before.
 - **A machine that ran while it was cloned** is, in the snapshot, as if the power had gone at that moment. Databases
   come back from that. The surest snapshot is of a machine that is off.
+- **A database in the machine becomes slower after a snapshot,** where files are cloned. PostgreSQL wrote about half as
+  much in the same time on an Intel Mac, and that stays so when you delete the snapshot. Its files have to be written
+  anew: dump and restore the database, run `VACUUM FULL` in PostgreSQL, or stop the database, copy its folder and put the
+  copy in its place. The next snapshot begins it again. A machine that never had one loses nothing.
 - **It is no backup.** It is on the same disk as the machine, and goes when you delete the machine.
 
 `hidecore machine snapshots ubuntu` lists them, and `hidecore machine forget ubuntu before-upgrade` deletes one.
