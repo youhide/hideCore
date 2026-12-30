@@ -5,12 +5,13 @@
 //! remembers the newest, and an older list, put back, does not count.
 
 use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
+use hidecore_platform::files;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -327,7 +328,7 @@ impl Pairs {
             list: text,
             signature: BASE64_STANDARD.encode(signature),
         })?;
-        replace(&self.file, &whole)?;
+        files::write_private(&self.file, &whole)?;
         self.keeper.remember(state.number)
     }
 
@@ -360,20 +361,6 @@ fn read(file: &Path, found: &Found) -> io::Result<Numbered> {
         return Err(bad("it is an old one"));
     }
     Ok(list)
-}
-
-/// Either the old file or the new one is there, whenever it ends.
-fn replace(file: &Path, whole: &[u8]) -> io::Result<()> {
-    let beside = file.with_extension("new");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut new = options.open(&beside)?;
-    new.write_all(whole)?;
-    new.sync_all()?;
-    drop(new);
-    std::fs::rename(&beside, file)
 }
 
 /// A keeper that forgets with the program, for tests.

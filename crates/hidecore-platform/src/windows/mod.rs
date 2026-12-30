@@ -11,6 +11,7 @@ pub mod console;
 mod desktop;
 mod handle;
 mod job;
+pub mod keys;
 pub mod pipe;
 mod ports;
 mod process;

@@ -3393,6 +3393,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hidecore-keeper"
+version = "0.8.0"
+dependencies = [
+ "async-io",
+ "base64",
+ "futures-lite",
+ "hidecore-peers",
+ "hidecore-platform",
+ "oo7",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows-registry 0.101.0",
+]
+
+[[package]]
 name = "hidecore-licenses"
 version = "0.8.0"
 dependencies = [
@@ -3412,6 +3429,7 @@ name = "hidecore-peers"
 version = "0.8.0"
 dependencies = [
  "base64",
+ "hidecore-platform",
  "log",
  "ring",
  "rustix 1.1.6",

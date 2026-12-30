@@ -7,7 +7,7 @@
 //! user's alone wherever they are.
 
 use std::fs::{self, DirBuilder, File};
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 fn private() -> DirBuilder {
@@ -45,6 +45,24 @@ pub fn new_private_file(path: &Path) -> io::Result<File> {
     }
     #[cfg(windows)]
     crate::windows::new_file(path)
+}
+
+/// Puts `whole` in the place of the file, as one that only the user opens. Either the old
+/// file or the new one is there, whenever it ends. It is written beside first, as the
+/// file's name with the ending `new`: two who write the same one take turns.
+pub fn write_private(file: &Path, whole: &[u8]) -> io::Result<()> {
+    let beside = file.with_extension("new");
+    // One that was left over when it ended in between.
+    match fs::remove_file(&beside) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut new = new_private_file(&beside)?;
+    new.write_all(whole)?;
+    new.sync_all()?;
+    // Windows neither renames nor removes a file that is open.
+    drop(new);
+    replace(&beside, file)
 }
 
 /// Makes a file or a folder that is there one that only the user opens, if it is not so.
@@ -192,7 +210,6 @@ impl Stamp {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
     use std::time::{Duration, SystemTime};
 
     use super::*;
@@ -231,6 +248,25 @@ mod tests {
         replace(&from, &to).unwrap();
         assert_eq!(fs::read(&to).unwrap(), b"new");
         assert!(replace(&from, &to).is_err(), "it is gone");
+    }
+
+    #[test]
+    fn a_private_file_is_written_whole_over_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.json");
+        // What was left over does not stand in the way.
+        fs::write(folder.path().join("a.new"), "half").unwrap();
+        for text in ["first", "second"] {
+            write_private(&path, text.as_bytes()).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     #[test]
