@@ -58,7 +58,7 @@ Linux desktop to look into, and none is planned: `ssh` and a remote desktop prog
 
 - **Never a pod,** and never a machine that was made light for running something else.
 - **On Windows nobody, until the user says so once** (4).
-- In a machine, `WAYLAND_DISPLAY` is set in every session, and `DISPLAY` once X11 programs work.
+- In a machine, `WAYLAND_DISPLAY` is set in every session, and `DISPLAY` where 6 is built.
 
 ### 3. On Linux: the desktop's own, by the second socket
 
@@ -285,10 +285,73 @@ directions. The Mac's part was only compiled and checked on Linux, and nobody kn
 
 ### 6. X11 programs
 
-Through Xwayland, which the machine's own distribution has, with
-[xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) (MPL-2.0) between it and the compositor. So
-X11 is the same on all systems but Windows, where WSL has its own, and no compositor of the user's sees an X11
-program as more than a window. Second, after Wayland works.
+An X server for each machine whose programs ask for one, and between it and the compositor a small program that turns
+X11 windows into Wayland ones: [Xwayland](https://wayland.freedesktop.org/docs/html/ch05.html) (MIT) with
+[xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) (MPL-2.0). To the compositor the two are
+one more Wayland program, which comes in by the machine's own socket. So X11 programs get what others get, under the
+same limits, and the compositor knows no X11.
+
+- **They are in the guest's own system,** not in the machine's. A machine needs nothing installed, and
+  containers, which hardly ever have an X server, get the same. A distribution's Xwayland draws with Mesa,
+  which brings LLVM: 251 MB on Alpine. Ours is built without 3D, without the X server's own network and without what is only
+  for a screen of its own, and is static.
+- **What it costs.** Xwayland, the satellite and `xkbcomp`, which Xwayland runs for each keyboard layout, are 6.9 MB for
+  Intel and 6.2 MB for ARM, and 4.6 and 4.3 MB in the compressed system of 124 and 116 MB. While an X11
+  program is open they have 8 MB of memory together, and use no processor time when nothing happens. Otherwise they do not run.
+- **Only for a program that needs them.** The agent listens at the X11 socket itself. When somebody connects it starts the
+  pair, and hands over the socket with whoever waits there. The first window is there 0.3 s later than a Wayland
+  program's, and the next ones at once. Three seconds after the last X11 program the X server ends by itself.
+- **Where programs find it.** In a machine as `DISPLAY=:0`, in every session, with a link in `/tmp/.X11-unix`, where each X11
+  library looks. If something else of the machine's has that place, it stays, and `DISPLAY` is not set. A program that
+  knows both takes Wayland. A container is given it by the user, as with 2:
+
+  ```bash
+  docker run -v /run/hidecore/windows/x11:/tmp/.X11-unix -e DISPLAY=:0 IMAGE
+  ```
+
+**What X11 programs can do to each other.** An X server lets each of its programs see the windows of the others, read the
+keys that go to them, and send them some. That is how X11 is and cannot be taken from it. So it matters who shares one:
+
+- **A machine has its own.** Its X11 programs can do to each other what they can on any Linux computer, where they
+  are the same user's anyway. They see nothing of another machine, of a container, of the Mac, nor of the Wayland
+  programs in the same machine.
+- **All containers that were given the socket share one.** A socket does not say which container connects, and
+  containers are given it one by one, by hand. The guide has to say that they can read each other's keys, and that
+  a container that is not to be trusted with that takes Wayland alone.
+- The keys come from the compositor, and only while one of that server's windows is the one in front. The clipboard's text too.
+
+**How they are confined.** Both read what strangers send, and Xwayland is old C. They get nothing that a program in the machine
+does not have already:
+
+- Neither runs in the machine or sees it. They have namespaces of their own for files, network, processes and the rest: the guest's system,
+  which is public and only to be read, and an empty folder of 4 MB for the X server's files. No device, no `/proc`, no
+  folder of the user's, and nothing under `/run`.
+- They are a user whom nobody else is, without any capability and with no way to get one. A filter of system calls
+  like that of [ADR 0044](0044-a-volume-is-copied-by-the-guest-s-own-tar.md)'s `tar` refuses them mounts, namespaces and other
+  processes, and sockets of the kind that leads out of the VM.
+- They are given two sockets, the X11 one of that machine and one that is connected to the compositor as that machine. Whoever takes over
+  the X server can do as much as any Wayland program of that machine.
+- A quarter of the guest's memory at the most for each machine, and 64 processes. If the kernel ends one for that, only that machine's X11
+  programs end.
+
+**What X11 programs do not get:** 3D, `MIT-SHM` (the server has no memory in common with a machine; programs send their
+pictures over the socket, as they do over a network), and the X server's own network. Programs draw in the Mac's
+pixels: those that go by the desktop's scale (GTK, Qt, Electron) have the right size on a Retina display, and very old
+ones, such as `xterm` with its default font, are half as large. That is so on every Linux desktop with such a
+display.
+
+What was not chosen:
+
+- **The compositor as the X server's window manager,** for which Smithay has code. It asks the X server and waits for
+  the answers, in the compositor's one loop. An X11 program may take the server for itself for as long as it likes, and
+  then the windows of all machines would stand still.
+- **One X server for all.** 8 MB less for each further machine, and the programs of one machine could read the keys of another.
+- **Xwayland from the machine's distribution.** Mesa as above, something to install in each machine, a
+  different version in each, and nothing for containers.
+- **A translation of our own.** Focus, menus without a parent, the clipboard's protocols and drag and drop, for 25 years of
+  programs that each expect something else.
+
+On Linux it can be the same pair in front of the desktop's own socket. That is not built. On Windows WSL has its own.
 
 ### 7. Drawing
 
