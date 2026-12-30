@@ -98,6 +98,17 @@ RUN apt-get update && apt-get install -y ca-certificates && update-ca-certificat
 On a Mac hideCore's disk is full. Delete [what nothing uses](images-volumes.md#delete-them), or raise
 **Disk** in Settings and press **Apply**: what is there stays.
 
+If it is a Linux machine that says so, its disk is another one, for all machines: delete
+[snapshots](machines.md#keep-it-as-it-is-now-and-go-back) or machines, or raise **Disk** too.
+
+## "Some Linux machines may be missing"
+
+On a Mac Linux machines have a disk of their own, `machines.img` in `~/.hidecore`, and hideCore could not open it.
+It says why, and changes nothing on it. Docker goes on, and so do machines on the other disk.
+
+Stop hideCore and start it again. If the message stays, stop it, keep a copy of `machines.img` somewhere else, and
+[open an issue](https://github.com/youhide/hideCore/issues) with what `hidecore logs --vm` says.
+
 ## "This computer's disk has less than 3 GB left"
 
 hideCore's disk grows on your computer's. Make room before that one is full: delete
