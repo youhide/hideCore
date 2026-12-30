@@ -8,6 +8,7 @@
 //! - that child (`box-init`) puts together what the VM's kernel and
 //!   [`crate::init`] make, moves in and becomes the agent, PID 1 there.
 
+use hidecore_guest::remove::remove_all;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -374,7 +375,7 @@ pub fn clearing(args: &[String]) -> ExitCode {
 }
 
 fn remove(folder: &Path) -> io::Result<()> {
-    fs::remove_dir_all(folder).map_err(|error| failed(&folder.display().to_string(), error))
+    remove_all(folder).map_err(|error| failed(&folder.display().to_string(), error))
 }
 
 /// Runs this program as `role`, as root of a user namespace with the IDs that a

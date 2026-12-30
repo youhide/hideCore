@@ -5,6 +5,7 @@
 //! makes the volume, and the folder takes the place of its empty one. Until then nobody sees
 //! any of it.
 
+use crate::remove::remove_all;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -262,7 +263,7 @@ impl Drop for Room {
             Ok(()) => &gone,
             Err(_) => &self.0,
         };
-        let _ = fs::remove_dir_all(folder);
+        let _ = remove_all(folder);
     }
 }
 
@@ -289,7 +290,7 @@ pub fn recover(filling: &Path, volumes: &Path) -> io::Result<Vec<String>> {
         let name = one.file_name();
         if name.as_encoded_bytes().starts_with(b".") {
             // It was going already.
-            fs::remove_dir_all(one.path())?;
+            remove_all(&one.path())?;
             continue;
         }
         let room = Room(one.path());

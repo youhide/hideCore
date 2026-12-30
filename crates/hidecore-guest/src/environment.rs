@@ -12,6 +12,7 @@
 //!   mounts `/proc`, `/sys` and the cgroups, and keeps the environment's
 //!   program running until it is told to stop.
 
+use hidecore_guest::remove::remove_all;
 use std::fs;
 use std::io::{self, Write};
 use std::os::fd::AsFd;
@@ -157,7 +158,7 @@ pub fn recover_volumes() {
         // There may be much to delete.
         Ok(left) => drop(std::thread::spawn(move || {
             for folder in left {
-                if let Err(error) = fs::remove_dir_all(&folder) {
+                if let Err(error) = remove_all(&folder) {
                     log!("{}: {error}", folder.display());
                 }
             }
@@ -219,7 +220,7 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
     remove_cgroup(&cgroup)?;
     fs::create_dir_all(cgroup.join("supervisor"))?;
     let state = Path::new(STATE).join(name);
-    let _ = fs::remove_dir_all(&state);
+    let _ = remove_all(&state);
     let (upper, work, root, run) = (
         state.join("upper"),
         state.join("work"),

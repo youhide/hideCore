@@ -2,6 +2,7 @@
 //! and deleted. Each is a folder with its files and what it was made with, on a
 //! disk that [`disk`] knows.
 
+use hidecore_guest::remove::remove_all;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader};
@@ -994,7 +995,7 @@ fn clear(name: &str) -> io::Result<()> {
     let cgroup = Path::new(CGROUPS).join(name);
     environment::kill_cgroup(&cgroup)?;
     environment::remove_cgroup(&cgroup)?;
-    match fs::remove_dir_all(Path::new(STATE).join(name)) {
+    match remove_all(&Path::new(STATE).join(name)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
@@ -1032,9 +1033,9 @@ fn wait_until_up(notify: &UnixDatagram, ready: &Path, ended: &Ended) -> io::Resu
     Err(io::Error::other(format!("nothing for {} s", UP.as_secs())))
 }
 
-/// Deletes a folder of ours with all that is in it.
+/// Deletes a folder with all that is in it.
 fn remove(path: &Path) {
-    match fs::remove_dir_all(path) {
+    match remove_all(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             log!("deleting {}: {error}", path.display());
         }
