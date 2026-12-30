@@ -175,6 +175,8 @@ pub struct Engine<B: Backend> {
     /// The containers' ports that could not be opened here.
     lost_ports: watch::Sender<Vec<LostPort>>,
     no_windows: watch::Sender<Option<NoWindows>>,
+    /// Why some machines may be missing, as the guest last said.
+    machines_trouble: watch::Sender<Option<String>>,
     /// What the guest's own compositor says, as the feed last did. `None` without a guest.
     windows: watch::Sender<Option<Windows>>,
     room: watch::Sender<RoomLeft>,
@@ -228,6 +230,7 @@ impl<B: Backend> Engine<B> {
             machines: watch::Sender::new(Vec::new()),
             lost_ports: watch::Sender::new(Vec::new()),
             no_windows: watch::Sender::default(),
+            machines_trouble: watch::Sender::default(),
             windows: watch::Sender::new(None),
             room: watch::Sender::default(),
             held: AtomicBool::new(false),
@@ -289,6 +292,7 @@ impl<B: Backend> Engine<B> {
             compacting: self.aside.borrow().is_some(),
             waits: self.waits.borrow().clone(),
             no_windows: self.no_windows.borrow().clone(),
+            machines_trouble: self.machines_trouble.borrow().clone(),
             room: *self.room.borrow(),
             config: self.config.lock().expect("never poisoned").clone(),
             vm: None,
@@ -752,6 +756,19 @@ impl<B: Backend> Engine<B> {
 
     pub fn no_windows(&self) -> watch::Receiver<Option<NoWindows>> {
         self.no_windows.subscribe()
+    }
+
+    /// Notes why some machines may be missing, if they may.
+    pub fn note_machines_trouble(&self, why: Option<String>) {
+        self.machines_trouble.send_if_modified(|current| {
+            let new = *current != why;
+            *current = why;
+            new
+        });
+    }
+
+    pub fn machines_trouble(&self) -> watch::Receiver<Option<String>> {
+        self.machines_trouble.subscribe()
     }
 
     /// The programs that have windows through the guest's own compositor (ADR 0040, 5). While
@@ -1424,6 +1441,7 @@ pub(crate) mod tests {
                         sites: Vec::new(),
                         folders: Vec::new(),
                         machines: machines.lock().unwrap().clone(),
+                        trouble: None,
                         kubernetes: Default::default(),
                         windows: Default::default(),
                     },

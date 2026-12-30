@@ -38,7 +38,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 26;
+pub const GUEST_PROTOCOL_VERSION: u32 = 27;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -315,6 +315,9 @@ pub enum AgentMessage {
         folders: Vec<String>,
         /// Every machine, whether it runs or not.
         machines: Vec<Machine>,
+        /// Why some of them are missing, for the user.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trouble: Option<String>,
         #[serde(default)]
         kubernetes: Cluster,
         #[serde(default)]
@@ -441,7 +444,7 @@ pub enum Exposure {
 
 /// The guest's configuration at boot, passed on the kernel's command line as
 /// `hidecore.share=TAG:PATH` (once per share), `hidecore.hybrid=PATH` (once
-/// per folder) and `hidecore.data=DEVICE`.
+/// per folder), `hidecore.data=DEVICE` and `hidecore.machines=DEVICE`.
 /// Paths are percent-encoded, since the command line splits on spaces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BootConfig {
@@ -450,6 +453,9 @@ pub struct BootConfig {
     pub shares: Vec<BootShare>,
     /// The block device of the data disk; `/dev/vdb` when unset.
     pub data_device: Option<String>,
+    /// The block device of the machines' own disk, whose files can share their blocks
+    /// (ADR 0037). `None`: there is none, and they are on the data disk.
+    pub machines_disk: Option<String>,
     /// Rosetta is shared under [`ROSETTA_TAG`]: x86_64 programs run through
     /// it instead of QEMU (ADR 0014).
     pub rosetta: bool,
@@ -517,6 +523,9 @@ impl BootConfig {
         if let Some(device) = &self.data_device {
             args.push(format!("hidecore.data={}", percent_encode(device)));
         }
+        if let Some(device) = &self.machines_disk {
+            args.push(format!("hidecore.machines={}", percent_encode(device)));
+        }
         if self.rosetta {
             args.push("hidecore.rosetta=1".into());
         }
@@ -543,6 +552,8 @@ impl BootConfig {
                 }
             } else if let Some(value) = arg.strip_prefix("hidecore.data=") {
                 config.data_device = Some(percent_decode(value));
+            } else if let Some(value) = arg.strip_prefix("hidecore.machines=") {
+                config.machines_disk = Some(percent_decode(value));
             } else if let Some(value) = arg.strip_prefix("hidecore.hybrid=") {
                 config.hybrid.push(percent_decode(value));
             } else if arg == "hidecore.rosetta=1" {
@@ -676,6 +687,7 @@ mod tests {
                 },
             ],
             data_device: Some("/dev/vdc".into()),
+            machines_disk: Some("/dev/vdd".into()),
             rosetta: true,
             hybrid: vec!["/Users/someone/my app/node_modules".into()],
             trust: true,
@@ -683,7 +695,7 @@ mod tests {
         let args = config.to_kernel_args();
         assert_eq!(
             args,
-            "hidecore.share=home:/Users/someone hidecore.share=volume:/Volumes/ROG%20STRIX%20Arion/Git hidecore.data=/dev/vdc hidecore.rosetta=1 hidecore.trust=1 hidecore.hybrid=/Users/someone/my%20app/node_modules"
+            "hidecore.share=home:/Users/someone hidecore.share=volume:/Volumes/ROG%20STRIX%20Arion/Git hidecore.data=/dev/vdc hidecore.machines=/dev/vdd hidecore.rosetta=1 hidecore.trust=1 hidecore.hybrid=/Users/someone/my%20app/node_modules"
         );
         let cmdline = format!("console=hvc0 root=/dev/vda ro {args} quiet");
         assert_eq!(BootConfig::from_kernel_args(&cmdline), config);
@@ -749,6 +761,7 @@ mod tests {
             sites: Vec::new(),
             folders: Vec::new(),
             machines: Vec::new(),
+            trouble: None,
             kubernetes: Cluster::default(),
             windows: Windows::default(),
             ports: vec![PublishedPort {

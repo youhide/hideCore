@@ -68,6 +68,26 @@ pub fn grow_ext4(inside: BorrowedFd, blocks: u64) -> io::Result<()> {
     }
 }
 
+/// The same for a mounted XFS.
+pub fn grow_xfs(inside: BorrowedFd, blocks: u64) -> io::Result<()> {
+    /// `struct xfs_growfs_data`, from the kernel's `fs/xfs/libxfs/xfs_fs.h`.
+    #[repr(C)]
+    struct Grow {
+        blocks: u64,
+        /// How much of it may be inodes at most, in percent.
+        inodes: u32,
+    }
+    /// `XFS_IOC_FSGROWFSDATA`, from the same.
+    const GROW: libc::Ioctl = libc::_IOW::<Grow>(b'X' as u32, 110);
+    // What `mkfs.xfs` chooses for a disk below 1 TB. It is written anew with the size.
+    let grow = Grow { blocks, inodes: 25 };
+    // SAFETY: the call only reads one `Grow` through the pointer, which outlives it.
+    match unsafe { libc::ioctl(inside.as_raw_fd(), GROW, &raw const grow) } {
+        -1 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
 /// Tells the disk below the file system that `inside` is a file or folder of which of its
 /// blocks nothing uses, among the `length` bytes from `start`. Returns how many bytes those are,
 /// and `None` where the file system has ended before `start`.

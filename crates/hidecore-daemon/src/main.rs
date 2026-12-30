@@ -209,6 +209,7 @@ mod run {
             folders: Some(folders),
             data: paths.data_dir.clone(),
             disk: disk.clone(),
+            own_disk: cfg!(target_os = "macos"),
         });
         let usb = Arc::new(usb::Ports::new(paths.clone(), config.usb.clone()));
         tokio::spawn(usb::keep(engine.clone(), usb.clone()));

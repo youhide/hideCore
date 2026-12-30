@@ -126,6 +126,7 @@ fn a_whole_copy_of_what_is_there_is_not_kept_unasked(cx: &mut TestAppContext) {
         form.room = Room::Is(Measured {
             size: 1,
             room: 1_000_000_000,
+            moves: None,
         });
         cx.notify();
     });

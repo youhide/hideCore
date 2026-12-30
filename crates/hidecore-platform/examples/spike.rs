@@ -120,6 +120,7 @@ mod spike {
                         path: share.to_string_lossy().into_owned(),
                     }],
                     data_device: None,
+                    machines_disk: None,
                     rosetta: false,
                     hybrid: Vec::new(),
                     trust: false,

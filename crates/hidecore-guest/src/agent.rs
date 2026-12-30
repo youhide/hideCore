@@ -139,7 +139,7 @@ fn start_system(agent: &Agent) {
             report_docker_up();
             // Not in the way of what the VM was woken for.
             std::thread::sleep(Duration::from_secs(60));
-            init::trim_data();
+            init::trim_disks();
         });
         agent.kubernetes.look();
     }
@@ -983,6 +983,7 @@ async fn feed(
             sites: current.sites,
             folders: all.watched.folders.into_iter().collect(),
             machines: all.machines,
+            trouble: all.trouble,
             kubernetes,
             windows: shown.windows,
         };

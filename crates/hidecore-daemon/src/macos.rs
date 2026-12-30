@@ -50,11 +50,16 @@ impl Host {
             }
         }
         let data = paths.data_dir.join("data.img");
-        make_data_disk(&data, config.vm.disk.0)?;
+        // Those of machines, whose files can share their blocks (ADR 0037, 2).
+        let machines = paths.data_dir.join("machines.img");
+        for disk in [&data, &machines] {
+            make_disk(disk, config.vm.disk.0)?;
+        }
 
         let mut shares = Vec::new();
         let mut boot = BootConfig {
             trust: config.certificates.from_computer,
+            machines_disk: Some("/dev/vdc".to_owned()),
             ..BootConfig::default()
         };
         for (index, path) in config.shares.paths.iter().enumerate() {
@@ -132,7 +137,8 @@ impl Host {
                 console_log: logs.join("console.log"),
                 shares,
                 // The base image is vda, read-only, so nothing to flush; the
-                // data disk is vdb, flushed with fsync (ADR 0012).
+                // data disk is vdb, flushed with fsync (ADR 0012), and so is
+                // the machines' disk, vdc.
                 disks: vec![
                     Disk {
                         path: guest.join("base.img"),
@@ -141,6 +147,11 @@ impl Host {
                     },
                     Disk {
                         path: data.clone(),
+                        read_only: false,
+                        sync: DiskSync::Fsync,
+                    },
+                    Disk {
+                        path: machines,
                         read_only: false,
                         sync: DiskSync::Fsync,
                     },
@@ -153,10 +164,10 @@ impl Host {
     }
 }
 
-/// Makes the data disk as an empty sparse file: it takes only what the guest
-/// writes, and the guest formats it on first boot. An existing disk only
+/// Makes a disk as an empty sparse file: it takes only what the guest
+/// writes, and the guest formats it when it first needs it. An existing disk only
 /// grows, never shrinks, to the configured size.
-fn make_data_disk(path: &PathBuf, size: u64) -> io::Result<()> {
+fn make_disk(path: &PathBuf, size: u64) -> io::Result<()> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

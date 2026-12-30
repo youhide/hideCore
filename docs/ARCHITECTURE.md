@@ -230,10 +230,14 @@ The macOS backend uses Virtualization.framework directly, through
 - **One VM** per user, Linux, booted straight from our kernel and initramfs
   (`VZLinuxBootLoader`): no firmware, no bootloader.
 - **Disks:** a read-only base image (the guest system, replaced whole on
-  update) and a sparse data disk (images, volumes, machines) that persists.
-  Freeing space inside the guest shrinks the file on the Mac: the data disk is
+  update), a sparse data disk (images, volumes) that persists, and one like it for Linux machines
+  ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)). That is XFS, on which two files can have
+  the same blocks, and is formatted when the first machine is made. `machine/disk.rs` knows which disk a machine is
+  on: one from before is on the data disk until something wants to clone it. If the machines' disk does not mount,
+  nothing repairs it by itself: Docker starts, and the app and `hidecore status` say what is missing and why.
+  Freeing space inside the guest shrinks the file on the Mac: both are
   mounted with `discard`, and Virtualization.framework passes it through. Once
-  a day the agent trims all of it, for what a power off kept ext4 from saying.
+  a day the agent trims all of them, for what a power off kept the file system from saying.
 - **A full disk:** what a container prints is kept in three files of 100 MB at most, unless it has options of its
   own. While the engine runs, the daemon looks at the room on the computer's disk, the sooner again the less there
   is, and says so below 3 GB, in the app and in `hidecore status`: a disk of the engine that cannot grow fails in
@@ -296,7 +300,7 @@ namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
 - **docker** (always present): runs `dockerd` and `containerd`.
 - **Linux machines** ([ADR 0023](adr/0023-linux-machines.md)): Ubuntu, Debian,
   Fedora and Arch with systemd, and Alpine with OpenRC, each with a user of the
-  Mac user's name and the Mac's files at the same paths. Each is a folder on the data disk, `/mnt/data/machines/NAME`, with the
+  Mac user's name and the Mac's files at the same paths. Each is a folder, `/mnt/machines/machines/NAME` in the VM and `/mnt/data/machines/NAME` elsewhere, with the
   distribution's files and a `machine.json`. Three processes of the agent's
   binary run one (`machine/launch.rs`): *outside* has the VM's rights and gives
   the machine its user IDs, cgroup, files and network interface; *inside* is
@@ -316,7 +320,7 @@ namespaces and cgroup ([ADR 0005](adr/0005-one-vm-many-environments.md)):
   can (`machine/jobs.rs`, ADR 0037). Every copy is made in a folder with a dot before its name and
   takes its place in one step (`snapshots.rs`), so that an agent that ends half way leaves all of it whole.
 
-Environments share the kernel, the memory and the data disk, so a new one costs
+Environments share the kernel, the memory and the disks, so a new one costs
 seconds and megabytes, not a new VM.
 
 ## Files

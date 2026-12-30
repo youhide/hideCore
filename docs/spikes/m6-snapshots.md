@@ -111,4 +111,5 @@ compare them.
 A Mac: its times, `fsync` through Virtualization.framework, two data disks. arm64. A
 running hideCore, and a whole machine with systemd frozen and cloned. ZFS and bcachefs.
 Converting a disk in place, since Btrfs, the only one that offers it, was out by then.
-XFS after a crash or on a full disk. The tools in the versions that Alpine has.
+XFS after a crash and on a full disk, with the tools that Alpine has, was tried
+[later](m9-machines-disk.md).

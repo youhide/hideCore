@@ -9,12 +9,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::SETTINGS;
 
-/// Goes up when an older hideCore could not use the data any more. 2: on Linux the
-/// containers' files belong to IDs that hideCore 0.1 would not choose ([`crate::subids`]).
-pub const FORMAT: u32 = 2;
+/// Goes up when an older hideCore could not use the data any more. Data has the lowest that it
+/// needs: a Mac's goes from 1 to 3.
+const FORMAT: u32 = MACHINES_DISK;
 
 /// What data has that hideCore 0.1 can use too.
 const FIRST: u32 = 1;
+
+/// On Linux the containers' files belong to IDs that hideCore 0.1 would not choose
+/// ([`crate::subids`]).
+pub const OWN_IDS: u32 = 2;
+
+/// In a VM there are machines on a disk of their own (ADR 0037), which an older one would not
+/// see.
+pub const MACHINES_DISK: u32 = 3;
 
 const FILE: &str = "data.json";
 
@@ -102,12 +110,12 @@ pub fn claim(folder: &Path) -> io::Result<()> {
     mark(folder, format)
 }
 
-/// Keeps hideCore 0.1 away from the data.
-pub fn not_for_older(folder: &Path) -> io::Result<()> {
-    if check_as(folder, FORMAT)? == Some(FORMAT) {
+/// Keeps every hideCore away from the data that does not know `format`.
+pub fn not_before(format: u32, folder: &Path) -> io::Result<()> {
+    if check_as(folder, FORMAT)? >= Some(format) {
         return Ok(());
     }
-    mark(folder, FORMAT)
+    mark(folder, format)
 }
 
 fn mark(folder: &Path, format: u32) -> io::Result<()> {
@@ -165,11 +173,15 @@ mod tests {
         claim(&folder).unwrap();
         claim(&folder).expect("the same again");
         check_as(&folder, FIRST).expect("an older one takes it");
-        not_for_older(&folder).unwrap();
-        claim(&folder).expect("it stays as it is");
-        check_as(&folder, FORMAT + 1).expect("a newer one takes it");
-        let error = check_as(&folder, FIRST).unwrap_err().to_string();
-        assert!(error.contains(env!("CARGO_PKG_VERSION")), "{error}");
+        for format in [OWN_IDS, MACHINES_DISK] {
+            not_before(format, &folder).unwrap();
+            claim(&folder).expect("it stays as it is");
+            check_as(&folder, FORMAT + 1).expect("a newer one takes it");
+            let error = check_as(&folder, format - 1).unwrap_err().to_string();
+            assert!(error.contains(env!("CARGO_PKG_VERSION")), "{error}");
+        }
+        not_before(OWN_IDS, &folder).unwrap();
+        assert_eq!(check_as(&folder, FORMAT).unwrap(), Some(MACHINES_DISK));
         std::fs::write(folder.join(FILE), "{").unwrap();
         assert!(claim(&folder).is_err());
         std::fs::remove_dir_all(folder).unwrap();

@@ -171,16 +171,18 @@ impl SnapshotForm {
 
     /// What the copy takes, and what there is for it, once that is known.
     fn takes(&self, machine: &Machine) -> Option<(u64, u64)> {
-        let Room::Is(Measured { size, room }) = self.room else {
+        let Room::Is(measured) = &self.room else {
             return None;
         };
-        let size = match &self.purpose {
-            Purpose::Back(from) | Purpose::Second(Some(from)) => {
-                machine.snapshots.iter().find(|one| one.name == *from)?.size
-            }
-            Purpose::Take | Purpose::Second(None) => size,
+        let size = |of: &str| {
+            let found = machine.snapshots.iter().find(|one| one.name == of);
+            found.map(|one| one.size)
         };
-        Some((size, room))
+        Some(match &self.purpose {
+            Purpose::Back(to) => (size(to)?, measured.room),
+            Purpose::Second(Some(from)) => machines::from_a_snapshot(measured, size(from)?),
+            Purpose::Take | Purpose::Second(None) => machines::as_it_is(measured),
+        })
     }
 
     fn say(&mut self, problem: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -296,6 +298,9 @@ impl SnapshotForm {
         };
         let room = match (&self.room, self.takes(machine)) {
             (Room::Looking, _) => Some("Looking at how much there is to copy.".to_owned()),
+            (Room::Is(measured), Some((size, room))) if !of_a_snapshot && size <= room => {
+                Some(machines::takes(measured))
+            }
             (_, Some((size, room))) => Some(if size > room {
                 format!(
                     "A copy of its files takes {}, and the disk has only {} for it.",

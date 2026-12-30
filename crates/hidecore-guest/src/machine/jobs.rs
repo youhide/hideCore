@@ -9,7 +9,7 @@ use std::sync::TryLockError;
 
 use hidecore_core::cgroups::Frozen;
 use hidecore_core::machine::{
-    MachineJob, Measured, STARTING, Snapshot, WRITING, check_snapshot_name,
+    MOVING, MachineJob, Measured, Move, STARTING, Snapshot, WRITING, check_snapshot_name,
 };
 use hidecore_guest::copy::{Devices, How, measure};
 use hidecore_guest::snapshots::{self, Asker, Beside, ROOT, Taken};
@@ -19,8 +19,8 @@ use super::*;
 /// A copy to make of files that something may be at work with.
 struct Copy<'a> {
     kept: &'a Arc<Kept>,
-    /// Which files: the machine's own, or a snapshot's, with which nothing is at work.
-    from: PathBuf,
+    /// Of which snapshot, with which nothing is at work, or of the machine as it is.
+    snapshot: Option<&'a str>,
     /// Whose each file is to be, by whose it is.
     whose: &'a dyn Fn(u32) -> u32,
     /// Whether the machine may be shut down for it.
@@ -55,10 +55,20 @@ impl Machines {
     /// Adds up what a copy of a machine's files takes.
     pub fn measure(&self, name: &str) -> io::Result<Measured> {
         self.get(name)?;
-        let all = measure(&folder().join(name).join(ROOT), &|| self.closing())?;
+        let stop = || self.closing();
+        let place = disk::place(name);
+        let moves = if disk::is_to_move(name) {
+            Some(Move {
+                size: measure(&place, &stop)?.bytes,
+                room: disk::room()?,
+            })
+        } else {
+            None
+        };
         Ok(Measured {
-            size: all.bytes,
-            room: snapshots::room(&folder())?,
+            size: measure(&place.join(ROOT), &stop)?.bytes,
+            room: snapshots::room(&disk::beside(name))?,
+            moves,
         })
     }
 
@@ -67,8 +77,8 @@ impl Machines {
         let kept = self.get(name)?;
         let _work = kept.begin()?;
         kept.find(snapshot)?;
-        let place = deleted(&format!("{name}-{snapshot}"));
-        fs::rename(snapshots::folder(&folder().join(name), snapshot), &place)?;
+        let place = snapshots::folder(&disk::place(name), snapshot);
+        let place = snapshots::set_aside(&disk::beside(name), &place)?;
         kept.look_up_snapshots();
         self.tell();
         std::thread::spawn(move || remove(&place));
@@ -85,10 +95,9 @@ impl Machines {
         let kept = self.get(name)?;
         let _work = kept.begin()?;
         kept.may_be_new(snapshot)?;
-        let machine = folder().join(name);
         let copy = Copy {
             kept: &kept,
-            from: machine.join(ROOT),
+            snapshot: None,
             whose: &|id| id,
             stop,
         };
@@ -96,7 +105,7 @@ impl Machines {
         self.copied(copy, asker, |beside, size| {
             let owner = kept.later.lock().expect("never poisoned").owner;
             let taken = Taken::new(snapshot, size, owner);
-            beside.become_snapshot(&machine, &taken, &|| self.gives_up(&gone))?;
+            beside.become_snapshot(&disk::place(name), &taken, &|| self.gives_up(&gone))?;
             kept.look_up_snapshots();
             self.tell();
             Ok(())
@@ -114,14 +123,9 @@ impl Machines {
         check_name(to).map_err(io::Error::other)?;
         let kept = self.get(name)?;
         let _work = kept.begin()?;
-        let machine = folder().join(name);
-        let from = match from {
-            Some(snapshot) => {
-                kept.find(snapshot)?;
-                snapshots::folder(&machine, snapshot).join(ROOT)
-            }
-            None => machine.join(ROOT),
-        };
+        if let Some(snapshot) = from {
+            kept.find(snapshot)?;
+        }
         let number = self.reserve(to)?;
         let (theirs, ids) = (
             Ids::of(kept.settings.number, false, boxed()),
@@ -129,7 +133,7 @@ impl Machines {
         );
         let copy = Copy {
             kept: &kept,
-            from,
+            snapshot: from,
             whose: &|id| ids.from_another(&theirs, id),
             stop,
         };
@@ -137,13 +141,13 @@ impl Machines {
         let gone = asker.gone.clone();
         let made = self.copied(copy, asker, |beside, _| {
             file = Some(self.second(&kept, &beside, to, &ids, number)?);
-            beside.become_machine(&folder().join(to), &|| self.gives_up(&gone))
+            beside.become_machine(&disk::for_new().join(to), &|| self.gives_up(&gone))
         });
         let mut making = self.making.lock().expect("never poisoned");
         making.retain(|(name, _)| name != to);
         drop(making);
         // It may be there although the first one did not start again.
-        if let Some(file) = file.filter(|_| folder().join(to).exists()) {
+        if let Some(file) = file.filter(|_| disk::place(to).exists()) {
             keep(&mut self.kept.lock().expect("never poisoned"), file);
             self.tell();
         }
@@ -201,7 +205,7 @@ impl Machines {
         let taken = kept.find(snapshot)?;
         let gone = asker.gone.clone();
         let stop = || self.gives_up(&gone);
-        let machine = folder().join(name);
+        let machine = disk::place(name);
         let now = match keep {
             Some(keep) => {
                 kept.may_be_new(keep)?;
@@ -211,7 +215,8 @@ impl Machines {
         };
         // Nothing is at work with a snapshot: the machine runs until the copy is there.
         let from = snapshots::folder(&machine, snapshot).join(ROOT);
-        let (beside, _) = self.beside(&from, &|id| id, asker)?;
+        // It stays on the disk that it is on.
+        let (beside, _) = self.beside(&from, &disk::beside(name), &|id| id, asker)?;
         asker.step(WRITING);
         // While it still runs: there is less to wait for once it is off.
         beside.settle()?;
@@ -252,29 +257,37 @@ impl Machines {
     ) -> io::Result<()> {
         let Copy {
             kept,
-            from,
+            snapshot,
             whose,
             stop,
         } = copy;
+        disk::ready()?;
+        let to = disk::for_new();
         let then = |beside, size, asker: &mut Asker| {
             asker.step(WRITING);
             then(beside, size)
         };
         let name = &kept.settings.name;
-        if from != folder().join(name).join(ROOT) {
-            let (beside, size) = self.beside(&from, whose, asker)?;
+        if let Some(snapshot) = snapshot {
+            let from = snapshots::folder(&disk::place(name), snapshot).join(ROOT);
+            let (beside, size) = self.beside(&from, &to, whose, asker)?;
             return then(beside, size, asker);
         }
+        let from = || disk::place(name).join(ROOT);
         let mut run = kept.run.lock().expect("never poisoned");
+        let moves = disk::is_to_move(name);
         if run.is_none() {
-            let (beside, size) = self.beside(&from, whose, asker)?;
+            if moves {
+                self.bring_over(kept, asker)?;
+            }
+            let (beside, size) = self.beside(&from(), &to, whose, asker)?;
             return then(beside, size, asker);
         }
-        if self.clones() {
+        if self.clones(name) {
             // What it wrote, while it goes on: there is less to write while it stands still.
-            rustix::fs::syncfs(fs::File::open(&from)?)?;
+            rustix::fs::syncfs(fs::File::open(from())?)?;
             let still = Frozen::new(&Path::new(CGROUPS).join(name))?;
-            let copied = self.beside(&from, whose, asker);
+            let copied = self.beside(&from(), &to, whose, asker);
             drop(still);
             drop(run);
             let (beside, size) = copied?;
@@ -286,9 +299,15 @@ impl Machines {
             )));
         }
         // Before anything is stopped.
-        self.has_room(&from, asker)?;
+        let all = if moves { disk::place(name) } else { from() };
+        self.has_room(&all, &to, asker)?;
         let again = self.halt(kept, &mut run, asker)?;
-        let copied = self.beside(&from, whose, asker);
+        let copied = if moves {
+            self.bring_over(kept, asker)
+        } else {
+            Ok(())
+        };
+        let copied = copied.and_then(|()| self.beside(&from(), &to, whose, asker));
         // The rest does not touch the machine.
         let started = self.go_on(kept, &mut run, again, asker, Ok(()));
         drop(run);
@@ -297,22 +316,40 @@ impl Machines {
         started
     }
 
-    /// Copies files into a new folder beside the machines. Returns it with what they take.
+    /// Moves a machine, which does not run, to the disk that new ones are on.
+    fn bring_over(&self, kept: &Kept, asker: &mut Asker) -> io::Result<()> {
+        let (from, to) = (disk::place(&kept.settings.name), disk::for_new());
+        let size = self.has_room(&from, &to, asker)?;
+        asker.step(MOVING);
+        let gone = asker.gone;
+        let stop = || self.gives_up(gone);
+        let left = snapshots::bring_over(&from, &to, size, asker, &stop)?;
+        std::thread::spawn(move || remove(&left));
+        // Something may have been chosen for it meanwhile.
+        kept.write()?;
+        self.tell();
+        Ok(())
+    }
+
+    /// Copies files into a new folder beside the machines in `to`. Returns it with what they take.
     fn beside(
         &self,
         from: &Path,
+        to: &Path,
         whose: &dyn Fn(u32) -> u32,
         asker: &mut Asker,
     ) -> io::Result<(Beside, u64)> {
-        let all = if self.clones() {
+        let own = disk::for_new();
+        let all = if from.starts_with(&own) && *self.clones.get_or_init(|| snapshots::clones(&own))
+        {
             None
         } else {
-            Some(self.has_room(from, asker)?)
+            Some(self.has_room(from, to, asker)?)
         };
         asker.step("Copying its files");
         let gone = asker.gone;
         let stop = || self.gives_up(gone);
-        let beside = Beside::new(&folder())?;
+        let beside = Beside::new(to)?;
         let how = How {
             whose,
             stop: &stop,
@@ -323,13 +360,13 @@ impl Machines {
         Ok((beside, size))
     }
 
-    /// Fails if a whole copy of `from` leaves too little of the disk free. Returns what it
+    /// Fails if a whole copy of `from` leaves too little of the disk free that `to` is on. Returns what it
     /// takes.
-    fn has_room(&self, from: &Path, asker: &Asker) -> io::Result<u64> {
+    fn has_room(&self, from: &Path, to: &Path, asker: &Asker) -> io::Result<u64> {
         let gone = asker.gone.clone();
         let stop = || self.gives_up(&gone);
         let size = measure(from, &stop)?.bytes;
-        asker.has_room(size, &folder())?;
+        asker.has_room(size, to)?;
         Ok(size)
     }
 
@@ -407,7 +444,7 @@ impl Kept {
     }
 
     pub(super) fn look_up_snapshots(&self) {
-        let taken = snapshots::list(&folder().join(&self.settings.name));
+        let taken = snapshots::list(&disk::place(&self.settings.name));
         *self.snapshots.lock().expect("never poisoned") = taken;
     }
 
@@ -430,7 +467,7 @@ impl Kept {
 
     fn may_be_new(&self, snapshot: &str) -> io::Result<()> {
         check_snapshot_name(snapshot).map_err(io::Error::other)?;
-        if snapshots::folder(&folder().join(&self.settings.name), snapshot).exists() {
+        if snapshots::folder(&disk::place(&self.settings.name), snapshot).exists() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!(
