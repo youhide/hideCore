@@ -621,6 +621,8 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
+    use rustix::process::{Resource, getrlimit, setrlimit};
+
     use super::*;
 
     #[test]
@@ -935,6 +937,11 @@ mod tests {
 
     #[test]
     fn folders_that_are_too_deep_are_no_copy() {
+        // A copy has a few files open for each level. The agent may have many more than these.
+        let mut files = getrlimit(Resource::Nofile);
+        let most = files.maximum.map_or(8192, |most| most.min(8192));
+        files.current = files.current.map(|now| now.max(most));
+        setrlimit(Resource::Nofile, files).unwrap();
         let place = tempfile::tempdir().unwrap();
         let copied = |depth| {
             let (from, to) = (place.path().join("from"), place.path().join("to"));
