@@ -1,8 +1,10 @@
 set -e
 export HOME=/root
 echo "hidecore: Asking which programs there are"
+# libstdc++: what editors and other tools bring along for musl is linked to it.
 apk add --no-cache alpine-base openrc busybox-openrc bash bash-completion sudo openssh \
-    ca-certificates curl iproute2 iputils less nano procps-ng tzdata util-linux-misc
+    ca-certificates curl iproute2 iputils less nano procps-ng tzdata util-linux-misc \
+    libstdc++
 # No terminals to log in at. A word to hideCore at the end of the start and once
 # the services are down, since nothing else says so.
 sed -i '/^tty/d; /^#/d' /etc/inittab

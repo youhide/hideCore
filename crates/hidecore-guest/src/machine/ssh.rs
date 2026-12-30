@@ -216,6 +216,10 @@ fn server(what: &str) -> Vec<String> {
         "AllowTcpForwarding=yes".to_owned(),
         "AllowStreamLocalForwarding=yes".to_owned(),
         "AllowAgentForwarding=yes".to_owned(),
+        // An editor has a session for each terminal and task, all in one
+        // connection. Beyond the usual ten, OpenSSH's client makes another
+        // connection; those that editors bring along fail.
+        "MaxSessions=1000".to_owned(),
     ] {
         run.extend(["-o".to_owned(), option]);
     }
