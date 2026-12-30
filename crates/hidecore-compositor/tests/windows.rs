@@ -127,6 +127,75 @@ fn a_window_arrives_whole_and_then_only_what_is_new() {
 }
 
 #[test]
+fn a_program_chooses_how_large_its_picture_is_seen() {
+    let mut desk = Desk::new(2, LINGER);
+    let mut program = Program::new(&desk.display());
+    let window = program.window("one");
+    let view = program.view(&window.surface);
+    // It never heard of points, and somebody else says for it how many pixels are one.
+    let (width, height) = (301_usize, 200_usize);
+    let mut pixels = colors(width * height, 5);
+    view.set_destination(151, 100);
+    program.draw(&window.surface, (301, 200), &pixels);
+    let number = desk.wait_for_window();
+    let shown = &desk.windows[&number];
+    assert_eq!((shown.scale, shown.canvas.size()), (2, (302, 200)));
+    let seen =
+        |desk: &Desk, part: [usize; 4]| cut(desk.windows[&number].canvas.pixels(), 302, part);
+    assert!(seen(&desk, [0, 0, 301, 200]) == pixels);
+    pixels[(120 * width + 300) * 4] ^= 0xff;
+    program.draw(&window.surface, (301, 200), &pixels);
+    desk.until("one new pixel", |desk| desk.windows[&number].complete == 2);
+    assert!(seen(&desk, [0, 0, 301, 200]) == pixels);
+
+    // A part of it, three times as large, with no new picture.
+    view.set_source(10.0, 20.0, 50.0, 30.0);
+    view.set_destination(150, 90);
+    window.surface.commit();
+    program.talk();
+    desk.until("a part", |desk| desk.windows[&number].complete == 3);
+    let shown = &desk.windows[&number];
+    assert_eq!((shown.scale, shown.canvas.size()), (1, (150, 90)));
+    let part = cut(&pixels, width, [10, 20, 50, 30]);
+    let larger = |part: &[u8]| {
+        let rows = part.chunks(50 * 4).flat_map(|row| {
+            let row = row.chunks(4).flat_map(|pixel| pixel.repeat(3));
+            row.collect::<Vec<_>>().repeat(3)
+        });
+        rows.collect::<Vec<_>>()
+    };
+    assert!(shown.canvas.pixels() == larger(&part));
+    // One new pixel in that part, and one outside of it.
+    pixels[(25 * width + 15) * 4] ^= 0xff;
+    pixels[0] ^= 0xff;
+    program.draw(&window.surface, (301, 200), &pixels);
+    desk.until("the pixel", |desk| desk.windows[&number].complete == 4);
+    let part = cut(&pixels, width, [10, 20, 50, 30]);
+    assert!(desk.windows[&number].canvas.pixels() == larger(&part));
+
+    // As it was drawn.
+    view.destroy();
+    window.surface.commit();
+    program.talk();
+    desk.until("all of it", |desk| desk.windows[&number].complete == 5);
+    assert!(desk.windows[&number].canvas.pixels() == pixels);
+
+    // More than there is, or a size without end: only the program itself has trouble.
+    let view = program.view(&window.surface);
+    view.set_destination(i32::MAX, i32::MAX);
+    program.draw(&window.surface, (301, 200), &pixels);
+    program.talk();
+    view.set_source(300.0, 0.0, 2.0, 2.0);
+    view.set_destination(10, 10);
+    window.surface.commit();
+    assert!(!program.try_talk());
+    let mut other = Program::new(&desk.display());
+    let window = other.window("two");
+    other.draw(&window.surface, (30, 20), &colors(600, 1));
+    desk.wait_for_window();
+}
+
+#[test]
 fn a_question_is_answered_by_a_picture() {
     let mut desk = Desk::new(2, LINGER);
     let mut program = Program::new(&desk.display());
