@@ -11,6 +11,7 @@
 //! unpacks a base system and otherwise starts the one that came with that, which the box
 //! cannot write either: root runs it.
 
+use hidecore_guest::remove::remove_all;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
@@ -109,7 +110,7 @@ fn folder(path: &Path, owner: u32, mode: u32) -> io::Result<()> {
 }
 
 fn remove(path: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(path) {
+    match remove_all(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(failed(path.display(), error)),
         _ => Ok(()),
     }

@@ -17,8 +17,8 @@ toml.workspace = true
 windows-registry.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Who listens on a socket.
-rustix = { workspace = true, features = ["net", "process"] }
+# Who listens on a socket, and folders without their paths.
+rustix = { workspace = true, features = ["fs", "net", "process"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -10,6 +10,7 @@ mod door;
 mod idle;
 pub mod launch;
 
+use hidecore_guest::remove::remove_all;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
@@ -438,7 +439,7 @@ fn mounted_in(table: &str, folder: &Path) -> Option<String> {
 
 fn remove_tree(folder: &Path) -> io::Result<()> {
     nothing_mounted_in(folder)?;
-    match fs::remove_dir_all(folder) {
+    match remove_all(folder) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             Err(io::Error::other(format!("{}: {error}", folder.display())))
         }

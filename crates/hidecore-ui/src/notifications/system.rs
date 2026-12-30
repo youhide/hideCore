@@ -91,8 +91,43 @@ pub fn send(sent: Sent, clicked: UnboundedSender<String>) {
     }
 }
 
+/// Hands it to a thread that does nothing else: a desktop's notification service that hangs
+/// answers nothing for as long as it does, and must not hold up the app's other work with it.
 #[cfg(target_os = "linux")]
 pub fn send(sent: Sent, clicked: UnboundedSender<String>) {
+    use std::sync::OnceLock;
+    use std::sync::mpsc::{SyncSender, sync_channel};
+
+    /// How many wait for a service that does not answer. What comes then is not shown.
+    const MOST_KEPT: usize = 16;
+    type One = (Sent, UnboundedSender<String>);
+    static SENDER: OnceLock<Option<SyncSender<One>>> = OnceLock::new();
+
+    let sender = SENDER.get_or_init(|| {
+        let (sender, all) = sync_channel::<One>(MOST_KEPT);
+        let thread = std::thread::Builder::new().name("notifications".into());
+        let started = thread.spawn(move || {
+            for (sent, clicked) in all {
+                show(sent, clicked);
+            }
+        });
+        match started {
+            Ok(_) => Some(sender),
+            Err(error) => {
+                log::warn!("no notifications: {error}");
+                None
+            }
+        }
+    });
+    if let Some(sender) = sender
+        && sender.try_send((sent, clicked)).is_err()
+    {
+        log::debug!("a notification is left out: the desktop does not answer");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn show(sent: Sent, clicked: UnboundedSender<String>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use notify_rust::{Hint, Notification, NotificationResponse};

@@ -19,7 +19,7 @@ use crate::engine;
 use crate::extra::Edit;
 use crate::files::Browser;
 use crate::icons::Icon;
-use crate::list::{Kind, Verb};
+use crate::list::{self, Kind, Verb};
 use crate::scroll_bar::{self, Scrolling};
 use crate::store::Store;
 use crate::theme::Colors;
@@ -436,7 +436,7 @@ impl Render for LogView {
             .flex_col()
             .child(list)
             .child(
-                bar(colors).child(format!("{count} lines")).child(
+                bar(colors).child(list::count("lines", count)).child(
                     button("copy-logs", "Copy All", colors).on_click(cx.listener(Self::copy)),
                 ),
             )

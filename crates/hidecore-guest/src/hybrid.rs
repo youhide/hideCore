@@ -5,6 +5,7 @@
 //! It reads the container's bundle before `runc` does, adds a mount for each
 //! hybrid folder the container's bind mounts reach, and becomes `runc`.
 
+use hidecore_guest::remove::remove_all;
 use std::fs;
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
@@ -200,7 +201,7 @@ fn clean_store(store: &Path, folders: &[String]) -> io::Result<()> {
         if !wanted.iter().any(|name| entry.file_name() == **name) {
             let path = fs::read_to_string(entry.path().join("path")).unwrap_or_default();
             log!("hybrid folders: {path} is no longer one, deleting its copy");
-            fs::remove_dir_all(entry.path())?;
+            remove_all(&entry.path())?;
         }
     }
     Ok(())
