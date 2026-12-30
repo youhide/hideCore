@@ -192,3 +192,18 @@ own program and window were not part of it.
 hideCore's own program and window with KVM, sound that is heard, the other sound card for QEMU before 8.2 (it is from the documentation), the installation with the window open on Wayland, a GNOME or KDE session around the window,
 the names of the packages outside of Ubuntu (they are from the distributions' lists, and openSUSE's from its
 pattern), and Windows.
+
+## The last trial on Windows, before this was dropped (2026-12-30)
+
+In Ubuntu 26.04 in WSL 2, with hideCore's own program and window, on the same PC:
+
+- Names work inside of hideOS: its installer of 1,881,773,582 bytes came by name in 90.7 s, whole.
+- It started, was set up to its desktop, took a login, the pointer and keys at a person's speed, restarted from the inside, turned
+  off within 2 s of `machine stop`, and started again. Keys that a script typed 80 ms apart or less lost some that came with
+  Shift; why is not known.
+- QEMU 10.2.1 ended once, some 100 s into that download: `net/net.c:2172: net_fill_rstate: Assertion 'size == 0' failed`. The
+  second try went through. In that version `net/socket.c` goes on into `net_fill_rstate` with a size of -1 when a read
+  would have to wait. QEMU's main branch returns before that.
+
+Not tried: the window closed and opened again, pausing, deleting, an update from 132 to 140 and back, Wayland, and a window
+of Windows' own.
