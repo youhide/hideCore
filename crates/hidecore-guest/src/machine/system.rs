@@ -1,6 +1,7 @@
 //! What makes a distribution's container image a system of its own (ADR 0023,
 //! 2 to 4): its init and what comes with it, and the user.
 
+use hidecore_guest::remove::remove_all;
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
@@ -195,7 +196,7 @@ pub fn after(path: &Path, ids: &Ids, new: &NewMachine, id: &str) -> io::Result<(
     };
     for home in before.homes_in_the_way() {
         // Nothing runs in the machine: its paths lead where they say.
-        let _ = fs::remove_dir_all(path.join(home.trim_start_matches('/')));
+        let _ = remove_all(&path.join(home.trim_start_matches('/')));
     }
     let after = before.with_user(&user, &home, "/bin/bash");
     root.write("/etc/passwd", &after.passwd, 0o644)?;

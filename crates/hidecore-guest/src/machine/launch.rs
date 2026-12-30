@@ -37,7 +37,7 @@ use rustix::thread::{
 use serde::{Deserialize, Serialize};
 
 use super::gifts::{Gift, Table};
-use super::net::{Address, allow_ping, interface};
+use super::net::{Way, allow_ping};
 use super::{CGROUPS, HELPERS, PATH, STATE, asks, devices, ssh};
 use crate::init::{AGENT, HOST, NETWORK, WINDOWS, X11, boxed, mount_fs};
 use crate::{seal, sys};
@@ -50,15 +50,19 @@ pub const AGAIN: u8 = 64;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Launch {
     pub name: String,
-    /// Which of the machines it is, by which its interface is called.
-    pub number: u32,
     pub ids: Ids,
     pub root: PathBuf,
     pub shares: Vec<Share>,
     /// Folders of the host's that no machine sees, whatever it is given.
     #[serde(default)]
     pub hidden: Vec<String>,
-    pub address: Address,
+    pub way: Way,
+    /// Where its cgroup is.
+    pub cgroup: PathBuf,
+    /// For a builder (ADR 0045), which is no machine of the user's: the folders and files that it
+    /// gets, read-only, each with its place in there, instead of all that a machine gets.
+    #[serde(default)]
+    pub only: Option<Vec<(PathBuf, String)>>,
     /// Whether it gets `/dev/kvm`.
     #[serde(default)]
     pub kvm: bool,
@@ -79,10 +83,6 @@ impl Launch {
     /// The machine's folder on the VM's `/run`.
     fn state(&self) -> PathBuf {
         Path::new(STATE).join(&self.name)
-    }
-
-    fn cgroup(&self) -> PathBuf {
-        Path::new(CGROUPS).join(&self.name)
     }
 
     /// What it gets of the VM's folders, as outside leaves it for inside.
@@ -108,7 +108,7 @@ pub fn run(name: &str, what: fn(&[String]) -> io::Result<u8>, args: &[String]) -
 /// output has one line, `init PID`.
 pub fn outside(args: &[String]) -> io::Result<u8> {
     let launch = Launch::read(args)?;
-    let cgroup = launch.cgroup();
+    let cgroup = launch.cgroup.clone();
     fs::create_dir_all(cgroup.join(HELPERS))?;
     // What is mounted here goes with this process.
     sys::unshare(UnshareFlags::NEWNS)?;
@@ -158,7 +158,7 @@ pub fn outside(args: &[String]) -> io::Result<u8> {
         // The machine's cgroup namespace begins at its cgroup. An init hands
         // controllers down only if no other process is left there.
         fs::write(cgroup.join(HELPERS).join("cgroup.procs"), pid.to_string())?;
-        interface(launch.number, pid)?;
+        launch.way.connect(pid)?;
         // The rest works without.
         if let Err(error) = ids::last(boxed()).and_then(|last| allow_ping(pid, last)) {
             log!("machine {}: ping: {error}", launch.name);
@@ -187,6 +187,12 @@ fn give(launch: &Launch) -> io::Result<()> {
     let mut table = Table::new(state.join("given"))?;
     table.add(&state.join("shared"), "/run/hidecore/agent", false)?;
     table.add(Path::new(NETWORK), "/run/hidecore/network", true)?;
+    if let Some(only) = &launch.only {
+        for (source, target) in only {
+            table.add(source, target, true)?;
+        }
+        return keep(launch, &table);
+    }
     let keys = state.join("ssh");
     if keys.is_dir() {
         table.add(&keys, ssh::KEYS, true)?;
@@ -215,6 +221,10 @@ fn give(launch: &Launch) -> io::Result<()> {
             log!("machine {}: windows of its programs: {error}", launch.name);
         }
     }
+    keep(launch, &table)
+}
+
+fn keep(launch: &Launch, table: &Table) -> io::Result<()> {
     let gifts = serde_json::to_vec(&table.gifts).map_err(io::Error::other)?;
     fs::write(launch.gifts(), gifts)
 }
@@ -270,7 +280,7 @@ pub fn inside(args: &[String]) -> io::Result<u8> {
     sys::unshare(ids::NAMESPACES)?;
     say("namespaces")?;
     wait_for("namespaces")?;
-    launch.address.configure()?;
+    launch.way.configure()?;
     build(&launch)?;
 
     // From here on this process can start one other, which is PID 1.
@@ -344,10 +354,11 @@ fn build(launch: &Launch) -> io::Result<()> {
     for name in ["pts", "shm", "mqueue", "net"] {
         fs::create_dir(format!("{dev}/{name}"))?;
     }
-    let devices = [
-        "null", "zero", "full", "random", "urandom", "tty", "fuse", "net/tun",
-    ];
-    for name in devices.into_iter().chain(launch.kvm.then_some("kvm")) {
+    let devices = ["null", "zero", "full", "random", "urandom", "tty"];
+    let machines = launch.only.is_none().then_some(["fuse", "net/tun"]);
+    let machines = machines.into_iter().flatten();
+    let machines = machines.chain(launch.kvm.then_some("kvm"));
+    for name in devices.into_iter().chain(machines) {
         let device = Path::new("/dev").join(name);
         if device.exists() {
             fs::File::create(format!("{dev}/{name}"))?;
@@ -447,7 +458,11 @@ pub fn init(args: &[String]) -> io::Result<u8> {
         flags,
         "",
     )?;
-    rustix::system::sethostname(launch.name.as_bytes())?;
+    let name = match launch.only {
+        Some(_) => "builder",
+        None => &launch.name,
+    };
+    rustix::system::sethostname(name.as_bytes())?;
 
     std::env::set_current_dir(&path)?;
     pivot_root(".", ".")?;

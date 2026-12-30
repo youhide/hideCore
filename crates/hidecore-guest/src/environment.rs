@@ -12,6 +12,7 @@
 //!   mounts `/proc`, `/sys` and the cgroups, and keeps the environment's
 //!   program running until it is told to stop.
 
+use hidecore_guest::remove::remove_all;
 use std::fs;
 use std::io::{self, Write};
 use std::os::fd::AsFd;
@@ -19,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
+pub use hidecore_core::cgroups::remove as remove_cgroup;
 use hidecore_core::desktop::{For, PLACE, X11_PLACE};
 use hidecore_guest::places::Engine;
 use hidecore_guest::volumes;
@@ -159,7 +161,7 @@ pub fn recover_volumes() {
         // There may be much to delete.
         Ok(left) => drop(std::thread::spawn(move || {
             for folder in left {
-                if let Err(error) = fs::remove_dir_all(&folder) {
+                if let Err(error) = remove_all(&folder) {
                     log!("{}: {error}", folder.display());
                 }
             }
@@ -221,7 +223,7 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
     remove_cgroup(&cgroup)?;
     fs::create_dir_all(cgroup.join("supervisor"))?;
     let state = Path::new(STATE).join(name);
-    let _ = fs::remove_dir_all(&state);
+    let _ = remove_all(&state);
     let (upper, work, root, run) = (
         state.join("upper"),
         state.join("work"),
@@ -391,24 +393,6 @@ pub fn kill_cgroup(dir: &Path) -> io::Result<()> {
         "the processes in {} do not end",
         dir.display()
     )))
-}
-
-/// Removes the cgroup at `dir` and those below it, deepest first. Fails if a
-/// process is still in one.
-pub fn remove_cgroup(dir: &Path) -> io::Result<()> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    for entry in entries {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            remove_cgroup(&entry.path())?;
-        }
-    }
-    fs::remove_dir(dir)
-        .map_err(|error| io::Error::other(format!("removing {}: {error}", dir.display())))
 }
 
 /// Has the containers' folder of those with the desktop's `sockets` at `target`. A container is

@@ -4,6 +4,8 @@
 
 use std::io;
 
+pub mod gate;
+
 use prost::Message;
 use prost::bytes::{Buf, Bytes, BytesMut};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -19,6 +21,11 @@ fn frame(message: &impl Message) -> Bytes {
         .encode(&mut frame)
         .expect("a vector takes what it is given");
     frame.into()
+}
+
+/// A whole message, to be put before those of an answer: see [`gate::Verdict::PassAfter`].
+pub fn message(message: &impl Message) -> Bytes {
+    frame(message)
 }
 
 /// Takes the next whole message out of what came so far.

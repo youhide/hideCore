@@ -30,6 +30,7 @@ use rustix::time::{ClockId, Timespec, clock_settime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
+use crate::builder::{self, Builders};
 use crate::door::{Listener, Stream};
 use crate::kubernetes::{self, Kubernetes};
 use crate::machine::{self, All, DOWN_WITH_THE_VM, Given, Machines};
@@ -52,6 +53,7 @@ struct Agent {
     machines: Arc<Machines>,
     volumes: Arc<Volumes>,
     kubernetes: Arc<Kubernetes>,
+    builders: Arc<Builders>,
     windows: Arc<Windows>,
 }
 
@@ -64,10 +66,12 @@ pub fn main() -> ExitCode {
             return halt();
         }
     };
+    let machines: Arc<Machines> = Arc::default();
     let agent = Arc::new(Agent {
         services: Mutex::default(),
         held: Mutex::default(),
-        machines: Arc::default(),
+        builders: Arc::new(Builders::new(machines.clone())),
+        machines,
         volumes: Arc::default(),
         kubernetes: Arc::default(),
         windows,
@@ -129,6 +133,9 @@ fn start_system(agent: &Agent) {
         // Before Docker: once that answers, the machines are known too.
         if let Err(error) = agent.machines.load() {
             log!("machines: {error}");
+        }
+        if let Err(error) = agent.builders.load() {
+            log!("builders: {error}");
         }
         services.push(supervise("docker environment", || {
             let mut command = Command::new(init::AGENT);
@@ -421,7 +428,11 @@ async fn forward(mut stream: Stream, agent: &Agent) -> std::io::Result<()> {
         StreamTarget::Asked { id } => answer_ask(stream, early, id, machines).await?,
         StreamTarget::Ssh { machine } => begin_ssh(stream, early, machine, machines).await?,
         StreamTarget::Kubernetes { places, rests } => {
-            turn_on_kubernetes(stream, places, rests, kubernetes).await?;
+            carry_out(stream, async move |say, gone| {
+                let gone = gone.notified();
+                kubernetes.turn_on(places, rests, say, gone).await
+            })
+            .await?;
         }
         StreamTarget::KubernetesApi { looks } => {
             let using = kubernetes.used().await;
@@ -462,6 +473,48 @@ async fn forward(mut stream: Stream, agent: &Agent) -> std::io::Result<()> {
             AsyncWriteExt::flush(&mut stream).await?;
             if let Ok(service) = found {
                 hidecore_stream::relay(service, early_first(early, stream)).await?;
+            }
+        }
+        StreamTarget::PrepareBuilders => {
+            let builders = agent.builders.clone();
+            carry_out(stream, async move |say, gone| {
+                builders.prepare(say, gone.notified()).await
+            })
+            .await?;
+        }
+        StreamTarget::Builder {
+            whose,
+            limits,
+            reach,
+        } => {
+            // What it may reach depends on the network being there.
+            network::ready().await;
+            let builders = agent.builders.clone();
+            let connect = move || builders.connect(&whose, limits, &reach);
+            let connected = tokio::task::spawn_blocking(connect)
+                .await
+                .map_err(std::io::Error::other)?;
+            let connected = match connected {
+                Ok((shared, using)) => builder::dial(&shared).await.map(|to| (to, using)),
+                Err(error) => Err(error),
+            };
+            let answer = match &connected {
+                Ok(_) => AgentMessage::Done,
+                Err(error) => AgentMessage::Error {
+                    message: error.to_string(),
+                },
+            };
+            let frame = encode(&answer).map_err(std::io::Error::other)?;
+            AsyncWriteExt::write_all(&mut stream, &frame).await?;
+            AsyncWriteExt::flush(&mut stream).await?;
+            if let Ok((builder, using)) = connected {
+                let (ours, theirs) = tokio::net::UnixStream::pair()?;
+                let calls = hidecore_grpc::gate::pass(theirs, builder, using);
+                let calls = tokio::spawn(calls);
+                let relayed = hidecore_stream::relay(ours, early_first(early, stream)).await;
+                // With all that the other computer had begun.
+                calls.abort();
+                relayed?;
             }
         }
         StreamTarget::Desktop => {
@@ -516,26 +569,26 @@ async fn use_the_cluster(kubernetes: &Arc<Kubernetes>, port: u16) -> Option<kube
     Some(kubernetes.used().await)
 }
 
-/// Turns the cluster on and says how it goes. Whoever asked leaves to give it up.
-async fn turn_on_kubernetes(
-    stream: Stream,
-    places: Vec<String>,
-    rests: Option<Duration>,
-    kubernetes: Arc<Kubernetes>,
-) -> std::io::Result<()> {
+/// Who is told how it goes.
+type Say = Box<dyn FnMut(Progress) + Send>;
+
+/// Does what the host asked for and says how it goes. Whoever asked leaves to give it up.
+async fn carry_out<W, F>(stream: Stream, work: W) -> std::io::Result<()>
+where
+    W: FnOnce(Say, Arc<tokio::sync::Notify>) -> F + Send + 'static,
+    F: Future<Output = std::io::Result<()>> + Send,
+{
     let (mut reader, mut writer) = tokio::io::split(stream);
     let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
     let gone = Arc::new(tokio::sync::Notify::new());
-    let turning = tokio::spawn({
+    let working = tokio::spawn({
         let gone = gone.clone();
         async move {
-            let say = |progress| {
-                let _ = tell.send(progress);
-            };
-            let on = kubernetes
-                .turn_on(places, rests, say, gone.notified())
-                .await;
-            let _ = tell.send(match on {
+            let telling = tell.clone();
+            let say = Box::new(move |progress| {
+                let _ = telling.send(progress);
+            });
+            let _ = tell.send(match work(say, gone).await {
                 Ok(()) => Progress::Done,
                 Err(error) => Progress::Failed {
                     message: error.to_string(),
@@ -546,7 +599,7 @@ async fn turn_on_kubernetes(
     let result = carry_progress(&mut reader, &mut writer, &mut told).await;
     // Kept for one that comes to wait a moment later.
     gone.notify_one();
-    let _ = turning.await;
+    let _ = working.await;
     result
 }
 
@@ -943,6 +996,7 @@ async fn of_kubernetes(
 ) -> Option<std::io::Result<AgentMessage>> {
     let done = |()| AgentMessage::Done;
     Some(match message {
+        HostMessage::DeleteBuilders => agent.builders.delete_all().await.map(done),
         HostMessage::StopKubernetes => agent.kubernetes.turn_off().await.map(done),
         HostMessage::DeleteKubernetes => agent.kubernetes.delete().await.map(done),
         HostMessage::KubernetesRoom => {
@@ -1023,6 +1077,7 @@ fn stop_services(agent: &Agent) {
     std::thread::scope(|scope| {
         // The machines meanwhile: they need nothing of Docker's.
         let machines = scope.spawn(|| agent.machines.stop_all(DOWN_WITH_THE_VM));
+        scope.spawn(|| agent.builders.stop_all());
         for (index, service) in services.iter().enumerate().rev() {
             if index == 0 {
                 // The network, which the machines may say goodbye through.
@@ -1096,6 +1151,15 @@ fn handle(
         }
         HostMessage::MeasureMachine { name } => {
             AgentMessage::Measured(agent.machines.measure(&name)?)
+        }
+        HostMessage::Builders => AgentMessage::Builders(agent.builders.look()?),
+        HostMessage::StopBuilder { whose } => {
+            agent.builders.stop(&whose);
+            AgentMessage::Done
+        }
+        HostMessage::DeleteBuilder { whose } => {
+            agent.builders.delete(&whose)?;
+            AgentMessage::Done
         }
         HostMessage::ForgetSnapshot { name, snapshot } => {
             agent.machines.forget(&name, &snapshot)?;
@@ -1206,6 +1270,7 @@ fn handle(
         HostMessage::PowerOff
         | HostMessage::Subscribe
         | HostMessage::Asks
+        | HostMessage::DeleteBuilders
         | HostMessage::StopKubernetes
         | HostMessage::KubernetesRoom
         | HostMessage::DeleteKubernetes => AgentMessage::Done,

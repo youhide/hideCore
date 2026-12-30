@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use rustix::thread::{LinkNameSpaceType, move_into_link_name_space};
 use serde::{Deserialize, Serialize};
 
+use crate::builder::gate::Gate;
 use crate::reaper::reaper;
 
 const BRIDGE: &str = "hidecore0";
@@ -20,7 +21,7 @@ const BRIDGE: &str = "hidecore0";
 /// leaves alone what is in use.
 const NETWORKS: [[u8; 3]; 4] = [[10, 87, 23], [10, 213, 61], [172, 16, 87], [192, 168, 213]];
 
-const IP: &str = "/sbin/ip";
+pub const IP: &str = "/sbin/ip";
 
 /// How many machines fit in it, with the bridge's own address and two that
 /// mean something else.
@@ -31,6 +32,33 @@ pub const MOST: u32 = 253;
 pub struct Address {
     network: [u8; 3],
     host: u8,
+}
+
+/// How a machine gets to the network.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Way {
+    /// Over the machines' bridge, as the one with this number.
+    Bridge { number: u32, address: Address },
+    /// Through a gate of its own, as a builder.
+    Gate(Gate),
+}
+
+impl Way {
+    /// Gives an interface, `eth0`, to the network namespace of `pid`.
+    pub fn connect(&self, pid: u32) -> io::Result<()> {
+        match self {
+            Self::Bridge { number, .. } => interface(*number, pid),
+            Self::Gate(gate) => gate.connect(pid),
+        }
+    }
+
+    /// Sets up the network namespace this process is in.
+    pub fn configure(&self) -> io::Result<()> {
+        match self {
+            Self::Bridge { address, .. } => address.configure(),
+            Self::Gate(gate) => gate.configure(),
+        }
+    }
 }
 
 /// Makes the bridge, once, and says which network it has.
@@ -48,7 +76,8 @@ pub fn bridge() -> io::Result<[u8; 3]> {
     }) {
         return Ok(network);
     }
-    let network = free(&addresses).ok_or_else(|| io::Error::other("no network is free"))?;
+    let network = free(&NETWORKS, &addresses);
+    let network = network.ok_or_else(|| io::Error::other("no network is free"))?;
     let [a, b, c] = network;
     let subnet = format!("{a}.{b}.{c}.0/24");
     run(IP, &["link", "add", BRIDGE, "type", "bridge"])?;
@@ -76,7 +105,7 @@ pub fn bridge() -> io::Result<[u8; 3]> {
 }
 
 /// The first network that no route in `ip route`'s words goes into.
-fn free(routes: &str) -> Option<[u8; 3]> {
+pub fn free(networks: &[[u8; 3]], routes: &str) -> Option<[u8; 3]> {
     let taken = |network: &[u8; 3]| {
         routes.lines().any(|line| {
             let to = line.split_whitespace().next().unwrap_or_default();
@@ -90,12 +119,12 @@ fn free(routes: &str) -> Option<[u8; 3]> {
             u32::from(base) & mask == u32::from(Ipv4Addr::new(a, b, c, 0)) & mask
         })
     };
-    NETWORKS.into_iter().find(|network| !taken(network))
+    networks.iter().copied().find(|network| !taken(network))
 }
 
 /// Gives the machine with this number an interface: one end on the bridge, the
 /// other, `eth0`, in the network namespace of `pid`.
-pub fn interface(number: u32, pid: u32) -> io::Result<()> {
+fn interface(number: u32, pid: u32) -> io::Result<()> {
     let ours = format!("machine{number}");
     let pid = pid.to_string();
     // Runs before the machine has an init, in a process that has children of
@@ -127,19 +156,22 @@ impl Address {
         }
     }
 
-    /// Sets up the network namespace this process is in.
-    pub fn configure(&self) -> io::Result<()> {
+    fn configure(&self) -> io::Result<()> {
         let [a, b, c] = self.network;
         let own = format!("{a}.{b}.{c}.{}/24", self.host);
-        alone(&["link", "set", "lo", "up"])?;
-        alone(&["address", "add", &own, "dev", "eth0"])?;
-        alone(&["link", "set", "eth0", "up"])?;
-        let router = format!("{a}.{b}.{c}.1");
-        alone(&["route", "add", "default", "via", &router])
+        set_up(&own, &format!("{a}.{b}.{c}.1"))
     }
 }
 
-fn run(program: &str, args: &[&str]) -> io::Result<()> {
+/// Has `eth0` as the only way out of this process's network namespace.
+pub fn set_up(own: &str, router: &str) -> io::Result<()> {
+    alone(&["link", "set", "lo", "up"])?;
+    alone(&["address", "add", own, "dev", "eth0"])?;
+    alone(&["link", "set", "eth0", "up"])?;
+    alone(&["route", "add", "default", "via", router])
+}
+
+pub fn run(program: &str, args: &[&str]) -> io::Result<()> {
     let (exit, _, stderr) = reaper().output(Command::new(program).args(args))?;
     if exit.code == Some(0) {
         return Ok(());
@@ -151,7 +183,7 @@ fn run(program: &str, args: &[&str]) -> io::Result<()> {
     )))
 }
 
-fn alone(args: &[&str]) -> io::Result<()> {
+pub fn alone(args: &[&str]) -> io::Result<()> {
     let output = Command::new(IP).args(args).output()?;
     if output.status.success() {
         return Ok(());
@@ -170,10 +202,10 @@ mod tests {
         let usual = "default via 192.168.64.1 dev eth0\n\
                      172.17.0.0/16 dev docker0 scope link\n\
                      192.168.64.0/24 dev eth0 scope link\n";
-        assert_eq!(free(usual), Some(NETWORKS[0]));
-        assert_eq!(free("10.0.0.0/8 dev eth0"), Some(NETWORKS[2]));
-        assert_eq!(free("10.87.23.0/28 dev br-1"), Some(NETWORKS[1]));
-        assert_eq!(free("10.87.23.7 dev eth0"), Some(NETWORKS[1]));
-        assert_eq!(free("0.0.0.0/0 dev eth0"), None);
+        assert_eq!(free(&NETWORKS, usual), Some(NETWORKS[0]));
+        assert_eq!(free(&NETWORKS, "10.0.0.0/8 dev eth0"), Some(NETWORKS[2]));
+        assert_eq!(free(&NETWORKS, "10.87.23.0/28 dev br-1"), Some(NETWORKS[1]));
+        assert_eq!(free(&NETWORKS, "10.87.23.7 dev eth0"), Some(NETWORKS[1]));
+        assert_eq!(free(&NETWORKS, "0.0.0.0/0 dev eth0"), None);
     }
 }

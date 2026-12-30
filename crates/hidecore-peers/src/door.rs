@@ -102,29 +102,35 @@ pub struct Door {
     /// For who comes from one of `places`.
     kept: Arc<Semaphore>,
     places: Mutex<VecDeque<IpAddr>>,
-    from: Mutex<HashMap<IpAddr, usize>>,
-    working: Mutex<HashMap<PublicKey, usize>>,
+    from: Counts<IpAddr>,
+    working: Counts<PublicKey>,
 }
 
+type Counts<K> = Arc<Mutex<HashMap<K, usize>>>;
+
 /// One of a counted few. It gives its place back when it goes.
-struct Place<'a, K: Eq + std::hash::Hash + Copy> {
-    counts: &'a Mutex<HashMap<K, usize>>,
+struct Place<K: Eq + std::hash::Hash + Copy> {
+    counts: Counts<K>,
     of: K,
 }
 
-impl<'a, K: Eq + std::hash::Hash + Copy> Place<'a, K> {
-    fn take(counts: &'a Mutex<HashMap<K, usize>>, of: K, most: usize) -> Option<Self> {
+impl<K: Eq + std::hash::Hash + Copy> Place<K> {
+    fn take(counts: &Counts<K>, of: K, most: usize) -> Option<Self> {
         let mut all = counts.lock().unwrap_or_else(PoisonError::into_inner);
         let count = all.entry(of).or_default();
         if *count >= most {
             return None;
         }
         *count += 1;
-        Some(Self { counts, of })
+        drop(all);
+        Some(Self {
+            counts: counts.clone(),
+            of,
+        })
     }
 }
 
-impl<K: Eq + std::hash::Hash + Copy> Drop for Place<'_, K> {
+impl<K: Eq + std::hash::Hash + Copy> Drop for Place<K> {
     fn drop(&mut self) {
         let mut all = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(count) = all.get_mut(&self.of) {
@@ -173,8 +179,8 @@ impl Door {
             slots: Arc::new(Semaphore::new(AT_ONCE)),
             kept: Arc::new(Semaphore::new(FOR_KNOWN)),
             places: Mutex::default(),
-            from: Mutex::default(),
-            working: Mutex::default(),
+            from: Counts::default(),
+            working: Counts::default(),
         }
     }
 
@@ -212,6 +218,11 @@ impl Door {
             }
             drop(near);
             let place = place(from.ip());
+            // Before anything runs for it: many from one address would else have all the slots
+            // for a moment, and keep out who comes from another.
+            let Some(one_of_few) = Place::take(&self.from, place, FROM_ONE) else {
+                continue;
+            };
             let been = self.places().contains(&place);
             let slot = self.slots.clone().try_acquire_owned();
             let slot = slot.or_else(|full| match been {
@@ -222,10 +233,7 @@ impl Door {
             let (door, work) = (self.clone(), work.clone());
             all.spawn(async move {
                 let came = {
-                    let _slot = slot;
-                    let Some(_place) = Place::take(&door.from, place, FROM_ONE) else {
-                        return;
-                    };
+                    let _held = (slot, one_of_few);
                     let _ = stream.set_nodelay(true);
                     let silent = TcpKeepalive::new()
                         .with_time(SILENT)

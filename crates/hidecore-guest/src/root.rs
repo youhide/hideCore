@@ -21,6 +21,14 @@ pub struct Root {
 }
 
 impl Root {
+    /// One that is open already.
+    pub fn of(folder: OwnedFd) -> Self {
+        Self {
+            folder,
+            owner: None,
+        }
+    }
+
     pub fn at(path: &Path) -> io::Result<Self> {
         let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
         Ok(Self {
