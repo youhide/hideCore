@@ -12,6 +12,11 @@ URL: https://github.com/youhide/hideCore
 Requires: systemd
 Requires: /usr/bin/newuidmap
 Requires: libvulkan.so.1()(64bit)
+# The window of a hideOS opens these late, so that nothing else names them.
+Requires: libwayland-client.so.0()(64bit)
+Requires: libX11-xcb.so.1()(64bit)
+Requires: libXcursor.so.1()(64bit)
+Requires: libXi.so.6()(64bit)
 # What a hideOS of its own needs (ADR 0050), by Fedora's names and by openSUSE's. dnf and
 # zypper do not install it.
 %ifarch x86_64

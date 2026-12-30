@@ -52,6 +52,12 @@ done
 # The VM's base system, unpacked, and the agent that is in it.
 fsck.erofs --extract="$work/base" "$guest/base.img" >/dev/null
 install -m755 "$work/base/sbin/hidecore-guest" "$app/guest/"
+# What shows windows on a Mac (ADR 0040): here a program speaks to the user's own desktop.
+# The list of licenses names it all the same.
+for one in usr/bin/hidecore-compositor usr/libexec/x11; do
+    [[ -e $work/base/$one ]] || { echo "no $one in the base system" >&2; exit 1; }
+    rm -r "${work:?}/base/$one"
+done
 tar -C "$work/base" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - . \
     | gzip -9n > "$app/guest/base.tar.gz"
 scripts/fetch-docker-cli.sh "$arch" "$app/docker" linux
@@ -135,7 +141,7 @@ Section: admin
 Priority: optional
 Architecture: $deb_arch
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
-Depends: libc6 (>= $libc), systemd, dbus-user-session, uidmap, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libx11-xcb1, libwayland-client0, libvulkan1$suggests
+Depends: libc6 (>= $libc), systemd, dbus-user-session, uidmap, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libx11-xcb1, libwayland-client0, libxcursor1, libxi6, libvulkan1$suggests
 Maintainer: hideCore contributors <noreply@github.com>
 Homepage: https://github.com/youhide/hideCore
 Description: Docker containers without a virtual machine and without root
