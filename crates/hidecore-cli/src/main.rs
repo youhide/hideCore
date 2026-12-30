@@ -17,6 +17,8 @@
 //!                     a volume as it was before
 //! hidecore shell NAME [COMMAND…]
 //!                     a shell or a program in one
+//! hidecore computers [on | off | pair | remove | use | network | empty | address | new-key]
+//!                     your other computers, to build on and to build for
 //! hidecore kubernetes on | off | delete | status
 //!                     a cluster of one node
 //! hidecore device on | off | list | give | take
@@ -34,6 +36,7 @@ macro_rules! println {
 
 #[cfg(windows)]
 mod compact;
+mod computers;
 mod devices;
 mod engine;
 #[cfg(target_os = "linux")]
@@ -186,6 +189,11 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    /// Your other computers: build on them, or for them. Without a word, how it is.
+    Computers {
+        #[command(subcommand)]
+        command: Option<computers::ComputersCommand>,
+    },
     /// A Kubernetes cluster of one node, on hideCore's Docker.
     #[command(subcommand)]
     Kubernetes(kubernetes::KubernetesCommand),
@@ -225,6 +233,7 @@ fn run(command: Command) -> std::io::Result<ExitCode> {
     match command {
         Command::Machine(command) => machines::run(command, &paths, home)?,
         Command::Volume(command) => volumes::run(command, &paths)?,
+        Command::Computers { command } => computers::run(command, &paths)?,
         Command::Kubernetes(command) => kubernetes::run(command, &paths)?,
         Command::Device(command) => devices::run(command, &paths)?,
         Command::Ssh(command) => machines::ssh(command, &paths, home)?,

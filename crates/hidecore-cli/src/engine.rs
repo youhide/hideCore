@@ -94,6 +94,7 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
         }
         Command::Machine(_)
         | Command::Volume(_)
+        | Command::Computers { .. }
         | Command::Kubernetes(_)
         | Command::Device(_)
         | Command::Shell { .. }

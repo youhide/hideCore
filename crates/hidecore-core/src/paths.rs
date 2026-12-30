@@ -82,7 +82,7 @@ impl Paths {
 
     /// The folder with the list of the user's other computers (ADR 0045).
     pub fn peers_dir(&self) -> PathBuf {
-        self.data_dir.join("computers")
+        self.data_dir.join("other-computers")
     }
 
     /// The folder with the sockets for the user's other computers: what pairs them, and the ways to
@@ -101,7 +101,11 @@ impl Paths {
     pub fn peers_socket(&self) -> Option<PathBuf> {
         if cfg!(windows) {
             let control = self.control_socket.to_string_lossy();
-            Some(control.replacen("hidecore-", "hidecore-computers-", 1).into())
+            Some(
+                control
+                    .replacen("hidecore-", "hidecore-computers-", 1)
+                    .into(),
+            )
         } else {
             Some(self.peers_run_dir()?.join("hidecore.sock"))
         }

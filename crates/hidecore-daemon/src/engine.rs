@@ -1298,6 +1298,22 @@ pub(crate) mod tests {
         pub broken: std::sync::Mutex<Option<Option<String>>>,
         /// Its machines do not even get as far as running.
         pub hangs: AtomicBool,
+        pub peers: Arc<FakePeers>,
+    }
+
+    /// What its agent does for the builders of other computers, and what it was asked.
+    #[derive(Default)]
+    pub struct FakePeers {
+        /// Each request about builders, in order.
+        pub asked: std::sync::Mutex<Vec<HostMessage>>,
+        /// Each connection to a builder.
+        pub built: std::sync::Mutex<Vec<StreamTarget>>,
+        /// BuildKit is there.
+        pub ready: AtomicBool,
+        /// Why no builder comes to run.
+        pub fails: std::sync::Mutex<Option<String>>,
+        /// Why BuildKit does not come.
+        pub no_buildkit: std::sync::Mutex<Option<String>>,
     }
 
     /// Where the API of its cluster is, and who may ask it.
@@ -1308,6 +1324,7 @@ pub(crate) mod tests {
         running: Arc<AtomicBool>,
         machines: Arc<std::sync::Mutex<Vec<machine::Machine>>>,
         cluster: Arc<FakeCluster>,
+        peers: Arc<FakePeers>,
         pub paused: AtomicBool,
         /// How much is free, as it was last told.
         told: AtomicU64,
@@ -1328,6 +1345,7 @@ pub(crate) mod tests {
             Ok(FakeMachine {
                 machines: self.machines.clone(),
                 cluster: self.cluster.clone(),
+                peers: self.peers.clone(),
                 running: Arc::new(AtomicBool::new(true)),
                 paused: AtomicBool::new(false),
                 told: AtomicU64::new(0),
@@ -1355,9 +1373,10 @@ pub(crate) mod tests {
             let (ours, theirs) = BlockingStream::pair()?;
             let (running, machines) = (self.running.clone(), self.machines.clone());
             let cluster = self.cluster.clone();
+            let peers = self.peers.clone();
             std::thread::spawn(move || match port {
-                AGENT_PORT => agent(theirs, &running, &machines, &cluster),
-                STREAM_PORT => echo(theirs, &cluster),
+                AGENT_PORT => agent(theirs, &running, &machines, &cluster, &peers),
+                STREAM_PORT => echo(theirs, &cluster, &peers),
                 _ => {}
             });
             Ok(ours)
@@ -1404,6 +1423,7 @@ pub(crate) mod tests {
         running: &AtomicBool,
         machines: &std::sync::Mutex<Vec<machine::Machine>>,
         cluster: &FakeCluster,
+        peers: &FakePeers,
     ) {
         let mut decoder = FrameDecoder::new();
         let mut buffer = [0; 4096];
@@ -1427,6 +1447,18 @@ pub(crate) mod tests {
                         AgentMessage::Error {
                             message: "no machine called none".into(),
                         }
+                    }
+                    HostMessage::Builders => {
+                        AgentMessage::Builders(hidecore_core::builder::Builders {
+                            ready: peers.ready.load(Ordering::SeqCst),
+                            builders: Vec::new(),
+                        })
+                    }
+                    message @ (HostMessage::StopBuilder { .. }
+                    | HostMessage::DeleteBuilder { .. }
+                    | HostMessage::DeleteBuilders) => {
+                        peers.asked.lock().unwrap().push(message);
+                        AgentMessage::Done
                     }
                     HostMessage::SetClock { .. }
                     | HostMessage::StartMachine { .. }
@@ -1493,7 +1525,37 @@ pub(crate) mod tests {
             });
     }
 
-    fn echo(mut stream: BlockingStream, cluster: &FakeCluster) {
+    /// A builder that says back what it hears. Told `end`, it says its last word and ends; told
+    /// nothing more, it says one thing after it.
+    fn build(stream: BlockingStream) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (mut builder, plain) = tokio::io::duplex(1 << 16);
+                let builds = async move {
+                    let mut buffer = [0; 4096];
+                    loop {
+                        let read = builder.read(&mut buffer).await.unwrap_or(0);
+                        let (last, over) = match &buffer[..read] {
+                            [] => (&b"after you"[..], true),
+                            b"end" => (&b"the last word"[..], true),
+                            said => (said, false),
+                        };
+                        if builder.write_all(last).await.is_err() || over {
+                            break;
+                        }
+                    }
+                    let _ = builder.shutdown().await;
+                };
+                let stream = ipc::adopt(stream).unwrap();
+                let _ = tokio::join!(builds, hidecore_stream::relay(plain, stream));
+            });
+    }
+
+    fn echo(mut stream: BlockingStream, cluster: &FakeCluster, peers: &FakePeers) {
         let mut decoder = FrameDecoder::new();
         let mut buffer = [0; 4096];
         loop {
@@ -1508,6 +1570,36 @@ pub(crate) mod tests {
                 Ok(Some(
                     StreamTarget::Docker | StreamTarget::Files { .. } | StreamTarget::Volume { .. },
                 )) => break,
+                Ok(Some(StreamTarget::PrepareBuilders)) => {
+                    let text = "Downloading BuildKit".into();
+                    let step = encode(&Progress::Step { text }).expect("encodes");
+                    let _ = stream.write_all(&step);
+                    let why = peers.no_buildkit.lock().unwrap().clone();
+                    let end = match why {
+                        Some(message) => Progress::Failed { message },
+                        None => {
+                            peers.ready.store(true, Ordering::SeqCst);
+                            Progress::Done
+                        }
+                    };
+                    let _ = stream.write_all(&encode(&end).expect("encodes"));
+                    return;
+                }
+                Ok(Some(target @ StreamTarget::Builder { .. })) => {
+                    peers.built.lock().unwrap().push(target);
+                    let why = peers.fails.lock().unwrap().clone();
+                    let answer = match &why {
+                        Some(message) => AgentMessage::Error {
+                            message: message.clone(),
+                        },
+                        None => AgentMessage::Done,
+                    };
+                    let _ = stream.write_all(&encode(&answer).expect("encodes"));
+                    if why.is_none() {
+                        build(stream);
+                    }
+                    return;
+                }
                 Ok(Some(StreamTarget::UsbThere { .. })) => {
                     let _ = stream.write_all(&encode(&AgentMessage::Done).expect("encodes"));
                     return;

@@ -8,12 +8,14 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::IpAddr;
 use std::path::{Component, Path};
 use std::str::FromStr;
 use std::time::Duration;
 
 use crate::data::Newest;
 use crate::paths::Paths;
+use crate::peers;
 use serde::{Deserialize, Deserializer};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
@@ -23,7 +25,7 @@ use toml::de::{DeTable, DeValue};
 pub const WRONG_EXIT: u8 = 78;
 
 /// Every setting, by its place in the file. What is below one belongs to it.
-pub const SETTINGS: [&str; 33] = [
+pub const SETTINGS: [&str; 40] = [
     "vm.cpus",
     "vm.memory",
     "vm.disk",
@@ -57,6 +59,13 @@ pub const SETTINGS: [&str; 33] = [
     "app.theme",
     "app.login",
     "app.menu_bar",
+    "builds.for_others",
+    "builds.on_others",
+    "builds.port",
+    "builds.address",
+    "builds.processors",
+    "builds.memory",
+    "builds.disk",
 ];
 
 /// The whole configuration file.
@@ -76,9 +85,47 @@ pub struct Config {
     pub updates: UpdatesConfig,
     pub notifications: NotificationsConfig,
     pub app: AppConfig,
+    pub builds: BuildsConfig,
     /// Settings in the file that do nothing here, which is no mistake.
     #[serde(skip)]
     pub passed_over: Option<PassedOver>,
+}
+
+/// Builds between the user's computers (ADR 0045). Both switches are off until the user turns
+/// one on, and no update does. A change of the port, the address or a limit counts at the next
+/// start of the daemon; one of a limit at the next connection too.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BuildsConfig {
+    /// Whether this computer listens and builds for the user's others.
+    pub for_others: bool,
+    /// Whether builds of this computer go to the user's others.
+    pub on_others: bool,
+    /// Where it listens.
+    pub port: u16,
+    /// Which of its addresses it listens on. `None`: all of them.
+    pub address: Option<IpAddr>,
+    /// For all builders together. `None`: half of the engine's, and at least one.
+    pub processors: Option<u32>,
+    /// For all builders together. `None`: half of the engine's.
+    #[serde(deserialize_with = "optional_size")]
+    pub memory: Option<ByteSize>,
+    /// For each builder: its cache and what it is building.
+    pub disk: ByteSize,
+}
+
+impl Default for BuildsConfig {
+    fn default() -> Self {
+        Self {
+            for_others: false,
+            on_others: false,
+            port: peers::PORT,
+            address: None,
+            processors: None,
+            memory: None,
+            disk: ByteSize::gib(20),
+        }
+    }
 }
 
 /// Settings that only the newest hideCore knows that used the data.
@@ -1016,6 +1063,8 @@ mod tests {
         // After 0.8.0
         "[notifications]\ncontainers = false\ndisk = false\nengine = false\nupdates = false\n\
          tasks = false\nsound = false\n",
+        "[builds]\nfor_others = true\non_others = true\nport = 24642\naddress = \"10.0.0.5\"\n\
+         processors = 4\nmemory = \"8 GiB\"\ndisk = \"20 GiB\"\n",
     ];
 
     #[test]
@@ -1060,7 +1109,7 @@ mod tests {
             }
         }
         assert_eq!(
-            found, 47,
+            found, 55,
             "how many there are, or the errors list them no more"
         );
     }

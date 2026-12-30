@@ -19,6 +19,7 @@
 //! - [`machines`]: Linux machines, and a program in one;
 //! - [`logins`]: who keeps the passwords of registries;
 //! - [`networks`]: making a network, and who is in it;
+//! - [`peers`]: the user's other computers, to build on and to build for (ADR 0045);
 //! - [`new_build`]: building a folder, and the cache of all builds;
 //! - [`work`]: what takes time, with its progress and its output, until it is stopped;
 //! - [`unused`]: what nothing uses, and deleting it;
@@ -54,6 +55,7 @@ pub mod migrate;
 pub mod model;
 pub mod networks;
 pub mod new_build;
+pub mod peers;
 pub mod pods;
 pub mod remote;
 pub mod shell;

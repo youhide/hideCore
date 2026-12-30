@@ -35,6 +35,7 @@ mod kubernetes;
 mod login;
 mod machines;
 mod os;
+mod peers;
 mod ports;
 mod returns;
 #[cfg(target_os = "macos")]
@@ -112,6 +113,7 @@ mod run {
     use crate::host::Host;
     use crate::kubernetes::{self, Here};
     use crate::machines::ForMachines;
+    use crate::peers::{self, EngineSize, Peers, System};
     use crate::ssh::Ssh;
     use crate::unshared::{self, Rule};
     use crate::{
@@ -226,6 +228,7 @@ mod run {
             for_machines.clone(),
             here.clone(),
         ));
+        let others = others(&engine, &paths, &config, host.cpus, host.memory);
         let ways = here.cluster.ways();
         tokio::spawn(crate::cluster::ways::keep(
             engine.clone(),
@@ -293,6 +296,7 @@ mod run {
             () = quit.notified() => {}
         }
         log!("stopping");
+        others.end().await;
         let stopped = engine.end().await;
         engine.leave();
         for socket in [
@@ -302,8 +306,58 @@ mod run {
         ] {
             let _ = ipc::forget(socket);
         }
+        if let Some(socket) = paths.peers_socket() {
+            let _ = ipc::forget(&socket);
+        }
         login::forget(&paths.run_dir);
         stopped.map(|()| ExitCode::SUCCESS)
+    }
+
+    /// The user's other computers (ADR 0045): the socket of this computer, and what listens if
+    /// the settings say so. Without the socket nothing listens, as nothing could turn it off.
+    fn others(
+        engine: &Arc<Engine<Host>>,
+        paths: &Paths,
+        config: &hidecore_core::config::Config,
+        processors: usize,
+        memory: u64,
+    ) -> Arc<Peers<Host>> {
+        // As the engine has it, where the settings do not say.
+        let memory = config.vm.memory.map_or_else(
+            || match cfg!(target_os = "linux") {
+                true => memory,
+                false => memory / 2,
+            },
+            |size| size.0,
+        );
+        let size = EngineSize {
+            processors: config.vm.cpus.unwrap_or(processors as u32),
+            memory,
+        };
+        let system = System::of(paths);
+        let builds = config.builds.clone();
+        let peers = Peers::new(engine.clone(), paths.clone(), builds, size, system);
+        match peers_socket(paths) {
+            Ok(Some(socket)) => {
+                tokio::spawn(peers::socket::serve(socket, peers.clone()));
+                peers.start();
+            }
+            Ok(None) => {}
+            Err(error) => log!("computers: {error}"),
+        }
+        peers
+    }
+
+    /// Where the app and the command line ask about other computers. `None` without a folder of
+    /// a login, on Linux.
+    fn peers_socket(paths: &Paths) -> io::Result<Option<Listener>> {
+        let Some(socket) = paths.peers_socket() else {
+            return Ok(None);
+        };
+        if let Some(folder) = paths.peers_run_dir() {
+            private_folder(&folder)?;
+        }
+        Listener::bind(&socket).map(Some)
     }
 
     /// Ends for settings that are wrong, which stay so until the user changes them: who

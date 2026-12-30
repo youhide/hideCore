@@ -44,6 +44,10 @@ pub enum Change {
     /// Whether they go to sleep when nobody uses them.
     MachineSleep(Option<bool>),
     Kubernetes(Option<bool>),
+    /// Whether this computer builds for the user's others.
+    BuildsForOthers(Option<bool>),
+    /// Whether its builds go to them.
+    BuildsOnOthers(Option<bool>),
     /// Whether what is plugged in can go to Linux.
     Usb(Option<bool>),
     /// What does, by its ID.
@@ -117,6 +121,8 @@ impl Change {
             Self::MachineShares(paths) => (vec!["machines", "shares"], list(paths)),
             Self::MachineSleep(on) => (vec!["machines", "sleep"], value(on.map(Value::from))),
             Self::Kubernetes(on) => (vec!["kubernetes", "enabled"], value(on.map(Value::from))),
+            Self::BuildsForOthers(on) => (vec!["builds", "for_others"], value(on.map(Value::from))),
+            Self::BuildsOnOthers(on) => (vec!["builds", "on_others"], value(on.map(Value::from))),
             Self::Usb(on) => (vec!["usb", "enabled"], value(on.map(Value::from))),
             Self::UsbGiven(ids) => (vec!["usb", "given"], list(ids)),
             Self::Terminal(name) => (
