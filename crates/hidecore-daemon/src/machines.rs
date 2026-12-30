@@ -380,9 +380,13 @@ pub async fn follow<B: Backend>(
                 // Each begins without, whatever one of its name had.
                 engine.allow_commands(name, false)?;
             }
-            send(&mut client, &ServerMessage::Progress { progress }).await?;
+            let sent = send(&mut client, &ServerMessage::Progress { progress }).await;
             if last {
-                return Ok(());
+                return sent;
+            }
+            if sent.is_err() {
+                // It left while it was told something.
+                return give_up(guest).await;
             }
         }
         tokio::select! {

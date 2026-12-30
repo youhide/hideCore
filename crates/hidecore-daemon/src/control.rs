@@ -536,19 +536,29 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn what_was_stopped_for_a_snapshot_starts_again_though_the_client_left() {
-        let engine = Engine::new(Arc::new(FakeBackend::default()));
-        let job = SnapshotJob::Take {
-            volume: "db".into(),
-            snapshot: "then".into(),
-            quiet: Quiet::Stop,
-        };
-        let (client, _, reply) = ask(&engine, &ClientMessage::SnapshotJob { job }).await;
-        assert!(matches!(reply, ServerMessage::Progress { .. }), "{reply:?}");
-        drop(client);
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(engine.quiet_for().is_none(), "the engine would go to sleep");
-        tokio::time::sleep(Duration::from_millis(800)).await;
-        assert!(engine.quiet_for().is_some());
+        // Of the second it leaves in the middle of a word.
+        for volume in ["db", "talks"] {
+            let engine = Engine::new(Arc::new(FakeBackend::default()));
+            let job = SnapshotJob::Take {
+                volume: volume.into(),
+                snapshot: "then".into(),
+                quiet: Quiet::Stop,
+            };
+            let (client, _, reply) = ask(&engine, &ClientMessage::SnapshotJob { job }).await;
+            assert!(matches!(reply, ServerMessage::Progress { .. }), "{reply:?}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            drop(client);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(
+                engine.quiet_for().is_none(),
+                "{volume}: it would go to sleep"
+            );
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+            while engine.quiet_for().is_none() {
+                assert!(tokio::time::Instant::now() < deadline, "{volume}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

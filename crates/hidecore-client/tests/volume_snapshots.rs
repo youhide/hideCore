@@ -413,6 +413,7 @@ fn containers_stand_still_for_a_snapshot() {
         });
         assert_eq!(went.unwrap_err().to_string(), "stopped", "{at}");
         assert_eq!(agent.states(), all_run, "{at}");
+        assert!(!agent.is_noted(), "{at}");
     }
 
     // Not longer than it may be.
@@ -538,6 +539,7 @@ fn all_that_have_a_volume_are_off_while_it_goes_back() {
         assert_eq!(went.unwrap_err().to_string(), "stopped", "{at}");
         assert_eq!(read(&file), "now");
         assert_eq!(agent.states().matches("running").count(), 5, "{at}");
+        assert!(!agent.is_noted(), "{at}");
     }
     assert_eq!(agent.names("data"), ["kept", "then"]);
     agent.check_nothing_is_left();

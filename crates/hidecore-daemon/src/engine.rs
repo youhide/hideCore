@@ -1245,6 +1245,7 @@ pub(crate) mod tests {
     use hidecore_core::kubernetes::{Credentials, Room};
     use hidecore_core::machine::Progress;
     use hidecore_core::protocol::{FrameDecoder, encode};
+    use hidecore_core::volumes::SnapshotJob;
 
     use super::*;
 
@@ -1485,10 +1486,15 @@ pub(crate) mod tests {
                     return;
                 }
                 // It has to start what it stopped, also with nobody there any more.
-                Ok(Some(StreamTarget::SnapshotJob { .. })) => {
+                Ok(Some(StreamTarget::SnapshotJob { job, .. })) => {
                     let text = "Stopping db".into();
                     let step = encode(&Progress::Step { text }).expect("encodes");
-                    let _ = stream.write_all(&step);
+                    // More than anything on the way has room for, if it is to talk a lot.
+                    let talks =
+                        matches!(job, SnapshotJob::Take { volume, .. } if volume == "talks");
+                    for _ in 0..if talks { 100_000 } else { 1 } {
+                        let _ = stream.write_all(&step);
+                    }
                     let _ = std::io::copy(&mut stream, &mut std::io::sink());
                     std::thread::sleep(Duration::from_millis(500));
                     return;

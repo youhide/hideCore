@@ -808,17 +808,20 @@ impl Volumes {
         given_up_now: &dyn Fn() -> bool,
         asker: &mut Asker,
     ) -> (Vec<Has>, io::Result<()>) {
-        let noted = self.note(at.engine, |all| {
-            all.extend(containers.iter().map(|one| one.id.clone()));
-        });
-        if let Err(error) = noted {
-            return (Vec::new(), Err(error));
-        }
         let mut stopped = Vec::new();
         let mut went = Ok(());
         for one in containers.iter().rev() {
             if given_up_now() {
                 went = Err(given_up());
+                break;
+            }
+            // Each on its own: one that is not stopped after all is not to start with the
+            // engine, when the user may have stopped it since.
+            let noted = self.note(at.engine, |all| {
+                all.insert(one.id.clone());
+            });
+            if let Err(error) = noted {
+                went = Err(error);
                 break;
             }
             asker.step(format!("Stopping {}", one.name()));
