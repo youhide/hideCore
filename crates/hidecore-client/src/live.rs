@@ -1802,7 +1802,7 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         // Without a file it can read, the system's own terminal still does.
         let config = Config::load(&paths).unwrap_or_default();
         let terminal = config.app.terminal.as_deref();
-        return shell::open(&place, &paths.data_dir, terminal);
+        return shell::open(&place, &paths, terminal);
     }
     let action = &action;
     if let Action::StartEngine | Action::StopEngine = action {
