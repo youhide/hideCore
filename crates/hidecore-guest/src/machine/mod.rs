@@ -27,12 +27,14 @@ use hidecore_guest::places::{self, Opened};
 use hidecore_guest::snapshots::{self, Taken};
 use hidecore_guest::{archive, copy, owners, signed, users};
 use look::{Seen, Watched};
+use rustix::io::Errno;
+use rustix::mount::{MountFlags, UnmountFlags, unmount};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::builder;
 use crate::environment;
-use crate::init::{AGENT, WINDOWS, X11, boxed};
+use crate::init::{AGENT, WINDOWS, X11, boxed, mount_fs};
 use crate::reaper::{reaper, signal};
 use crate::usb;
 use launch::{AGAIN, Launch};
@@ -977,10 +979,17 @@ fn files_of(
 pub fn prepare(launch: &Launch) -> io::Result<PathBuf> {
     clear_at(&launch.cgroup, &launch.name)?;
     let state = Path::new(STATE).join(&launch.name);
-    fs::create_dir_all(state.join("shared"))?;
+    let shared = state.join("shared");
+    fs::create_dir_all(&shared)?;
+    // What a builder writes there is bounded: `/run` has no limit of its own.
+    if launch.only.is_some() {
+        let flags = MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC;
+        let options = "size=1m,nr_inodes=64,mode=755";
+        mount_fs("tmpfs", &shared.to_string_lossy(), "tmpfs", flags, options)?;
+    }
     let root = launch.ids.outside(0);
     for name in ["console", "ready", "down"] {
-        let file = state.join("shared").join(name);
+        let file = shared.join(name);
         fs::write(&file, "")?;
         std::os::unix::fs::chown(&file, Some(root), Some(root))?;
     }
@@ -1027,7 +1036,14 @@ fn clear(name: &str) -> io::Result<()> {
 pub fn clear_at(cgroup: &Path, name: &str) -> io::Result<()> {
     environment::kill_cgroup(cgroup)?;
     environment::remove_cgroup(cgroup)?;
-    match remove_all(&Path::new(STATE).join(name)) {
+    let state = Path::new(STATE).join(name);
+    // A builder's folder that it shares is a file system of its own.
+    match unmount(state.join("shared"), UnmountFlags::DETACH) {
+        // There is none, or it is a folder like any other.
+        Ok(()) | Err(Errno::INVAL | Errno::NOENT) => {}
+        Err(error) => return Err(error.into()),
+    }
+    match remove_all(&state) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }

@@ -231,7 +231,7 @@ fn measure_in(
     while let Some(level) = levels.last_mut() {
         let Some(name) = level.waiting.pop() else {
             levels.pop();
-            open = back(top, open, &mut levels)?;
+            open = back(top, open, &mut levels, stop)?;
             continue;
         };
         let above = open.as_ref().unwrap_or(top);
@@ -288,6 +288,7 @@ fn back(
     top: &OwnedFd,
     gone: Option<OwnedFd>,
     levels: &mut Vec<Level>,
+    stop: &dyn Fn() -> bool,
 ) -> io::Result<Option<OwnedFd>> {
     if levels.len() <= 1 {
         return Ok(None);
@@ -303,6 +304,9 @@ fn back(
     // By the names then, from the top.
     let mut open: Option<OwnedFd> = None;
     for depth in 1..levels.len() {
+        if stop() {
+            return Err(io::Error::other("stopped"));
+        }
         let above = open.as_ref().unwrap_or(top);
         let folder = match openat(above, &levels[depth].name, FOLDER, Mode::empty()) {
             Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => None,

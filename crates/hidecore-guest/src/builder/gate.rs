@@ -14,6 +14,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::net::Ipv4Addr;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -97,6 +98,8 @@ pub struct Gate {
 pub struct Open {
     pub gate: Gate,
     namespace: OwnedFd,
+    /// Where the kernel says how many connections it keeps track of there.
+    connections: File,
     /// The way from the engine's namespace to the Internet, when it was made.
     way_out: String,
     /// Given back last: the next one has the same names.
@@ -161,6 +164,12 @@ impl Open {
         });
         let namespace = namespace.join().expect("does not panic")?;
         let place = format!("/proc/{}/fd/{}", std::process::id(), namespace.as_raw_fd());
+        // The kernel begins to with the first rule that asks, and has the file from then on.
+        let shut = rules("", false, &[]);
+        let connections = there(namespace.as_fd(), move || {
+            restore(&shut)?;
+            File::open("/proc/sys/net/netfilter/nf_conntrack_count")
+        })?;
         let open = Self {
             gate: Gate {
                 place: place.into(),
@@ -168,6 +177,7 @@ impl Open {
                 slot: u8::try_from(slot.0).expect("fewer than MOST"),
             },
             namespace,
+            connections,
             way_out,
             _slot: slot,
         };
@@ -220,6 +230,14 @@ impl Open {
         }));
         let rules = rules(&servers, reach.private_networks, &refused);
         there(self.namespace.as_fd(), move || restore(&rules))
+    }
+
+    /// How many connections go through it, with those that ended a moment ago.
+    pub fn connections(&self) -> io::Result<u64> {
+        let mut text = [0; 20];
+        let length = self.connections.read_at(&mut text, 0)?;
+        let text = str::from_utf8(&text[..length]).map_err(io::Error::other)?;
+        text.trim().parse().map_err(io::Error::other)
     }
 
     /// In the engine's namespace: from the gate only out, and from its one address.
