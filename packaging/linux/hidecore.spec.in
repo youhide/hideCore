@@ -12,6 +12,13 @@ URL: https://github.com/youhide/hideCore
 Requires: systemd
 Requires: /usr/bin/newuidmap
 Requires: libvulkan.so.1()(64bit)
+# What a hideOS of its own needs (ADR 0050), by Fedora's names and by openSUSE's. dnf and
+# zypper do not install it.
+%ifarch x86_64
+Suggests: (qemu-system-x86 or qemu-x86)
+Suggests: qemu-ui-dbus
+Suggests: (edk2-ovmf or qemu-ovmf-x86_64)
+%endif
 
 %description
 hideCore runs Docker for a user, in namespaces of their own: no virtual machine,

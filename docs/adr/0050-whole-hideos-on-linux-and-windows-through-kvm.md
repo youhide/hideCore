@@ -75,7 +75,8 @@ a second one beside the framework's. Here there is no first.
 - **On Linux it is the distribution's own** QEMU and firmware (OVMF), which the distribution keeps safe. The
   firmware is found by the descriptions that distributions install for it, as other programs do. A QEMU before 8.2
   has no virtio sound, and gives the machine another sound card.
-  hideCore's packages do not recommend it: `apt` and `dnf` would then bring QEMU to everybody who wants Docker. *New
+  hideCore's packages do not recommend it, or `apt` and `dnf` would bring QEMU to everybody who wants Docker. They
+  suggest it, which those only name. *New
   Machine* says in one sentence which packages are missing, by the names that this distribution has for them: QEMU,
   its display over D-Bus where that is apart, and OVMF.
 - **On Windows it is in hideCore's distribution,** fetched when the first hideOS is made and not before: who has no

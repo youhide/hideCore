@@ -122,6 +122,10 @@ chmod 755 "$file"
 # asks for. It is no configuration file, or it would outlive the package.
 install -Dm644 "$here/apparmor-hidecore" "$root/etc/apparmor.d/hidecore"
 install -d "$root/DEBIAN"
+# What a hideOS of its own needs (ADR 0050). apt names it and does not install it.
+suggests=
+[[ $arch != x86_64 ]] || suggests="
+Suggests: qemu-system-x86, qemu-system-modules-opengl, ovmf"
 # The C library our programs ask for.
 libc=$(objdump -T "$app"/bin/* | sed -n 's/.*GLIBC_\([0-9.]*\).*/\1/p' | sort -Vu | tail -1)
 cat > "$root/DEBIAN/control" <<CONTROL
@@ -131,7 +135,7 @@ Section: admin
 Priority: optional
 Architecture: $deb_arch
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
-Depends: libc6 (>= $libc), systemd, dbus-user-session, uidmap, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libx11-xcb1, libwayland-client0, libvulkan1
+Depends: libc6 (>= $libc), systemd, dbus-user-session, uidmap, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libx11-xcb1, libwayland-client0, libvulkan1$suggests
 Maintainer: hideCore contributors <noreply@github.com>
 Homepage: https://github.com/youhide/hideCore
 Description: Docker containers without a virtual machine and without root
