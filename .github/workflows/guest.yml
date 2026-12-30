@@ -10,7 +10,9 @@ on:
     paths:
       - "guest/**"
       - "crates/hidecore-guest/**"
+      - "crates/hidecore-compositor/**"
       - "crates/hidecore-core/**"
+      - "crates/hidecore-desktop/**"
       - "crates/hidecore-grpc/**"
       - "crates/hidecore-licenses/**"
       - "crates/hidecore-stream/**"
