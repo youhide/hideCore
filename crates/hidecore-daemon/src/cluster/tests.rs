@@ -4,6 +4,8 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use hidecore_core::config::{FreezePolicy, IdleConfig};
+use hidecore_core::guest::Protocol;
+use hidecore_core::kubernetes::PortHere;
 use hidecore_core::protocol::FrameDecoder;
 use hidecore_platform::ipc;
 use hyper::body::{Body, Frame};
@@ -387,6 +389,35 @@ async fn a_load_balancer_is_told_its_address() {
     let mut services = services;
     let is_gone = |now: &crate::engine::Services| now.sites.is_empty() && !now.known;
     services.wait_for(is_gone).await.unwrap();
+}
+
+/// Its API ends a moment before it, which is not to be taken for one that is only asked again.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_port_stays_when_the_cluster_ends_after_its_api() {
+    let engine = Engine::new(Arc::new(FakeBackend::default()));
+    engine.machine().await.unwrap();
+    engine.note_kubernetes(|now| now.cluster.state = State::On);
+    let cluster = Arc::new(Cluster::default());
+    let port = PortHere {
+        service: "9".into(),
+        namespace: "default".into(),
+        name: "web".into(),
+        port: 80,
+        here: 8080,
+        protocol: Protocol::Tcp,
+        lost: None,
+    };
+    let wanted = ways::Wanted { port, node: None };
+    cluster.ways.send_replace(vec![wanted]);
+    tokio::spawn(ways::keep(engine.clone(), cluster.clone()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut ways = cluster.ways();
+    assert!(!ways.borrow().is_empty(), "as long as it is on");
+
+    engine.note_kubernetes(|now| now.cluster.state = State::Off);
+    let none = ways.wait_for(Vec::is_empty);
+    let none = tokio::time::timeout(Duration::from_secs(2), none).await;
+    none.expect("at once").unwrap();
 }
 
 /// To ask it would have it go on, by the daemon's own doing and for good.

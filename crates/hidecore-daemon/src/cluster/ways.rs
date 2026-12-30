@@ -109,17 +109,17 @@ pub async fn keep<B: Backend>(engine: Arc<Engine<B>>, cluster: Arc<Cluster>) {
                 }
             }
         };
-        let ended = tokio::select! {
-            ended = follow(&engine, &cluster.ways) => ended,
-            () = off => continue,
-        };
-        // What is open stays so: it leads to the same place.
-        if let Err(error) = ended {
-            tokio::time::sleep(AGAIN).await;
-            // It ends a moment before the cluster counts as off, and that is no error.
-            if is_there(&engine) {
+        let follow = async {
+            // What is open stays so: it leads to the same place.
+            if let Err(error) = follow(&engine, &cluster.ways).await {
+                // It ends a moment before the cluster counts as off, and that is no error.
+                tokio::time::sleep(AGAIN).await;
                 log!("the services of Kubernetes: {error}");
             }
+        };
+        tokio::select! {
+            () = follow => {}
+            () = off => {}
         }
     }
 }
