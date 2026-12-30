@@ -5,7 +5,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -40,12 +39,12 @@ impl<T> Get for T where
 }
 
 /// Room that a new one needs beside its installer: its system, and some to begin with.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 const ROOM: u64 = 8 << 30;
 
-/// What brings hideOS's installer to this Mac, if there is one for it. `data` is a folder on
+/// What brings hideOS's installer to this computer, if there is one for it. `data` is a folder on
 /// the disk that it goes to.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub fn installer(data: &Path) -> Option<impl Get> {
     use hidecore_client::migrate::free_space;
     use hidecore_update::image;
@@ -61,7 +60,7 @@ pub fn installer(data: &Path) -> Option<impl Get> {
             let needs = found.image.size.saturating_add(ROOM);
             if let Some(free) = free_space(&data).filter(|free| *free < needs) {
                 return Err(io::Error::other(format!(
-                    "it needs {} GB of free space on this Mac, which has {}",
+                    "it needs {} GB of free space on this computer, which has {}",
                     needs.div_ceil(1 << 30),
                     free >> 30
                 )));
@@ -80,10 +79,10 @@ pub fn installer(data: &Path) -> Option<impl Get> {
 }
 
 /// What brings a system's installer to a file.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 type Installer = fn(&Path, &AtomicBool, &mut dyn FnMut(u64, u64)) -> io::Result<()>;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub fn installer(_data: &Path) -> Option<Installer> {
     None
 }
@@ -99,7 +98,7 @@ pub struct Computers {
 }
 
 impl Computers {
-    /// Those there are, on a Mac that can have any.
+    /// Those there are.
     pub async fn find(paths: Paths) -> Arc<Self> {
         let home = paths.expand("~");
         Self::with(paths, Box::new(move |name| launch(&home, name))).await
@@ -323,9 +322,11 @@ impl Computers {
                 return Err(io::Error::other(why));
             }
             if begun.elapsed() > APPEARS {
-                return Err(io::Error::other(
-                    "it does not start. macOS may be waiting for an answer on the screen",
-                ));
+                return Err(io::Error::other(if cfg!(target_os = "macos") {
+                    "it does not start. macOS may be waiting for an answer on the screen"
+                } else {
+                    "it does not start"
+                }));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -479,9 +480,28 @@ pub fn program_of(app: &str, program: &str) -> io::Result<PathBuf> {
     Ok(inside.canonicalize().unwrap_or_else(|_| here.join(program)))
 }
 
+/// Starts the program, which the daemon's own service must not take along when it ends.
+#[cfg(target_os = "linux")]
+fn launch(home: &Path, name: &str) -> io::Result<()> {
+    use hidecore_core::service::Manager;
+
+    let program = program_of("hideCore Computer", "hidecore-computer")?;
+    let args = [name.as_ref(), "--home".as_ref(), home.as_os_str()];
+    let unit = format!("hidecore-computer-{name}");
+    Manager::current().start_beside(&unit, &program, &args, LEAVES)
+}
+
+/// How long a computer may take to turn off when the session ends: as long as its program
+/// waits, and a little more.
+#[cfg(target_os = "linux")]
+const LEAVES: Duration = Duration::from_secs(100);
+
 /// Starts the program, an app of its own inside of hideCore's. Not through `open`: macOS would
 /// then take it for another app than hideCore, and ask the user again for each folder.
+#[cfg(not(target_os = "linux"))]
 fn launch(home: &Path, name: &str) -> io::Result<()> {
+    use std::process::{Command, Stdio};
+
     let mut command = Command::new(program_of("hideCore Computer", "hidecore-computer")?);
     command.arg(name).arg("--home").arg(home);
     // launchd ends what is in the daemon's own group together with it.

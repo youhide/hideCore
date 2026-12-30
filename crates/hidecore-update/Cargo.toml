@@ -23,8 +23,6 @@ ureq.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
 zstd.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

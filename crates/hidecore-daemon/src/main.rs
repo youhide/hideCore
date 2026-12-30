@@ -155,7 +155,7 @@ mod run {
         if config.certificates.from_computer {
             let _ = engine.trust.set(trust::look(paths.expand("~")));
         }
-        if cfg!(target_os = "macos") {
+        if cfg!(unix) {
             let _ = engine.computers.set(Computers::find(paths.clone()).await);
         }
         let commands = Commands::load(paths.data_dir.join("commands.json"));

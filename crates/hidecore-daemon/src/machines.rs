@@ -273,10 +273,13 @@ pub async fn make_computer<B: Backend>(
     let is_machine = (engine.machines().borrow().iter()).any(|one| one.name == new.name);
     let begun = match engine.computers.get() {
         _ if is_machine => Err(format!("a machine called {} exists already", new.name)),
-        None => Err("whole computers are only on a Mac".to_owned()),
+        None => Err("whole computers are not there on Windows yet".to_owned()),
         Some(computers) => match computers::installer(&host.data) {
             Some(get) => Ok((computers.clone(), get)),
-            None => Err(format!("there is no {} for this Mac yet", new.kept.title())),
+            None => Err(format!(
+                "there is no {} for this computer yet",
+                new.kept.title()
+            )),
         },
     };
     let (computers, get) = match begun {

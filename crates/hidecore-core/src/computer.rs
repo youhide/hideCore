@@ -41,11 +41,13 @@ const HIDEOS: &str = "https://youhide.github.io/hideOS/installer/edge/workstatio
 /// The address that says which installer there is, if this computer can have hideOS. Another
 /// one can be named in `HIDECORE_HIDEOS`, to try an image.
 pub fn feed() -> Option<String> {
-    if !cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+    // There is an image for this processor alone. A Mac with Apple silicon can run none of it.
+    if !cfg!(all(unix, target_arch = "x86_64")) {
         return None;
     }
     let named = std::env::var("HIDECORE_HIDEOS").ok();
-    named.or_else(|| Some(HIDEOS.to_owned()))
+    // On Linux it has no window yet (ADR 0050).
+    named.or_else(|| cfg!(target_os = "macos").then(|| HIDEOS.to_owned()))
 }
 
 /// One to make.

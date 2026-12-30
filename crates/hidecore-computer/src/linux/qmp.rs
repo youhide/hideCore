@@ -34,23 +34,27 @@ struct Asks {
 
 impl Qmp {
     /// `stream` is the other end of QEMU's monitor. `tell` hears of its events, on a thread of
-    /// its own, until QEMU is gone.
-    pub fn new(stream: UnixStream, tell: impl Fn(Event) + Send + 'static) -> io::Result<Self> {
+    /// its own, and last of `None`: QEMU says nothing more.
+    pub fn new(
+        stream: UnixStream,
+        tell: impl Fn(Option<Event>) + Send + 'static,
+    ) -> io::Result<Self> {
         let (say, answers) = mpsc::channel();
         let lines = BufReader::new(stream.try_clone()?);
         std::thread::spawn(move || {
             for line in lines.lines() {
                 let Some(told) = line.ok().and_then(|line| read(&line)) else {
-                    return;
+                    break;
                 };
                 match told {
-                    Told::Event(event) => tell(event),
+                    Told::Event(event) => tell(Some(event)),
                     Told::Answer(answer) => {
                         let _ = say.send(answer);
                     }
                     Told::Other => {}
                 }
             }
+            tell(None);
         });
         let asks = Arc::new(Mutex::new(Asks { stream, answers }));
         let this = Self { asks };
@@ -131,13 +135,17 @@ mod tests {
             .unwrap();
         });
         let (tell, told) = mpsc::channel();
-        let qmp = Qmp::new(ours, move |event| tell.send(event.name).unwrap()).unwrap();
+        let qmp = Qmp::new(ours, move |event| {
+            tell.send(event.map(|event| event.name)).unwrap()
+        })
+        .unwrap();
         assert_eq!(qmp.ask("one", json!({"a": 1})).unwrap(), json!({"b": 2}));
-        assert_eq!(told.recv().unwrap(), "RESET");
-        assert_eq!(told.recv().unwrap(), "POWERDOWN");
+        assert_eq!(told.recv().unwrap().unwrap(), "RESET");
+        assert_eq!(told.recv().unwrap().unwrap(), "POWERDOWN");
         let error = qmp.ask("two", Value::Null).unwrap_err();
         assert_eq!(error.to_string(), "no such");
         qemu.join().unwrap();
+        assert_eq!(told.recv().unwrap(), None);
         assert!(qmp.ask("three", Value::Null).is_err());
     }
 }

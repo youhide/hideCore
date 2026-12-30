@@ -101,7 +101,8 @@ enum Message {
     Cut,
     /// The session of the user ends, and this program with it.
     Leave,
-    Told(qmp::Event),
+    /// `None`: QEMU says nothing more.
+    Told(Option<qmp::Event>),
     /// So long after the power button was pressed for that time.
     Late(u32),
     /// There may be room on the disk again.
@@ -186,14 +187,16 @@ impl<F: Fn(Event)> Machine<F> {
                 }
             }
             Message::Late(_) => {}
-            Message::Told(event) => self.told(&event),
+            Message::Told(Some(event)) => self.told(&event),
             Message::Retry => {
                 let _ = self.qmp.ask("cont", Value::Null);
             }
             Message::Kill => {
                 let _ = rustix::process::kill_process(self.process, Signal::KILL);
             }
-            Message::Gone(_) => unreachable!("the end is heard of by who waits for it"),
+            Message::Told(None) | Message::Gone(_) => {
+                unreachable!("the end is heard of by who waits for it")
+            }
         }
     }
 
@@ -280,13 +283,16 @@ pub fn run(computer: &Computer, on: impl Fn(Event) + 'static) -> Result<(), Stri
         on,
     };
     (machine.on)(Event::Started);
+    // Two threads tell of its end, and the last that it said is why.
+    let (mut is_silent, mut gone) = (false, None);
     for message in messages {
-        let status = match message {
-            Message::Gone(status) => status,
-            other => {
-                machine.hear(other);
-                continue;
-            }
+        match message {
+            Message::Told(None) => is_silent = true,
+            Message::Gone(status) => gone = Some(status),
+            other => machine.hear(other),
+        }
+        let Some(status) = gone.take_if(|_| is_silent) else {
+            continue;
         };
         let how = machine.ended.take();
         let how = how.unwrap_or_else(|| Err(why(&complaints, status.ok())));

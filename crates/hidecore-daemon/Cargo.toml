@@ -35,6 +35,7 @@ tokio-rustls.workspace = true
 x509-parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+hidecore-update.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "stdio", "termios"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -45,7 +46,6 @@ wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-hidecore-update.workspace = true
 nix = { workspace = true, features = ["net"] }
 serialport = { workspace = true, features = ["usbportinfo-interface"] }
 

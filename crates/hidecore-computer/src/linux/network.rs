@@ -66,3 +66,162 @@ fn program() -> PathBuf {
     ours.filter(|file| file.is_file())
         .unwrap_or_else(|| "passt".into())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    use super::*;
+
+    const OURS: [u8; 6] = [0x52, 0x54, 0, 1, 2, 3];
+    /// What the system inside asks from: any address that nobody has.
+    const FROM: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
+    const EVERYBODY: [u8; 6] = [0xff; 6];
+    const SYN: u8 = 2;
+    const RST: u8 = 4;
+    const ACK: u8 = 16;
+
+    /// In the place of QEMU and of the system inside.
+    struct Inside {
+        stream: UnixStream,
+        port: u16,
+    }
+
+    impl Inside {
+        fn send(&mut self, to: [u8; 6], kind: u16, data: &[u8]) {
+            let mut frame = [&to[..], &OURS, &kind.to_be_bytes(), data].concat();
+            frame.resize(frame.len().max(60), 0);
+            let length = u32::try_from(frame.len()).unwrap().to_be_bytes();
+            self.stream.write_all(&length).unwrap();
+            self.stream.write_all(&frame).unwrap();
+        }
+
+        /// The next frame, or `None` once nothing comes for a while.
+        fn next(&mut self) -> Option<Vec<u8>> {
+            let mut length = [0; 4];
+            match self.stream.read_exact(&mut length) {
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return None,
+                read => read.unwrap(),
+            }
+            let mut frame = vec![0; u32::from_be_bytes(length) as usize];
+            self.stream.read_exact(&mut frame).unwrap();
+            Some(frame)
+        }
+
+        /// The network card that answers for `address`.
+        fn card(&mut self, address: Ipv4Addr) -> Option<[u8; 6]> {
+            let question = [
+                &[0, 1, 8, 0, 6, 4, 0, 1][..],
+                &OURS,
+                &FROM.octets(),
+                &[0; 6],
+                &address.octets(),
+            ];
+            self.send(EVERYBODY, 0x0806, &question.concat());
+            loop {
+                let frame = self.next()?;
+                if frame[12..14] == [8, 6] && frame[28..32] == address.octets() {
+                    return frame[22..28].try_into().ok();
+                }
+            }
+        }
+
+        /// Whether a connection is accepted at `to`.
+        fn connects(&mut self, card: [u8; 6], to: SocketAddrV4) -> bool {
+            self.port += 1;
+            let (from, port) = (FROM.octets(), self.port.to_be_bytes());
+            let mut segment = [&port[..], &to.port().to_be_bytes(), &[0, 0, 0, 1]].concat();
+            segment.extend([0, 0, 0, 0, 5 << 4, SYN, 0x40, 0, 0, 0, 0, 0]);
+            let to_ip = to.ip().octets();
+            let sum = sum(&[&from, &to_ip, &[0, 6, 0, 20], &segment]);
+            segment[16..18].copy_from_slice(&sum);
+            let mut packet = vec![0x45, 0, 0, 40, 0, 0, 0x40, 0, 64, 6, 0, 0];
+            packet.extend([from, to_ip].concat());
+            let sum = self::sum(&[&packet]);
+            packet[10..12].copy_from_slice(&sum);
+            packet.extend(segment);
+            self.send(card, 0x0800, &packet);
+            loop {
+                let Some(frame) = self.next() else {
+                    return false;
+                };
+                let is_ours = frame[12..14] == [8, 0]
+                    && frame[23] == 6
+                    && frame[36..38] == port
+                    && frame[34..36] == to.port().to_be_bytes();
+                if is_ours && frame[47] & RST != 0 {
+                    return false;
+                }
+                if is_ours && frame[47] & (SYN | ACK) == SYN | ACK {
+                    return true;
+                }
+            }
+        }
+    }
+
+    /// The Internet's checksum.
+    fn sum(parts: &[&[u8]]) -> [u8; 2] {
+        let all = parts.concat();
+        let words = all.chunks(2).map(|two| {
+            let second = two.get(1).copied().unwrap_or(0);
+            u32::from(u16::from_be_bytes([two[0], second]))
+        });
+        let mut sum: u32 = words.sum();
+        while sum > 0xffff {
+            sum = (sum & 0xffff) + (sum >> 16);
+        }
+        (!u16::try_from(sum).unwrap()).to_be_bytes()
+    }
+
+    /// This computer's address where it leaves for others.
+    fn own_address() -> Ipv4Addr {
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        // It says nothing: that only picks the way.
+        socket.connect("192.0.2.200:9").unwrap();
+        match socket.local_addr().unwrap().ip() {
+            std::net::IpAddr::V4(address) => address,
+            std::net::IpAddr::V6(_) => unreachable!("asked for IPv4"),
+        }
+    }
+
+    /// What listens on 127.0.0.1 relies on that nobody but this computer's programs comes.
+    #[test]
+    #[ignore = "needs passt"]
+    fn what_listens_on_this_computer_alone_is_not_reached() {
+        let home = tempfile::tempdir().unwrap();
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        ours.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        start(theirs.into(), &home.path().join("log")).unwrap();
+        let mut inside = Inside {
+            stream: ours,
+            port: 40_000,
+        };
+        let alone = TcpListener::bind("127.0.0.1:0").unwrap();
+        let all = TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = |listener: &TcpListener| listener.local_addr().unwrap().port();
+        let (alone, all) = (port(&alone), port(&all));
+
+        let own = own_address();
+        let [a, b, c, _] = own.octets();
+        // It answers for all others, but not for this one, which it gives to the system inside.
+        let gateway = Ipv4Addr::new(a, b, c, 1);
+        let card = inside.card(gateway).expect("an answer");
+        // As from any other computer: that shows that this test would see it.
+        assert!(inside.connects(card, SocketAddrV4::new(own, all)));
+        for address in [
+            own,
+            gateway,
+            Ipv4Addr::new(a, b, c, 2),
+            Ipv4Addr::new(10, 0, 2, 2),
+            Ipv4Addr::new(169, 254, 1, 1),
+            NAMES.parse().unwrap(),
+            Ipv4Addr::LOCALHOST,
+        ] {
+            let reached = inside.connects(card, SocketAddrV4::new(address, alone));
+            assert!(!reached, "by {address}");
+        }
+    }
+}

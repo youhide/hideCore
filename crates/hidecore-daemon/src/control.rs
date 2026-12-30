@@ -220,7 +220,7 @@ async fn session<B: Backend>(
 }
 
 fn computers<B: Backend>(engine: &Engine<B>) -> io::Result<&Arc<Computers>> {
-    let none = || io::Error::other("whole computers are only on a Mac");
+    let none = || io::Error::other("whole computers are not there on Windows yet");
     engine.computers.get().ok_or_else(none)
 }
 
