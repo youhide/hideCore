@@ -201,6 +201,8 @@ pub struct Snapshot {
     /// The Linux machines, by name. The daemon knows them also while the VM is
     /// stopped.
     pub machines: Arc<Vec<Machine>>,
+    /// Why some of them may be missing.
+    pub machines_trouble: Option<String>,
     /// The whole computers, by name: machines that have a screen (ADR 0042).
     pub computers: Arc<Vec<Computer>>,
     /// The port of the names under `hidecore.localhost`, when there are any.
@@ -1097,6 +1099,7 @@ impl Shared {
                             || snapshot.https != status.https
                             || snapshot.lost_ports != status.lost_ports
                             || snapshot.no_windows != status.no_windows
+                            || snapshot.machines_trouble != status.machines_trouble
                             || snapshot.room != status.room
                             || snapshot.config != status.config
                             || snapshot.compacting != status.compacting
@@ -1111,6 +1114,7 @@ impl Shared {
                         snapshot.https = status.https;
                         snapshot.lost_ports = status.lost_ports;
                         snapshot.no_windows = status.no_windows;
+                        snapshot.machines_trouble = status.machines_trouble;
                         snapshot.room = status.room;
                         snapshot.config = status.config;
                         snapshot.compacting = status.compacting;

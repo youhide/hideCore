@@ -204,6 +204,11 @@ pub trait Kind: Sized + 'static {
         None
     }
 
+    /// Why some of them may be missing, if something is wrong.
+    fn missing(_: &Snapshot) -> Option<String> {
+        None
+    }
+
     /// The items `filter` finds, in order.
     fn find(
         snapshot: &Snapshot,
@@ -923,6 +928,10 @@ impl<K: Kind> Render for List<K> {
                 )
             }))
             .children(lost)
+            .children(
+                K::missing(self.store.read(cx).snapshot())
+                    .map(|missing| problem_bar(missing.into(), colors)),
+            )
             .child(div().flex_1().min_h_0().child(content))
             .children(self.menu.as_ref().map(|menu| menu.view.clone()))
     }

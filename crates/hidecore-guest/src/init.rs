@@ -21,6 +21,8 @@ use rustix::mount::{
 };
 use rustix::process::{chroot, pivot_root};
 
+use crate::machine::disk;
+
 /// The agent's own path in the base image.
 pub const AGENT: &str = "/sbin/hidecore-guest";
 
@@ -227,6 +229,10 @@ pub fn system() -> io::Result<System> {
             false
         }
     };
+    // Whether it was ever formatted is written down on the other one.
+    if let Some(device) = config.machines_disk.as_deref().filter(|_| data) {
+        disk::attach(device);
+    }
 
     // Under HOST, not at their own paths: the host's `/tmp` is not the
     // guest system's. Environments bind them where the host has them.
@@ -312,7 +318,7 @@ fn mount_data(device: &str) -> io::Result<bool> {
 /// Grows the mounted file system to the size of its disk, which the user may
 /// have raised. Returns whether it grew.
 fn fill_disk(device: &str) -> io::Result<bool> {
-    let disk = fs::File::open(device)?.seek(io::SeekFrom::End(0))?;
+    let disk = size_of(device)?;
     let data = fs::File::open(DATA)?;
     let size = || rustix::fs::fstatfs(&data).map(|now| (now.f_bsize as u64, now.f_blocks));
     let (block, before) = size()?;
@@ -320,17 +326,29 @@ fn fill_disk(device: &str) -> io::Result<bool> {
     Ok(size()?.1 > before)
 }
 
-/// How often [`trim_data`] has work to do.
+/// How many bytes a disk has.
+pub fn size_of(device: &str) -> io::Result<u64> {
+    fs::File::open(device)?.seek(io::SeekFrom::End(0))
+}
+
+/// How often [`trim_disks`] has work to do.
 const TRIM_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Tells the Mac once a day which blocks of the data disk nothing uses, so that
-/// the image gives them back. Mounted with `discard`, ext4 says so whenever it
+/// Tells the Mac once a day which blocks of the disks nothing uses, so that
+/// the images give them back. Mounted with `discard`, a file system says so whenever it
 /// frees some, but forgets what it had yet to say when the VM powers off.
-pub fn trim_data() {
+pub fn trim_disks() {
     if boxed() {
         return;
     }
-    let last = Path::new(DATA).join(".trimmed");
+    trim(DATA);
+    if disk::is_mounted() {
+        trim(disk::DISK);
+    }
+}
+
+fn trim(mounted: &str) {
+    let last = Path::new(mounted).join(".trimmed");
     let recent = fs::metadata(&last)
         .and_then(|file| file.modified())
         // A clock that went back is no reason to wait.
@@ -340,20 +358,20 @@ pub fn trim_data() {
     }
     let begin = std::time::Instant::now();
     let trimmed = crate::reaper::reaper()
-        .output(std::process::Command::new("/sbin/fstrim").arg(DATA))
+        .output(std::process::Command::new("/sbin/fstrim").arg(mounted))
         .and_then(|(exit, _, stderr)| match exit.code {
             Some(0) => fs::write(&last, ""),
             _ => Err(io::Error::other(format!("{exit}: {}", stderr.trim()))),
         });
     match trimmed {
-        Ok(()) => log!("data disk trimmed in {} ms", begin.elapsed().as_millis()),
-        Err(error) => log!("trimming the data disk: {error}"),
+        Ok(()) => log!("{mounted} trimmed in {} ms", begin.elapsed().as_millis()),
+        Err(error) => log!("trimming {mounted}: {error}"),
     }
 }
 
 /// Whether a disk has never been written: its first MiB is zeros. Anything
 /// else, even a filesystem that will not mount, is never formatted.
-fn is_blank(device: &str) -> io::Result<bool> {
+pub fn is_blank(device: &str) -> io::Result<bool> {
     use std::io::Read;
     let mut start = vec![0; 1024 * 1024];
     fs::File::open(device)?.read_exact(&mut start)?;
@@ -373,7 +391,7 @@ pub fn delegate_controllers(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Brings the system down: syncs, stops writing to the data disk and powers
+/// Brings the system down: syncs, stops writing to the disks and powers
 /// off.
 pub fn power_off() -> ! {
     if boxed() {
@@ -384,7 +402,9 @@ pub fn power_off() -> ! {
         std::process::exit(0);
     }
     rustix::fs::sync();
-    let _ = rustix::mount::mount_remount(DATA, MountFlags::RDONLY, "");
+    for mounted in [DATA, disk::DISK] {
+        let _ = rustix::mount::mount_remount(mounted, MountFlags::RDONLY, "");
+    }
     let _ = rustix::system::reboot(rustix::system::RebootCommand::PowerOff);
     // The kernel does not come back from a power off.
     std::process::exit(0)

@@ -17,6 +17,7 @@ use jiff::ZonedDateTime;
 
 use crate::control::{Client, unexpected};
 use crate::live;
+use crate::show::Size;
 use crate::work::{Part, Worker};
 
 /// The machines there are. It does not start the VM.
@@ -228,6 +229,40 @@ pub const AS_IF_THE_POWER_HAD_GONE: &str = "It stands still while its files are 
 pub const HAS_TO_BE_OFF: &str = "It has to be off while its files are copied. It is shut down for \
                                  that and started again after: what runs in it now ends.";
 
+/// What is said while [`Status::machines_trouble`](hidecore_core::model::Status) is there.
+pub fn missing(trouble: &str) -> String {
+    format!("Some Linux machines may be missing: {trouble}.")
+}
+
+/// What it takes to copy a machine as it is now: its size, and the room there is for that.
+/// One that is to move to the machines' disk first goes there with all it has.
+pub fn as_it_is(measured: &Measured) -> (u64, u64) {
+    let Measured { size, room, moves } = *measured;
+    moves.map_or((size, room), |moves| (moves.size, moves.room))
+}
+
+/// The same for a second machine from a snapshot of `size` bytes, which goes to the machines' disk
+/// by itself.
+pub fn from_a_snapshot(measured: &Measured, size: u64) -> (u64, u64) {
+    (
+        size,
+        measured.moves.map_or(measured.room, |moves| moves.room),
+    )
+}
+
+/// What the copy of a machine as it is now takes, for the user.
+pub fn takes(measured: &Measured) -> String {
+    let (size, room) = as_it_is(measured);
+    let (size, room) = (Size(size), Size(room));
+    if measured.moves.is_some() {
+        return format!(
+            "This once, all its files move to the disk for machines first: {size}, and there is \
+             {room} for them. From then on a snapshot takes a moment."
+        );
+    }
+    format!("A copy of its files takes {size}. The disk has {room} for it.")
+}
+
 /// What two machines have in common after a copy.
 pub const THE_SAME_IN_BOTH: &str = "It has a name, an address, a machine ID and SSH host keys of \
                                     its own. What hideCore cannot know is the same in both: your \
@@ -323,6 +358,8 @@ pub fn begin(mut client: Client, session: Session) -> io::Result<(Socket, Vec<u8
 mod tests {
     use std::sync::Arc;
 
+    use hidecore_core::machine::Move;
+
     use super::*;
 
     #[test]
@@ -341,6 +378,32 @@ mod tests {
         assert!(arch.is_ok_and(|arch| arch.distro == "arch") || cfg!(target_arch = "aarch64"));
         assert!(made("Work", None).is_err());
         assert!(made("work", Some("beos")).is_err());
+    }
+
+    #[test]
+    fn a_machine_that_is_to_move_needs_room_for_all_of_it_on_the_other_disk() {
+        const GB: u64 = 1_000_000_000;
+        let mut measured = Measured {
+            size: 2 * GB,
+            room: 9 * GB,
+            moves: None,
+        };
+        assert_eq!(as_it_is(&measured), (2 * GB, 9 * GB));
+        assert_eq!(from_a_snapshot(&measured, GB), (GB, 9 * GB));
+        assert!(!takes(&measured).contains("move"));
+        // With its snapshots it is larger.
+        measured.moves = Some(Move {
+            size: 5 * GB,
+            room: 60 * GB,
+        });
+        assert_eq!(as_it_is(&measured), (5 * GB, 60 * GB));
+        // One made of a snapshot leaves the machine where it is.
+        assert_eq!(from_a_snapshot(&measured, GB), (GB, 60 * GB));
+        let said = takes(&measured);
+        assert!(
+            said.contains("This once") && said.contains("5.0 GB"),
+            "{said}"
+        );
     }
 
     #[test]

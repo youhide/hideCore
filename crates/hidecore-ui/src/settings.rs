@@ -670,8 +670,9 @@ impl Settings {
             rows.push(self.stepped(
                 (
                     "Disk",
-                    "How large the data disk may grow. It takes only the space it uses, and one \
-                     that is larger already stays as it is.",
+                    "How large the disk of Docker's data may grow, and that of Linux machines beside \
+                     it. Each takes only the space it uses, and one that is larger already stays \
+                     as it is.",
                 ),
                 (gib(vm.disk.0), vm.disk == default.disk),
                 (DISK.into_iter().map(|size| size * GIB), vm.disk.0),

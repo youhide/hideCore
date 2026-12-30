@@ -17,7 +17,8 @@ Linux there is no such disk, and the folder is on whatever the user has
 ### What was tried
 
 On a cloud VM and not on a Mac, so only the order counts. The method, the rest of the numbers
-and the scripts are in [the spike](../spikes/m6-snapshots.md).
+and the scripts are in [the spike](../spikes/m6-snapshots.md). What step 2 was tried with is in
+[one of its own](../spikes/m9-machines-disk.md).
 
 | | ext4, copied | XFS, each file cloned | Btrfs, a subvolume's snapshot |
 |---|---|---|---|
@@ -65,16 +66,23 @@ before they begin. The copy learns to leave holes as they are.
   makes the empty file and attaches it at every start, since a virtio disk cannot be added to a
   VM that runs. The agent formats it when the first machine is made: who has none pays for an
   empty file, and who has one 64 MiB (128 for a disk of 256 GB).
+- **The agent names every feature of the file system.** Alpine's `mkfs.xfs` turns on one by itself
+  that Linux 6.18 calls experimental, and its next version may have another.
+- Before it formats, it notes that on the data disk, and without that note only a blank disk is
+  formatted. So what was interrupted is done again, and a disk that merely cannot be read is let be.
 - It is found by a name of its own on the kernel's command line, as the data disk is, mounted at
   `/mnt/machines` with `noatime` and `discard`, trimmed once a day, and grown when the setting
-  grows. Like the data disk, it is never made smaller.
+  grows, by the kernel's own call and while mounted. Like the data disk, it is never made smaller.
 - **After a crash the kernel replays XFS's journal as it mounts.** There is no check before,
   as there is for ext4. If it does not mount, the agent runs no repair by itself, since that
-  can lose files: it starts Docker and the machines of the other disk, and says which disk is
-  broken.
+  can lose files: it starts Docker and the machines of the other disk. The app and
+  `hidecore status` say which disk is broken, why, and that machines may be missing. No machine
+  is made meanwhile: it could get the name of a missing one.
+- **On a full disk a machine that has a snapshot can fail to write into its own files,** since a
+  shared block needs room for a copy of its own. Going back and deleting a snapshot work there.
 - Two disks do not share their free space inside the VM. On the Mac both are sparse, so they
   share the Mac's. A disk is not full before the Mac is, unless one alone reaches `vm.disk`.
-- The base image gets `xfsprogs`: 1.2 MB, and two small libraries. Alpine 3.25 has 7.3.0, as
+- The base image gets `xfsprogs` and two small libraries: 1.5 MB. Alpine 3.25 has 7.3.0, as
   LGPL-2.1-or-later, and it goes through the check of
   [ADR 0025](0025-licenses-are-read-from-what-is-packaged.md) like the rest.
 
@@ -84,13 +92,16 @@ before they begin. The copy learns to leave holes as they are.
   machine until the user takes its first snapshot or makes a second one of it. New machines
   are on the new disk from the start.
 - **A machine moves alone:** it is shut down, copied in full to a folder with a dot before its
-  name, flushed, renamed, and only then deleted on the data disk. The Mac needs room for that
+  name, with its snapshots, and flushed. Then the old folder gets a name that no machine has, the new
+  one gets the machine's, and only then the old one is deleted. The Mac needs room for that
   one machine twice while it lasts, which is checked before.
-- **An interruption leaves the old one whole.** Folders with a dot are removed at the next
-  start, as they are today. If a machine is on both disks, the copy was complete: the one on the
-  new disk counts, and the other is deleted.
+- **An interruption leaves one of them whole.** At the next start the machine is on the new disk, and
+  the old folder is deleted, or it is not, and the old one gets its name back. There is never a
+  machine on both. While the new disk does not mount nobody can tell, and the old one stays aside.
+- A copy made of an older snapshot goes to the new disk by itself, and the machine stays where it is.
+  So it does when it goes back.
 - **An older hideCore does not know the new disk.** It would show no machines and let the user
-  make others of the same names. So with the first machine on that disk the data's format goes
+  make others of the same names. So before the first machine is on that disk, and before the disk is formatted, the data's format goes
   up ([ADR 0022](0022-the-app-replaces-itself-whole.md)), and an older one says "update
   hideCore". Snapshots in full on the data disk change nothing for it: they are in the
   machine's folder, where it does not look, and go when it deletes the machine.
@@ -189,12 +200,44 @@ hidecore machine forget ubuntu before-upgrade
 3. **Volumes, by the same copy:** a snapshot of a volume and back, with the containers that use
    it paused for a clone and stopped for a copy in full. On the Mac volumes are still on ext4,
    so it is a copy. A database of 1 GB is where a machine of that size is in the table: seconds.
-4. **Volumes on a disk that clones,** only if step 3 proves too slow for somebody. Docker wants
-   all its volumes in one folder, so they would move together, with room for all of them.
+4. **Volumes on a disk that clones:** proposed below, and not built.
 
 Step 1 is worth a release alone. Step 2 is what makes the promise true on a Mac, and has to be
 measured there before its release: the time of a clone, `pgbench` on both disks, and what a
 second disk adds to the start.
+
+### Proposed: volumes on that disk too, later
+
+Volumes are on ext4 on a Mac. From [the spike](../spikes/m9-machines-disk.md), on a cloud VM and with the
+files in memory:
+
+| | ext4, as it is | XFS |
+|---|---|---|
+| Containers stand still, a database of 2.4 GB | 0.8 s | 0.03 s |
+| One of 4.3 GB | 1.4–1.5 s | 0.03 s |
+| 158 MB in 40,000 small files | 0.5–0.6 s | 1.0 s |
+| Space that a snapshot takes | all of it again | next to none |
+| `pgbench` after a snapshot, transactions a second | 6,160–6,707 | 3,701–5,445 for the 50 s tried |
+
+On the Intel Mac a volume of 1.4 GB took 5.5 s, 4 of them with its container still: a VM with less memory
+has to read the files again.
+
+**It is worth it for large databases, and for the space. It is not worth it yet.** So:
+
+- **After step 2 has been in a release** and nobody lost a machine by it. A volume is where people keep
+  what they cannot make again, and today a fault of the new disk costs nobody a database.
+- **New installations have their volumes there from the start.** The disk is then formatted for
+  everybody, with the first volume, and takes its 64 MiB.
+- **Who has volumes keeps them on ext4 until they ask.** A button beside a volume's snapshots says what
+  it takes: all containers stop once, all volumes are copied, with room for all of them twice, at about 1 s
+  for each GB on the cloud VM. It has to be all of them: Docker refuses to delete a volume whose folder is
+  mounted from elsewhere, or is a link.
+- **The data's format goes up once more,** for everybody who has a volume there.
+- What gets worse, and has to be said: a database writes at two thirds of its speed for a while after a
+  snapshot, on a full disk it can fail to write into its own files, and one volume that fills the disk stops the
+  machines too.
+
+Images and containers' own layers stay on ext4: nothing of ours clones them.
 
 ## What it needs of the shared files
 
@@ -223,7 +266,7 @@ daemon says that with each job.
 - With step 2, in the boot configuration: `machines_disk: Option<String>`, a device as
   `data_disk` is, `/dev/vdc` when it is there.
 
-**`hidecore-core/src/data.rs`:** `FORMAT` 3, with step 2, marked when the first machine is on
+**`hidecore-core/src/data.rs`:** `FORMAT` 3, with step 2, marked before the first machine is on
 the new disk. A Mac goes from 1 to 3.
 
 **`hidecore-core/src/config.rs`:** nothing. `vm.disk` holds for each of the two disks, and its
@@ -292,5 +335,10 @@ text in Settings says so.
   its own name and machine ID. Without room all was refused before the machine stopped. The client
   given up and the daemon killed while files were copied, and killed at five moments of a way back: the
   machine was whole each time, and nothing of the unfinished copy stayed on the disk.
-- Not tried: arm64, XFS after a crash or on a full disk. The conversion in place was left out on
-  purpose: it could not have changed the decision.
+- **When the power goes** XFS lost no more than ext4, in 1,800 cuts each of the VM and of macOS: every file that
+  was flushed was there, every snapshot whole. In 900 where the drive also loses what it had confirmed, both
+  lose files, and XFS did not mount in 4: ext4 always did.
+- **The move** was tried in hideCore's guest in QEMU, on x86_64, with a real machine and with the power going
+  while the files were copied and right after. The machine was there once each time, and whole.
+- Not tried: a Mac with the second disk, and arm64. The conversion in place was left out on purpose: it could
+  not have changed the decision.

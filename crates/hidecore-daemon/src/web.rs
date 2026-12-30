@@ -794,6 +794,7 @@ pub(crate) mod tests {
                 mounts: Vec::new(),
                 sites: self.sites.lock().unwrap().clone(),
                 machines: self.machines.lock().unwrap().clone(),
+                trouble: None,
                 kubernetes: Default::default(),
                 windows: Default::default(),
             };

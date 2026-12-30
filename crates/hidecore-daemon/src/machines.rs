@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hidecore_core::computer::NewComputer;
+use hidecore_core::data;
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage, STREAM_PORT, StreamTarget};
 use hidecore_core::machine::{
     Choices, Machine, MachineJob, Measured, NewMachine, Progress, Session, Share,
@@ -43,6 +44,8 @@ pub struct ForMachines {
     pub data: PathBuf,
     /// The folder that the engine's disk is in.
     pub disk: PathBuf,
+    /// Machines have a disk of their own in the VM (ADR 0037, 2).
+    pub own_disk: bool,
 }
 
 impl ForMachines {
@@ -52,6 +55,15 @@ impl ForMachines {
             Some(folders) => folders.there(path),
             None => path.to_owned(),
         }
+    }
+
+    /// A machine may come to be on the machines' own disk, which an older hideCore does not know:
+    /// from here on it leaves the data alone. Written down before the guest formats that disk.
+    fn mark_data(&self) -> io::Result<()> {
+        if self.own_disk {
+            data::not_before(data::MACHINES_DISK, &self.data)?;
+        }
+        Ok(())
     }
 
     /// What was chosen for a machine, as the engine takes it.
@@ -246,10 +258,15 @@ pub async fn measure<B: Backend>(
     host: &ForMachines,
 ) -> io::Result<Measured> {
     match question(engine, HostMessage::MeasureMachine { name }).await? {
-        AgentMessage::Measured(Measured { size, room }) => Ok(Measured {
-            size,
-            room: os::room(&host.disk).map_or(room, |here| here.min(room)),
-        }),
+        AgentMessage::Measured(mut measured) => {
+            if let Some(here) = os::room(&host.disk) {
+                measured.room = measured.room.min(here);
+                if let Some(moves) = &mut measured.moves {
+                    moves.room = moves.room.min(here);
+                }
+            }
+            Ok(measured)
+        }
         other => Err(io::Error::other(format!("unexpected {other:?}"))),
     }
 }
@@ -263,7 +280,8 @@ pub async fn make<B: Backend>(
     host: &ForMachines,
 ) -> io::Result<()> {
     machine.choices = host.choices(machine.choices);
-    if let Err(error) = engine.may_choose(&machine.name, &machine.choices) {
+    let may = engine.may_choose(&machine.name, &machine.choices);
+    if let Err(error) = may.and_then(|()| host.mark_data()) {
         let message = error.to_string();
         return send(&mut client, &ServerMessage::Error { message }).await;
     }
@@ -326,7 +344,7 @@ pub async fn make_computer<B: Backend>(
 
 /// Does something that takes a while with a machine that is there, as [`make`] does.
 pub async fn work<B: Backend>(
-    client: Stream,
+    mut client: Stream,
     engine: &Arc<Engine<B>>,
     job: MachineJob,
     host: &ForMachines,
@@ -335,6 +353,13 @@ pub async fn work<B: Backend>(
         MachineJob::Copy { to, .. } => Some(to.clone()),
         _ => None,
     };
+    // A machine that goes back stays where it is.
+    if !matches!(job, MachineJob::Back { .. })
+        && let Err(error) = host.mark_data()
+    {
+        let message = error.to_string();
+        return send(&mut client, &ServerMessage::Error { message }).await;
+    }
     let room = os::room(&host.disk);
     follow(client, engine, StreamTarget::MachineJob { job, room }, new).await
 }
@@ -532,6 +557,24 @@ mod tests {
             snapshots: Vec::new(),
             clones: false,
         }
+    }
+
+    #[test]
+    fn data_with_a_disk_for_machines_is_not_for_an_older_hidecore() {
+        let data = tempfile::tempdir().unwrap();
+        let mut machines = ForMachines {
+            data: data.path().to_owned(),
+            ..Default::default()
+        };
+        let mark = data.path().join("data.json");
+        machines.mark_data().unwrap();
+        assert!(!mark.exists());
+        machines.own_disk = true;
+        machines.mark_data().unwrap();
+        let mark = std::fs::read_to_string(mark).unwrap();
+        assert!(mark.contains("\"format\":3,"), "{mark}");
+        // This one opens it.
+        data::check(data.path()).unwrap();
     }
 
     #[test]

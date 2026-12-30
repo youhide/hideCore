@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       bc bison build-essential bzip2 ca-certificates clang cpio curl e2fsprogs erofs-utils \
       flex gcc-aarch64-linux-gnu gzip libelf-dev libexpat1-dev libssl-dev libxkbcommon-dev lld llvm \
       lz4 meson ninja-build pkgconf python3 xz-utils \
-      qemu-system-arm qemu-system-x86 \
+      qemu-system-arm qemu-system-x86 xfsprogs \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=alpine /sbin/apk.static /usr/local/bin/apk.static
 COPY --from=alpine /usr/share/apk/keys /usr/share/apk/keys

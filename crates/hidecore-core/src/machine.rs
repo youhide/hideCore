@@ -334,6 +334,10 @@ pub const STARTING: &str = "Starting ";
 /// [`STARTING`]: the machine does not wait for it.
 pub const WRITING: &str = "Writing it to the disk";
 
+/// The step in which a machine goes to the machines' own disk, before anything else is done with it
+/// (ADR 0037, 2).
+pub const MOVING: &str = "Moving all its files to the machines' disk, this once";
+
 /// What takes a while with a machine that is there (ADR 0037). Answered with
 /// [`Progress`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,6 +374,19 @@ pub struct Measured {
     /// What its files take, in bytes.
     pub size: u64,
     /// What may be taken of the disk, so that some of it stays free.
+    pub room: u64,
+    /// The machine is on a disk where a copy needs its room, and there is one for machines where
+    /// it does not (ADR 0037, 2): what it takes to move there.
+    #[serde(default)]
+    pub moves: Option<Move>,
+}
+
+/// What it takes to move a machine to the disk where files share their blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Move {
+    /// All of the machine with its snapshots, in bytes.
+    pub size: u64,
+    /// What may be taken of that disk.
     pub room: u64,
 }
 

@@ -421,7 +421,7 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       there: snapshot, back, copy and forget, for machines, in the command line and the app. Tried
       in QEMU on Debian 13 (ext4, copies) and Fedora 45 (Btrfs, clones), and on an Intel Mac (ext4,
       copies), also when it is given up or killed in the middle. The Mac's disk that clones is
-      next. Volumes have the same, and their containers stand still or stop for it
+      there too: tried in QEMU, with power cuts, and not on a Mac yet. Volumes have the same, and their containers stand still or stop for it
       ([ADR 0051](adr/0051-a-volume-s-snapshot-is-taken-while-its-containers-stand-still.md)): tried
       on Debian 13 with PostgreSQL, in the command line and the app, also killed at every step, and
       in the command line on an Intel Mac, where the app's pages were only looked at.*

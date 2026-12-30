@@ -58,6 +58,9 @@ pub struct Status {
     /// The Linux machines, as the guest last said.
     #[serde(default)]
     pub machines: Vec<Machine>,
+    /// Why some of them may be missing, for the user (ADR 0037, 2).
+    #[serde(default)]
+    pub machines_trouble: Option<String>,
     /// The whole computers, on macOS (ADR 0042).
     #[serde(default)]
     pub computers: Vec<crate::computer::Computer>,

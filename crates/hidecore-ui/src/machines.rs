@@ -171,6 +171,11 @@ impl Kind for Machines {
     const SHELL: bool = true;
     const HINT: &'static str = "Each is a Linux system of its own, with your files.";
 
+    fn missing(snapshot: &Snapshot) -> Option<String> {
+        let trouble = snapshot.machines_trouble.as_ref()?;
+        Some(machines::missing(trouble))
+    }
+
     fn find(
         snapshot: &Snapshot,
         filter: &str,

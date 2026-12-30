@@ -292,6 +292,9 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     if let Some(few) = open_files::too_few(status.most_files) {
         println!("{few}");
     }
+    if let Some(trouble) = &status.machines_trouble {
+        println!("{}", hidecore_client::machines::missing(trouble));
+    }
     // Without a desktop there is nothing that the user could do.
     if let Some(why) = &status.no_windows
         && *why != NoWindows::NoDesktop

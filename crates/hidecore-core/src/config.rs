@@ -107,8 +107,8 @@ pub struct VmConfig {
     /// memory goes back to the host. `None`: decided from the host's memory.
     #[serde(deserialize_with = "optional_size")]
     pub memory: Option<ByteSize>,
-    /// The largest the data disk may grow. It is sparse: it takes only the
-    /// space it uses.
+    /// The largest that the data disk may grow, and the machines' disk beside it
+    /// (ADR 0037). They are sparse: each takes only the space it uses.
     pub disk: ByteSize,
     /// Run amd64 images through Rosetta where the host has it.
     pub rosetta: bool,

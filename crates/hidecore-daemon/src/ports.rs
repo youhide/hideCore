@@ -137,6 +137,7 @@ async fn follow<B: Backend>(
                 sites,
                 folders,
                 machines: all,
+                trouble,
                 kubernetes,
                 windows,
             }) => {
@@ -150,6 +151,7 @@ async fn follow<B: Backend>(
                     let (engine, host) = (engine.clone(), host.clone());
                     tokio::spawn(start_kept(engine, machines.clone(), host));
                 }
+                engine.note_machines_trouble(trouble);
                 engine.note_containers(running, Mounts { mounted, folders });
                 engine.note_windows(Some(windows));
                 // While it stops, its containers do too: the last picture

@@ -327,6 +327,7 @@ mod tests {
                 compacting: false,
                 waits: None,
                 no_windows: None,
+                machines_trouble: None,
                 room: Default::default(),
                 config: None,
                 vm: None,

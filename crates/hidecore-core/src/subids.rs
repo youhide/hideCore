@@ -243,7 +243,7 @@ pub fn keep(etc: &Path, id: u32, folder: &Path) -> io::Result<Both> {
     // hideCore 0.1 does not read the note.
     let first = |both: Both| [both.users, both.groups].map(|given| given.containers.first);
     if of(etc, id, None).map(first).ok() != Some(first(both)) {
-        data::not_for_older(folder)?;
+        data::not_before(data::OWN_IDS, folder)?;
     }
     Ok(both)
 }

@@ -44,7 +44,7 @@ apk.static --quiet --root "$root" --arch "$alpine_arch" --initdb --no-cache --no
   --repository "$mirror/main" --repository "$mirror/community" \
   add alpine-baselayout busybox busybox-binsh ca-certificates-bundle e2fsprogs git iproute2-minimal \
   iptables musl \
-  openssh-client-default socat tar "$foreign"
+  openssh-client-default socat tar xfsprogs "$foreign"
 cp -r "/usr/share/apk/keys/$alpine_arch/." "$root/etc/apk/keys/"
 # busybox's applets, from the list its package ships.
 while read -r applet; do
@@ -90,7 +90,7 @@ install -m 755 "$CARGO_TARGET_DIR/$target/release/hidecore-compositor" \
 # The same binary is dockerd's runtime (ADR 0017).
 ln -s ../../../sbin/hidecore-guest "$root/usr/local/bin/hidecore-runtime"
 # Mount points the agent needs on a read-only root.
-mkdir -p "$root/mnt/data" "$root/sys/fs/cgroup"
+mkdir -p "$root/mnt/data" "$root/mnt/machines" "$root/sys/fs/cgroup"
 # What `docker info` and programs in the guest see as the system.
 rm -f "$root/etc/os-release" "$root/usr/lib/os-release"
 cat > "$root/usr/lib/os-release" <<EOF

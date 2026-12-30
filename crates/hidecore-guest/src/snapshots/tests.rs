@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use rustix::process::Signal;
 
 use super::*;
-use crate::copy::Devices;
 
 /// How many more steps the agent takes before it ends, in a process that is to end so.
 const STEPS: &str = "HIDECORE_TEST_STEPS";
@@ -69,6 +68,11 @@ fn files_of(what: &str, machines: &Path) -> PathBuf {
     } else {
         machines.join(THE_MACHINE).join(ROOT)
     }
+}
+
+/// Where machines are on their own disk, which here is the same one.
+fn other(machines: &Path) -> PathBuf {
+    machines.with_file_name("other")
 }
 
 /// The folder in which `what` is done, beside which a volume may be.
@@ -142,6 +146,34 @@ fn work(what: &str, machines: &Path) -> io::Result<()> {
             write(&beside.path().join("machine.json"), &"second")?;
             step();
             beside.become_machine(&machines.join("second"), &|| false)
+        }
+        "move" => {
+            let gone = Arc::default();
+            let mut asker = Asker {
+                tell: &mut |_| (),
+                gone: &gone,
+                room: None,
+            };
+            let stop = || {
+                step();
+                false
+            };
+            let aside = bring_over(&machine, &other(machines), 1, &mut asker, &stop)?;
+            step();
+            fs::remove_dir_all(aside)
+        }
+        "recover both" => {
+            let new = other(machines);
+            let left = [
+                recover(machines)?,
+                recover(&new)?,
+                moved(machines, Some(&new))?,
+            ];
+            for left in left.concat() {
+                step();
+                fs::remove_dir_all(left)?;
+            }
+            Ok(())
         }
         "recover" => {
             for left in recover(machines)? {
@@ -272,6 +304,55 @@ fn whatever_ends_the_agent_leaves_all_of_it_whole() {
             }
         }
     }
+}
+
+#[test]
+fn a_machine_that_moves_is_whole_on_one_disk_or_the_other() {
+    let mut ended_between = 0;
+    for steps in 0.. {
+        let mut over = false;
+        for more in 0.. {
+            let all = tempfile::tempdir().unwrap();
+            let old = all.path().join("machines");
+            fs::rename(machines().path(), &old).unwrap();
+            let new = other(&old);
+            fs::create_dir(&new).unwrap();
+            over = ends_after(steps, "move", &old);
+            let [was, is] = [&old, &new].map(|disk| disk.join(THE_MACHINE).exists());
+            // Never one that could be started and is not the one that counts.
+            assert!(!(was && is), "after {steps} steps");
+            if !was && !is {
+                ended_between += 1;
+                assert!(moved(&old, None).unwrap().is_empty());
+                assert!(recover(&old).unwrap().is_empty());
+            }
+            let recovered = ends_after(more, "recover both", &old);
+            assert!(ends_after(u32::MAX, "recover both", &old));
+
+            let names = |folder: &Path| {
+                let all = fs::read_dir(folder).unwrap();
+                all.map(|entry| entry.unwrap().file_name())
+                    .collect::<Vec<_>>()
+            };
+            let mut there = [names(&old), names(&new)].concat();
+            assert_eq!(there.pop().unwrap(), THE_MACHINE);
+            assert!(there.is_empty(), "once, and nothing else: {there:?}");
+            assert_eq!(new.join(THE_MACHINE).exists(), is);
+            let machine = if is { &new } else { &old }.join(THE_MACHINE);
+            assert_eq!(time_of(&machine.join(ROOT)), "now");
+            let taken = list(&machine);
+            assert_eq!((taken.len(), taken[0].owner), (1, Owner::Host));
+            assert_eq!(time_of(&folder(&machine, "then").join(ROOT)), "then");
+            if recovered {
+                break;
+            }
+        }
+        if over {
+            assert!(steps > 20, "{steps} steps");
+            break;
+        }
+    }
+    assert!(ended_between > 0);
 }
 
 #[test]

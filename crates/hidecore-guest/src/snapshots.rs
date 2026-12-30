@@ -21,7 +21,7 @@ use rustix::fs::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::copy::{self, Amount, How};
+use crate::copy::{self, Amount, Devices, How};
 use crate::ids::Owner;
 
 /// In a machine's folder and in a snapshot's: its files.
@@ -348,7 +348,8 @@ pub fn recover(machines: &Path) -> io::Result<Vec<PathBuf>> {
     for entry in fs::read_dir(machines)? {
         let path = entry?.path();
         let name = path.file_name().unwrap_or_default().as_encoded_bytes();
-        if !name.starts_with(b".") {
+        // What was moving to another disk is for `moved`.
+        if !name.starts_with(b".") || name.starts_with(MOVING.as_bytes()) {
             continue;
         }
         let kept = read::<Back>(&path.join(BACK)).and_then(|back| {
@@ -391,6 +392,94 @@ pub fn delete(all: &Path, machine: &Path, name: &str) -> io::Result<()> {
         let _ = fs::remove_dir(machine);
     }
     Ok(())
+}
+
+/// What the folder of a machine is called on the disk that it leaves, before its name.
+const MOVING: &str = ".moving-";
+
+/// Moves the machine in the folder `from`, which does not run, into the folder `machines` on
+/// another disk: all of it, with its snapshots. `size` is what it takes. Returns where it was, which
+/// is of no use any more. Whatever interrupts it, [`moved`] sees to the rest.
+pub fn bring_over(
+    from: &Path,
+    machines: &Path,
+    size: u64,
+    asker: &mut Asker,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<PathBuf> {
+    let (Some(old), Some(name)) = (
+        from.parent(),
+        from.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let beside = Beside::new(machines)?;
+    let whole = beside.path().join(name);
+    // It is to be the same machine, so nothing is left out.
+    let left_out = || eprintln!("hidecore-guest: a device of {name} could not be made again");
+    let how = How {
+        whose: &|id| id,
+        stop,
+        count: &|_| (),
+        devices: Devices::Made(&left_out),
+    };
+    asker.copy(from, &whole, Some(size), &how)?;
+    settle(&whole)?;
+    // The last moment at which it can be given up.
+    if stop() {
+        return Err(given_up());
+    }
+    step();
+    // Nobody finds the old one from here on, whatever becomes of the other disk.
+    let aside = old.join(format!("{MOVING}{name}"));
+    renameat_with(CWD, from, CWD, &aside, RenameFlags::NOREPLACE)?;
+    settle(old)?;
+    step();
+    let place = machines.join(name);
+    if let Err(error) = renameat_with(CWD, &whole, CWD, place, RenameFlags::NOREPLACE) {
+        renameat_with(CWD, &aside, CWD, from, RenameFlags::NOREPLACE)?;
+        return Err(error.into());
+    }
+    step();
+    settle(machines)?;
+    Ok(aside)
+}
+
+/// Finishes what a crash interrupted while machines moved from the folder `old` into `new`, on
+/// another disk: those that are there have moved, and the others have not. Returns what is of no
+/// use any more. Without `new`, whose disk cannot be used now, nobody knows, and they stay aside.
+pub fn moved(old: &Path, new: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+    let mut left = Vec::new();
+    for entry in fs::read_dir(old)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().and_then(|name| name.strip_prefix(MOVING)) else {
+            continue;
+        };
+        match new {
+            Some(new) if new.join(name).exists() => left.push(entry.path()),
+            Some(_) => renameat_with(
+                CWD,
+                entry.path(),
+                CWD,
+                old.join(name),
+                RenameFlags::NOREPLACE,
+            )?,
+            None => eprintln!("hidecore-guest: {name} was moving to a disk that is not there"),
+        }
+    }
+    Ok(left)
+}
+
+/// Gives a machine's folder, or a snapshot's, a name among the folders of `machines` that none can
+/// have, and returns where it waits to be deleted.
+pub fn set_aside(machines: &Path, place: &Path) -> io::Result<PathBuf> {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let nanos = since.unwrap_or_default().as_nanos();
+    let name = place.file_name().unwrap_or_default().to_string_lossy();
+    let aside = machines.join(format!(".deleted-{name}-{nanos}"));
+    fs::rename(place, &aside)?;
+    Ok(aside)
 }
 
 /// Which folder it is, whatever it is called.

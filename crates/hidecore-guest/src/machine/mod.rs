@@ -1,6 +1,6 @@
 //! Linux machines, from the agent's side (ADR 0023): made, started, stopped
-//! and deleted. Each is a folder on the data disk with its files and what it
-//! was made with.
+//! and deleted. Each is a folder with its files and what it was made with, on a
+//! disk that [`disk`] knows.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, mpsc};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use hidecore_core::desktop::For;
 use hidecore_core::kvm;
@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::environment;
-use crate::init::{AGENT, DATA, WINDOWS, boxed};
+use crate::init::{AGENT, WINDOWS, boxed};
 use crate::reaper::{reaper, signal};
 use crate::usb;
 use launch::{AGAIN, Launch};
@@ -38,6 +38,7 @@ use system::Init;
 
 pub mod asks;
 pub mod devices;
+pub mod disk;
 mod gifts;
 pub mod jobs;
 pub mod launch;
@@ -118,6 +119,8 @@ impl File {
 pub struct All {
     pub machines: Vec<Machine>,
     pub watched: Watched,
+    /// Why some may be missing, for the user.
+    pub trouble: Option<String>,
 }
 
 struct Kept {
@@ -157,18 +160,27 @@ impl Kept {
         if new == *later {
             return Ok(());
         }
-        let file = File {
-            settings: self.settings.clone(),
-            later: new.clone(),
-        };
-        file.write(&folder().join(&self.settings.name))?;
+        self.write_down(&new)?;
         *later = new;
         Ok(())
     }
 
+    /// Writes down what it is and what was chosen for it, where it is now.
+    fn write(&self) -> io::Result<()> {
+        self.write_down(&self.later.lock().expect("never poisoned"))
+    }
+
+    fn write_down(&self, later: &Later) -> io::Result<()> {
+        let file = File {
+            settings: self.settings.clone(),
+            later: later.clone(),
+        };
+        file.write(&disk::place(&self.settings.name))
+    }
+
     /// Looks up what `ssh` has to know. The user may have another name by now.
     fn look_up_ssh(&self) {
-        let place = folder().join(&self.settings.name);
+        let place = disk::place(&self.settings.name);
         match ssh::of(&place) {
             Ok(ssh) => *self.ssh.lock().expect("never poisoned") = ssh,
             Err(error) => log!("machine {}: ssh: {error}", self.settings.name),
@@ -234,7 +246,7 @@ pub struct Machines {
     kept: Mutex<BTreeMap<String, Arc<Kept>>>,
     /// The names that are being made, so that two do not make the same.
     making: Mutex<Vec<(String, u32)>>,
-    /// Whether the disk they are on can have the same blocks in two files.
+    /// Whether the disk that new ones are on can have the same blocks in two files.
     clones: OnceLock<bool>,
     /// The agent is about to end: nothing that takes a while may hold it up.
     closing: AtomicBool,
@@ -255,13 +267,9 @@ impl Default for Machines {
     }
 }
 
-fn folder() -> PathBuf {
-    Path::new(DATA).join("machines")
-}
-
 /// Opens a machine's files for the app to look at, running or not (ADR 0020).
 pub fn files(name: &str) -> io::Result<Opened> {
-    places::machine(&folder(), name)
+    places::machine(&disk::beside(name), name)
 }
 
 fn no_such(name: &str) -> io::Error {
@@ -272,7 +280,7 @@ fn no_such(name: &str) -> io::Error {
 }
 
 impl Machines {
-    /// Reads what is on the data disk, and clears away what an earlier run
+    /// Reads what is on the disks, and clears away what an earlier run
     /// left half made or half deleted.
     pub fn load(&self) -> io::Result<()> {
         fs::create_dir_all(CGROUPS)?;
@@ -292,17 +300,21 @@ impl Machines {
                 fs::set_permissions(device, fs::Permissions::from_mode(0o666))?;
             }
         }
-        fs::create_dir_all(folder())?;
-        // Nobody in the VM looks in: a machine's setuid programs are no
-        // business of any other's.
-        fs::set_permissions(folder(), fs::Permissions::from_mode(0o700))?;
-        let left = snapshots::recover(&folder())?;
-        self.clones();
+        let mut left = Vec::new();
+        for folder in disk::all() {
+            fs::create_dir_all(&folder)?;
+            // Nobody in the VM looks in: a machine's setuid programs are no
+            // business of any other's.
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+            left.append(&mut snapshots::recover(&folder)?);
+        }
+        left.append(&mut disk::recover()?);
         let mut kept = self.kept.lock().expect("never poisoned");
-        for entry in fs::read_dir(folder())? {
-            let entry = entry?;
+        for entry in disk::entries()? {
             let path = entry.path();
-            if entry.file_name().to_string_lossy().starts_with('.') {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || kept.contains_key(&*name) {
                 continue;
             }
             let file = fs::read(path.join("machine.json"))
@@ -319,8 +331,10 @@ impl Machines {
         Ok(())
     }
 
-    fn clones(&self) -> bool {
-        *self.clones.get_or_init(|| snapshots::clones(&folder()))
+    /// Whether a machine's files can be cloned where they are.
+    fn clones(&self, name: &str) -> bool {
+        !disk::is_to_move(name)
+            && *(self.clones).get_or_init(|| snapshots::clones(&disk::for_new()))
     }
 
     /// Every machine, now and whenever one changes.
@@ -354,9 +368,10 @@ impl Machines {
                 ssh: one.ssh.lock().expect("never poisoned").clone(),
                 commands: false,
                 snapshots: one.snapshots(),
-                clones: self.clones(),
+                clones: self.clones(&one.settings.name),
             });
         }
+        all.trouble = disk::trouble();
         self.changed.send_if_modified(|current| {
             let new = *current != all;
             *current = all;
@@ -425,8 +440,10 @@ impl Machines {
         tell: &mut dyn FnMut(Progress),
         gone: &Arc<AtomicBool>,
     ) -> io::Result<File> {
+        disk::ready()?;
+        let machines = disk::for_new();
         // Not a name a machine can have, until it is whole.
-        let place = folder().join(format!(".new-{}", new.name));
+        let place = machines.join(format!(".new-{}", new.name));
         remove(&place);
         fs::create_dir(&place)?;
         // Without folders, so without the host's user.
@@ -463,7 +480,7 @@ impl Machines {
             if gone.load(Ordering::SeqCst) {
                 return Err(io::Error::other("given up"));
             }
-            fs::rename(&place, folder().join(&new.name))?;
+            fs::rename(&place, machines.join(&new.name))?;
             Ok(file)
         })();
         if made.is_err() {
@@ -576,7 +593,8 @@ impl Machines {
             return Err(io::Error::other(subids::MISSING));
         }
         let ids = Ids::of(settings.number, !shares.is_empty(), boxed());
-        let root = folder().join(name).join("root");
+        let place = disk::place(name);
+        let root = place.join("root");
         kept.hand_over(&ids, &root, !shares.is_empty())?;
         let launch = Launch {
             name: name.clone(),
@@ -592,7 +610,7 @@ impl Machines {
         };
         let file = prepare(&launch)?;
         ssh::prepare(
-            &folder().join(name),
+            &place,
             &Path::new(STATE).join(name),
             &ids,
             given.key.as_deref(),
@@ -779,8 +797,7 @@ impl Machines {
         let _work = kept.begin()?;
         let mut run = kept.run.lock().expect("never poisoned");
         self.stop_locked(&kept, &mut run, DOWN)?;
-        let place = deleted(name);
-        fs::rename(folder().join(name), &place)?;
+        let place = snapshots::set_aside(&disk::beside(name), &disk::place(name))?;
         remove_windows(name);
         devices::forget(name);
         self.kept.lock().expect("never poisoned").remove(name);
@@ -817,13 +834,6 @@ fn keep(kept: &mut BTreeMap<String, Arc<Kept>>, File { settings, later }: File) 
     machine.look_up_ssh();
     machine.look_up_snapshots();
     kept.insert(machine.settings.name.clone(), Arc::new(machine));
-}
-
-/// Where what is deleted waits until it is gone.
-fn deleted(name: &str) -> PathBuf {
-    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    let nanos = since.unwrap_or_default().as_nanos();
-    folder().join(format!(".deleted-{name}-{nanos}"))
 }
 
 /// The kernel's own words do not say what they are about.
