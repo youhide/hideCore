@@ -80,6 +80,33 @@ impl Paths {
         self.data_dir.join("logs").join("hidecored.log")
     }
 
+    /// The folder with the list of the user's other computers (ADR 0045).
+    pub fn peers_dir(&self) -> PathBuf {
+        self.data_dir.join("computers")
+    }
+
+    /// The folder with the sockets for the user's other computers: what pairs them, and the ways to
+    /// their builders. No container gets there, whatever it was given of the home folder. On
+    /// Linux that takes the folder of a login, which there may not be.
+    pub fn peers_run_dir(&self) -> Option<PathBuf> {
+        if cfg!(target_os = "linux") {
+            let run = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
+            run.is_absolute().then(|| run.join("hidecore"))
+        } else {
+            Some(self.run_dir.join("computers"))
+        }
+    }
+
+    /// Clients talk to the daemon here about the user's other computers ([`crate::peers`]).
+    pub fn peers_socket(&self) -> Option<PathBuf> {
+        if cfg!(windows) {
+            let control = self.control_socket.to_string_lossy();
+            Some(control.replacen("hidecore-", "hidecore-computers-", 1).into())
+        } else {
+            Some(self.peers_run_dir()?.join("hidecore.sock"))
+        }
+    }
+
     /// The folder with the disk of hideCore's own WSL distribution (ADR 0033). It is not in
     /// the data folder: what is in there may follow the user to another computer.
     #[cfg(windows)]

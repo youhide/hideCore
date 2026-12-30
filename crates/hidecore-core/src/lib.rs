@@ -33,6 +33,7 @@ pub mod machine;
 pub mod model;
 pub mod open_files;
 pub mod paths;
+pub mod peers;
 pub mod protocol;
 pub mod qemu;
 pub mod room;
