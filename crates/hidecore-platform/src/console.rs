@@ -1,4 +1,4 @@
-//! What a system writes on its console: the engine's, and one in a whole computer. It can write
+//! What the engine's Linux writes on its console. It can write
 //! as much as it likes, so only the last of it is kept, as of what our programs write down.
 
 use std::fs::{self, File, OpenOptions};

@@ -8,7 +8,7 @@
 - After five minutes with no use and no running container, the VM stops and gives its memory back. The next docker command starts it again.
 - Linux machines: Ubuntu, Debian, Fedora, Arch and Alpine, with their own init system, reached by ssh.
 - Snapshots of machines and volumes, to go back to or to make a second one of.
-- Windows of graphical Linux programs on the desktop, on Linux and on a Mac.
+- Notifications when a container falls by itself or the disk is nearly full.
 - Kubernetes: a cluster of one node on the same Docker, off until it is turned on, and paused while it is empty.
 - No account, no cloud service and no telemetry. It asks GitHub for new versions.
 - Install on a Mac: brew install --cask youhide/tap/hidecore

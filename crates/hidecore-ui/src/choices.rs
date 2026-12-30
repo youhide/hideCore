@@ -16,7 +16,6 @@ use hidecore_core::usb::{Device, NAMES, Usb};
 use crate::daemon;
 use crate::icons::Icon;
 use crate::pane::group;
-use crate::settings::WINDOWS;
 use crate::theme::Colors;
 use crate::widgets::{button, icon_button, segmented, toggle};
 
@@ -25,12 +24,6 @@ pub struct Changed;
 
 /// The user wants Linux to have the device with this ID again.
 pub struct Give(pub String);
-
-/// Whether a machine has a switch for windows (ADR 0040). On a Mac they are off until Settings
-/// has them on, and until then there is nothing to choose.
-fn has_windows(config: &Config) -> bool {
-    WINDOWS && (config.desktop.windows || cfg!(target_os = "linux"))
-}
 
 pub struct ChoicesEditor {
     choices: Choices,
@@ -405,51 +398,9 @@ impl ChoicesEditor {
                 .child(switch)
         });
         Some(
-            group("Devices", colors)
+            group("Serial ports", colors)
                 .child(about(text, colors))
                 .children(rows),
-        )
-    }
-
-    fn render_windows(&self, cx: &mut Context<Self>) -> Div {
-        const TITLE: &str = "Windows on this desktop";
-        const OFF: &str = if cfg!(target_os = "macos") {
-            "Its programs open no windows here. Those that have one lose it, and most of them end."
-        } else {
-            "Its programs open no windows here. One that is open stays until its program ends."
-        };
-        let colors = Colors::get(cx);
-        let on = self.choices.windows;
-        let text = if !self.config.desktop.windows {
-            "Settings has windows of Linux programs turned off for all machines."
-        } else if on {
-            "Its programs open windows here, and read the clipboard while they have the focus. \
-             A shell that is open since before does not know the way."
-        } else {
-            OFF
-        };
-        group("Windows", colors).child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .child(div().font_weight(FontWeight::MEDIUM).child(TITLE))
-                        .child(about(text, colors)),
-                )
-                .child(
-                    toggle("machine-windows", TITLE, on, colors)
-                        .flex_none()
-                        .debug_selector(|| "machine-windows".into())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.change(|choices| choices.windows = !on, cx);
-                        })),
-                ),
         )
     }
 
@@ -578,7 +529,6 @@ impl Render for ChoicesEditor {
             .child(self.render_folders(cx))
             .child(self.render_ports(cx))
             .children(self.render_devices(cx))
-            .children(has_windows(&self.config).then(|| self.render_windows(cx)))
             .child(self.render_sleep(cx))
             .children(self.render_virtual_machines(cx))
     }
@@ -619,32 +569,6 @@ mod tests {
         // And then there is nothing to turn on.
         cx.run_until_parked();
         assert!(cx.debug_bounds("machine-virtual-machines").is_none());
-    }
-
-    #[gpui::test]
-    fn windows_are_chosen_where_the_settings_have_them(cx: &mut TestAppContext) {
-        const SWITCH: &str = "machine-windows";
-        cx.update(|cx| cx.set_global(Colors::of(WindowAppearance::Dark)));
-        let mut config = Config::default();
-        config.desktop.windows = false;
-        let choices = Choices::of_a_new_one();
-        let (editor, cx) = cx.add_window_view(|_, _| ChoicesEditor::new(choices, config.clone()));
-        cx.simulate_resize(size(px(500.), px(900.)));
-        cx.run_until_parked();
-        // On Linux it is there and says that Settings has them off.
-        let linux = cfg!(target_os = "linux");
-        assert_eq!(cx.debug_bounds(SWITCH).is_some(), linux);
-        // The settings were applied while the machine is on the screen.
-        config.desktop.windows = true;
-        editor.update(cx, |editor, cx| editor.set_config(config, cx));
-        cx.run_until_parked();
-        if !WINDOWS {
-            assert!(cx.debug_bounds(SWITCH).is_none());
-            return;
-        }
-        let switch = cx.debug_bounds(SWITCH).expect("a switch");
-        cx.simulate_click(switch.center(), Modifiers::default());
-        assert!(editor.read_with(cx, |editor, _| !editor.choices().windows));
     }
 
     #[gpui::test]

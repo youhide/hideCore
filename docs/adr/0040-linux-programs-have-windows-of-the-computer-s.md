@@ -1,7 +1,13 @@
 # 0040. Linux programs have windows of the computer's
 
-- **Status:** Proposed
+- **Status:** Withdrawn on 2026-12-30
 - **Date:** 2026-12-24
+
+**Withdrawn, and why.** Version 0.8.0 had this on Linux, and it was built for the Mac. It needed another design for each
+system: the user's own desktop on Linux, a compositor in the VM, an X server and an app of its own on a Mac, and nothing
+yet on Windows. That made the VM's image and hideCore larger, for something that containers and Linux machines do not
+need. The code, its trials and the spike are in the branch [`archive/whole-computers`](https://github.com/youhide/hideCore/tree/archive/whole-computers). The settings under `[desktop]` in
+`config.toml` may stay there and mean nothing. What follows is the decision as it stood.
 
 ## Context
 
@@ -20,7 +26,7 @@ ones speak X11, which Xwayland turns into Wayland. The three systems start from 
 ### What was tried
 
 In containers with no screen, on no Mac. The numbers and the scripts are in
-[the spike](../spikes/linux-windows.md).
+[the spike](https://github.com/youhide/hideCore/blob/archive/whole-computers/docs/spikes/linux-windows.md).
 
 - A program that has the desktop's socket can do more than open a window: under sway it can take pictures of the
   screen and make up keys, under KDE it can too, unless the desktop asks. Both offer a second socket for
@@ -399,14 +405,14 @@ On Linux it can be the same pair in front of the desktop's own socket. That is n
 
 1. **The time from a key to the letter,** on both Macs. The way over is wide enough on the Intel one: a whole Retina
    window takes 10 ms and a letter's tile 2 ms, there and back
-   ([the trial](../spikes/linux-windows.md#the-way-to-a-mac)). What drawing and showing add is still open.
+   ([the trial](https://github.com/youhide/hideCore/blob/archive/whole-computers/docs/spikes/linux-windows.md#the-way-to-a-mac)). What drawing and showing add is still open.
    The Mac's program alone, with a compositor that is none in the same process and other work on the Intel Mac: a
    Retina window of 500×300 points full of text is drawn anew 60 times a second, as often as the screen. One of
    1632×997 points is 30 times if it is one color, and 10 times if all of it is text that moves, as in a page that is
    scrolled. Most of that is LZ4, on one thread at each side.
 2. **A window on the Windows desktop.** WSL's sockets do work from inside of our box, from a container and from a
    machine, against a second copy of WSL's compositor
-   ([the trial](../spikes/linux-windows.md#on-windows-as-far-as-it-went)). WSL's own answered nobody on that PC, with
+   ([the trial](https://github.com/youhide/hideCore/blob/archive/whole-computers/docs/spikes/linux-windows.md#on-windows-as-far-as-it-went)). WSL's own answered nobody on that PC, with
    hideCore or without. So nobody has seen a window yet, nor tried keys, the mouse or the clipboard. That takes one
    PC on which WSL's windows work, and Windows waits for it.
 3. **Icons in the Dock.** At first all windows are one program's, hideCore's. One icon for each Linux program needs

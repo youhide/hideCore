@@ -31,7 +31,6 @@ musl=$arch-unknown-linux-musl
 # library that a server may not have, and that keeps a desktop's own words to itself.
 cargo build --locked --release -p hidecore-cli -p hidecore-daemon
 cargo build --locked --release -p hidecore-ui
-cargo build --locked --release -p hidecore-computer
 cargo build --locked --release -p hidecore-appimage --target "$musl"
 built=$CARGO_TARGET_DIR/release
 
@@ -42,8 +41,7 @@ trap 'rm -rf "$work"' EXIT
 root=$work/root
 app=$root/usr/lib/hidecore
 install -d "$app/bin" "$app/guest"
-install -m755 "$built/hidecore" "$built/hidecored" "$built/hidecore-ui" \
-    "$built/hidecore-computer" "$app/bin/"
+install -m755 "$built/hidecore" "$built/hidecored" "$built/hidecore-ui" "$app/bin/"
 for file in "$guest"/pasta*; do
     printf "$machine" | cmp -s - <(dd if="$file" bs=1 skip=18 count=1 status=none) \
         || { echo "$file is for another processor" >&2; exit 1; }
@@ -52,12 +50,6 @@ done
 # The VM's base system, unpacked, and the agent that is in it.
 fsck.erofs --extract="$work/base" "$guest/base.img" >/dev/null
 install -m755 "$work/base/sbin/hidecore-guest" "$app/guest/"
-# What shows windows on a Mac (ADR 0040): here a program speaks to the user's own desktop.
-# The list of licenses names it all the same.
-for one in usr/bin/hidecore-compositor usr/libexec/x11; do
-    [[ -e $work/base/$one ]] || { echo "no $one in the base system" >&2; exit 1; }
-    rm -r "${work:?}/base/$one"
-done
 tar -C "$work/base" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - . \
     | gzip -9n > "$app/guest/base.tar.gz"
 scripts/fetch-docker-cli.sh "$arch" "$app/docker" linux
@@ -128,10 +120,6 @@ chmod 755 "$file"
 # asks for. It is no configuration file, or it would outlive the package.
 install -Dm644 "$here/apparmor-hidecore" "$root/etc/apparmor.d/hidecore"
 install -d "$root/DEBIAN"
-# What a hideOS of its own needs (ADR 0050). apt names it and does not install it.
-suggests=
-[[ $arch != x86_64 ]] || suggests="
-Suggests: qemu-system-x86, qemu-system-modules-opengl, ovmf"
 # The C library our programs ask for.
 libc=$(objdump -T "$app"/bin/* | sed -n 's/.*GLIBC_\([0-9.]*\).*/\1/p' | sort -Vu | tail -1)
 cat > "$root/DEBIAN/control" <<CONTROL
@@ -141,7 +129,7 @@ Section: admin
 Priority: optional
 Architecture: $deb_arch
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
-Depends: libc6 (>= $libc), systemd, dbus-user-session, uidmap, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libx11-xcb1, libwayland-client0, libxcursor1, libxi6, libvulkan1$suggests
+Depends: libc6 (>= $libc), systemd, dbus-user-session, uidmap, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libx11-xcb1, libwayland-client0, libvulkan1
 Maintainer: hideCore contributors <noreply@github.com>
 Homepage: https://github.com/youhide/hideCore
 Description: Docker containers without a virtual machine and without root

@@ -32,13 +32,17 @@ const FORMATTING: &str = ".formatting-machines";
 
 /// Everything it has is said here, and not left to the version of the tool: that of Alpine 3.25
 /// turns `metadir` on by itself, which Linux 6.18 calls experimental.
-const FEATURES: [&str; 6] = [
+const FEATURES: [&str; 8] = [
     "-m",
     "crc=1,finobt=1,inobtcount=1,rmapbt=1,reflink=1,bigtime=1,metadir=0",
     "-i",
     "sparse=1,nrext64=1,exchange=0",
     "-n",
     "parent=0",
+    // A page that changes after a snapshot takes a block of its own, and not 128 KiB: databases are
+    // faster so while there is a snapshot (ADR 0037). It cannot be given to a disk later.
+    "-d",
+    "cowextsize=1",
 ];
 
 /// What is deleted takes no room on the Mac either.

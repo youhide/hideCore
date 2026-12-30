@@ -14,7 +14,6 @@ publish = false
 hidecore-appimage = { path = "crates/hidecore-appimage" }
 hidecore-client = { path = "crates/hidecore-client" }
 hidecore-core = { path = "crates/hidecore-core" }
-hidecore-desktop = { path = "crates/hidecore-desktop" }
 hidecore-grpc = { path = "crates/hidecore-grpc" }
 hidecore-guest = { path = "crates/hidecore-guest" }
 hidecore-platform = { path = "crates/hidecore-platform" }
@@ -48,19 +47,18 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 log = "0.4"
 libc = "0.2"
-lz4_flex = { version = "0.14.2", default-features = false, features = ["safe-decode", "safe-encode", "std"] }
 mach2 = "0.8"
 raw-window-handle = "0.6"
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = "0.3"
 objc2-core-foundation = "0.3"
-objc2-core-graphics = "0.3"
 objc2-foundation = "0.3"
-objc2-io-surface = "0.3"
-objc2-quartz-core = "0.3"
 objc2-security = "0.3"
 objc2-service-management = { version = "0.3", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 notify = "9.0.1"
+# Without Tokio, as ksni.
+notify-rust = "4.19"
+objc2-user-notifications = "0.3"
 objc2-virtualization = "0.3"
 prost = "0.14.6"
 nix = "0.31"
@@ -82,22 +80,16 @@ tray-icon = { version = "0.28", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
-# Only for QEMU's pictures, which it sends as bytes.
-serde_bytes = "0.11"
 serde_json = "1"
 serialport = { version = "4.10.1", default-features = false }
 sha2 = "0.11"
-# Only to unpack.
-zstd = { version = "0.14.6", default-features = false }
 signal-hook = "0.4"
-# The window of a whole computer on Linux: GPUI does not tell which key it is.
-softbuffer = { version = "0.4.8", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
-winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-csd-adwaita", "wayland-dlopen", "x11"] }
 socket2 = { version = "0.6", features = ["all"] }
 ssh-key = { version = "0.7.1", default-features = false, features = ["ed25519", "getrandom", "std"] }
 spdx = { version = "0.13.8", features = ["detection-inline-cache", "text"] }
 sysinfo = { version = "0.40", default-features = false, features = ["disk", "system"] }
 tar = "0.4.47"
+tauri-winrt-notification = "0.9"
 tempfile = "3"
 thiserror = "2"
 tokio = "1"
@@ -127,12 +119,6 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
-
-# It says that no size is negative and that no sum of two is too large, and has them from programs
-# that may say so: a release has no such check, and our tests are for what a release does.
-[profile.dev.package.smithay]
-debug-assertions = false
-overflow-checks = false
 
 [profile.release]
 lto = "thin"

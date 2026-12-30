@@ -333,13 +333,12 @@ impl Fake {
             lacks_kvm: None,
             compacting: false,
             waits: None,
-            no_windows: None,
+            fell: None,
             machines_trouble: None,
             config: Some(String::new()),
             vm: None,
             kubernetes: Default::default(),
             usb: Default::default(),
-            computers: Vec::new(),
             room: Default::default(),
         }
     }

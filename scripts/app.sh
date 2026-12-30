@@ -2,9 +2,7 @@
 # build and for a release. Sourced by bundle.sh and package-macos.sh.
 
 app_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-app_computer="hideCore Computer.app"
-app_screen="Linux Programs.app"
-app_programs=(hidecore hidecored hidecore-ui hidecore-computer hidecore-screen)
+app_programs=(hidecore hidecored hidecore-ui)
 
 # start_app APP VERSION: a new bundle with all but its programs, the guest
 # and the Docker command line.
@@ -14,34 +12,6 @@ start_app() {
     cp "$app_root/assets/icons/hidecore.icns" "$1/Contents/Resources/"
     cp "$app_root/assets/macos/io.github.youhide.hidecore.daemon.plist" "$1/Contents/Library/LaunchAgents/"
     sed "s/@VERSION@/$2/g" "$app_root/assets/macos/Info.plist" > "$1/Contents/Info.plist"
-    # The program of a whole computer, an app of its own inside: each that runs has its
-    # window and its place in the Dock (ADR 0042).
-    start_inner "$1" "$2" "$app_computer" Computer.plist
-    # The windows of Linux programs, for the same reason (ADR 0040).
-    start_inner "$1" "$2" "$app_screen" Screen.plist
-}
-
-# start_inner APP VERSION NAME PLIST: an app inside of the app.
-start_inner() {
-    local inner=$1/Contents/Helpers/$3/Contents
-    mkdir -p "$inner/MacOS" "$inner/Resources"
-    cp "$app_root/assets/icons/hidecore.icns" "$inner/Resources/"
-    sed "s/@VERSION@/$2/g" "$app_root/assets/macos/$4" > "$inner/Info.plist"
-}
-
-# app_plists APP: what macOS reads of it and of those inside, one a line.
-app_plists() {
-    printf '%s\n' "$1/Contents/Info.plist" "$1/Contents/Helpers/$app_computer/Contents/Info.plist" \
-        "$1/Contents/Helpers/$app_screen/Contents/Info.plist"
-}
-
-# app_program APP NAME: where the app has one of our programs.
-app_program() {
-    case $2 in
-        hidecore-computer) echo "$1/Contents/Helpers/$app_computer/Contents/MacOS/$2" ;;
-        hidecore-screen) echo "$1/Contents/Helpers/$app_screen/Contents/MacOS/$2" ;;
-        *) echo "$1/Contents/MacOS/$2" ;;
-    esac
 }
 
 # add_guest APP x86_64|aarch64 DIR: the guest that Macs with this processor
@@ -54,18 +24,17 @@ add_guest() {
 }
 
 # sign_app APP CODESIGN_ARGUMENTS...: every program in it, from the inside
-# out. The daemon and a whole computer create VMs: they need the entitlement.
+# out. The daemon creates the VM: it needs the entitlement.
 sign_app() {
-    local app=$1 plist plists=()
+    local app=$1 plists
     shift
-    while IFS= read -r plist; do plists+=("$plist"); done < <(app_plists "$app")
+    plists=("$app/Contents/Info.plist")
     [[ -d $app/Contents/Library ]] && plists+=("$app"/Contents/Library/LaunchAgents/*.plist)
     plutil -lint -s "${plists[@]}"
     codesign --force "$@" "$app"/Contents/Resources/docker/bin/* \
-        "$app"/Contents/Resources/docker/cli-plugins/* "$app/Contents/MacOS/hidecore" \
-        "$app/Contents/Helpers/$app_screen"
+        "$app"/Contents/Resources/docker/cli-plugins/* "$app/Contents/MacOS/hidecore"
     codesign --force "$@" --entitlements "$app_root/scripts/hidecore.entitlements" \
-        "$app/Contents/MacOS/hidecored" "$app/Contents/Helpers/$app_computer"
+        "$app/Contents/MacOS/hidecored"
     codesign --force "$@" "$app"
     codesign --verify --deep --strict "$app"
 }

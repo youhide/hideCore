@@ -9,11 +9,12 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
 use hidecore_client::docker::Engine;
 use hidecore_client::live::{Action, Far, Live, Snapshot, Sockets};
 use hidecore_client::remote::{self, Address, Answer, State, Stuck};
 use hidecore_client::shell::Place;
+use hidecore_client::unused::{Unused, What};
 use hidecore_core::disk::DiskUse;
 use hidecore_core::kubernetes::Room;
 use hidecore_core::paths::Paths;
@@ -29,6 +30,19 @@ use crate::work::{Job, Work};
 pub struct WorkNews;
 
 impl EventEmitter<WorkNews> for Store {}
+
+/// Work is over that the user did not stop.
+#[derive(Clone)]
+pub struct WorkOver {
+    pub kind: &'static str,
+    /// Such as `Pulling nginx`.
+    pub doing: SharedString,
+    pub took: Duration,
+    /// Why, if it failed.
+    pub failed: Option<SharedString>,
+}
+
+impl EventEmitter<WorkOver> for Store {}
 
 /// Work that the page of a kind shows at once.
 #[derive(Clone)]
@@ -477,7 +491,19 @@ impl Store {
 
     /// Has work of a page among what goes on, until nobody needs to hear of it.
     pub fn follow(&mut self, kind: &'static str, work: Entity<Work>, cx: &mut Context<Self>) {
-        cx.observe(&work, |this, work, cx| {
+        let mut told = false;
+        cx.observe(&work, move |this, work, cx| {
+            let one = work.read(cx);
+            if let (false, Some((took, failed))) = (told, one.end()) {
+                told = true;
+                let doing = one.doing().clone();
+                cx.emit(WorkOver {
+                    kind,
+                    doing,
+                    took,
+                    failed,
+                });
+            }
             // Whoever shows it keeps it for as long as that.
             if work.read(cx).is_forgotten() {
                 this.works.retain(|(_, one)| *one != work);
@@ -562,6 +588,15 @@ impl Store {
         let (tell, done) = answer();
         if let Some(live) = &self.live {
             live.docker(ask, tell);
+        }
+        done
+    }
+
+    /// What nothing uses now.
+    pub fn unused(&self, what: What) -> impl Future<Output = io::Result<Vec<Unused>>> + 'static {
+        let (tell, done) = answer();
+        if let Some(live) = &self.live {
+            live.unused(what, tell);
         }
         done
     }

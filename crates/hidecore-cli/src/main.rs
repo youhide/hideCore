@@ -190,7 +190,7 @@ enum Command {
     #[command(subcommand)]
     Kubernetes(kubernetes::KubernetesCommand),
     /// Serial ports of this computer, for Linux.
-    #[command(subcommand)]
+    #[command(subcommand, hide = cfg!(not(target_os = "macos")))]
     Device(devices::DeviceCommand),
     /// Linux machines for `ssh`, `scp`, `git` and editors: ssh ubuntu.hidecore.
     #[command(subcommand)]
@@ -276,6 +276,13 @@ mod tests {
     fn the_help_speaks_of_a_vm_only_where_there_is_one() {
         let help = help(&mut Args::command());
         assert_eq!(help.contains("VM"), cfg!(target_os = "macos"), "{help}");
+    }
+
+    /// Where it can do nothing, nobody is told of it.
+    #[test]
+    fn devices_are_in_the_help_only_on_a_mac() {
+        let help = Args::command().render_help().to_string();
+        assert_eq!(help.contains("Serial ports"), cfg!(target_os = "macos"));
     }
 
     #[test]

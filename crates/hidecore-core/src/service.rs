@@ -2,15 +2,12 @@
 //! systemd, their oxinit, or somebody that hideCore knows nothing of. The command line, the
 //! daemon and the app all go by [`Manager::current`].
 
-use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use rustix::net::sockopt::socket_peercred;
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
@@ -140,57 +137,22 @@ impl Manager {
 
     /// Starts the daemon by itself, in a cgroup of its own where a service would have one.
     fn start_apart(self, daemon: &Path) -> io::Result<()> {
-        let own = Path::new(SERVICE).join(DAEMON);
-        self.in_cgroup(&own, daemon)?.spawn().map(drop)
-    }
-
-    /// A program that begins in the cgroup `own` beside the user's services.
-    fn in_cgroup(self, own: &Path, program: &Path) -> io::Result<Command> {
-        // It is there before the program runs: the daemon looks for its cgroup at once.
-        const RUN: &str = r#"echo $$ > "$1" && shift && exec "$@""#;
+        // It is there before the daemon runs, which looks for its cgroup at once.
+        const RUN: &str = r#"echo $$ > "$1" && exec "$2""#;
         let services = self.cgroups()?;
         let services = services.ok_or_else(|| io::Error::other("oxinit has no cgroup"))?;
-        let own = services.join(own);
+        let own = services.join(SERVICE).join(DAEMON);
         fs::create_dir_all(&own)?;
-        let mut command = Command::new("/bin/sh");
-        command
+        Command::new("/bin/sh")
             .args(["-c", RUN, "sh"])
-            .args([&own.join("cgroup.procs"), program]);
-        quietly(&mut command);
-        Ok(command)
-    }
-
-    /// Starts a program that goes on when the daemon ends, which starts it: neither it nor its
-    /// service takes the program along. `name` is one that no other has while this one runs.
-    ///
-    /// With systemd it hears of the session's end as a service does, and has `ends` until it is
-    /// killed. Nobody else tells it.
-    pub fn start_beside(
-        self,
-        name: &str,
-        program: &Path,
-        args: &[&OsStr],
-        ends: Duration,
-    ) -> io::Result<()> {
-        let mut command = match self {
-            Self::Systemd => {
-                let mut words = transient(name, ends);
-                words.push(plain(program.as_os_str()));
-                words.extend(args.iter().map(|arg| plain(arg)));
-                let words: Vec<_> = words.iter().map(OsString::as_os_str).collect();
-                return ask("systemd-run", &words).map(drop);
-            }
-            Self::Oxinit | Self::OlderOxinit => self.in_cgroup(Path::new(name), program)?,
-            Self::Other => {
-                let mut command = Command::new(program);
-                quietly(&mut command);
-                command
-            }
-        };
-        let mut child = command.args(args).spawn()?;
-        // Whoever started it has to take note of its end.
-        std::thread::spawn(move || child.wait());
-        Ok(())
+            .args([&own.join("cgroup.procs"), daemon])
+            // Not the terminal's, which would end it when it closes.
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(drop)
     }
 
     /// Has `clear` take away what a daemon that was killed left in the service's cgroup: its
@@ -320,59 +282,6 @@ impl Manager {
             Self::Other => "who starts it has to give it one that belongs to you",
         }
     }
-}
-
-/// Has a program begin without what this one says things on, and without its terminal, which
-/// would end it when it closes.
-fn quietly(command: &mut Command) {
-    command
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-}
-
-/// Of the daemon's own surroundings, what a program that it starts beside itself is to have. It
-/// has the rest from the user's systemd, which is where the daemon has it from.
-const HANDED_ON: [&str; 7] = [
-    "PATH",
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
-    "XAUTHORITY",
-    "XDG_CURRENT_DESKTOP",
-    "LANG",
-    crate::qemu::EMULATE,
-];
-
-/// What `systemd-run` is told for a service that is gone once its program has ended.
-fn transient(name: &str, ends: Duration) -> Vec<OsString> {
-    let mut words: Vec<_> = [
-        "--quiet".to_owned(),
-        "--collect".to_owned(),
-        format!("--unit={name}"),
-        "--description=hideCore, a whole computer".to_owned(),
-        // It says first whether the program can be started at all.
-        "--property=Type=exec".to_owned(),
-        // The program hears of the end, and what it started does through it.
-        "--property=KillMode=mixed".to_owned(),
-        format!("--property=TimeoutStopSec={}", ends.as_secs()),
-    ]
-    .map(OsString::from)
-    .into();
-    let has = |name: &&str| std::env::var_os(name).is_some();
-    let handed = HANDED_ON.iter().filter(|name| has(name));
-    words.extend(handed.map(|name| format!("--setenv={name}").into()));
-    words.push("--".into());
-    words
-}
-
-/// A word that systemd is to take as it is: it knows variables.
-fn plain(word: &OsStr) -> OsString {
-    let bytes = word.as_bytes().iter().flat_map(|byte| match byte {
-        b'$' => vec![b'$'; 2],
-        byte => vec![*byte],
-    });
-    OsString::from_vec(bytes.collect())
 }
 
 /// Writes the service of an app that no package installed, where it is not so already. One
@@ -533,7 +442,7 @@ fn oxctl(args: &[&str]) -> io::Result<String> {
     ask("oxctl", args)
 }
 
-fn ask(program: &str, args: &[impl AsRef<OsStr>]) -> io::Result<String> {
+fn ask(program: &str, args: &[&str]) -> io::Result<String> {
     let output = Command::new(program)
         .arg("--user")
         .args(args)
@@ -555,17 +464,6 @@ fn ask(program: &str, args: &[impl AsRef<OsStr>]) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_program_beside_the_daemon() {
-        let words = transient("hidecore-computer-work", Duration::from_secs(100));
-        let words: Vec<_> = words.iter().map(|word| word.to_str().unwrap()).collect();
-        assert!(words.contains(&"--unit=hidecore-computer-work"));
-        assert!(words.contains(&"--property=TimeoutStopSec=100"));
-        assert!(words.contains(&"--setenv=PATH"));
-        assert_eq!(words.last(), Some(&"--"));
-        assert_eq!(plain("/home/a$b/%h".as_ref()), "/home/a$$b/%h");
-    }
 
     #[test]
     fn who_has_the_services() {

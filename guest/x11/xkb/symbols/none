@@ -1,3 +1,0 @@
-default xkb_symbols "none" {
-    key <A> { [ a, A ] };
-};

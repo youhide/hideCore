@@ -7,7 +7,7 @@
 //! engine ends meanwhile, its next start has them run again ([`Volumes::start_again`]).
 
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bollard::Docker;
 use bollard::errors::Error;
-use bollard::models::{ContainerSummary, ContainerSummaryStateEnum, EventMessage};
+use bollard::models::{ContainerSummary, ContainerSummaryStateEnum, EventMessage, Volume};
 use bollard::query_parameters::{
     EventsOptions, InspectContainerOptions, ListContainersOptions, ListVolumesOptions,
     RestartContainerOptions, StartContainerOptions, StopContainerOptions,
@@ -191,7 +191,7 @@ impl<'a> At<'a> {
             }) => return Ok(None),
             found => found.map_err(refused)?,
         };
-        let elsewhere = volume.driver != "local" || volume.options.contains_key("device");
+        let elsewhere = is_elsewhere(&volume);
         let files = (self.engine.here)(Path::new(&volume.mountpoint));
         Ok(Some(Found {
             made: if elsewhere {
@@ -320,6 +320,11 @@ impl<'a> At<'a> {
     }
 }
 
+/// Whether its files are on another computer, or there only while a container uses them.
+fn is_elsewhere(volume: &Volume) -> bool {
+    volume.driver != "local" || volume.options.contains_key("device")
+}
+
 /// When a folder was made. One that is there already changes, so its other times say nothing.
 fn made(folder: &Path) -> io::Result<u64> {
     let times = StatxFlags::BTIME | StatxFlags::CTIME;
@@ -440,6 +445,26 @@ impl Volumes {
         }
         all.sort_by(|a, b| a.volume.cmp(&b.volume));
         Ok(all)
+    }
+
+    /// What the files of each volume take, in bytes. One whose files are elsewhere, or cannot be
+    /// read, is left out.
+    pub fn sizes(&self, engine: &Engine) -> io::Result<BTreeMap<String, u64>> {
+        let at = At::new(engine)?;
+        let all = at.ask(at.docker.list_volumes(None::<ListVolumesOptions>))?;
+        let mut sizes = BTreeMap::new();
+        for volume in all.volumes.unwrap_or_default() {
+            if is_elsewhere(&volume) {
+                continue;
+            }
+            let files = (engine.here)(Path::new(&volume.mountpoint));
+            match measure(&files, &|| self.closing()) {
+                Ok(all) => drop(sizes.insert(volume.name, all.bytes)),
+                Err(error) if self.closing() => return Err(error),
+                Err(_) => {}
+            }
+        }
+        Ok(sizes)
     }
 
     pub fn now(&self, engine: &Engine, volume: &str) -> io::Result<VolumeNow> {

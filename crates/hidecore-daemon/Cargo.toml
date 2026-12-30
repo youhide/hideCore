@@ -35,15 +35,11 @@ tokio-rustls.workspace = true
 x509-parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-hidecore-update.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 flate2.workspace = true
-rustix = { workspace = true, features = ["event"] }
 tar.workspace = true
-wayland-client = "0.31.15"
-wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { workspace = true, features = ["net"] }

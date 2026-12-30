@@ -1,7 +1,0 @@
-// The layout that the X server begins with, which has one key. The compositor sends the real one at
-// once. The names in the X server's own rules are not looked at.
-! model = keycodes types compat geometry
-  * = none none none none
-
-! layout = symbols
-  * = none

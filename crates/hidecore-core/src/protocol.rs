@@ -8,10 +8,11 @@
 //! [`FrameDecoder`] does no I/O: feed it whatever bytes arrived, take whole
 //! messages out. Blocking and async code use it the same way.
 
+use std::collections::BTreeMap;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::computer;
 use crate::costs::Costs;
 use crate::disk::{Compacted, DiskUse};
 use crate::files::Place;
@@ -72,6 +73,8 @@ pub enum ClientMessage {
     },
     /// Asks for [`ServerMessage::KeptVolumes`].
     KeptVolumes,
+    /// Asks for [`ServerMessage::VolumeSizes`].
+    VolumeSizes,
     /// A volume as it is now, before something is done with it. Answered with
     /// [`ServerMessage::VolumeNow`].
     VolumeNow {
@@ -88,10 +91,6 @@ pub enum ClientMessage {
     /// done or failed. The connection closed before that gives it up.
     NewMachine {
         machine: NewMachine,
-    },
-    /// Makes a whole computer, as [`Self::NewMachine`] makes a machine.
-    NewComputer {
-        computer: computer::NewComputer,
     },
     StartMachine {
         name: String,
@@ -128,20 +127,6 @@ pub enum ClientMessage {
     AllowCommands {
         name: String,
         on: bool,
-    },
-    /// Has a whole computer do something (ADR 0042). To be shown, it is started.
-    OrderComputer {
-        name: String,
-        order: computer::Order,
-    },
-    /// Changes what was chosen for a whole computer, from its next start.
-    SetComputer {
-        name: String,
-        choices: computer::Choices,
-    },
-    /// Deletes a whole computer that is off, with its disk.
-    DeleteComputer {
-        name: String,
     },
     /// Turns Kubernetes on (ADR 0038), now and whenever the engine starts. Answered as for
     /// [`Self::NewMachine`].
@@ -221,6 +206,11 @@ pub enum ServerMessage {
     /// The volumes that have snapshots, also those that are gone.
     KeptVolumes {
         volumes: Vec<KeptVolume>,
+    },
+    /// What the files of each volume take on the disk, in bytes. Docker's own sizes count the
+    /// holes of sparse files too, which take nothing. Those whose files are elsewhere have none.
+    VolumeSizes {
+        sizes: BTreeMap<String, u64>,
     },
     VolumeNow(Box<VolumeNow>),
     Disk(DiskUse),
@@ -315,7 +305,6 @@ mod tests {
                     running: true,
                 }],
                 machines: Vec::new(),
-                computers: Vec::new(),
                 domains: None,
                 https: None,
                 lost_ports: Vec::new(),
@@ -326,7 +315,7 @@ mod tests {
                 lacks_kvm: None,
                 compacting: false,
                 waits: None,
-                no_windows: None,
+                fell: None,
                 machines_trouble: None,
                 room: Default::default(),
                 config: None,

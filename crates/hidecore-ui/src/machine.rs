@@ -19,7 +19,7 @@ use crate::extra::Does;
 use crate::files::Browser;
 use crate::icons::Icon;
 use crate::list::{Kind, Verb};
-use crate::machines::{Machines, config, folders, verbs};
+use crate::machines::{Machines, config, folders};
 use crate::pane::{self, FILES, Pane, PaneEvent, group, pair};
 use crate::snapshots::Purpose;
 use crate::store::Store;
@@ -441,19 +441,7 @@ impl Render for MachinePane {
             .into_iter()
             .chain(Self::render_ports(&machine, snapshot, colors))
             .chain([
-                div().child(self.editor.clone()).children(
-                    snapshot
-                        .no_windows
-                        .as_ref()
-                        .filter(|_| machine.choices.windows)
-                        .map(|why| {
-                            div()
-                                .pt_2()
-                                .text_xs()
-                                .text_color(colors.muted)
-                                .child(why.to_string())
-                        }),
-                ),
+                div().child(self.editor.clone()),
                 self.render_snapshots(&machine, colors, cx),
                 Self::render_commands(&machine, colors, cx),
                 group("Machine", colors).children(facts).children(ssh),
@@ -476,7 +464,7 @@ impl Render for MachinePane {
                     self.store.read(cx),
                     Machines::NAME,
                     &machine.name,
-                    verbs(&machine),
+                    Machines::verbs(&machine),
                 ),
                 window,
                 cx,

@@ -14,7 +14,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use hidecore_core::desktop::For;
 use hidecore_core::kvm;
 use hidecore_core::machine::{
     Archive, Choices, Machine, NewMachine, Progress, Rest, STEPS, Share, Ssh, check_name, find,
@@ -30,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::environment;
-use crate::init::{AGENT, WINDOWS, X11, boxed};
+use crate::init::{AGENT, boxed};
 use crate::reaper::{reaper, signal};
 use crate::usb;
 use launch::{AGAIN, Launch};
@@ -362,7 +361,6 @@ impl Machines {
                 running,
                 ports: seen.ports.clone(),
                 shells: one.sessions.load(Ordering::SeqCst),
-                windows: 0,
                 left: seen.left.clone(),
                 rest: later.rest,
                 choices: later.choices.clone(),
@@ -486,7 +484,6 @@ impl Machines {
         })();
         if made.is_err() {
             remove(&place);
-            remove_windows(&new.name);
         }
         made
     }
@@ -799,7 +796,6 @@ impl Machines {
         let mut run = kept.run.lock().expect("never poisoned");
         self.stop_locked(&kept, &mut run, DOWN)?;
         let place = snapshots::set_aside(&disk::beside(name), &disk::place(name))?;
-        remove_windows(name);
         devices::forget(name);
         self.kept.lock().expect("never poisoned").remove(name);
         drop(run);
@@ -1043,14 +1039,6 @@ fn remove(path: &Path) {
             log!("deleting {}: {error}", path.display());
         }
         _ => {}
-    }
-}
-
-/// The ways of a machine that is gone to the computer's desktop.
-fn remove_windows(name: &str) {
-    let machine = For::Machine(name.to_owned());
-    for sockets in [WINDOWS, X11] {
-        remove(&machine.folder(Path::new(sockets)));
     }
 }
 

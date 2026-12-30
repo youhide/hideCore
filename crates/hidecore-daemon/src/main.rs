@@ -17,10 +17,7 @@ mod api;
 mod cluster;
 mod commands;
 mod compact;
-mod computers;
 mod control;
-#[cfg(target_os = "linux")]
-mod desktop;
 mod docker;
 mod engine;
 mod files;
@@ -37,8 +34,6 @@ mod machines;
 mod os;
 mod ports;
 mod returns;
-#[cfg(target_os = "macos")]
-mod screen;
 mod ssh;
 mod trust;
 mod unshared;
@@ -107,7 +102,6 @@ mod run {
     use crate::api::Reads;
     use crate::commands::Commands;
     use crate::compact::{self, Kept};
-    use crate::computers::Computers;
     use crate::engine::Engine;
     use crate::host::Host;
     use crate::kubernetes::{self, Here};
@@ -158,9 +152,6 @@ mod run {
         engine.note_kubernetes(|now| now.wanted = config.kubernetes.enabled);
         if config.certificates.from_computer {
             let _ = engine.trust.set(trust::look(paths.expand("~")));
-        }
-        if cfg!(unix) {
-            let _ = engine.computers.set(Computers::find(paths.clone()).await);
         }
         let commands = Commands::load(paths.data_dir.join("commands.json"));
         let _ = engine.commands.set(commands);
@@ -246,12 +237,6 @@ mod run {
         #[cfg(target_os = "macos")]
         if at_login && config.app.menu_bar {
             std::thread::spawn(open_the_app);
-        }
-        #[cfg(target_os = "linux")]
-        crate::desktop::keep(&engine, &config.desktop);
-        #[cfg(target_os = "macos")]
-        if config.desktop.windows {
-            tokio::spawn(crate::screen::keep(engine.clone(), crate::screen::start));
         }
         tokio::spawn(commands::answer(engine.clone(), for_machines.clone()));
         tokio::spawn(ssh::keep(engine.clone(), for_machines.clone()));

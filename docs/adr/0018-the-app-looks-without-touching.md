@@ -66,7 +66,8 @@ it was open. An idle hideCore must cost nothing
   the VM is stopped the app shows what it last saw, and says that it is
   asleep. An app that has not seen the VM run yet has nothing to show: a stopped
   VM stays off, and a frozen one is resumed once, which takes milliseconds, to
-  read what is in it.
+  read what is in it. So it is for what the user opens then: a container's logs,
+  its details, its files, or a build.
 - With `idle.freeze = "no-traffic"`, the VM may freeze under live logs or
   usage, which then stand still until it is resumed.
 - The daemon does not enforce that `docker-watch.sock` is only read: it would

@@ -237,7 +237,9 @@ How they work is decided in
       *Done on the Intel Mac; not yet tried with a tool's own sign-in.*
 - [x] Machines reachable by name (`ubuntu.hidecore.localhost`), and on port 80.
 - [x] `ssh ubuntu.hidecore`, and `scp`, `sftp`, `git` and tunnels over it.
-- [ ] VS Code, Zed and a JetBrains IDE in a machine, over `ssh`.
+- [ ] VS Code, Zed and a JetBrains IDE in a machine, over `ssh`. *Zed and VSCodium work on
+      Ubuntu, Fedora, Arch and Alpine, on Linux. VS Code itself and JetBrains' IDEs ask for a
+      license, and wait for somebody who has one.*
 
 ## M7: Linux host
 
@@ -353,60 +355,12 @@ behind its **+**, and in the middle of the page while it is empty.
       folders that it sees, the `ssh` command, a snapshot, a copy of it. *The menu was tried on
       Linux, with machines in a virtual machine.*
 
-## M10: hideOS
+## M10: hideOS, dropped
 
-[hideOS](https://youhide.github.io/hideOS/) is this project's sibling: a sealed Linux
-workstation system with [oxinit](https://github.com/youhide/oxinit) as its PID 1. It is one more
-system in *New Machine*, with its editions, Minimal and Workstation, where the others have
-releases. It starts with an ADR and a trial of each part, after Windows (M8) is on `main`.
-
-There are two ways to have it, and the app says which one a machine is:
-
-- **Light**, as every machine is today: hideOS's own files and oxinit on hideCore's kernel. It
-  starts at once, sees the user's folders and shares the memory, on macOS, Linux and Windows. It
-  has no boot of its own, so neither the seal nor the updates that go back by themselves: hideCore
-  brings a new image, and keeps `/etc`, `/var` and `/home`.
-- **Whole**: a virtual machine of its own that starts as a computer does, from UEFI
-  through hideBoot, with the seal, the updates and the way back, and the desktop in a window. It
-  is there on Macs with Intel, and is to come to Apple silicon, Windows and Linux.
-
-| | Light | Whole |
-|---|---|---|
-| Mac, Intel | waits for the image | works |
-| Mac, Apple silicon | waits for the image, for ARM | waits for hideOS for ARM |
-| Linux | waits for the image | built on QEMU, to be tried with KVM |
-| Windows | waits for the image | the same, in WSL 2, to be tried |
-
-- [ ] **The image.** hideOS is already at `ghcr.io/youhide/hideos`, by edition and channel. For a
-      light machine hideCore needs it without kernel, firmware and modules, which are most of
-      Minimal's 1.25 GB, and signed or named by its digest. In hideOS.
-- [ ] **For ARM.** hideOS is published for x86_64 only, and a Mac with Apple silicon needs aarch64
-      (hideOS's H6). In hideOS.
-- [ ] **Minimal, light:** oxinit as a machine's init (ready, sessions, sleep, stop), the user,
-      folders, ports, names, `ssh` and *Files* as in the other machines.
-- [ ] **An SSH server in hideOS,** off until asked for, with keys only. In hideOS.
-- [ ] **Workstation, whole:** installed on a disk of its own without questions, shown in a window
-      that gives the size, the keyboard, the pointer, sound and the clipboard; folders of the Mac;
-      its own amount of memory, said before it is made; snapshots before an update. *Tried on the
-      Intel Mac: it starts in 3.4 s and can be used, without 3D
-      ([spike](spikes/m10-hideos.md)). Built: it is on the Machines page, in the menu bar and in
-      `hidecore machine`, with its window, its choices and its end. One is made in *New Machine*:
-      its installer is fetched and does its work without questions, tried with the real one: from
-      nothing to its first start in two minutes, without the download. hideOS publishes that
-      installer, and with its version 132 all of it worked on the Intel Mac, also turning off at
-      the login screen, so New Machine offers it. Left: an update inside it, sound, the
-      clipboard, the Mac's folders, resizing and snapshots.*
-- [ ] **Workstation, whole, on Linux and Windows**
-      ([ADR 0050](adr/0050-whole-hideos-on-linux-and-windows-through-kvm.md), proposed): the
-      same machine in QEMU with KVM, with its window drawn by hideCore. Tried first on Linux, then
-      in WSL 2 on a Windows computer, where it runs in a virtual machine within one. *Built for
-      Linux: the installer, the machine, its window and New Machine work with hideOS 132 by
-      emulation ([spike](spikes/m10-hideos-qemu.md)). Nobody has seen it with KVM, so it is not
-      offered yet.*
-- [ ] **From elsewhere.** A hideOS machine is reached from another computer over SSH, and its
-      screen too, only when the user turns that on, and never open to the network without a key.
-- [ ] **A hideOS computer in hideCore.** One on the network is shown beside the machines: its
-      containers through Podman's socket (ADR 0039), a shell, its state, and the update that waits.
+hideOS as a machine, with a desktop in a window of its own, was built for Macs and for Linux and taken out before any
+release, on 2026-12-30. It needed a second kind of virtual machine, another one on each system, and that is more than
+hideCore is for: containers and Linux machines, simple and quick. The work is in the branch
+[`archive/whole-computers`](https://github.com/youhide/hideCore/tree/archive/whole-computers).
 
 ## Next, in this order
 
@@ -433,19 +387,13 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       and the app's part were tried on Windows. With nothing of the user's in it, the cluster pauses until it is
       used, tried on Fedora, an Intel Mac and Windows.*
 - [ ] Remote engines over SSH, in the app and through a context of their own
-      ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). hideOS's computers (M10)
-      need them. *It is there: add a server in Settings, choose it in the
+      ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). *It is there: add a server in Settings, choose it in the
       sidebar, see its lists, details, logs and builds, do there what Docker alone is needed for,
       see what its containers use, open a shell in one, and answer what SSH asks. Tried on Linux
       against a real `sshd` and Docker on the same computer, also with a delay of 100 ms. SSH's
       questions were tried on a Mac too. Windows has a way of its own, tried on a
       Windows computer against a server on the same one. Missing: a real network, sleep, and a jump
       host there.*
-- [ ] Windows of graphical Linux programs, shown on the host
-      ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)). *On Linux, and on a Mac by a
-      switch in Settings, off until asked for: tried on an Intel Mac with `foot`, `xterm`,
-      Mousepad, GTK 4's gallery, GNOME's text editor and Kate, with made-up keys and mouse, and by nobody's hand yet.
-      Missing: Windows, Apple silicon, sound, and 3D on a Mac.*
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full
       speed ([ADR 0041](adr/0041-virtual-machines-in-containers-and-machines.md)).
       Containers have it on Windows and Linux, and machines by a switch of their own. Missing:
@@ -457,29 +405,18 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       while there is next to no room, and goes on by itself. *Tried on an Intel Mac: a disk got full while a
       container wrote 4.5 GB, and all of it was there in the end. Tried on a Windows computer, with eight files at once:
       the drive kept 1 GB at the least, and the files were whole.*
-- [x] The engine's log says when each thing was, in the user's time and how far that is from everybody's. The
-      programs of whole computers and of windows write to it too, and it has a limit of 1 MiB, with as much from
-      before beside it. What Linux and Docker write down on the engine's console has
-      the same limit. *Tried on Debian 13.*
+- [x] The engine's log says when each thing was, in the user's time and how far that is from everybody's. It has
+      a limit of 1 MiB, with as much from before beside it. What Linux and Docker write down on the engine's
+      console has the same limit. *Tried on Debian 13.*
 - [ ] Serial ports of the Mac in Linux, for boards and USB serial adapters
       ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)). *Built, with a section in the app, its switch in
       Settings and `hidecore device`, and tried with made-up ports on an Intel Mac, in containers and in Linux
       machines. Missing: a real board.*
-- [ ] The user's other computers. hideCores on the same network find each other, once that is
-      turned on, and two are paired by a number that both show. Each is a Docker context, so
-      `docker --context pc build .` works from any terminal.
-  - **All of it is set up in Settings,** and off at first: turning it on, pairing, removing, and
-    where builds run. The sidebar and the pages show other computers only while one is connected,
-    so the app stays as it is for who has one computer. Remote engines over SSH go by the same rule.
-  - Builds come first: they run on the other computer, and the image comes back. An x86-64 and an ARM
-    computer make images for both without emulation. Machines over there come after.
-  - While another computer is shown, its name is on every page and in every question.
-  - **Security comes first**
-    ([ADR 0045](adr/0045-the-user-s-other-computers.md)): as installed nothing listens, both users
-    confirm a pair, a paired computer may only build unless it is given more, and removing it counts at
-    once.
-  - To decide: `-v ./src:/app` means a folder over there. Ports open there unless they are brought here.
-    A build whose computer is asleep runs here instead, and says so.
+- [ ] Notifications, for what happens while the user looks at something else
+      ([ADR 0049](adr/0049-notifications.md)): a container that fell by itself, a disk that is nearly full,
+      Docker that stopped, a new version, a long task that ended. *Built for macOS, Windows and Linux,
+      and seen on a Mac and on Windows, with the click that opens a container's logs. Missing: a look at
+      them on Linux.*
 
 ## Backlog
 
@@ -488,8 +425,13 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 ## Not planned
 
 - **Virtual machines with a desktop, for any system.** There are good programs for that
-  already, and Linux machines (M7) cover the rest. hideOS (M10) is the one that hideCore
-  runs so.
+  already, and Linux machines (M6) cover the rest.
+- **Windows of graphical Linux programs on the computer's own desktop.** Each system needs another design for it. 0.8.0
+  had them on Linux, and the next version does not. The code is in the branch
+  [`archive/whole-computers`](https://github.com/youhide/hideCore/tree/archive/whole-computers)
+  ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)).
+- **hideCores that find each other on the network.** Another computer's Docker is there through the user's own `ssh`, also
+  for builds. The code is in the same branch ([ADR 0045](adr/0045-the-user-s-other-computers.md)).
 - **USB devices other than serial ports.** Each system allows something else, and an Intel Mac nothing, so the
   feature would be another one on every computer
   ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)).

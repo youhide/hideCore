@@ -227,6 +227,17 @@ impl Work {
         !matches!(self.state, State::Going | State::Stopping)
     }
 
+    /// How long it took, and why it failed if it did. `None` while it goes on, and for what
+    /// the user stopped.
+    pub fn end(&self) -> Option<(Duration, Option<SharedString>)> {
+        let failed = match &self.state {
+            State::Done => None,
+            State::Failed(why) => Some(why.clone()),
+            State::Going | State::Stopping | State::Stopped => return None,
+        };
+        Some((self.took?, failed))
+    }
+
     /// Whether nobody has to hear of it any more: it went well or was stopped, or why it
     /// failed was read.
     pub fn is_forgotten(&self) -> bool {

@@ -1,5 +1,5 @@
 use std::ops::RangeInclusive;
-use std::os::fd::{BorrowedFd, OwnedFd};
+use std::os::fd::{BorrowedFd, IntoRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -11,18 +11,18 @@ use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::{AllocAnyThread, sel};
-use objc2_foundation::{NSArray, NSError, NSString, NSURL};
+use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
 use objc2_virtualization::{
     VZDirectorySharingDeviceConfiguration, VZDiskImageCachingMode,
-    VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode, VZLinuxBootLoader,
-    VZLinuxRosettaAvailability, VZLinuxRosettaDirectoryShare, VZNATNetworkDeviceAttachment,
-    VZSharedDirectory, VZSingleDirectoryShare, VZStorageDeviceConfiguration,
-    VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
-    VZVirtioEntropyDeviceConfiguration, VZVirtioFileSystemDeviceConfiguration,
-    VZVirtioNetworkDeviceConfiguration, VZVirtioSocketConnection, VZVirtioSocketDevice,
-    VZVirtioSocketDeviceConfiguration, VZVirtioTraditionalMemoryBalloonDevice,
-    VZVirtioTraditionalMemoryBalloonDeviceConfiguration, VZVirtualMachine,
-    VZVirtualMachineConfiguration, VZVirtualMachineState,
+    VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode,
+    VZFileHandleSerialPortAttachment, VZLinuxBootLoader, VZLinuxRosettaAvailability,
+    VZLinuxRosettaDirectoryShare, VZNATNetworkDeviceAttachment, VZSharedDirectory,
+    VZSingleDirectoryShare, VZStorageDeviceConfiguration, VZVirtioBlockDeviceConfiguration,
+    VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioEntropyDeviceConfiguration,
+    VZVirtioFileSystemDeviceConfiguration, VZVirtioNetworkDeviceConfiguration,
+    VZVirtioSocketConnection, VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration,
+    VZVirtioTraditionalMemoryBalloonDevice, VZVirtioTraditionalMemoryBalloonDeviceConfiguration,
+    VZVirtualMachine, VZVirtualMachineConfiguration, VZVirtualMachineState,
 };
 
 /// What to boot, and with which devices.
@@ -361,7 +361,7 @@ fn configuration(spec: &VmSpec) -> Result<Retained<VZVirtualMachineConfiguration
         let log = crate::console::socket(&spec.console_log)
             .map_err(|e| format!("{}: {e}", spec.console_log.display()))?;
         let console = VZVirtioConsoleDeviceSerialPortConfiguration::new();
-        console.setAttachment(Some(&super::computer::through(log)));
+        console.setAttachment(Some(&through(log)));
         config.setSerialPorts(&NSArray::from_retained_slice(&[console.into_super()]));
 
         config.setEntropyDevices(&NSArray::from_retained_slice(&[
@@ -413,8 +413,26 @@ fn configuration(spec: &VmSpec) -> Result<Retained<VZVirtualMachineConfiguration
     }
 }
 
+/// What a serial port says goes into `stream`, and what comes out of that to the port.
+fn through(stream: UnixStream) -> Retained<VZFileHandleSerialPortAttachment> {
+    // It closes the descriptor, which is its own from here on.
+    let file = NSFileHandle::initWithFileDescriptor_closeOnDealloc(
+        NSFileHandle::alloc(),
+        stream.into_raw_fd(),
+        true,
+    );
+    // SAFETY: the file is open for both, and the attachment holds it.
+    unsafe {
+        VZFileHandleSerialPortAttachment::initWithFileHandleForReading_fileHandleForWriting(
+            VZFileHandleSerialPortAttachment::alloc(),
+            Some(&file),
+            Some(&file),
+        )
+    }
+}
+
 /// The device that shows a folder of the Mac to the guest.
-pub(super) fn shared(share: &Share) -> Retained<VZDirectorySharingDeviceConfiguration> {
+fn shared(share: &Share) -> Retained<VZDirectorySharingDeviceConfiguration> {
     // SAFETY: objects made here, of the types that the framework asks for.
     unsafe {
         let directory = VZSharedDirectory::initWithURL_readOnly(
@@ -434,7 +452,7 @@ pub(super) fn shared(share: &Share) -> Retained<VZDirectorySharingDeviceConfigur
 }
 
 /// The device for a disk image.
-pub(super) fn drive(disk: &Disk) -> Result<Retained<VZStorageDeviceConfiguration>> {
+fn drive(disk: &Disk) -> Result<Retained<VZStorageDeviceConfiguration>> {
     // SAFETY: objects made here, of the types that the framework asks for.
     unsafe {
         let attachment = VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_cachingMode_synchronizationMode_error(
@@ -460,18 +478,18 @@ pub(super) fn drive(disk: &Disk) -> Result<Retained<VZStorageDeviceConfiguration
 /// Runs framework code, turning an Objective-C exception into an error.
 /// Virtualization.framework raises them for misuse and for what a host does
 /// not support; uncaught, they would abort the whole process.
-pub(super) fn guarded<R>(work: impl FnOnce() -> R) -> Result<R> {
+fn guarded<R>(work: impl FnOnce() -> R) -> Result<R> {
     objc2::exception::catch(AssertUnwindSafe(work)).map_err(|exception| match exception {
         Some(exception) => format!("Virtualization.framework: {exception}"),
         None => "Virtualization.framework raised an exception".to_owned(),
     })
 }
 
-pub(super) fn url(path: &Path) -> Retained<NSURL> {
+fn url(path: &Path) -> Retained<NSURL> {
     NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))
 }
 
-pub(super) fn describe(error: *mut NSError) -> String {
+fn describe(error: *mut NSError) -> String {
     match unsafe { error.as_ref() } {
         Some(error) => error.localizedDescription().to_string(),
         None => "unknown error".into(),

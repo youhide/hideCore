@@ -35,13 +35,6 @@ pub const DATA: &str = "/mnt/data";
 /// The network's state, kept by udhcpc: `resolv.conf`.
 pub const NETWORK: &str = "/run/network";
 
-/// The sockets for windows on the computer's desktop, in the box (ADR 0040): a folder for each
-/// machine, and one for the containers. Not there where windows have no other way yet.
-pub const WINDOWS: &str = "/run/windows";
-
-/// The same for X11 programs. Only where the X servers are ours: not in the box.
-pub const X11: &str = "/run/x11-sockets";
-
 /// The certificates that the host gave the engine to trust.
 pub const TRUST: &str = "/run/trust";
 
@@ -136,6 +129,24 @@ pub fn overlay_root() -> io::Error {
     }
 }
 
+/// What the kernel lets one user watch, at least. What it allows by itself, by
+/// the VM's memory, an editor and a development server on one large project use
+/// up, and all containers and machines of the VM count together. Only a watch in
+/// use costs memory.
+const WATCHES: [(&str, u64); 2] = [
+    ("/proc/sys/fs/inotify/max_user_watches", 524_288),
+    ("/proc/sys/fs/inotify/max_user_instances", 1024),
+];
+
+/// Raises a limit of the kernel, and leaves one that is higher.
+fn at_least(file: &Path, least: u64) -> io::Result<()> {
+    let now = fs::read_to_string(file)?;
+    if now.trim().parse().is_ok_and(|now: u64| now >= least) {
+        return Ok(());
+    }
+    fs::write(file, least.to_string())
+}
+
 /// What [`system`] found.
 pub struct System {
     /// Whether the data disk is mounted at [`DATA`]: the environments keep
@@ -208,6 +219,12 @@ pub fn system() -> io::Result<System> {
     for (source, target, fstype, flags, data) in mounts {
         fs::create_dir_all(target)?;
         mount_fs(source, target, fstype, flags, data)?;
+    }
+
+    for (file, least) in WATCHES {
+        if let Err(error) = at_least(Path::new(file), least) {
+            log!("{file}: {error}");
+        }
     }
 
     let config = boot_config()?;
@@ -411,4 +428,21 @@ pub fn power_off() -> ! {
     let _ = rustix::system::reboot(rustix::system::RebootCommand::PowerOff);
     // The kernel does not come back from a power off.
     std::process::exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_is_raised_and_never_lowered() {
+        let folder = tempfile::tempdir().unwrap();
+        let limit = folder.path().join("limit");
+        for (before, after) in [("8192\n", "1024000"), ("2048000\n", "2048000\n")] {
+            fs::write(&limit, before).unwrap();
+            at_least(&limit, 1_024_000).unwrap();
+            assert_eq!(fs::read_to_string(&limit).unwrap(), after);
+        }
+        assert!(at_least(&folder.path().join("none"), 1).is_err());
+    }
 }

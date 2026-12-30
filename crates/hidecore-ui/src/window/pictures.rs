@@ -11,6 +11,7 @@ use image::{Rgba, RgbaImage};
 
 use super::{MainWindow, Section};
 use crate::chrome;
+use crate::settings::Part;
 use crate::theme::Colors;
 
 /// The folder they go to. Without it the app is as always.
@@ -39,7 +40,7 @@ const PICTURES: [(&str, Section, Option<&str>, u64); 13] = [
     ("machines", Section::Machines, Some("ubuntu"), 3),
     // Its curves need a while.
     ("activity", Section::Activity, None, 45),
-    ("settings", Section::Settings, None, 2),
+    ("settings", Section::Settings, Some("Resources"), 2),
 ];
 
 pub fn take(window: &Window, cx: &mut Context<MainWindow>) {
@@ -139,6 +140,13 @@ impl MainWindow {
         let of_image = |build: &&Build| build.images.iter().any(|image| image.contains(name));
         let build = snapshot.builds.iter().find(of_image);
         match section {
+            Section::Settings => {
+                let part = Part::ALL.into_iter().find(|part| part.title() == name);
+                if let Some(part) = part {
+                    self.settings
+                        .update(cx, |settings, cx| settings.show_part(part, cx));
+                }
+            }
             Section::Projects => self
                 .here
                 .projects

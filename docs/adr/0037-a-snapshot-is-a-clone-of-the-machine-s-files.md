@@ -243,6 +243,31 @@ has to read the files again.
 
 Images and containers' own layers stay on ext4: nothing of ours clones them.
 
+### A changed page takes its own size, and no more
+
+XFS gives a page that changes after a snapshot 128 KiB, and sets the rest aside for its neighbors. For a database,
+whose pages change in any order, that is the wrong guess. So the machines' disk is formatted with 4 KiB instead, by one
+option of `mkfs.xfs`, `-d cowextsize=1`, which every file has from then on. From
+[the spike](../spikes/m9-machines-disk.md), PostgreSQL with 1.9 GB, transactions a second:
+
+| | Cloud VM: as it is | 4 KiB | Intel Mac: as it is | 4 KiB |
+|---|---|---|---|---|
+| With a snapshot, once most pages have changed | 2,136 | 3,960 | 966 | 1,139 |
+| After it was deleted | 2,721 | 4,434 | 1,301 | 1,252 |
+
+- **It is there from the first release with this disk.** A disk that is formatted keeps what it has, so later there would be
+  two kinds.
+- **On the Mac it wins less:** about a fifth while there is a snapshot, in each of 13 rounds, and nothing after it was deleted. A database is
+  still at about half of its speed there after a snapshot, with either. The guide says so, and what helps.
+- **It costs** a longer stop for the next snapshot on the cloud VM, by about half for this database. On the Mac it was no longer.
+- A larger hint was tried too, and does not help.
+
+**No mending by the agent.** Copying a file that is in many pieces and exchanging the two while nobody writes brings all
+the speed back, in 12 s for 1.9 GB. But it
+writes the whole database once more to the user's SSD, needs room for its largest file, can do nothing while there is a snapshot, and
+has the agent open files that belong to a machine. Who needs it can do it better: `VACUUM FULL`, or a copy of the
+files with the database off. The guide says so.
+
 ## What it needs of the shared files
 
 **`hidecore-core/src/machine.rs`**

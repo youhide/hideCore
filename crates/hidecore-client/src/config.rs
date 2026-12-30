@@ -18,7 +18,7 @@ use toml_edit::{Array, Document, DocumentMut, Item, Table, TableLike, Value};
 /// How a file that was not there begins.
 pub const TEMPLATE: &str = "# hideCore's configuration. Every setting has a default, so this file\n\
                             # holds only what you change. The settings are in\n\
-                            # https://youhide.github.io/hideCore/guide/settings.html\n";
+                            # https://hidecore.app/guide/settings.html\n";
 
 /// A setting and its new value: `None` for the default, which the file then
 /// does not mention.
@@ -31,9 +31,9 @@ pub enum Change {
     Domains(Option<bool>),
     /// Whether the engine trusts the certificates that were added to this computer.
     Certificates(Option<bool>),
-    DesktopWindows(Option<bool>),
-    DesktopWithoutLimits(Option<bool>),
     Updates(Option<bool>),
+    /// One of the settings of `[notifications]`, by its name there.
+    Notifications(&'static str, Option<bool>),
     Freeze(Option<FreezePolicy>),
     After(Option<Duration>),
     Shares(Option<Vec<String>>),
@@ -87,12 +87,10 @@ impl Change {
                 vec!["certificates", "from_computer"],
                 value(on.map(Value::from)),
             ),
-            Self::DesktopWindows(on) => (vec!["desktop", "windows"], value(on.map(Value::from))),
-            Self::DesktopWithoutLimits(on) => (
-                vec!["desktop", "without_limits"],
-                value(on.map(Value::from)),
-            ),
             Self::Updates(on) => (vec!["updates", "check"], value(on.map(Value::from))),
+            Self::Notifications(which, on) => {
+                (vec!["notifications", which], value(on.map(Value::from)))
+            }
             Self::Freeze(policy) => (
                 vec!["idle", "freeze"],
                 value(policy.map(|policy| {

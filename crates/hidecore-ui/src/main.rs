@@ -13,7 +13,6 @@ mod builds;
 mod choices;
 mod chosen;
 mod chrome;
-mod computer;
 mod container;
 mod containers;
 mod daemon;
@@ -42,6 +41,7 @@ mod new_machine;
 mod new_network;
 mod new_project;
 mod new_volume;
+mod notifications;
 mod pane;
 mod placement;
 mod pods;
@@ -124,7 +124,7 @@ actions!(
 #[action(namespace = hidecore, no_json)]
 struct ShowSection(usize);
 
-const GUIDE: &str = "https://youhide.github.io/hideCore/guide/";
+const GUIDE: &str = "https://hidecore.app/guide/";
 
 /// A shortcut with Command on macOS, and with Control elsewhere.
 macro_rules! command {
@@ -246,6 +246,7 @@ fn main() {
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
         prompt::init(cx);
         remembered::init(cx);
+        notifications::init(cx);
         theme::init(cx);
         // Opened so when the user logs in (ADR 0035). No window can be hidden on Linux
         // and Windows: there is none until it is asked for.

@@ -29,7 +29,7 @@ use rustix::process::{
 };
 use rustix::thread::UnshareFlags;
 
-use crate::init::{self, AGENT, BASE, DATA, NETWORK, WINDOWS, mount_fs, shared};
+use crate::init::{self, AGENT, BASE, DATA, NETWORK, mount_fs, shared};
 use crate::{door, seal, sys};
 
 /// Where the box asks for names: `pasta` passes what comes here on to the
@@ -493,7 +493,7 @@ fn refused(error: io::Error) -> io::Error {
     let why = if apparmor_refuses() {
         "AppArmor lets only programs it knows make user namespaces, and has no profile for \
          hideCore's: see \
-         https://youhide.github.io/hideCore/guide/troubleshooting.html#hidecore-does-not-start"
+         https://hidecore.app/guide/troubleshooting.html#hidecore-does-not-start"
     } else if is_set("kernel/unprivileged_userns_clone", "0") {
         "the setting kernel.unprivileged_userns_clone keeps users from making namespaces"
     } else if is_set("user/max_user_namespaces", "0") {
@@ -557,12 +557,6 @@ pub fn init(spec: &Spec) -> io::Result<ExitCode> {
         ) {
             log!("share {error}");
         }
-    }
-
-    if let Some(windows) = &spec.windows
-        && let Err(error) = bind(windows, at(WINDOWS))
-    {
-        log!("windows of Linux programs: {error}");
     }
 
     rustix::system::sethostname(b"hidecore")?;

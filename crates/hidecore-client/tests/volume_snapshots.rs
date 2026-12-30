@@ -2,8 +2,9 @@
 //! `cargo test -p hidecore-client -- --ignored`, as root on Linux.
 #![cfg(target_os = "linux")]
 
+use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
 use std::sync::Arc;
@@ -101,6 +102,10 @@ impl<'a> Agent<'a> {
         self.on(|| self.volumes.all(&self.docker.places()).unwrap())
     }
 
+    fn sizes(&self) -> BTreeMap<String, u64> {
+        self.on(|| self.volumes.sizes(&self.docker.places()).unwrap())
+    }
+
     fn now(&self, volume: &str) -> VolumeNow {
         self.on(|| self.volumes.now(&self.docker.places(), volume).unwrap())
     }
@@ -167,6 +172,39 @@ fn copy(volume: &str, from: Option<&str>, to: &str, quiet: Quiet) -> SnapshotJob
 
 fn read(file: impl AsRef<Path>) -> String {
     fs::read_to_string(file).unwrap()
+}
+
+/// Docker's own size of the first is 1 GiB.
+#[test]
+#[ignore = "starts a Docker engine"]
+fn a_volume_is_as_large_as_what_it_takes() {
+    let docker = Daemon::start(&[]);
+    let agent = Agent::new(&docker);
+    let device = docker.files("holes").display().to_string();
+    let options = ["type=none", "o=bind", &format!("device={device}")].map(str::to_owned);
+    docker.docker(&["volume", "create", "holes"]);
+    docker.docker(&["volume", "create", "full"]);
+    let mut elsewhere = vec!["volume", "create"];
+    elsewhere.extend(options.iter().flat_map(|option| ["--opt", option]));
+    elsewhere.push("elsewhere");
+    docker.docker(&elsewhere);
+    let holes = fs::File::create(docker.files("holes").join("disk")).unwrap();
+    holes.set_len(1 << 30).unwrap();
+    let full = docker.files("full");
+    let mut one = fs::File::create(full.join("one")).unwrap();
+    one.write_all(&[7; 1 << 20]).unwrap();
+    // Before that some disks have not placed it yet.
+    one.sync_all().unwrap();
+    fs::hard_link(full.join("one"), full.join("two")).unwrap();
+
+    let sizes = agent.sizes();
+    assert!(sizes["holes"] < 1 << 16, "{sizes:?}");
+    assert!(
+        (1 << 20..(1 << 20) + (1 << 16)).contains(&sizes["full"]),
+        "{sizes:?}"
+    );
+    assert!(!sizes.contains_key("elsewhere"), "{sizes:?}");
+    assert_eq!(sizes["full"], agent.now("full").size);
 }
 
 #[test]

@@ -14,7 +14,6 @@ use gpui::{
 use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
 use hidecore_core::config::{Appearance, ByteSize, Config, FreezePolicy};
-use hidecore_core::desktop::NoWindows;
 use hidecore_core::machine::Share;
 use hidecore_core::model::{Certificates, Https};
 use hidecore_core::paths::Paths;
@@ -25,6 +24,7 @@ use crate::daemon::{self, Start};
 use crate::engine;
 use crate::engines::Engines;
 use crate::icons::Icon;
+use crate::notifications;
 use crate::scroll_bar;
 use crate::shown;
 use crate::store::Store;
@@ -39,12 +39,14 @@ mod compact;
 mod computers;
 mod docker;
 mod kubernetes;
+mod parts;
 mod usb;
 
 use compact::Compact;
 use computers::Adding;
 use docker::Known;
 use kubernetes::Kubernetes;
+pub use parts::Part;
 
 const REVEAL: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
@@ -68,7 +70,7 @@ const FREEZE: [(FreezePolicy, &str); 3] = [
 ];
 
 /// The step after `now`, up or down.
-pub fn step(steps: impl DoubleEndedIterator<Item = u64>, now: u64, up: bool) -> Option<u64> {
+fn step(steps: impl DoubleEndedIterator<Item = u64>, now: u64, up: bool) -> Option<u64> {
     let mut steps = steps;
     if up {
         steps.find(|step| *step > now)
@@ -112,13 +114,15 @@ pub struct Settings {
     https: Option<Https>,
     /// Those of this computer that the engine trusts, as it last said.
     certificates: Option<Certificates>,
-    no_windows: Option<NoWindows>,
     /// The controllers that the engine has to do without, as it last said.
     lacking: Vec<String>,
     host: Host,
     /// Those that a shell can open in.
     terminals: Vec<String>,
     filter: String,
+    part: Part,
+    /// How wide the settings are, as the window last had it.
+    pub room: f32,
     problem: Option<SharedString>,
     /// The folders of each project, to be typed.
     projects: BTreeMap<String, (Entity<TextField>, Subscription)>,
@@ -155,9 +159,6 @@ enum Over {
 /// Whether the engine runs in a VM of hideCore's own.
 const OWN_VM: bool = cfg!(target_os = "macos");
 
-/// Whether Linux programs can have windows on this system (ADR 0040).
-pub const WINDOWS: bool = cfg!(any(target_os = "linux", target_os = "macos"));
-
 pub const SEARCH_HINT: &str = "Search settings";
 
 pub enum SettingsEvent {
@@ -185,11 +186,12 @@ impl Settings {
             menu_bar: None,
             https: None,
             certificates: None,
-            no_windows: None,
             lacking: Vec::new(),
             host: hidecore_platform::detect(),
             terminals: Vec::new(),
             filter: String::new(),
+            part: Part::default(),
+            room: 0.,
             problem: None,
             projects: BTreeMap::new(),
             known: None,
@@ -325,28 +327,17 @@ impl Settings {
     pub fn read(&mut self, cx: &mut Context<Self>) {
         let look = |paths: &Paths| {
             let status = daemon::status();
-            let of_engine =
-                status.map(|status| (status.certificates, status.lacking, status.no_windows));
-            let (certificates, lacking, no_windows) = of_engine.unwrap_or_default();
+            let of_engine = status.map(|status| (status.certificates, status.lacking));
+            let (certificates, lacking) = of_engine.unwrap_or_default();
             (
                 (config::read(paths), config::check(paths).is_ok()),
-                (shell::terminals(), certificates, lacking, no_windows),
+                (shell::terminals(), certificates, lacking),
             )
         };
         self.work(cx, look, |this, ((result, right), looked), cx| {
-            let known = (
-                &this.terminals,
-                &this.certificates,
-                &this.lacking,
-                &this.no_windows,
-            );
-            if known != (&looked.0, &looked.1, &looked.2, &looked.3) {
-                (
-                    this.terminals,
-                    this.certificates,
-                    this.lacking,
-                    this.no_windows,
-                ) = looked;
+            let known = (&this.terminals, &this.certificates, &this.lacking);
+            if known != (&looked.0, &looked.1, &looked.2) {
+                (this.terminals, this.certificates, this.lacking) = looked;
                 cx.notify();
             }
             this.show(result, cx);
@@ -818,56 +809,6 @@ impl Settings {
         row.into_iter().chain(names).collect()
     }
 
-    /// ADR 0040. On Windows there is no way for them yet.
-    fn windows(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
-        const TITLE: &str = "Linux programs open windows here";
-        const LIMITS: &str = "Also without limits";
-        const TEXT: &str = if cfg!(target_os = "macos") {
-            "Among your Mac's own. Those in machines, which have a switch each, and in containers \
-             that are given /run/hidecore/windows. They can read the text you copied while one of \
-             their windows is in front. While one is open, hideCore does not go to sleep."
-        } else {
-            "Those in machines, which have a switch each, and in containers that are given \
-             /run/hidecore/windows."
-        };
-        if !WINDOWS {
-            return Vec::new();
-        }
-        let colors = Colors::get(cx);
-        let (on, all) = (config.desktop.windows, config.desktop.without_limits);
-        let control = toggle("windows", TITLE, on, colors).on_click(cx.listener(
-            move |this, _: &ClickEvent, _, cx| {
-                this.change(turn_windows(!on), cx);
-            },
-        ));
-        let row = self.row(TITLE, TEXT, None, control, cx);
-        let why = self.no_windows.as_ref().filter(|_| on && row.is_some());
-        let why = why.map(|why| {
-            line().child(
-                div()
-                    .min_w_0()
-                    .text_xs()
-                    .text_color(colors.muted)
-                    .child(why.to_string()),
-            )
-        });
-        // Only where it makes a difference, or was chosen. On a Mac it means nothing.
-        let limits =
-            (all && cfg!(target_os = "linux")) || self.no_windows == Some(NoWindows::NoLimits);
-        let limits = (on && limits).then(|| {
-            let control = toggle("windows-limits", LIMITS, all, colors).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    this.change(Change::DesktopWithoutLimits((!all).then_some(true)), cx);
-                },
-            ));
-            let text = "For a desktop that cannot keep a program to its windows. There a program in \
-                        a machine or container that has windows may also see your screen, and \
-                        type as you.";
-            self.row(LIMITS, text, None, control, cx)
-        });
-        row.into_iter().chain(why).chain(limits.flatten()).collect()
-    }
-
     fn theme_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
         const TITLE: &str = "Theme";
         let choices = [
@@ -941,6 +882,75 @@ impl Settings {
         self.row(title, text, None, control, cx)
             .into_iter()
             .collect()
+    }
+
+    fn notifications(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        let colors = Colors::get(cx);
+        let now = &config.notifications;
+        let switches = [
+            (
+                "containers",
+                "Containers that end with an error",
+                "Not one that you stopped, or that you follow in a terminal.",
+                now.containers,
+            ),
+            (
+                "disk",
+                "The disk is nearly full",
+                "Before Docker has to stand still for it.",
+                now.disk,
+            ),
+            (
+                "engine",
+                "Docker stopped by itself",
+                "Also when it could not start.",
+                now.engine,
+            ),
+            (
+                "updates",
+                "A new version is ready",
+                "Once for each version.",
+                now.updates,
+            ),
+            (
+                "tasks",
+                "Long tasks are over",
+                "Such as an image that was pulled or a machine that was made, after ten seconds \
+                 or more.",
+                now.tasks,
+            ),
+            (
+                "sound",
+                "Play a sound",
+                "The system's own, with each notification.",
+                now.sound,
+            ),
+        ];
+        let mut rows: Vec<_> = switches
+            .into_iter()
+            .filter_map(|(name, title, text, on)| {
+                let id = SharedString::from(format!("notifications-{name}"));
+                let control = toggle(id, title, on, colors).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        // As it is without a word in the file.
+                        this.change(Change::Notifications(name, on.then_some(false)), cx);
+                    },
+                ));
+                self.row(title, text, None, control, cx)
+            })
+            .collect();
+        let sound = now.sound;
+        let test = button("test-notification", "Send Test Notification", colors)
+            .on_click(move |_, _, cx| notifications::send_test(sound, cx));
+        rows.extend(self.row(
+            "Try it",
+            "They come only while you look at something else; this one comes at once. If you see \
+             none, allow hideCore's in the system's own settings.",
+            None,
+            test,
+            cx,
+        ));
+        rows
     }
 
     fn new_versions(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
@@ -1157,7 +1167,7 @@ impl Settings {
         let sleep = self.row(
             SLEEP,
             "A machine without an open shell, anything a shell left running or a port it listens \
-             on stops after the time above. The next shell wakes it.",
+             on stops after the time that Resources has under Wait. The next shell or ssh wakes it.",
             None,
             control,
             cx,
@@ -1351,10 +1361,10 @@ impl Settings {
     ) -> Option<impl IntoElement + use<>> {
         let same = |applied: &Config| {
             // The app's own settings apply at once.
-            let (app, updates) = (config.app.clone(), config.updates.clone());
             Config {
-                app,
-                updates,
+                app: config.app.clone(),
+                updates: config.updates.clone(),
+                notifications: config.notifications.clone(),
                 passed_over: config.passed_over.clone(),
                 ..applied.clone()
             } == *config
@@ -1414,12 +1424,6 @@ impl Settings {
     }
 }
 
-/// Nothing in the file where it is as it would be anyway: on for Linux, and off for a Mac.
-fn turn_windows(on: bool) -> Change {
-    let usual = Config::default().desktop.windows;
-    Change::DesktopWindows((on != usual).then_some(on))
-}
-
 /// While the file makes no sense, what it said `before` holds. An app that opened with such a
 /// file has the item too, which says why nothing starts.
 fn has_an_item(config: &Result<Config, String>, before: Option<bool>) -> bool {
@@ -1476,8 +1480,13 @@ fn path_text(path: String) -> Div {
         .child(path)
 }
 
-/// A title over its rows, in one card.
-fn group(title: &'static str, rows: Vec<Div>, colors: Colors) -> Option<AnyElement> {
+/// A title over its rows, in one card. Without the caption only a screen reader has it.
+fn group(
+    title: &'static str,
+    rows: Vec<Div>,
+    captioned: bool,
+    colors: Colors,
+) -> Option<AnyElement> {
     let last = rows.len().checked_sub(1)?;
     let rows = rows.into_iter().enumerate().map(|(index, row)| {
         row.when(index != last, |row| {
@@ -1489,7 +1498,7 @@ fn group(title: &'static str, rows: Vec<Div>, colors: Colors) -> Option<AnyEleme
             .flex()
             .flex_col()
             .gap_2()
-            .child(caption(title, colors))
+            .children(captioned.then(|| caption(title, colors)))
             .child(
                 div()
                     .id(title)
@@ -1519,37 +1528,37 @@ impl Render for Settings {
         let (notice, groups) = match self.config.clone() {
             None => (None, Vec::new()),
             Some(Ok(config)) => {
+                let mut app: Vec<_> = self.theme_row(&config, cx).into_iter().collect();
+                app.extend(self.login_row(&config, cx));
+                app.extend(self.menu_bar_row(&config, cx));
+                let mut network = self.domains(&config, cx);
+                network.extend(self.certificates_row(&config, cx));
+                let engine = if OWN_VM { "Linux VM" } else { "Engine" };
                 let groups = [
+                    (Part::General, "The app", app),
+                    (Part::General, "Shells", self.shells(&config, cx)),
+                    (Part::General, "Configuration file", self.file_row(cx)),
+                    (Part::General, "Help", self.help(cx)),
+                    (Part::Resources, engine, self.machine(&config, cx)),
+                    (Part::Resources, "When idle", self.idle(&config, cx)),
+                    (Part::Resources, "Serial ports", self.usb_rows(cx)),
+                    (Part::Docker, "Docker", self.docker(cx)),
+                    (Part::Network, "Network", network),
+                    (Part::Folders, "Shared folders", self.shares(&config, cx)),
                     (
-                        if OWN_VM { "Linux VM" } else { "Engine" },
-                        self.machine(&config, cx),
+                        Part::Folders,
+                        "Fast folders",
+                        self.hybrid(&config, window, cx),
                     ),
-                    ("Docker", self.docker(cx)),
-                    ("Kubernetes", self.kubernetes_rows(cx)),
-                    ("Devices", self.usb_rows(cx)),
-                    ("Other computers", self.computers(cx)),
-                    ("When idle", self.idle(&config, cx)),
-                    ("Network", {
-                        let mut rows = self.domains(&config, cx);
-                        rows.extend(self.certificates_row(&config, cx));
-                        rows
-                    }),
-                    ("Shells", self.shells(&config, cx)),
+                    (Part::Machines, "Linux machines", self.machines(&config, cx)),
+                    (Part::Kubernetes, "Kubernetes", self.kubernetes_rows(cx)),
+                    (Part::Computers, "Other computers", self.computers(cx)),
                     (
-                        "The app",
-                        self.theme_row(&config, cx)
-                            .into_iter()
-                            .chain(self.login_row(&config, cx))
-                            .chain(self.menu_bar_row(&config, cx))
-                            .collect(),
+                        Part::Notifications,
+                        "Notifications",
+                        self.notifications(&config, cx),
                     ),
-                    ("Updates", self.new_versions(&config, cx)),
-                    ("Shared folders", self.shares(&config, cx)),
-                    ("Linux machines", self.machines(&config, cx)),
-                    ("Windows of Linux programs", self.windows(&config, cx)),
-                    ("Fast folders", self.hybrid(&config, window, cx)),
-                    ("Configuration file", self.file_row(cx)),
-                    ("Help", self.help(cx)),
+                    (Part::Updates, "Updates", self.new_versions(&config, cx)),
                 ];
                 (
                     self.render_notice(&config, cx),
@@ -1573,17 +1582,37 @@ impl Render for Settings {
                 (
                     None,
                     vec![
-                        ("A mistake in the file", wrong),
-                        ("Configuration file", self.file_row(cx)),
+                        (Part::General, "A mistake in the file", wrong),
+                        (Part::General, "Configuration file", self.file_row(cx)),
                     ],
                 )
             }
         };
         let read = self.config.is_some();
+        // Nothing else can be set until the file is right.
+        let wrong = matches!(self.config, Some(Err(_)));
+        let searching = !self.filter.is_empty();
+        let has = |part: &Part| {
+            let mut groups = groups.iter();
+            groups.any(|(of, _, rows)| of == part && !rows.is_empty())
+        };
+        let there: Vec<_> = Part::ALL.into_iter().filter(has).collect();
+        // One that this system or this engine has not, or not any more.
+        if read && !searching && !wrong && !there.contains(&self.part) {
+            self.part = Part::default();
+        }
+        let part = self.part;
+        let parts = (read && !wrong).then(|| self.render_parts(&there, cx));
         let groups: Vec<_> = groups
             .into_iter()
-            .filter_map(|(title, rows)| group(title, rows, colors))
+            .filter(|(of, ..)| searching || wrong || *of == part)
+            .filter_map(|(_, title, rows)| {
+                // What is at the head of the page already.
+                let named = !searching && !wrong && title == part.title();
+                group(title, rows, !named, colors)
+            })
             .collect();
+        let head = (read && !searching && !wrong).then(|| part.render_head(colors));
         let empty = read && groups.is_empty();
         let list = div()
             .flex()
@@ -1592,6 +1621,7 @@ impl Render for Settings {
             .p_6()
             .max_w(px(900.))
             .children(self.render_problem(cx))
+            .children(head)
             .children(groups)
             .when(empty, |list| {
                 list.child(engine::message(
@@ -1601,12 +1631,19 @@ impl Render for Settings {
                 ))
             });
         let list = scroll_bar::page("settings", "Settings", list).with(&self.scroll);
-        div()
-            .size_full()
+        let page = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .flex()
             .flex_col()
             .child(list)
-            .children(notice)
+            .children(notice);
+        div()
+            .size_full()
+            .flex()
+            .children(parts)
+            .child(page)
             .into_any_element()
     }
 }
@@ -1631,14 +1668,13 @@ mod tests {
     }
 
     #[test]
-    fn windows_are_in_the_file_only_where_the_user_chose() {
-        let linux = cfg!(target_os = "linux");
-        let written = |on| match turn_windows(on) {
-            Change::DesktopWindows(written) => written,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(written(true), (!linux).then_some(true));
-        assert_eq!(written(false), linux.then_some(false));
+    fn each_part_has_a_name_of_its_own() {
+        let mut titles: Vec<_> = Part::ALL.iter().map(|part| part.title()).collect();
+        // The engine's messages send people there.
+        assert!(titles.contains(&"Shared folders"));
+        titles.sort_unstable();
+        titles.dedup();
+        assert_eq!(titles.len(), Part::ALL.len());
     }
 
     #[test]

@@ -152,6 +152,16 @@ impl Updates {
         Some(format!("hideCore {}", updater.current()))
     }
 
+    /// The new version there is, unless the user closed its line.
+    pub fn news(&self) -> Option<&Version> {
+        match &self.state {
+            State::Available(release) if self.dismissed.as_ref() != Some(&release.version) => {
+                Some(&release.version)
+            }
+            _ => None,
+        }
+    }
+
     /// Looks because the user asked: the answer shows whatever it is.
     pub fn look_now(&mut self, cx: &mut Context<Self>) {
         self.look(true, cx);

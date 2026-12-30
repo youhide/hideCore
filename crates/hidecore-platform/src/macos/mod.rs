@@ -14,8 +14,7 @@
 #![allow(unsafe_code)]
 
 pub mod agent;
-pub mod computer;
-pub mod desktop;
+pub mod notifications;
 mod trust;
 mod usage;
 mod vm;

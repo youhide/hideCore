@@ -18,10 +18,9 @@ commit. Major decisions, and the reasons for them, live in the
 | Linux machines, `ssh` into them, their commands on the host, and snapshots and copies of them, on a Mac from a disk that clones ([ADR 0037](adr/0037-a-snapshot-is-a-clone-of-the-machine-s-files.md)) | |
 | Snapshots and copies of volumes ([ADR 0051](adr/0051-a-volume-s-snapshot-is-taken-while-its-containers-stand-still.md)) | On a Mac, volumes on the disk that clones |
 | Kubernetes on the same Docker, from the command line and in the app, with its services on this computer's ports and by name, and paused while nothing of the user's is in it ([ADR 0038](adr/0038-kubernetes-is-k3s-on-our-docker.md)) | |
-| The Docker of a server, in the app, over the user's own `ssh` ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)) | The user's other computers ([ADR 0045](adr/0045-the-user-s-other-computers.md)) |
-| Windows of Linux programs on a Linux desktop, and on a Mac once Settings has them on; `/dev/kvm` in machines on Linux and Windows | The same windows on Windows, `/dev/kvm` on Macs with an M3 or newer |
+| The Docker of a server, in the app, over the user's own `ssh` ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)) | |
+| `/dev/kvm` in machines on Linux and Windows | `/dev/kvm` on Macs with an M3 or newer |
 | Serial ports of the Mac in containers and machines, off until asked for. No other USB devices ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)) | |
-| hideOS as a computer in a window, on Intel Macs ([ADR 0042](adr/0042-hideos-is-a-machine-light-or-whole.md)) | hideOS as a light machine |
 | Names under `localhost`, and HTTPS with a certificate of the user's | HTTPS with a CA of hideCore's own; container IPs, and the privileged helper they need |
 | What each container and machine costs | |
 | Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | |
@@ -105,20 +104,16 @@ graph TD
 | `hidecore-wsl` | hideCore's own WSL distribution, from Windows' side: imports it, gives it each new base system and holds the box in it, all through `wsl.exe` ([ADR 0033](adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)). Its tests have a pretended `wsl.exe` and run on each system. | `hidecore-core`. |
 | `hidecore-stream` | How one connection crosses between host and guest, the same code at both ends, with flow control of its own ([ADR 0019](adr/0019-every-stream-has-its-own-flow-control.md)). | `tokio`. |
 | `hidecore-usb` | A made-up USB serial adapter, for the guest's own driver of such adapters ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)). The daemon puts a serial port of the Mac behind it, or a made-up one for trials. | `tokio`. |
-| `hidecore-desktop` | What the guest's compositor and the Mac's program that shows its windows say to each other, and the pieces of pictures between them ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md), 5). On Linux also how the agent hands the compositor its sockets. | `lz4_flex`, `rustix`, `serde`. |
-| `hidecore-compositor` | Has the windows of Linux programs in the guest, and sends the Mac what is new of their pictures ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md), 5). Linux only. The agent starts it. | `smithay`, `rustix`, `hidecore-desktop`. |
-| `hidecore-screen` | Shows the windows of Linux programs as the Mac's own, in a process of its own. The daemon starts it, once Settings has windows on. | `hidecore-desktop`, `hidecore-platform`. |
 | `hidecore-session` | Both ends of a program that runs somewhere else, with its terminal: a shell in a machine, and a command of the Mac's that a machine asked for. | `hidecore-core`, `rustix`, `signal-hook`. |
 | `hidecore-grpc` | One gRPC call over a connection that is already open: the client's to BuildKit, the agent's to containerd. | `h2`, `prost`, `tokio`. |
 | `hidecore-appimage` | What an AppImage of hideCore begins with: copies hideCore into the user's folder and starts it there ([ADR 0029](adr/0029-linux-packages-carry-one-folder.md)). | `hidecore-core`, `backhand`. |
 | `hidecore-licenses` | Runs when packages are built, and is in none: lists what is in one, with its licenses and sources ([ADR 0025](adr/0025-licenses-are-read-from-what-is-packaged.md)). | `hidecore-core`, `spdx`, `zip`. |
 | `hidecore-daemon` | `hidecored`: the per-user daemon. Lifecycle, the Docker socket proxy, port forwarding, file events, idle freezing, memory reclamation, the control API. | `hidecore-client` (Docker's configuration), `hidecore-core`, `hidecore-platform`, `hidecore-session`, `hidecore-stream`, `hidecore-usb`, `tokio`. |
-| `hidecore-computer` | On a Mac, the program that is one whole computer with its window ([ADR 0042](adr/0042-hideos-is-a-machine-light-or-whole.md)), in an app of its own inside hideCore's. The daemon starts it and speaks to it over a socket, and it goes on without the daemon. | `hidecore-core`, `hidecore-platform`, `tokio`. |
 | `hidecore-guest` | The agent inside the VM, built for Linux (musl, static): the guest's init ([ADR 0011](adr/0011-the-guest-system-image.md)). Brings the guest up, runs the environments, watches Docker events, answers the daemon, reads the files of volumes, images, containers and machines ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)). That last part is a library, tested on Linux without a VM. | `hidecore-core`, `hidecore-grpc`, `hidecore-session`, `hidecore-stream`, `bollard`, `rustix`, `tokio`, `tokio-vsock`. Allowed `unsafe` only in `src/sys.rs`, to enter namespaces. |
 | `hidecore-client` | What clients share: the control API, changes to `config.toml` that keep the user's comments, a small Docker API client, the copy from another engine ([ADR 0016](adr/0016-migrating-between-docker-engines.md)), the live picture of what runs ([ADR 0018](adr/0018-the-app-looks-without-touching.md)), and the way to a Docker on another computer ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). Blocking, on threads of its own; no GPUI. | `hidecore-core`, `hidecore-platform`, `serde_json`, `toml_edit`; `hidecore-grpc`, `prost` and `tokio` to speak to BuildKit. |
 | `hidecore-cli` | `hidecore`: a thin client of the control API; on macOS it also registers the daemon's launch agent. | `hidecore-client`, `hidecore-core`, `hidecore-session`, `hidecore-platform` (macOS), `clap`. |
 | `hidecore-update` | Finds a newer release on GitHub, checks it and puts the whole app in the place of this one ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). What differs by system is behind one interface: a Mac's app and an AppImage replace themselves, on Windows the installer does it, a package tells of the new version. | `hidecore-client`, `hidecore-core` (macOS); `ureq`, `sha2`, `rustix`. |
-| `hidecore-ui` | The desktop app and the menu-bar or tray item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-client`, `hidecore-core`, `hidecore-platform` (the machine's facts), `hidecore-update`, `gpui`; `tray-icon` (macOS, Windows), `ksni` and `zbus` (Linux). |
+| `hidecore-ui` | The desktop app and the menu-bar or tray item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-client`, `hidecore-core`, `hidecore-platform` (the machine's facts), `hidecore-update`, `gpui`; `tray-icon` (macOS, Windows), `tauri-winrt-notification` (Windows), `ksni`, `notify-rust` and `zbus` (Linux). |
 | `hidecore-bench` | The benchmark runner: drives hideCore and the other engines through the same scenarios and records the results. | `hidecore-core`. |
 
 Do not create crates before there is code for them. Split one out when the
@@ -169,6 +164,11 @@ Linux panel gets every frame as an SVG file, which it draws in its own color. Fo
 drawn in the taskbar's color and size, again whenever these change. Nothing runs
 while the icon rests, and who asked the system for less motion sees it only lit or faint.
 
+What the user should hear of while they look at something else comes as the system's own
+notifications, from the app ([ADR 0049](adr/0049-notifications.md)). `notifications.rs` finds what is news in the live
+picture, `hidecore_client::falls` reads from Docker's events which container fell by itself, and
+`notifications/system.rs` has each system's way to show one and to hear of its click.
+
 It owns everything with state: the VM, the forwarded ports, the shares, the
 environments. Clients never talk to the guest directly.
 
@@ -181,7 +181,6 @@ environments. Clients never talk to the guest directly.
 | Control socket | `~/.hidecore/run/hidecore.sock` | Mode `0600`, in a directory only the user can enter. |
 | Docker socket | `~/.hidecore/run/docker.sock` | Reached through the `hidecore` Docker context. |
 | Docker socket for watching | `~/.hidecore/run/docker-watch.sock` | The app's: never wakes the VM, and does not count as use ([ADR 0018](adr/0018-the-app-looks-without-touching.md)). |
-| Whole computers on a Mac | `~/.hidecore/computers/NAME/` | Its disk, its firmware's memory and what was chosen for it; its installer too, until that has done its work. Its program is reached at `run/computer-NAME.sock`. |
 | Sockets that lead to other computers | `~/.hidecore/run/remote/`; on Linux `$XDG_RUNTIME_DIR/hidecore-remote/` | Each in a folder of its connection's, there only as long as that. On Linux not in the home folder, where a container could reach them. On Windows the engine's is a pipe, and the folder has only settings ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). |
 | The three sockets on Windows | Named pipes: `\\.\pipe\hidecore-<user>`, `hidecore-docker-<user>` and `hidecore-watch-<user>` | The user's alone. The app has a fourth, `hidecore-app-<user>`, by which the next one finds it. |
 | Images, volumes and machines on Windows | `%LOCALAPPDATA%\hideCore\wsl` | The disk of the WSL distribution, which is not to follow the user to another computer. |

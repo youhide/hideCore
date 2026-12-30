@@ -29,6 +29,9 @@ pub struct Remembered {
     /// The other computers whose Docker the sidebar offers, by the names of their contexts.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub engines: Vec<String>,
+    /// The new version that the user was last notified of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub told_version: Option<String>,
 }
 
 impl Default for Remembered {
@@ -41,6 +44,7 @@ impl Default for Remembered {
             section: None,
             window: None,
             engines: Vec::new(),
+            told_version: None,
         }
     }
 }
@@ -154,6 +158,7 @@ mod tests {
                 display: None,
             }),
             engines: vec!["nas".into()],
+            told_version: Some("1.2.3".into()),
         };
         hidden.write(&file).unwrap();
         assert_eq!(Remembered::read(&file), hidden);

@@ -19,7 +19,7 @@ AppName=hideCore
 AppVersion={#Version}
 AppVerName=hideCore {#Version}
 AppPublisher=hideCore
-AppPublisherURL=https://youhide.github.io/hideCore/
+AppPublisherURL=https://hidecore.app/
 AppSupportURL=https://github.com/youhide/hideCore/issues
 AppUpdatesURL=https://github.com/youhide/hideCore/releases
 AppComments=Docker and Linux machines, native and fast
@@ -98,6 +98,10 @@ Name: "{autodesktop}\hideCore"; Filename: "{app}\bin\hidecore-ui.exe"; Tasks: de
 Filename: "{app}\bin\hidecore-ui.exe"; Description: "{cm:LaunchProgram,hideCore}"; Flags: nowait postinstall skipifsilent
 ; Nobody is there to ask: it runs again if it ran.
 Filename: "{app}\bin\hidecore-ui.exe"; Flags: nowait skipifnotsilent; Check: ItRan; BeforeInstall: ForgetUnfinished
+
+[Registry]
+; The app's name and icon for its notifications, which it writes itself.
+Root: HKA; Subkey: "Software\Classes\AppUserModelId\io.github.youhide.hidecore"; Flags: dontcreatekey uninsdeletekey
 
 [UninstallDelete]
 ; A newer version that the app has downloaded, and that never took its place (hidecore-update).

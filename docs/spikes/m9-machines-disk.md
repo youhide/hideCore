@@ -36,7 +36,7 @@ Three runs of the guest for each file system.
 | macOS | any part of what was not flushed | 1,800 of 1,800 whole | 1,800 of 1,800 |
 | The drive's cache, flushed or not | any part of the last 400 writes | 101 of 900 whole | 281 of 900 |
 
-The last row is what `fsync` on the Mac does not promise ([ADR 0012](../adr/0012-docker-inside-the-vm.md)). Neither file
+The last row is what `fsync` on the Mac does not promise ([ADR 0012](../adr/0012-the-data-disk-is-flushed-with-fsync.md)). Neither file
 system can stand that, and there both lose in the same places:
 
 | Of 900 cuts | XFS | ext4 |
@@ -141,6 +141,90 @@ as it writes its journal.
 
 Three of its tables' files were in 92,682 pieces, and the write-ahead log, 47 files, in 112. With only the tables copied anew and the old
 log it was fast again (1,120 and 1,646). So it is the tables: a changed page goes to a place of its own.
+
+## Can the pieces be avoided, or mended?
+
+`pieces.sh`, `costs.sh` and `mend.sh`, on the cloud VM's own kernel (6.18.44) and disk, on 2026-12-30. PostgreSQL 16 with 1.9 GB,
+`pgbench` with 8 clients. A round is 40,000 transactions and the checkpoint after them, so that every variant has as much to write
+and nothing of it is left for later. The variants took turns. Medians, with the lowest and the highest:
+
+| Transactions a second, with the checkpoint | XFS as it is, 128 KiB | Hint of 4 KiB | Hint of 8 KiB |
+|---|---|---|---|
+| Databases | 8 | 5 | 4 |
+| Before any snapshot | 4,843 (3,405–5,934) | 4,728 (3,530–5,482) | 4,691 (1,628–5,428) |
+| After one, first round | 2,602 (2,358–2,870) | 2,687 (2,200–2,886) | 2,564 (2,343–2,852) |
+| Third round | 2,350 (1,989–2,750) | 3,352 (2,850–4,318) | 3,727 (2,549–4,103) |
+| Fifth round | **2,136** (2,086–2,544) | **3,960** (3,671–5,074) | **4,561** (4,194–4,822) |
+| After it was deleted, third round | **2,721** (2,592–2,825) | **4,434** (3,634–5,507) | **4,885** (4,151–5,387) |
+
+| | XFS as it is | 4 KiB | 8 KiB |
+|---|---|---|---|
+| Pieces of the tables after five rounds, and once the snapshot was deleted | 192,000, 114,000 | 193,000, 208,000 | 193,000, 208,000 |
+| What a snapshot took by then | 3.4 GB | 2.2 GB | 2.2 GB |
+| Reading the whole table: before, with a snapshot, once it was deleted | 1.0, 12.8, 2.7 s | 1.1, 5.5, 5.0 s | 1.2, 5.3, 3.9 s |
+| The next snapshot of this database stands still for | 1.8 s | 2.8 s | not measured |
+
+- **A larger hint does not help.** With 1 MiB and with 16 MiB, once each: 2,615 and 2,441 in the fifth round, 2,509 and 2,724 after the
+  snapshot was deleted, as many pieces, and 0.5 GB more for the snapshot.
+- **A smaller one does.** Then a page that changes takes a place of its own size, and not 128 KiB of which the rest is set aside. Without that
+  the database is nearly as fast again once most of its pages have moved.
+- **So it is not the number of pieces that makes writing slow:** there are more of them with the small hint. As many writes
+  reached the disk in all cases, about 95,000 of 1.1 GB in a round. Why they take twice as long, we do not know.
+- 32 KiB, twice, was in between: 2,892 in the fifth round, 2,832 at the end.
+- The hint is given once, when the disk is formatted: `-d cowextsize=1`, in blocks. Alpine's `mkfs.xfs` 7.3.0 takes it, and all folders,
+  files and clones have it from there.
+
+**What the small hint costs**, with a file of 1 GB, three times each:
+
+| | As it is | 4 KiB |
+|---|---|---|
+| Written anew in order after a snapshot, 1 GB | 0.66–1.01 s, 1 piece | 0.65–0.99 s, 1 piece |
+| 200,000 random pages of 8 KB after one | 5.4–10.9 s, 45,000 pieces | 6.5–6.7 s, 115,000 pieces |
+| The next snapshot of that file stands still for | 0.7–1.0 s | 1.4–1.7 s |
+
+Right after a snapshot was deleted, the next one takes longer in both: up to 1.3 s and 5.6 s. XFS gives the blocks back in the
+background, after `rm` has ended.
+
+**Mending** is `mend.c`, which does what `xfs_fsr` does: it copies a file to one without a name, and has XFS exchange what the two consist
+of. XFS refuses if somebody wrote meanwhile. The snapshot was deleted, and the database up, with nobody at work. Two databases each:
+
+| | XFS as it is | 4 KiB |
+|---|---|---|
+| Pieces before and after | 116,000, 2,200 | 208,000, 5 |
+| Took, for 1.9 GB | 12.3 s | 12.5 s |
+| Transactions a second before and after | 2,721, 5,489 | 4,434, 4,648 |
+| Reading the whole table before and after | 2.7, 3.1 s | 5.0, 2.3 s |
+
+- All of PostgreSQL's checksums were right after, and the file system's checker found nothing.
+- A file that is written to every 10 ms was refused, with a second and a half of copying for nothing. So was one of PostgreSQL's in most first
+  tries, though nobody used it. `xfs_fsr` itself, twice, left that file out, and little was won.
+- While the two are exchanged, about a second for 1 GB in 50,000 pieces, the file waits.
+- On a full disk nothing happens: it needs room for the whole file once more, asks for it first, and leaves the file as it was.
+- What shares blocks with a snapshot was left alone, so nothing is mended while there is one.
+
+**What the user can do.** `VACUUM FULL` of the large table: 24–28 s, and then as fast as before (4,675, with 4 KiB), in 18 to 5,900
+pieces. Copying the files with the database off, once for each of four hints: 4,521 to 5,910 in the second round after it, and
+2,807 in one of them. That holds until the next snapshot.
+
+**On the Intel Mac**, on the same day, in a machine of hideCore's: PostgreSQL 18, two databases of 1.9 GB on the one disk, one of them in a folder with
+the hint of 4 KiB. They took turns, with 40,000 transactions and the checkpoint in a round, and Linux's cache emptied before each. Medians, with the lowest
+and the highest:
+
+| Transactions a second, with the checkpoint | As it is, 128 KiB | 4 KiB |
+|---|---|---|
+| With a snapshot, seven rounds | 966 (699–1,086) | 1,139 (1,051–1,205) |
+| After it was deleted, five rounds | 1,301 (1,219–1,311) | 1,252 (1,211–1,375) |
+| Reading the whole table, with a snapshot, and once it was deleted | 20.0, 10.6 s | 12.7, 8.8 s |
+| Pieces | 187,000 | 197,000 |
+| Cloning the database, twice each, with a snapshot, and once it was deleted | 7.4, 3.9; 6.6, 4.1 s | 5.5, 3.4; 5.7, 4.4 s |
+
+- The files were in pieces before the snapshot, from the run before.
+- In a shorter run before it, on new files and with half as many transactions: 2,358 and 2,298 before the snapshot, 1,335 and 1,605 in six rounds with it,
+  2,016 and 1,731 in three after it was deleted. With a snapshot the small hint was ahead in each of the 13 rounds of both runs.
+- So on this Mac the small hint wins about a fifth while there is a snapshot, and nothing after. The database stays at about half of what it did on new files.
+- Other work went on on the Mac: compare within a row, and not with other days.
+
+Not tried: a database with pages of another size; mending while the power goes.
 
 ## Not tried
 

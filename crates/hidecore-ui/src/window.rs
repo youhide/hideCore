@@ -34,6 +34,7 @@ use crate::machines::Machines;
 use crate::menu_bar::Early;
 use crate::menu_bar::{self, MenuBar};
 use crate::networks::Networks;
+use crate::notifications::{About, Notifier};
 use crate::pane;
 use crate::placement::Placement;
 use crate::pods::Pods;
@@ -42,7 +43,7 @@ use crate::quit;
 use crate::remembered::Remembered;
 use crate::scroll_bar;
 use crate::services::Services;
-use crate::settings::{Settings, SettingsEvent};
+use crate::settings::{Part, Settings, SettingsEvent};
 use crate::shown;
 use crate::sidebar::Sidebar;
 use crate::store::{Store, WorkNews};
@@ -136,7 +137,7 @@ impl Section {
             Self::Pods => "Pods",
             Self::Services => "Services",
             Self::Machines => "Machines",
-            Self::Devices => "Devices",
+            Self::Devices => "Serial Ports",
             Self::Activity => "Activity",
             Self::Settings => "Settings",
         }
@@ -170,7 +171,7 @@ impl Section {
             Self::Pods => "Search pods",
             Self::Services => "Search services",
             Self::Machines => "Search machines",
-            Self::Devices => "Search devices",
+            Self::Devices => "Search serial ports",
             Self::Activity => "Search activity",
             Self::Settings => crate::settings::SEARCH_HINT,
         }
@@ -233,6 +234,7 @@ pub struct MainWindow {
     moved: Option<Placement>,
     settling: Option<Task<()>>,
     menu_bar: Entity<MenuBar>,
+    _notifier: Entity<Notifier>,
     /// What the user has read of the room on this computer's disk.
     read_room: RoomLeft,
     _subscriptions: Vec<Subscription>,
@@ -245,6 +247,24 @@ pub fn hand_over(action: &impl Action, cx: &mut App) {
     shown::in_window(cx, move |window, cx| {
         window.activate_window();
         window.dispatch_action(action, cx);
+    });
+}
+
+/// What the main window shows, if it is in front.
+pub fn in_front(cx: &mut App) -> Option<Section> {
+    let window = shown::window(cx)?.downcast::<MainWindow>()?;
+    let section = window.update(cx, |main, window, _| {
+        window.is_window_active().then_some(main.section)
+    });
+    section.ok()?
+}
+
+/// Has the main window show what a notification was about.
+pub fn show_what(about: About, cx: &mut App) {
+    shown::in_window(cx, move |window, cx| {
+        if let Some(Some(main)) = window.root::<MainWindow>() {
+            main.update(cx, |main, cx| main.show_what(about, window, cx));
+        }
     });
 }
 
@@ -321,11 +341,20 @@ impl MainWindow {
         let sidebar = Sidebar::remembered(cx);
         // What came at login goes on in the window.
         #[cfg(not(target_os = "macos"))]
-        let Early { store, menu_bar } = Early::take(cx);
+        let Early {
+            store,
+            menu_bar,
+            updates,
+            notifier,
+        } = Early::take(cx);
         #[cfg(target_os = "macos")]
         let store = cx.new(Store::new);
         #[cfg(target_os = "macos")]
         let menu_bar = cx.new(|cx| MenuBar::new(store.clone(), cx));
+        #[cfg(target_os = "macos")]
+        let updates = cx.new(|cx| Updates::new(store.clone(), cx));
+        #[cfg(target_os = "macos")]
+        let notifier = cx.new(|cx| Notifier::new(store.clone(), updates.clone(), cx));
         let search =
             cx.new(|cx| TextField::new("", section.search_hint(), window, cx).into_search());
         let here = Docker::new(store.clone(), cx);
@@ -335,7 +364,6 @@ impl MainWindow {
         let services = cx.new(|cx| List::new(store.clone(), cx));
         let devices = cx.new(|cx| List::new(store.clone(), cx));
         let activity = cx.new(|cx| Activity::new(store.clone(), window, cx));
-        let updates = cx.new(|cx| Updates::new(store.clone(), cx));
         let welcome = cx.new(|cx| Welcome::new(store.clone(), cx));
         let settings =
             cx.new(|cx| Settings::new(&store, engines.clone(), updates.clone(), window, cx));
@@ -450,6 +478,7 @@ impl MainWindow {
             moved: None,
             settling: None,
             menu_bar,
+            _notifier: notifier,
             read_room: RoomLeft::Enough,
         };
         this._subscriptions.extend(of_lists.into_iter().flatten());
@@ -697,6 +726,41 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self.go_to(event, window, cx);
+    }
+
+    fn show_what(&mut self, about: About, window: &mut Window, cx: &mut Context<Self>) {
+        // All of it is about this computer.
+        self.choose_computer(None, cx);
+        match about {
+            About::Container(id) => {
+                let there = self.here.store.read(cx).snapshot().container(&id).is_some();
+                if !there {
+                    return self.select(Section::Containers, cx);
+                }
+                self.go_to(&ListEvent::Container(id.clone()), window, cx);
+                let containers = self.here.containers.clone();
+                containers.update(cx, |containers, cx| {
+                    containers.look(&id, "Logs", window, cx);
+                });
+            }
+            About::Containers => self.select(Section::Containers, cx),
+            About::Disk => {
+                self.select(Section::Settings, cx);
+                self.settings
+                    .update(cx, |settings, cx| settings.show_part(Part::Resources, cx));
+            }
+            // As any with a list, it says there how the engine is.
+            About::Engine => self.select(Section::Projects, cx),
+            About::Work(kind) => {
+                let mut sections = Section::numbered().map(|(_, section)| section);
+                let of_kind = sections.find(|one| one.title().eq_ignore_ascii_case(kind));
+                if let Some(section) = of_kind.filter(|section| self.there.has(*section)) {
+                    self.select(section, cx);
+                }
+            }
+            // It has its line whatever the page.
+            About::Update | About::Nothing => {}
+        }
     }
 
     fn go_to(&mut self, event: &ListEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1034,6 +1098,8 @@ impl MainWindow {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
+        let room = self.room(window);
+        self.settings.update(cx, |settings, _| settings.room = room);
         let (section, pane) = self.content(cx);
         let this = cx.weak_entity();
         let close = move |_: &mut Window, cx: &mut App| {

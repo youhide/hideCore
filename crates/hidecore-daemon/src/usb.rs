@@ -20,7 +20,7 @@ use hidecore_core::config::UsbConfig;
 use hidecore_core::guest::{STREAM_PORT, StreamTarget};
 use hidecore_core::model::EngineState;
 use hidecore_core::paths::Paths;
-use hidecore_core::usb::{At, Device};
+use hidecore_core::usb::{At, Device, ONLY_MAC};
 use hidecore_usb::made_up::MadeUp;
 use hidecore_usb::{Identity, Port, SPEED, Settings, serve};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -68,9 +68,7 @@ impl Ports {
     /// Turns it on or off, for good. What was given stays so.
     pub async fn want<B: Backend>(&self, engine: &Engine<B>, on: bool) -> io::Result<()> {
         if on && !engine.usb().borrow().can {
-            return Err(io::Error::other(
-                "only on a Mac can a serial port be given to Linux by hideCore",
-            ));
+            return Err(io::Error::other(ONLY_MAC));
         }
         let _turn = self.turn.lock().await;
         let change = config::Change::Usb(on.then_some(true));

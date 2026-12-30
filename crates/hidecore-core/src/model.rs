@@ -5,7 +5,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::desktop::NoWindows;
 use crate::guest::Protocol;
 use crate::kubernetes::Kubernetes;
 use crate::machine::Machine;
@@ -61,9 +60,6 @@ pub struct Status {
     /// Why some of them may be missing, for the user (ADR 0037, 2).
     #[serde(default)]
     pub machines_trouble: Option<String>,
-    /// The whole computers, on macOS (ADR 0042).
-    #[serde(default)]
-    pub computers: Vec<crate::computer::Computer>,
     /// The port of the names under `hidecore.localhost`. `None` without them.
     #[serde(default)]
     pub domains: Option<u16>,
@@ -106,9 +102,9 @@ pub struct Status {
     /// What a start that takes long waits for.
     #[serde(default)]
     pub waits: Option<String>,
-    /// Why Linux programs cannot open windows here, on Linux (ADR 0040).
+    /// Why the engine does not run though nobody stopped it, until it runs again.
     #[serde(default)]
-    pub no_windows: Option<NoWindows>,
+    pub fell: Option<Fell>,
     /// What the VM costs this computer. Only in the answer to `status`: it
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]
@@ -117,6 +113,16 @@ pub struct Status {
     pub kubernetes: Kubernetes,
     #[serde(default)]
     pub usb: Usb,
+}
+
+/// How the engine came to stand still without being asked to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fell {
+    /// It ran, and ended by itself.
+    Ended,
+    /// Why it could not start.
+    DidNotStart(String),
 }
 
 /// The certificates that were added to this computer, and that the engine has too.

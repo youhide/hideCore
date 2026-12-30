@@ -25,9 +25,10 @@ impl Settings {
                 }))
                 .into_any_element(),
         };
-        let text = "Boards and USB serial adapters, as for flashing one from a container. You \
-                    choose which under Devices in the sidebar. While Linux has one, hideCore does \
-                    not go to sleep.";
+        let text = "For a board such as an ESP32 or an Arduino, and for USB serial adapters. Only \
+                    serial ports: flash drives, cameras and other USB devices stay with this Mac. \
+                    You choose which under Serial Ports in the sidebar. While Linux has one, \
+                    hideCore does not go to sleep.";
         self.row(TITLE, text, None, control, cx)
             .into_iter()
             .collect()

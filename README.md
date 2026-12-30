@@ -115,10 +115,10 @@ No account, no cloud, no telemetry.
   volumes in the same app.
 - **A way back.** Take a snapshot of a machine or a volume before you change it, go back to it, or make a
   second one of it.
-- **More for a machine.** On Linux and on a Mac its programs open windows on your desktop, on a Mac once you turn
-  that on. On Linux and Windows it can run virtual machines, such as Android's emulator, with `/dev/kvm`.
-- **A whole desktop.** On an Intel Mac, [hideOS](https://github.com/youhide/hideOS) runs in a window, as a computer of
-  its own.
+- **Virtual machines in a machine.** On Linux and Windows a machine can run them, such as Android's emulator,
+  with `/dev/kvm`, once you turn it on for one.
+- **It tells you.** A notification when a container falls by itself, or when the disk is nearly full, and a click
+  opens its logs. Each kind can be turned off.
 - **Activity that adds up.** What each container and machine uses, and where the rest of the
   memory goes, with what nobody uses
   ([ADR 0026](docs/adr/0026-memory-is-shown-by-who-holds-it.md)).
@@ -130,8 +130,7 @@ No account, no cloud, no telemetry.
 - **A shell in one click.** The app opens a shell in any container or machine, in
   your terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-Planned: containers reachable by IP, builds on your other computers, and hideOS on more systems. The
-[roadmap](docs/ROADMAP.md) has the order.
+Planned: containers reachable by IP. The [roadmap](docs/ROADMAP.md) has the order.
 
 ## Platforms
 

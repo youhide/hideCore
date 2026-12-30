@@ -24,13 +24,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hidecore_core::computer::{self, Computer, NewComputer, Order};
 use hidecore_core::config::Config;
-use hidecore_core::desktop::NoWindows;
 use hidecore_core::disk::{Compacted, DiskUse};
 use hidecore_core::kubernetes::{Contents, Kubernetes, Room};
 use hidecore_core::machine::{Choices, Machine, NewMachine, Progress as MachineProgress};
-use hidecore_core::model::{EngineState, Https, LostPort};
+use hidecore_core::model::{EngineState, Fell, Https, LostPort};
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_core::room::RoomLeft;
@@ -43,10 +41,11 @@ pub use crate::answer::MOST_ITEMS;
 use crate::answer::{self, COUNT, shown};
 use crate::builds::{self, Build, BuildState, History, Progress};
 use crate::compact;
-use crate::computers;
 use crate::config;
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
+pub use crate::falls::Fall;
+use crate::falls::{self, Falls};
 use crate::files::{self, Copied, Entry, Files, Name, Place, Shown};
 use crate::kubernetes;
 use crate::logs::{Lines, LogLine};
@@ -59,6 +58,7 @@ use crate::remote::{Address, Answer, State as Connection};
 use crate::remote::{Ending, Place as Folder, Remote};
 use crate::shell;
 use crate::time::Time;
+use crate::unused::{self, Unused, What};
 use crate::usb;
 use crate::volume_snapshots;
 
@@ -142,6 +142,15 @@ impl Sockets {
         self.known.get(&self.docker)
     }
 
+    /// What the files of this computer's volumes take on the disk. `None` on another one, where
+    /// only Docker can be asked, and with an older daemon.
+    fn measured(&self) -> Option<BTreeMap<String, u64>> {
+        let mut client = connect(&self.control).ok()?;
+        let sizes = volume_snapshots::sizes(&mut client).ok()?;
+        let sizes = sizes.into_iter();
+        Some(sizes.map(|(name, size)| (shown(&name), size)).collect())
+    }
+
     /// Docker, to look.
     fn watched(&self) -> io::Result<Engine> {
         self.known.get(&self.watch)
@@ -203,16 +212,16 @@ pub struct Snapshot {
     pub machines: Arc<Vec<Machine>>,
     /// Why some of them may be missing.
     pub machines_trouble: Option<String>,
-    /// The whole computers, by name: machines that have a screen (ADR 0042).
-    pub computers: Arc<Vec<Computer>>,
     /// The port of the names under `hidecore.localhost`, when there are any.
     pub domains: Option<u16>,
     /// The same over HTTPS, if the user set it up.
     pub https: Option<Https>,
     /// The ports of containers that nothing answers on here.
     pub lost_ports: Vec<LostPort>,
-    /// Why Linux programs cannot open windows here, if they cannot.
-    pub no_windows: Option<NoWindows>,
+    /// Why the engine does not run though nobody stopped it.
+    pub fell: Option<Fell>,
+    /// The containers that ended by themselves, the newest last: [`falls::MOST`] of them.
+    pub falls: Arc<Vec<Fall>>,
     /// What is left on this computer's disk.
     pub room: RoomLeft,
     /// The text of `config.toml` that the daemon started with.
@@ -303,10 +312,6 @@ pub enum Action {
     AllowCommands(String, bool),
     /// Deletes a snapshot of a machine.
     ForgetSnapshot(String, String),
-    /// Has a whole computer do something. To be shown, it is started.
-    OrderComputer(String, Order),
-    SetComputer(String, computer::Choices),
-    DeleteComputer(String),
     /// Turns Kubernetes off. The cluster is kept.
     TurnOffKubernetes,
     /// The same, and deletes the cluster.
@@ -353,9 +358,6 @@ impl Action {
             | Self::ForgetSnapshot(..)
             | Self::RemoveVolumeAndSnapshots(..)
             | Self::ForgetVolumeSnapshots(..)
-            | Self::OrderComputer(..)
-            | Self::SetComputer(..)
-            | Self::DeleteComputer(_)
             | Self::TurnOffKubernetes
             | Self::DeleteKubernetes
             | Self::WantUsb(_)
@@ -589,6 +591,23 @@ impl Live {
         });
     }
 
+    /// What nothing uses now, by name. This is use: it wakes the VM.
+    pub fn unused(&self, what: What, done: impl FnOnce(io::Result<Vec<Unused>>) + Send + 'static) {
+        let sockets = self.sockets();
+        let find = move |engine: &Engine| {
+            let mut all = unused::find(engine, what)?;
+            if what == What::Volumes
+                && let Some(sizes) = sockets.measured()
+            {
+                for one in &mut all {
+                    one.size = sizes.get(&one.id).copied();
+                }
+            }
+            Ok(all)
+        };
+        self.docker(find, done);
+    }
+
     /// The daemon's sockets, for [work](crate::work) that goes on by itself. The connection to
     /// another computer stays for as long as they do.
     pub fn sockets(&self) -> Sockets {
@@ -602,9 +621,10 @@ impl Live {
 
     /// Looks closer at a container, on a thread of its own.
     pub fn details(&self, id: &str, done: impl FnOnce(io::Result<Details>) + Send + 'static) {
-        let (sockets, id) = (self.shared.sockets.clone(), id.to_owned());
+        let (shared, id) = (self.shared.clone(), id.to_owned());
         spawn("details", move || {
-            done((sockets.watched()).and_then(|engine| details(&engine, &id)));
+            shared.resume();
+            done((shared.sockets.watched()).and_then(|engine| details(&engine, &id)));
         });
     }
 
@@ -622,7 +642,10 @@ impl Live {
                 name: name.as_str().into(),
                 tail: tail.to_string(),
             };
-            spawn("logs", move || shared.follow_logs(&source, &weak));
+            spawn("logs", move || {
+                shared.resume();
+                shared.follow_logs(&source, &weak);
+            });
         }
         Logs { shared: logs }
     }
@@ -633,22 +656,28 @@ impl Live {
         let building = Arc::new(BuildingShared::default());
         let (shared, followed) = (self.shared.clone(), building.clone());
         let id = id.to_owned();
-        spawn("build", move || shared.follow_build(&id, &followed));
+        spawn("build", move || {
+            shared.resume();
+            shared.follow_build(&id, &followed);
+        });
         Building { shared: building }
     }
 
     /// Reads what is in a folder of a [`Place`], on a thread of its
-    /// own. It does not wake the VM: while that sleeps, it is an error.
+    /// own. It has a paused VM go on, but does not start one: while that
+    /// sleeps, it is an error.
     pub fn folder(
         &self,
         place: &Place,
         path: &[Name],
         done: impl FnOnce(io::Result<Vec<Entry>>) + Send + 'static,
     ) {
-        let control = self.shared.sockets.control.clone();
+        let shared = self.shared.clone();
         let (place, path) = (place.clone(), path.to_vec());
         spawn("folder", move || {
-            done(Files::open(&control, &place, false).and_then(|mut files| files.list(&path)));
+            shared.resume();
+            let files = Files::open(&shared.sockets.control, &place, false);
+            done(files.and_then(|mut files| files.list(&path)));
         });
     }
 
@@ -659,9 +688,12 @@ impl Live {
         path: &[Name],
         done: impl FnOnce(io::Result<Shown>) + Send + 'static,
     ) {
-        let control = self.shared.sockets.control.clone();
+        let shared = self.shared.clone();
         let (place, path) = (place.clone(), path.to_vec());
-        spawn("file", move || done(files::show(&control, &place, &path)));
+        spawn("file", move || {
+            shared.resume();
+            done(files::show(&shared.sockets.control, &place, &path));
+        });
     }
 
     /// Saves a copy of a file or a folder as `to`, and tells how it goes now
@@ -708,49 +740,21 @@ impl Live {
     pub fn make_machine(
         &self,
         machine: NewMachine,
-        on: impl FnMut(Make) + Send + 'static,
-    ) -> Making {
-        let name = machine.name.clone();
-        self.make(
-            |client, tell| machines::create(client, machine, tell),
-            move |client| machines::start(client, &name),
-            on,
-        )
-    }
-
-    /// Makes a whole computer and opens its window, and tells how it goes. Dropping the
-    /// [`Making`] gives it up.
-    pub fn make_computer(
-        &self,
-        computer: NewComputer,
-        on: impl FnMut(Make) + Send + 'static,
-    ) -> Making {
-        let name = computer.name.clone();
-        self.make(
-            |client, tell| computers::create(client, computer, tell),
-            move |client| computers::order(client, &name, Order::Show),
-            on,
-        )
-    }
-
-    fn make(
-        &self,
-        create: impl FnOnce(&mut Client, &mut dyn FnMut(MachineProgress)) -> io::Result<()>
-        + Send
-        + 'static,
-        start: impl FnOnce(&mut Client) -> io::Result<()> + Send + 'static,
         mut on: impl FnMut(Make) + Send + 'static,
     ) -> Making {
         let following = Arc::new(Mutex::new(Following::default()));
         let control = self.shared.sockets.control.clone();
         let making = following.clone();
         spawn("machine", move || {
-            let make = || {
+            let mut make = || {
                 let mut client = connect_until(&control, &making)?;
-                create(&mut client, &mut |progress| on(Make::Going(progress)))?;
+                let name = machine.name.clone();
+                machines::create(&mut client, machine.clone(), |progress| {
+                    on(Make::Going(progress));
+                })?;
                 on(Make::Starting);
                 // The first connection was for the making alone.
-                start(&mut connect(&control)?)
+                machines::start(&mut connect(&control)?, &name)
             };
             let result = make();
             on(Make::Ended(result));
@@ -828,13 +832,19 @@ impl Live {
         }
     }
 
-    /// Reads [`Snapshot::volume_sizes`] again. Docker adds up every volume's
-    /// files for it, so it is only read when asked. With them, [`Snapshot::kept_volumes`].
+    /// Reads [`Snapshot::volume_sizes`] again. Every volume's files are added
+    /// up for it, so it is only read when asked. With them, [`Snapshot::kept_volumes`].
     pub fn read_volume_sizes(&self) {
         let shared = self.shared.clone();
         shared.read_kept();
         spawn("sizes", move || {
-            let sizes = (shared.sockets.watched()).and_then(|engine| volume_sizes(&engine));
+            // To look is no reason to start the engine.
+            let runs = shared.state().snapshot.engine == Some(EngineState::Running);
+            let measured = runs.then(|| shared.sockets.measured()).flatten();
+            let sizes = measured.map_or_else(
+                || (shared.sockets.watched()).and_then(|engine| volume_sizes(&engine)),
+                Ok,
+            );
             // Without them, the lists do as before.
             if let Ok(sizes) = sizes {
                 shared.update(|snapshot| {
@@ -1098,7 +1108,7 @@ impl Shared {
                         let changed = snapshot.domains != status.domains
                             || snapshot.https != status.https
                             || snapshot.lost_ports != status.lost_ports
-                            || snapshot.no_windows != status.no_windows
+                            || snapshot.fell != status.fell
                             || snapshot.machines_trouble != status.machines_trouble
                             || snapshot.room != status.room
                             || snapshot.config != status.config
@@ -1106,14 +1116,12 @@ impl Shared {
                             || snapshot.kubernetes != status.kubernetes
                             || snapshot.usb != status.usb
                             || *snapshot.lacking != status.lacking
-                            || *snapshot.machines != status.machines
-                            || *snapshot.computers != status.computers;
+                            || *snapshot.machines != status.machines;
                         snapshot.machines = Arc::new(status.machines);
-                        snapshot.computers = Arc::new(status.computers);
                         snapshot.domains = status.domains;
                         snapshot.https = status.https;
                         snapshot.lost_ports = status.lost_ports;
-                        snapshot.no_windows = status.no_windows;
+                        snapshot.fell = status.fell;
                         snapshot.machines_trouble = status.machines_trouble;
                         snapshot.room = status.room;
                         snapshot.config = status.config;
@@ -1349,6 +1357,18 @@ impl Shared {
         (self.changed)();
     }
 
+    /// Has a paused engine go on, for what the user just opened: that is use of it, and takes a few
+    /// milliseconds. One that sleeps goes on sleeping, and so does one that waits for room.
+    fn resume(&self) {
+        let paused = |snapshot: &Snapshot| {
+            snapshot.engine == Some(EngineState::Frozen) && snapshot.room != RoomLeft::None
+        };
+        if self.is(paused) {
+            // If that fails, what is asked next says so.
+            let _ = act(&self.sockets, Action::StartEngine);
+        }
+    }
+
     fn follow_docker(&self) {
         let mut retry = RETRY.0;
         while self.wait(None, |snapshot| {
@@ -1421,12 +1441,17 @@ impl Shared {
         }
         let (tell, told) = mpsc::channel();
         spawn("events", move || {
+            let mut falls = Falls::default();
             for line in answer::lines(BufReader::new(events)) {
                 let Ok(event) = line.map(|line| serde_json::from_slice(&line).unwrap_or_default())
                 else {
                     return;
                 };
-                for one in touched(&event) {
+                let fall = falls.hear(&event).map(News::Fell);
+                for one in fall
+                    .into_iter()
+                    .chain(touched(&event).into_iter().map(News::Touched))
+                {
                     if tell.send(one).is_err() {
                         return;
                     }
@@ -1434,6 +1459,10 @@ impl Shared {
             }
         });
         let mut stale = Stale::all();
+        let hear = |news, stale: &mut Stale| match news {
+            News::Touched(touched) => stale.add(touched),
+            News::Fell(fall) => self.fell(fall),
+        };
         loop {
             self.read_stale(&engine, &stale)?;
             // The containers are still to be read once more, now or with what comes first.
@@ -1449,16 +1478,30 @@ impl Shared {
             let Ok(first) = next else {
                 return Ok(());
             };
-            stale.add(first);
+            hear(first, &mut stale);
             let deadline = Instant::now() + GATHER.1;
             while Instant::now() < deadline {
                 match told.recv_timeout(GATHER.0) {
-                    Ok(one) => stale.add(one),
+                    Ok(one) => hear(one, &mut stale),
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 };
             }
         }
+    }
+
+    fn fell(&self, fall: Fall) {
+        self.update(|snapshot| {
+            // What ends with the engine did not fall.
+            let runs = snapshot.engine == Some(EngineState::Running);
+            if runs {
+                let falls = Arc::make_mut(&mut snapshot.falls);
+                let number = falls.last().map_or(1, |last| last.number + 1);
+                falls.push(Fall { number, ..fall });
+                falls.drain(..falls.len().saturating_sub(falls::MOST));
+            }
+            runs
+        });
     }
 
     fn read_stale(&self, engine: &Engine, stale: &Stale) -> io::Result<()> {
@@ -1746,6 +1789,13 @@ impl Kind {
     }
 }
 
+/// What an event says.
+#[derive(Debug, PartialEq, Eq)]
+enum News {
+    Touched(Touched),
+    Fell(Fall),
+}
+
 /// What an event changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Touched {
@@ -1961,13 +2011,6 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
             (sockets.engine()?).delete(&format!("/volumes/{volume}"), &[])?;
             return machine(&|client| volume_snapshots::forget_all(client, volume, snapshots));
         }
-        Action::OrderComputer(name, order) => {
-            return machine(&|client| computers::order(client, name, *order));
-        }
-        Action::SetComputer(name, choices) => {
-            return machine(&|client| computers::choose(client, name, choices.clone()));
-        }
-        Action::DeleteComputer(name) => return machine(&|client| computers::delete(client, name)),
         Action::TurnOffKubernetes => return machine(&kubernetes::turn_off),
         Action::DeleteKubernetes => return machine(&kubernetes::delete),
         Action::WantUsb(on) => return machine(&|client| usb::want(client, *on)),
@@ -2000,9 +2043,6 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         | Action::ForgetSnapshot(..)
         | Action::ForgetVolumeSnapshots(..)
         | Action::RemoveVolumeAndSnapshots(..)
-        | Action::OrderComputer(..)
-        | Action::SetComputer(..)
-        | Action::DeleteComputer(_)
         | Action::TurnOffKubernetes
         | Action::DeleteKubernetes
         | Action::WantUsb(_)
