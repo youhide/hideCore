@@ -453,8 +453,9 @@ mod tests {
         let nothing = Snapshot::default();
         assert_eq!(ports(&one, &nothing), "80, 53/udp, 8443");
         assert_eq!(some_ports(&one, &nothing), "80, 53/udp, 8443");
-        let many = service("many", &[8443, 9090, 9091, 9092].map(|port| (port, "TCP")));
-        assert_eq!(some_ports(&many, &nothing), "8443, 9090 and 2 more");
+        let many = [8443, 9090, 9091, 9092, 9093].map(|port| (port, "TCP"));
+        let many = service("many", &many);
+        assert_eq!(some_ports(&many, &nothing), "8443, 9090 and 3 more");
         let forward = "kubectl --context hidecore -n default port-forward service/web";
         let way = |here, ports: &str| Way {
             is_named: false,
