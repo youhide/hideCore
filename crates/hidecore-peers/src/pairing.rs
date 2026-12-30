@@ -30,6 +30,8 @@ const DIGITS: &[u8] = b"hidecore pairing 1: digits";
 pub const QUICK: Duration = Duration::from_secs(10);
 /// For both users to look at the digits.
 pub const THINK: Duration = Duration::from_secs(120);
+/// For the other to read a no, and to go first.
+const LEAVE: Duration = Duration::from_secs(2);
 
 const NO: u8 = 0;
 const YES: u8 = 1;
@@ -222,11 +224,19 @@ impl<Io: AsyncRead + AsyncWrite + Secured + Unpin> Pairing<Io> {
         let paired = tokio::select! {
             biased;
             () = turn.ended() => None,
-            paired = timeout(THINK, deciding.decided(ours, about)) => Some(paired??),
+            paired = timeout(THINK, deciding.decided(ours, about)) => Some(paired?),
         };
-        let Some(paired) = paired else {
-            let _ = deciding.answer(false).await;
-            return Err(Error::NotNow);
+        let paired = match paired {
+            Some(Err(Error::WeSaidNo)) => {
+                deciding.leave().await;
+                return Err(Error::WeSaidNo);
+            }
+            Some(paired) => paired?,
+            None => {
+                let _ = deciding.answer(false).await;
+                deciding.leave().await;
+                return Err(Error::NotNow);
+            }
         };
         if !turn.is_on() {
             return Err(Error::NotNow);
@@ -283,6 +293,16 @@ impl<Io: AsyncRead + AsyncWrite + Unpin> Deciding<Io> {
     async fn answer(&mut self, yes: bool) -> Result<(), Error> {
         give(&mut self.io, &[if yes { YES } else { NO }]).await?;
         if yes { Ok(()) } else { Err(Error::WeSaidNo) }
+    }
+
+    /// Goes after a no, once the other has read it. A connection that is closed with something unread
+    /// in it is reset, and on Windows that takes the no away from the other, whose yes was on its way.
+    async fn leave(&mut self) {
+        let _ = timeout(LEAVE, async {
+            self.io.shutdown().await?;
+            tokio::io::copy(&mut self.io, &mut tokio::io::sink()).await
+        })
+        .await;
     }
 
     /// Both said yes. Each says who it is, which also tells the other that its yes came.
