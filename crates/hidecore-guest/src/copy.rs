@@ -1221,10 +1221,43 @@ mod tests {
         });
     }
 
+    /// A folder for what is too deep for `TempDir` to delete: a test that failed would run out of
+    /// stack there, and not say why.
+    struct Place(tempfile::TempDir);
+
+    impl Place {
+        fn new() -> Self {
+            Self(tempfile::tempdir().unwrap())
+        }
+
+        fn path(&self) -> &Path {
+            self.0.path()
+        }
+
+        /// How many files are open in it. Other tests have some open too.
+        fn open(&self) -> usize {
+            let open = fs::read_dir("/proc/self/fd").unwrap().flatten();
+            let ours = open.filter(|open| match fs::read_link(open.path()) {
+                Ok(path) => path.starts_with(self.path()),
+                // Too deep for a path.
+                Err(error) => error.raw_os_error() == Some(libc::ENAMETOOLONG),
+            });
+            ours.count()
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            for entry in fs::read_dir(self.path()).unwrap().flatten() {
+                let _ = crate::remove::remove_all(&entry.path());
+            }
+        }
+    }
+
     #[test]
     fn very_deep_folders_are_measured_and_removed() {
         const DEPTH: usize = 20_000;
-        let place = tempfile::tempdir().unwrap();
+        let place = Place::new();
         let top = place.path().join("top");
         fs::create_dir(&top).unwrap();
         chain(&top, DEPTH);
@@ -1233,8 +1266,7 @@ mod tests {
             let watch = || {
                 calls.set(calls.get() + 1);
                 if calls.get() % 1000 == 0 {
-                    let open = fs::read_dir("/proc/self/fd").unwrap().count();
-                    most.set(most.get().max(open));
+                    most.set(most.get().max(place.open()));
                 }
                 false
             };
@@ -1242,8 +1274,7 @@ mod tests {
             let all = measure(&top, &watch).unwrap();
             assert_eq!(all.files, 3 * DEPTH as u64 + 1);
             assert_eq!(calls.get(), 3 * DEPTH);
-            // Other tests have some open too.
-            assert!(most.get() < 500, "{} open", most.get());
+            assert!(most.get() < 10, "{} open", most.get());
             crate::remove::remove_all(&top).unwrap();
         });
         assert!(!top.exists());
@@ -1263,7 +1294,7 @@ mod tests {
         const DEPTH: usize = 30_000;
         /// Around where folders are closed, where a path gets too long, and at the end.
         const DATED: [usize; 7] = [1, OPEN - 1, OPEN, OPEN + 1, 2048, DEPTH - 1, DEPTH];
-        let place = tempfile::tempdir().unwrap();
+        let place = Place::new();
         let (from, to) = (place.path().join("from"), place.path().join("to"));
         fs::create_dir(&from).unwrap();
         chain(&from, DEPTH);
@@ -1286,14 +1317,17 @@ mod tests {
             let watch = || {
                 calls.set(calls.get() + 1);
                 if calls.get() % 1000 == 0 {
-                    let open = fs::read_dir("/proc/self/fd").unwrap().count();
-                    most.set(most.get().max(open));
+                    most.set(most.get().max(place.open()));
                 }
                 false
             };
             tree(folder(&from).unwrap().as_fd(), &to, &|id| id, &watch).unwrap();
-            // Two for each level that stays open. Other tests have some open too.
-            assert!(most.get() < 2 * OPEN + 200, "{} open", most.get());
+            // Two for each level that stays open, and those at work.
+            assert!(
+                (2 * OPEN..2 * OPEN + 10).contains(&most.get()),
+                "{} open",
+                most.get()
+            );
         });
         let all = |folder| measure(folder, &|| false).unwrap();
         assert_eq!(all(&to).files, all(&from).files);
