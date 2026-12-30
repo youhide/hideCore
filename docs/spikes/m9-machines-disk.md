@@ -206,8 +206,25 @@ of. XFS refuses if somebody wrote meanwhile. The snapshot was deleted, and the d
 pieces. Copying the files with the database off, once for each of four hints: 4,521 to 5,910 in the second round after it, and
 2,807 in one of them. That holds until the next snapshot.
 
-Not tried: on a Mac, where the disk is a file on APFS and the VM has less memory; a database with pages of another size; mending while the power
-goes.
+**On the Intel Mac**, on the same day, in a machine of hideCore's: PostgreSQL 18, two databases of 1.9 GB on the one disk, one of them in a folder with
+the hint of 4 KiB. They took turns, with 40,000 transactions and the checkpoint in a round, and Linux's cache emptied before each. Medians, with the lowest
+and the highest:
+
+| Transactions a second, with the checkpoint | As it is, 128 KiB | 4 KiB |
+|---|---|---|
+| With a snapshot, seven rounds | 966 (699–1,086) | 1,139 (1,051–1,205) |
+| After it was deleted, five rounds | 1,301 (1,219–1,311) | 1,252 (1,211–1,375) |
+| Reading the whole table, with a snapshot, and once it was deleted | 20.0, 10.6 s | 12.7, 8.8 s |
+| Pieces | 187,000 | 197,000 |
+| Cloning the database, twice each, with a snapshot, and once it was deleted | 7.4, 3.9; 6.6, 4.1 s | 5.5, 3.4; 5.7, 4.4 s |
+
+- The files were in pieces before the snapshot, from the run before.
+- In a shorter run before it, on new files and with half as many transactions: 2,358 and 2,298 before the snapshot, 1,335 and 1,605 in six rounds with it,
+  2,016 and 1,731 in three after it was deleted. With a snapshot the small hint was ahead in each of the 13 rounds of both runs.
+- So on this Mac the small hint wins about a fifth while there is a snapshot, and nothing after. The database stays at about half of what it did on new files.
+- Other work went on on the Mac: compare within a row, and not with other days.
+
+Not tried: a database with pages of another size; mending while the power goes.
 
 ## Not tried
 
