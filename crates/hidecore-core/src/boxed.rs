@@ -2,12 +2,15 @@
 //! namespaces take the VM's place (ADR 0028).
 
 use std::fs;
+#[cfg(target_os = "linux")]
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(target_os = "linux")]
 use crate::cgroups;
 
 /// A box, as `hidecore-guest box` is asked for one: this, as JSON, is its only
@@ -72,6 +75,7 @@ pub const CGROUP: &str = "box";
 /// Removes what a box that has ended left at `cgroup`, and nothing in which a process is.
 /// A machine's own system makes cgroups that belong to its users. Only for those `launcher`
 /// takes the box's IDs, by what the data folder says.
+#[cfg(target_os = "linux")]
 pub fn clear(launcher: &Path, data_dir: &Path, cgroup: &Path) -> io::Result<()> {
     match remove_cgroups(cgroup) {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
@@ -95,6 +99,7 @@ pub fn clear(launcher: &Path, data_dir: &Path, cgroup: &Path) -> io::Result<()> 
 
 /// Removes the cgroup of a box and those below it, if it is one and nobody is in there.
 /// Folders alone: the kernel's files go with them.
+#[cfg(target_os = "linux")]
 pub fn remove_cgroups(cgroup: &Path) -> io::Result<()> {
     if cgroup.file_name() != Some(CGROUP.as_ref()) || cgroup.is_symlink() {
         return Err(io::Error::other(format!(
@@ -125,6 +130,7 @@ mod tests {
         assert_eq!(why(console.path()), "no newuidmap on this computer");
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn only_a_box_goes_and_only_when_nobody_is_there() {
         let service = tempfile::tempdir().unwrap();
@@ -147,7 +153,6 @@ mod tests {
         assert!(machine.exists());
 
         // The kernel's files go with their folder. Here they stay, and it for them.
-        #[cfg(unix)]
         std::os::unix::fs::symlink(&others, cgroup.join("link")).unwrap();
         assert!(remove_cgroups(&cgroup).is_err());
         assert!(events.exists() && !cgroup.join("machines").exists());

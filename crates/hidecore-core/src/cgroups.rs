@@ -1,10 +1,19 @@
 //! The box's cgroup, from outside: what limits it, freezes it, counts it and ends it. For
 //! who runs the box: the daemon on Linux, and the launcher in WSL (ADR 0028, ADR 0033).
 
+#[cfg(target_os = "linux")]
+use std::ffi::CString;
 use std::fs;
 use std::io;
+#[cfg(target_os = "linux")]
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+#[cfg(target_os = "linux")]
+use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, open, openat, unlinkat};
+#[cfg(target_os = "linux")]
+use rustix::io::Errno;
 
 use crate::costs::held;
 use crate::model::VmUsage;
@@ -162,30 +171,68 @@ pub fn end(dir: &Path) -> io::Result<()> {
 }
 
 /// Ends what is in the cgroup at `dir`, and removes it with those below.
+#[cfg(target_os = "linux")]
 pub fn clear(dir: &Path) -> io::Result<()> {
     end(dir)?;
     remove(dir)
 }
 
-/// Removes the cgroup at `dir` with those below it. Folders alone: the kernel's files go
-/// with them.
-pub(crate) fn remove(dir: &Path) -> io::Result<()> {
-    let gone = |error: io::Error| match error.kind() {
-        io::ErrorKind::NotFound => Ok(()),
-        _ => Err(error),
+/// Removes the cgroup at `dir` and those below it, deepest first, or says that there is still
+/// a process in one. Without recursion, and with one open at a time: whoever has a cgroup may
+/// nest others in it without end.
+#[cfg(target_os = "linux")]
+pub fn remove(dir: &Path) -> io::Result<()> {
+    let failed = |error: Errno| {
+        let error = io::Error::from(error);
+        io::Error::new(error.kind(), format!("removing {}: {error}", dir.display()))
     };
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) => return gone(error),
+    let mut here = match open(dir, FOLDER, Mode::empty()) {
+        Err(Errno::NOENT) => return Ok(()),
+        here => here.map_err(failed)?,
     };
-    for entry in entries {
-        let entry = entry?;
-        // Of a link this says that it is one.
-        if entry.file_type()?.is_dir() {
-            remove(&entry.path())?;
+    let mut names: Vec<CString> = Vec::new();
+    loop {
+        if let Some(name) = one_below(&here).map_err(failed)? {
+            match openat(&here, &name, FOLDER, Mode::empty()) {
+                // Somebody else was faster.
+                Err(Errno::NOENT) => {}
+                below => {
+                    here = below.map_err(failed)?;
+                    names.push(name);
+                }
+            }
+            continue;
+        }
+        let Some(name) = names.pop() else { break };
+        here = openat(&here, c"..", FOLDER, Mode::empty()).map_err(failed)?;
+        match unlinkat(&here, &name, AtFlags::REMOVEDIR) {
+            Ok(()) | Err(Errno::NOENT) => {}
+            Err(error) => return Err(failed(error)),
         }
     }
-    fs::remove_dir(dir).or_else(gone)
+    match unlinkat(CWD, dir, AtFlags::REMOVEDIR) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+#[cfg(target_os = "linux")]
+const FOLDER: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+/// The name of a folder in `folder`, if there is one.
+#[cfg(target_os = "linux")]
+fn one_below(folder: &OwnedFd) -> Result<Option<CString>, Errno> {
+    for entry in Dir::read_from(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if entry.file_type() == FileType::Directory && name != c"." && name != c".." {
+            return Ok(Some(name.to_owned()));
+        }
+    }
+    Ok(None)
 }
 
 /// What all in it hold and have used. `None` where the kernel does not count it.
@@ -208,6 +255,35 @@ fn field(text: &str, name: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cgroups_nested_very_deeply_go() {
+        let place = tempfile::tempdir().unwrap();
+        let top = place.path().join("one");
+        fs::create_dir(&top).unwrap();
+        let mut folder = open(&top, FOLDER, Mode::empty()).unwrap();
+        for _ in 0..5_000 {
+            rustix::fs::mkdirat(&folder, "d", Mode::RWXU).unwrap();
+            rustix::fs::mkdirat(&folder, "e", Mode::RWXU).unwrap();
+            folder = openat(&folder, "d", FOLDER, Mode::empty()).unwrap();
+        }
+        // Its path would be longer than any may be, and files stand for a process in one.
+        let flags = OFlags::CREATE | OFlags::WRONLY;
+        rustix::fs::openat(&folder, "process", flags, Mode::RWXU).unwrap();
+        let small = std::thread::Builder::new().stack_size(256 << 10);
+        small
+            .spawn(move || {
+                assert!(remove(&top).is_err());
+                unlinkat(&folder, "process", AtFlags::empty()).unwrap();
+                remove(&top).unwrap();
+                assert!(!top.exists());
+                remove(&top).unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn a_cgroup_with_nobody_in_it() {
