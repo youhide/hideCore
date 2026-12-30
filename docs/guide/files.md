@@ -95,7 +95,7 @@ Generated folders such as `node_modules`, `target` or `.venv` have thousands of 
 keep them in its own storage, while your code stays shared. On a Mac and on Windows they then skip the
 file sharing between it and Linux. It is for the projects you choose.
 
-In Settings, **Fast folders**, press **Add Project…** and choose the project. It begins with
+In Settings, **Shared folders**, press **Add Project…** and choose the project. It begins with
 `node_modules`. For others, write them in [config.toml](settings.md#the-configuration-file):
 
 ```toml

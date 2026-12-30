@@ -100,7 +100,7 @@ After a change to `compose.yaml`, start it with **+** again, or use **Pull and R
 ## Open a shell in it
 
 Press the shell button. It opens in your terminal, with `bash` if the container has it and `sh` if not.
-Settings, **Shells**, says which terminal.
+Settings, **General**, says which terminal.
 
 From a terminal:
 
@@ -160,7 +160,7 @@ On a Mac: see [Boards and serial adapters](devices.md#use-it-in-a-container).
 ## Open a window from a container
 
 On Linux and on a Mac, a program in a container opens windows on your desktop if you give it the way there. On a Mac
-turn that on first: in Settings, **Linux programs open windows here**, and then **Apply**.
+turn that on first: in Settings, **Linux machines**, **Linux programs open windows here**, and then **Apply**.
 
 ```bash
 docker run -v /run/hidecore/windows:/run/windows -e WAYLAND_DISPLAY=/run/windows/wayland-0 IMAGE

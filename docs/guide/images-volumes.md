@@ -169,8 +169,8 @@ On a Mac and on Linux you do not need to do anything. On a Mac, what you delete 
 of the Mac. On Linux they are plain files.
 
 On Windows, what you delete makes room for new images and volumes, but the file of hideCore's disk stays as
-large as it once was. When you want that space for something else, press **Look** at **Disk space** in the
-app's settings, and then **Give Back…**. Or in a terminal:
+large as it once was. When you want that space for something else, open Settings, **Resources**, and press
+**Look** at **Disk space**, and then **Give Back…**. Or in a terminal:
 
 ```powershell
 hidecore compact
@@ -214,4 +214,3 @@ that name.
 Everything is in `~/.hidecore`. On a Mac its two disks, for Docker and for Linux machines, take only what they use, and
 each may grow to 64 GiB:
 [raise that](settings.md#processors-memory-and-disk) if you need more.
-[Settings](settings.md#processors-memory-and-disk) changes that.

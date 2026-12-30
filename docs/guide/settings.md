@@ -13,6 +13,23 @@ terminal is:
 hidecore restart
 ```
 
+**Where they are:**
+
+| Section | What is in it |
+| --- | --- |
+| **General** | The theme, starting at login, the menu bar or the tray, which terminal opens, the file, and help |
+| **Resources** | Processors, memory and disk, what happens when nothing uses hideCore, and serial ports |
+| **Docker** | Where the `docker` command goes, and Docker's address |
+| **Network** | Names for containers, and certificates |
+| **Shared folders** | What containers may mount, and fast folders |
+| **Linux machines** | Their folders and their sleep, and windows of Linux programs |
+| **Kubernetes** | Turning the cluster on and off |
+| **Other computers** | The Docker of a server beside your own |
+| **Notifications** | What you are told of, and the sound |
+| **Updates** | Looking for a new version |
+
+A search looks in all of them at once. A section that your system has no use for is not there.
+
 ## Processors, memory and disk
 
 | | On a Mac | On Windows | On Linux |
@@ -203,7 +220,7 @@ hideCore notifies you, as your system does for any app, of what happens while yo
 
 A click opens what it is about: for a container, its logs. Many at once become one that counts them.
 
-Each kind has its switch in Settings, and so has the sound. In the file all are on until you turn them off:
+Each kind has its switch in Settings, **Notifications**, and so has the sound. In the file all are on until you turn them off:
 
 ```toml
 [notifications]

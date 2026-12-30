@@ -30,7 +30,7 @@ namespace: `"*.default.k8s.hidecore.localhost"`.
 
 ## Tell hideCore
 
-Open the configuration file with `hidecore config`, or from Settings, **Configuration file**:
+Open the configuration file with `hidecore config`, or from Settings, **General**:
 
 ```toml
 [domains.https]

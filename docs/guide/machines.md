@@ -176,7 +176,7 @@ hidecore machine set ubuntu ports off
 ## Open a window from it
 
 On Linux and on a Mac, a program in a machine opens its windows on your desktop, among your own. On a Mac turn that
-on first: in Settings, **Linux programs open windows here**, and then **Apply**, which starts hideCore again.
+on first: in Settings, **Linux machines**, **Linux programs open windows here**, and then **Apply**, which starts hideCore again.
 
 ```bash
 hidecore shell ubuntu
@@ -201,7 +201,7 @@ nor what you type elsewhere. There is no sound.
 
 Your desktop has to run on Wayland, and be GNOME, or one that can keep a program
 to its windows, as KDE and sway do. On another one there are no windows, unless you allow it in
-Settings, **Windows of Linux programs**, which says what that gives away.
+Settings, **Linux machines**, which says what that gives away.
 
 Programs that know only X11 open none yet.
 

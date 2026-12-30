@@ -47,7 +47,7 @@ It takes longer than for your own processor. Compilers feel it most.
 
 ## On Apple silicon
 
-hideCore uses Rosetta for `amd64` images where the Mac has it. Settings, **Linux VM**, has the switch.
+hideCore uses Rosetta for `amd64` images where the Mac has it. Settings, **Resources**, has the switch.
 Without Rosetta they run emulated. To install it:
 
 ```bash

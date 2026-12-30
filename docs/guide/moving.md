@@ -6,7 +6,7 @@ everything.
 ## Copy in the app
 
 The first page offers to copy from the engine that your Docker commands went to before hideCore. The page
-is also at Settings, **Welcome page**. Press **See What There Is**, look at the list, then **Copy**. You can
+is also at Settings, **General**, **Welcome page**. Press **See What There Is**, look at the list, then **Copy**. You can
 stop at any time: what is whole stays, and the next copy brings the rest.
 
 If the other engine is closed, open it first.

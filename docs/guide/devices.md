@@ -13,7 +13,7 @@ yours, [tell us](https://github.com/youhide/hideCore/issues).
 
 ## Turn it on
 
-It is off until you want it: in Settings, **Give serial ports to Linux**, or:
+It is off until you want it: in Settings, **Resources**, **Give serial ports to Linux**, or:
 
 ```bash
 hidecore device on
