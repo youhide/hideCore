@@ -22,5 +22,8 @@ docker run --rm --cap-add SYS_ADMIN --cap-add SYS_PTRACE -v hidecore-guest-build
   export TMPDIR
   trap "rm -rf $TMPDIR" EXIT
   cargo clippy --locked --workspace --exclude hidecore-ui --all-targets -- -D warnings
-  cargo test --locked --workspace --exclude hidecore-ui -q
+  # By itself: its window has all in the same build look for the system Wayland library, which the
+  # image does not have.
+  cargo test --locked --workspace --exclude hidecore-ui --exclude hidecore-computer -q
+  cargo test --locked -p hidecore-computer -q
 '

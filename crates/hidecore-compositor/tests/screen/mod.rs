@@ -455,11 +455,15 @@ impl Desk {
         }
     }
 
-    /// Processor time that the compositor has had.
+    /// Processor time that the compositor has had, to a hundredth of a second. Not every kernel
+    /// has the finer `schedstat`.
     pub fn worked(&self) -> Duration {
-        let stat = std::fs::read_to_string(format!("/proc/{}/schedstat", self.compositor.id()));
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.compositor.id()));
         let stat = stat.unwrap();
-        Duration::from_nanos(stat.split(' ').next().unwrap().parse().unwrap())
+        // The program's name comes before, in brackets, and may have spaces.
+        let (_, rest) = stat.rsplit_once(')').unwrap();
+        let ticks = rest.split_whitespace().skip(11).take(2);
+        Duration::from_millis(ticks.map(|ticks| ticks.parse::<u64>().unwrap() * 10).sum())
     }
 
     /// Kilobytes of memory that it has.
