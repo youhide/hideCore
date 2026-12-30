@@ -159,13 +159,30 @@ On a Mac: see [Boards and serial adapters](devices.md#use-it-in-a-container).
 
 ## Open a window from a container
 
-On Linux, a program in a container opens windows on your desktop if you give it the way there:
+On Linux and on a Mac, a program in a container opens windows on your desktop if you give it the way there. On a Mac
+turn that on first: in Settings, **Linux programs open windows here**, and then **Apply**.
 
 ```bash
 docker run -v /run/hidecore/windows:/run/windows -e WAYLAND_DISPLAY=/run/windows/wayland-0 IMAGE
 ```
 
 What it can do then, and on which desktops, is the same as [for a machine](machines.md#open-a-window-from-it).
+
+Programs that know only X11 have a way of their own, on a Mac:
+
+```bash
+docker run -v /run/hidecore/windows/x11:/tmp/.X11-unix -e DISPLAY=:0 IMAGE
+```
+
+**All containers that can reach that screen share it.** They can see each other's X11 windows, read what you type in
+them, and type there themselves. That is how X11 works. A container that is given all of `/run/hidecore/windows`
+can reach it too. Give one that you do not trust the way for Wayland alone, which has none of that:
+
+```bash
+docker run -v /run/hidecore/windows/wayland-0:/run/windows/wayland-0 -e WAYLAND_DISPLAY=/run/windows/wayland-0 IMAGE
+```
+
+On a Mac, a GTK 4 program that is slow, or whose window stays empty, may want `-e GSK_RENDERER=cairo` as well.
 
 ## From the menu bar or the tray
 

@@ -143,7 +143,8 @@ hidecore machine set ubuntu ports off
 
 ## Open a window from it
 
-On Linux, a program in a machine opens its windows on your desktop, among your own:
+On Linux and on a Mac, a program in a machine opens its windows on your desktop, among your own. On a Mac turn that
+on first: in Settings, **Linux programs open windows here**, and then **Apply**, which starts hideCore again.
 
 ```bash
 hidecore shell ubuntu
@@ -151,21 +152,41 @@ sudo apt install -y gnome-text-editor
 gnome-text-editor
 ```
 
-It is on for a new machine, and off for one made with `--no-share` or before hideCore could do this. Change
+A new machine may do so, and one made with `--no-share` or before hideCore could do this may not. Change
 it beside the machine in the app, or:
 
 ```bash
 hidecore machine set ubuntu windows on
 ```
 
-A shell that was open before does not know: open a new one. Turned off, it closes no window that is open.
+A shell that was open before does not know: open a new one. Turned off, no window that is open closes on Linux. On a
+Mac those of that machine do, and most of their programs end.
 
 Such a program can open windows, and read the clipboard while one of them has the focus. It sees neither your screen
-nor what you type elsewhere. For that your desktop has to run on Wayland, and be GNOME, or one that can keep a program
+nor what you type elsewhere. There is no sound.
+
+### On Linux
+
+Your desktop has to run on Wayland, and be GNOME, or one that can keep a program
 to its windows, as KDE and sway do. On another one there are no windows, unless you allow it in
 Settings, **Windows of Linux programs**, which says what that gives away.
 
-Programs that know only X11 open none yet, and there is no sound.
+Programs that know only X11 open none yet.
+
+### On a Mac
+
+- The windows are in the Dock and the menu bar as **Linux Programs**, which is there while one is open.
+- ⌘ is Ctrl for them, so ⌘C and ⌘V copy and paste as everywhere. Text goes both ways, up to 16 MB. Pictures and files
+  do not.
+- Programs that know only X11 open windows too. Those of one machine can see each other's windows and read each other's
+  keys, as on any Linux computer. They see nothing of another machine or of your Mac.
+- Programs draw without the graphics processor: editors, browsers and tools are for this, and games and films are not.
+- **If a GTK 4 program is slow, or its window stays empty,** have it draw in a simpler way:
+  `GSK_RENDERER=cairo gnome-text-editor`.
+- While a window is open, the machine stays awake, and so does hideCore.
+
+This was tried on an Intel Mac, and not yet on one with Apple silicon. If something is wrong there,
+[tell us](https://github.com/youhide/hideCore/issues).
 
 ## When it sleeps
 
