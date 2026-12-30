@@ -31,7 +31,7 @@ pub enum MachineCommand {
         name: String,
         /// ubuntu, debian, fedora, arch or alpine, or a release of one, as
         /// ubuntu:24.04. Without it, what the name says, or Ubuntu. Or hideos: a whole
-        /// computer with a desktop, on an Intel Mac.
+        /// computer with a desktop, on a Mac.
         #[arg(long)]
         distro: Option<String>,
         /// A folder it sees, instead of those in the settings: at the same path, on

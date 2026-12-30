@@ -1,6 +1,6 @@
 # 0042. hideOS is one more system for a machine, light or whole
 
-- **Status:** Accepted for the whole kind, on Macs with an Intel processor. The light kind is proposed
+- **Status:** Accepted for the whole kind, on Macs. The light kind is proposed
 - **Date:** 2026-12-24
 
 ## Context
@@ -118,8 +118,8 @@ answers it.
   while it runs." The amount is the one that is chosen in the form, and changes with it.
 - Workstation is not offered on Linux and Windows, where hideCore has no virtual machine of its own.
   [ADR 0050](0050-whole-hideos-on-linux-and-windows-through-kvm.md) proposes one.
-- What cannot be had on this computer is not in the list: no hideOS on a Mac with Apple silicon until it
-  is published for that processor.
+- What cannot be had on this computer is not in the list: no hideOS on a processor that it
+  is not published for.
 - The channel is `stable` once there is one, and `edge` in *More*, with the word for what it is.
 
 ### 2. Light: the system is one folder, and what is the user's another
@@ -276,7 +276,8 @@ Each can end it or change it, and none needs code in the app:
 6. **The same on Apple silicon**, once there are images for it.
 
 1 to 3 were run on Linux and work, with what they changed above. In the VM they are still to do. 4 and 5 were
-run on the Intel Mac: Whole is offered there. 6 waits for images.
+run on the Intel Mac: Whole is offered there. For 6 there are images since hideOS 168, and it is
+offered there too: nobody has run it yet.
 
 1 to 3 lead to light machines, which are accepted after them, and 4 and 5 to whole ones, likewise. They do
 not wait for each other. What was run and seen is written in [spikes](../spikes/).
