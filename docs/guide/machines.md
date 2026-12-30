@@ -181,8 +181,8 @@ Programs that know only X11 open none yet.
 - Programs that know only X11 open windows too. Those of one machine can see each other's windows and read each other's
   keys, as on any Linux computer. They see nothing of another machine or of your Mac.
 - Programs draw without the graphics processor: editors, browsers and tools are for this, and games and films are not.
-- **If a GTK 4 program is slow, or its window stays empty,** have it draw in a simpler way:
-  `GSK_RENDERER=cairo gnome-text-editor`.
+  hideCore has GTK 4 programs draw in the way that is fastest then, with `GSK_RENDERER=cairo`. For another, set that
+  variable in your profile in the machine.
 - While a window is open, the machine stays awake, and so does hideCore.
 
 This was tried on an Intel Mac, and not yet on one with Apple silicon. If something is wrong there,

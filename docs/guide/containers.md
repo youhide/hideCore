@@ -171,18 +171,15 @@ What it can do then, and on which desktops, is the same as [for a machine](machi
 Programs that know only X11 have a way of their own, on a Mac:
 
 ```bash
-docker run -v /run/hidecore/windows/x11:/tmp/.X11-unix -e DISPLAY=:0 IMAGE
+docker run -v /run/hidecore/x11:/tmp/.X11-unix -e DISPLAY=:0 IMAGE
 ```
 
-**All containers that can reach that screen share it.** They can see each other's X11 windows, read what you type in
-them, and type there themselves. That is how X11 works. A container that is given all of `/run/hidecore/windows`
-can reach it too. Give one that you do not trust the way for Wayland alone, which has none of that:
+**All containers that are given the X11 way share one screen.** They can see each other's windows, read what you type
+in them, and type there themselves. That is how X11 works. The first way gives a container none of that: keep to it for
+one that you do not trust. Its program has to know Wayland.
 
-```bash
-docker run -v /run/hidecore/windows/wayland-0:/run/windows/wayland-0 -e WAYLAND_DISPLAY=/run/windows/wayland-0 IMAGE
-```
-
-On a Mac, a GTK 4 program that is slow, or whose window stays empty, may want `-e GSK_RENDERER=cairo` as well.
+On a Mac, give a container with a GTK 4 program `-e GSK_RENDERER=cairo` as well. Without it such a program is slow, since
+no graphics processor draws for it. In a machine hideCore sets that by itself.
 
 ## From the menu bar or the tray
 
