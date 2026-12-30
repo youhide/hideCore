@@ -3,7 +3,7 @@
 use std::io::{self, ErrorKind, Read, Write};
 use std::time::{Duration, Instant};
 
-use hidecore_core::computer::{Choices, Computer, Kept, NewComputer, Now, Order};
+use hidecore_core::computer::{Choices, Computer, Kept, NewComputer, Now, Order, Trouble};
 use hidecore_core::machine::{Progress, check_name};
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, FrameDecoder, encode};
@@ -84,7 +84,41 @@ pub fn start(client: &mut Client, name: &str, waits: impl FnOnce()) -> io::Resul
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    order(client, name, Order::Show)
+    show(client, name)
+}
+
+/// Shows its window, and starts one that is off. Done once the window is there, or an error that
+/// says why there is none.
+pub fn show(client: &mut Client, name: &str) -> io::Result<()> {
+    order(client, name, Order::Show)?;
+    let begun = Instant::now();
+    loop {
+        if let Some(end) = window(&client.status()?.computers, name, begun.elapsed()) {
+            return end.map_err(io::Error::other);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What became of the window that `name` was asked for so long ago. `None`: nothing yet.
+fn window(all: &[Computer], name: &str, waited: Duration) -> Option<Result<(), String>> {
+    /// Until then, that it has no window may be of an earlier try.
+    const TRIED: Duration = Duration::from_secs(2);
+    const LONGEST: Duration = Duration::from_secs(20);
+    let Some(one) = all.iter().find(|one| one.name == name) else {
+        return Some(Err(format!("{name} was deleted")));
+    };
+    let Some(now) = one.now else {
+        let why = one.error.clone();
+        return Some(Err(why.unwrap_or_else(|| format!("{name} is off again"))));
+    };
+    if now.shown {
+        Some(Ok(()))
+    } else if now.no_window && waited >= TRIED {
+        Some(Err(Trouble::Window.text().to_owned()))
+    } else {
+        (waited >= LONGEST).then(|| Err(format!("{name} is on, and its window did not come")))
+    }
 }
 
 /// Whether one was told to turn off, and may. It says itself when it gives that up.
@@ -216,6 +250,34 @@ mod tests {
         stays_on: true,
         ..ON
     };
+
+    #[test]
+    fn a_window_that_comes_and_one_that_does_not() {
+        let after = |now: Option<Now>, seconds| {
+            let mut computer = Computer {
+                name: "work".into(),
+                kept: new("work", choices(8)).unwrap().kept,
+                now,
+                error: None,
+            };
+            computer.error = now.is_none().then(|| "it broke".into());
+            window(&[computer], "work", Duration::from_secs(seconds))
+        };
+        let shown = Now { shown: true, ..ON };
+        let none = Now {
+            no_window: true,
+            ..ON
+        };
+        assert_eq!(after(Some(ON), 1), None);
+        assert_eq!(after(Some(shown), 1), Some(Ok(())));
+        // That may be of the time before.
+        assert_eq!(after(Some(none), 1), None);
+        let said = Trouble::Window.text().to_owned();
+        assert_eq!(after(Some(none), 2), Some(Err(said)));
+        assert!(matches!(after(Some(ON), 20), Some(Err(_))));
+        assert_eq!(after(None, 1), Some(Err("it broke".into())));
+        assert!(matches!(window(&[], "work", Duration::ZERO), Some(Err(_))));
+    }
 
     /// Whether one that says `all`, and then ends or not, is off.
     fn ends(all: &[Now], goes: bool) -> bool {

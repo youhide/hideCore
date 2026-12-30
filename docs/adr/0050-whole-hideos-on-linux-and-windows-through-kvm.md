@@ -109,10 +109,13 @@ The window:
 It is drawn by the processor, with `winit` and `softbuffer`, on Wayland and on X11. That needs no graphics driver, and only
 what changed is drawn.
 
-On Windows this does not go as it is: the D-Bus display hands over file descriptors, which end where WSL does. Either
-the same window is shown by what WSL itself has for Linux windows, or the program in WSL says what it sees in words of ours to a
-window on the Windows side, as the compositor does for a Mac
-([ADR 0040](0040-linux-programs-have-windows-of-the-computer-s.md)). That is decided with the trial there.
+On Windows this does not go as it is: the D-Bus display hands over file descriptors, which end where WSL does. So the
+program in WSL says what it sees in words of ours to a window on the Windows side, as the compositor does for a Mac
+([ADR 0040](0040-linux-programs-have-windows-of-the-computer-s.md)). It is the same window: `winit` and `softbuffer` are there
+on Windows too, and only the part that speaks to QEMU stays in WSL.
+
+What WSL itself has for Linux windows is not used. They are only seen where WSL was first started from the user's desktop. On
+the Windows computer of the trial a scheduled task starts it before that, and no Linux program's window was ever seen there.
 
 ### 3. Who can have it
 
