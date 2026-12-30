@@ -25,6 +25,7 @@ use crate::daemon::{self, Start};
 use crate::engine;
 use crate::engines::Engines;
 use crate::icons::Icon;
+use crate::notifications;
 use crate::scroll_bar;
 use crate::shown;
 use crate::store::Store;
@@ -943,6 +944,75 @@ impl Settings {
             .collect()
     }
 
+    fn notifications(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
+        let colors = Colors::get(cx);
+        let now = &config.notifications;
+        let switches = [
+            (
+                "containers",
+                "Containers that end with an error",
+                "Not one that you stopped, or that you follow in a terminal.",
+                now.containers,
+            ),
+            (
+                "disk",
+                "The disk is nearly full",
+                "Before Docker has to stand still for it.",
+                now.disk,
+            ),
+            (
+                "engine",
+                "Docker stopped by itself",
+                "Also when it could not start.",
+                now.engine,
+            ),
+            (
+                "updates",
+                "A new version is ready",
+                "Once for each version.",
+                now.updates,
+            ),
+            (
+                "tasks",
+                "Long tasks are over",
+                "Such as an image that was pulled or a machine that was made, after ten seconds \
+                 or more.",
+                now.tasks,
+            ),
+            (
+                "sound",
+                "Play a sound",
+                "The system's own, with each notification.",
+                now.sound,
+            ),
+        ];
+        let mut rows: Vec<_> = switches
+            .into_iter()
+            .filter_map(|(name, title, text, on)| {
+                let id = SharedString::from(format!("notifications-{name}"));
+                let control = toggle(id, title, on, colors).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        // As it is without a word in the file.
+                        this.change(Change::Notifications(name, on.then_some(false)), cx);
+                    },
+                ));
+                self.row(title, text, None, control, cx)
+            })
+            .collect();
+        let sound = now.sound;
+        let test = button("test-notification", "Send Test Notification", colors)
+            .on_click(move |_, _, cx| notifications::send_test(sound, cx));
+        rows.extend(self.row(
+            "Try it",
+            "They come only while you look at something else; this one comes at once. If you see \
+             none, allow hideCore's in the system's own settings.",
+            None,
+            test,
+            cx,
+        ));
+        rows
+    }
+
     fn new_versions(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
         let colors = Colors::get(cx);
         let Some(version) = self.updates.read(cx).version() else {
@@ -1351,10 +1421,10 @@ impl Settings {
     ) -> Option<impl IntoElement + use<>> {
         let same = |applied: &Config| {
             // The app's own settings apply at once.
-            let (app, updates) = (config.app.clone(), config.updates.clone());
             Config {
-                app,
-                updates,
+                app: config.app.clone(),
+                updates: config.updates.clone(),
+                notifications: config.notifications.clone(),
                 passed_over: config.passed_over.clone(),
                 ..applied.clone()
             } == *config
@@ -1543,6 +1613,7 @@ impl Render for Settings {
                             .chain(self.menu_bar_row(&config, cx))
                             .collect(),
                     ),
+                    ("Notifications", self.notifications(&config, cx)),
                     ("Updates", self.new_versions(&config, cx)),
                     ("Shared folders", self.shares(&config, cx)),
                     ("Linux machines", self.machines(&config, cx)),

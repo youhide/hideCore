@@ -34,6 +34,8 @@ pub enum Change {
     DesktopWindows(Option<bool>),
     DesktopWithoutLimits(Option<bool>),
     Updates(Option<bool>),
+    /// One of the settings of `[notifications]`, by its name there.
+    Notifications(&'static str, Option<bool>),
     Freeze(Option<FreezePolicy>),
     After(Option<Duration>),
     Shares(Option<Vec<String>>),
@@ -93,6 +95,9 @@ impl Change {
                 value(on.map(Value::from)),
             ),
             Self::Updates(on) => (vec!["updates", "check"], value(on.map(Value::from))),
+            Self::Notifications(which, on) => {
+                (vec!["notifications", which], value(on.map(Value::from)))
+            }
             Self::Freeze(policy) => (
                 vec!["idle", "freeze"],
                 value(policy.map(|policy| {

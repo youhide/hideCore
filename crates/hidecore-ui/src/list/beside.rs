@@ -61,7 +61,7 @@ impl<K: Kind> List<K> {
     }
 
     /// Shows an item at the tab of this title.
-    pub(super) fn look(
+    pub fn look(
         &mut self,
         id: &str,
         tab: &'static str,

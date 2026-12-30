@@ -7,7 +7,9 @@ use gpui::TaskExt as _;
 use gpui::{App, AppContext, Entity, Global};
 
 use super::MenuBar;
+use crate::notifications::Notifier;
 use crate::store::Store;
+use crate::updates::Updates;
 use crate::window::MainWindow;
 use crate::{shown, window};
 
@@ -20,6 +22,8 @@ impl Global for Away {}
 pub struct Early {
     pub store: Entity<Store>,
     pub menu_bar: Entity<MenuBar>,
+    pub updates: Entity<Updates>,
+    pub notifier: Entity<Notifier>,
 }
 
 impl Global for Early {}
@@ -28,7 +32,14 @@ impl Early {
     fn new(cx: &mut App) -> Self {
         let store = cx.new(Store::new);
         let menu_bar = cx.new(|cx| MenuBar::new(store.clone(), cx));
-        Self { store, menu_bar }
+        let updates = cx.new(|cx| Updates::new(store.clone(), cx));
+        let notifier = cx.new(|cx| Notifier::new(store.clone(), updates.clone(), cx));
+        Self {
+            store,
+            menu_bar,
+            updates,
+            notifier,
+        }
     }
 
     /// For the first window: what there is, or a beginning.

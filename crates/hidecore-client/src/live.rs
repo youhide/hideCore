@@ -30,7 +30,7 @@ use hidecore_core::desktop::NoWindows;
 use hidecore_core::disk::{Compacted, DiskUse};
 use hidecore_core::kubernetes::{Contents, Kubernetes, Room};
 use hidecore_core::machine::{Choices, Machine, NewMachine, Progress as MachineProgress};
-use hidecore_core::model::{EngineState, Https, LostPort};
+use hidecore_core::model::{EngineState, Fell, Https, LostPort};
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_core::room::RoomLeft;
@@ -47,6 +47,8 @@ use crate::computers;
 use crate::config;
 use crate::control::Client;
 use crate::docker::{Engine, Frames, Payload, Stopper, text};
+pub use crate::falls::Fall;
+use crate::falls::{self, Falls};
 use crate::files::{self, Copied, Entry, Files, Name, Place, Shown};
 use crate::kubernetes;
 use crate::logs::{Lines, LogLine};
@@ -223,6 +225,10 @@ pub struct Snapshot {
     pub lost_ports: Vec<LostPort>,
     /// Why Linux programs cannot open windows here, if they cannot.
     pub no_windows: Option<NoWindows>,
+    /// Why the engine does not run though nobody stopped it.
+    pub fell: Option<Fell>,
+    /// The containers that ended by themselves, the newest last: [`falls::MOST`] of them.
+    pub falls: Arc<Vec<Fall>>,
     /// What is left on this computer's disk.
     pub room: RoomLeft,
     /// The text of `config.toml` that the daemon started with.
@@ -1132,6 +1138,7 @@ impl Shared {
                             || snapshot.https != status.https
                             || snapshot.lost_ports != status.lost_ports
                             || snapshot.no_windows != status.no_windows
+                            || snapshot.fell != status.fell
                             || snapshot.machines_trouble != status.machines_trouble
                             || snapshot.room != status.room
                             || snapshot.config != status.config
@@ -1147,6 +1154,7 @@ impl Shared {
                         snapshot.https = status.https;
                         snapshot.lost_ports = status.lost_ports;
                         snapshot.no_windows = status.no_windows;
+                        snapshot.fell = status.fell;
                         snapshot.machines_trouble = status.machines_trouble;
                         snapshot.room = status.room;
                         snapshot.config = status.config;
@@ -1454,12 +1462,17 @@ impl Shared {
         }
         let (tell, told) = mpsc::channel();
         spawn("events", move || {
+            let mut falls = Falls::default();
             for line in answer::lines(BufReader::new(events)) {
                 let Ok(event) = line.map(|line| serde_json::from_slice(&line).unwrap_or_default())
                 else {
                     return;
                 };
-                for one in touched(&event) {
+                let fall = falls.hear(&event).map(News::Fell);
+                for one in fall
+                    .into_iter()
+                    .chain(touched(&event).into_iter().map(News::Touched))
+                {
                     if tell.send(one).is_err() {
                         return;
                     }
@@ -1467,6 +1480,10 @@ impl Shared {
             }
         });
         let mut stale = Stale::all();
+        let hear = |news, stale: &mut Stale| match news {
+            News::Touched(touched) => stale.add(touched),
+            News::Fell(fall) => self.fell(fall),
+        };
         loop {
             self.read_stale(&engine, &stale)?;
             // The containers are still to be read once more, now or with what comes first.
@@ -1482,16 +1499,30 @@ impl Shared {
             let Ok(first) = next else {
                 return Ok(());
             };
-            stale.add(first);
+            hear(first, &mut stale);
             let deadline = Instant::now() + GATHER.1;
             while Instant::now() < deadline {
                 match told.recv_timeout(GATHER.0) {
-                    Ok(one) => stale.add(one),
+                    Ok(one) => hear(one, &mut stale),
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 };
             }
         }
+    }
+
+    fn fell(&self, fall: Fall) {
+        self.update(|snapshot| {
+            // What ends with the engine did not fall.
+            let runs = snapshot.engine == Some(EngineState::Running);
+            if runs {
+                let falls = Arc::make_mut(&mut snapshot.falls);
+                let number = falls.last().map_or(1, |last| last.number + 1);
+                falls.push(Fall { number, ..fall });
+                falls.drain(..falls.len().saturating_sub(falls::MOST));
+            }
+            runs
+        });
     }
 
     fn read_stale(&self, engine: &Engine, stale: &Stale) -> io::Result<()> {
@@ -1777,6 +1808,13 @@ impl Kind {
             Self::Network => "network",
         }
     }
+}
+
+/// What an event says.
+#[derive(Debug, PartialEq, Eq)]
+enum News {
+    Touched(Touched),
+    Fell(Fall),
 }
 
 /// What an event changes.

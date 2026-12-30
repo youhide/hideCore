@@ -21,7 +21,7 @@ use hidecore_core::kubernetes::Kubernetes;
 use hidecore_core::kvm::Lacks;
 use hidecore_core::machine;
 use hidecore_core::model::{
-    Certificates, EngineState, Environment, EnvironmentKind, Https, LostPort, Status, VmUsage,
+    Certificates, EngineState, Environment, EnvironmentKind, Fell, Https, LostPort, Status, VmUsage,
 };
 use hidecore_core::room::RoomLeft;
 use hidecore_core::usb::Usb;
@@ -153,6 +153,8 @@ pub struct Engine<B: Backend> {
     /// Why nothing starts it now, for whoever wants it.
     aside: watch::Sender<Option<&'static str>>,
     waits: Waits,
+    /// Why it does not run though nobody stopped it.
+    fell: watch::Sender<Option<Fell>>,
     /// Held while its disk gives space back.
     pub(crate) compacting: Mutex<()>,
     /// Says what Docker has. Without it, the disk gives nothing back.
@@ -219,6 +221,7 @@ impl<B: Backend> Engine<B> {
             ends: AtomicBool::new(false),
             aside: watch::Sender::new(None),
             waits: watch::Sender::new(None),
+            fell: watch::Sender::new(None),
             compacting: Mutex::default(),
             kept: OnceLock::new(),
             active: AtomicUsize::new(0),
@@ -291,6 +294,7 @@ impl<B: Backend> Engine<B> {
             lacks_kvm: self.backend.lacks_kvm(),
             compacting: self.aside.borrow().is_some(),
             waits: self.waits.borrow().clone(),
+            fell: self.fell.borrow().clone(),
             no_windows: self.no_windows.borrow().clone(),
             machines_trouble: self.machines_trouble.borrow().clone(),
             room: *self.room.borrow(),
@@ -448,6 +452,8 @@ impl<B: Backend> Engine<B> {
                 if let Err(error) = set_clock(&machine).await {
                     log!("the guest's clock: {error}");
                 }
+                // Before the state, which is what is followed.
+                self.fell.send_replace(None);
                 self.state.send_replace(EngineState::Running);
                 self.forget_containers();
                 self.touch();
@@ -455,6 +461,7 @@ impl<B: Backend> Engine<B> {
                 Ok(machine)
             }
             Err(error) => {
+                self.has_fallen(Fell::DidNotStart(error.to_string()));
                 self.state.send_replace(EngineState::Stopped);
                 Err(error)
             }
@@ -480,9 +487,17 @@ impl<B: Backend> Engine<B> {
         }
         log!("the {HOST} stopped on its own");
         *slot = None;
+        self.has_fallen(Fell::Ended);
         self.state.send_replace(EngineState::Stopped);
         self.forget_containers();
         Ok(None)
+    }
+
+    /// For the user to hear of, unless hideCore is about to end anyway.
+    fn has_fallen(&self, how: Fell) {
+        if !self.ends.load(Ordering::SeqCst) {
+            self.fell.send_replace(Some(how));
+        }
     }
 
     async fn boot(&self) -> io::Result<Arc<B::Machine>> {
@@ -1715,9 +1730,11 @@ pub(crate) mod tests {
         machine.kill().expect("ends");
         assert!(engine.connect_running(AGENT_PORT).await.unwrap().is_none());
         assert_eq!(engine.status().state, EngineState::Stopped);
+        assert_eq!(engine.status().fell, Some(Fell::Ended));
 
         // Frozen, no feed is there to notice.
         let machine = engine.machine().await.expect("boots");
+        assert_eq!(engine.status().fell, None);
         engine.note_containers(1, Mounts::default());
         tokio::spawn(engine.clone().watch_idle(idle(FreezePolicy::NoTraffic)));
         tokio::time::sleep(Duration::from_millis(1500)).await;

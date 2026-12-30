@@ -23,7 +23,7 @@ use toml::de::{DeTable, DeValue};
 pub const WRONG_EXIT: u8 = 78;
 
 /// Every setting, by its place in the file. What is below one belongs to it.
-pub const SETTINGS: [&str; 27] = [
+pub const SETTINGS: [&str; 33] = [
     "vm.cpus",
     "vm.memory",
     "vm.disk",
@@ -47,6 +47,12 @@ pub const SETTINGS: [&str; 27] = [
     "desktop.windows",
     "desktop.without_limits",
     "updates.check",
+    "notifications.containers",
+    "notifications.disk",
+    "notifications.engine",
+    "notifications.updates",
+    "notifications.tasks",
+    "notifications.sound",
     "app.terminal",
     "app.theme",
     "app.login",
@@ -68,6 +74,7 @@ pub struct Config {
     pub usb: UsbConfig,
     pub desktop: DesktopConfig,
     pub updates: UpdatesConfig,
+    pub notifications: NotificationsConfig,
     pub app: AppConfig,
     /// Settings in the file that do nothing here, which is no mistake.
     #[serde(skip)]
@@ -211,6 +218,38 @@ pub struct UpdatesConfig {
 impl Default for UpdatesConfig {
     fn default() -> Self {
         Self { check: true }
+    }
+}
+
+/// What the app notifies of, on the system's own way for it (ADR 0049). It applies at once: the
+/// daemon has no part in it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NotificationsConfig {
+    /// A container ended with an error, and nobody had stopped it.
+    pub containers: bool,
+    /// This computer's disk is nearly full.
+    pub disk: bool,
+    /// The engine ended by itself, or could not start.
+    pub engine: bool,
+    /// There is a new version.
+    pub updates: bool,
+    /// Something that took long is over.
+    pub tasks: bool,
+    /// Each with the system's sound.
+    pub sound: bool,
+}
+
+impl Default for NotificationsConfig {
+    fn default() -> Self {
+        Self {
+            containers: true,
+            disk: true,
+            engine: true,
+            updates: true,
+            tasks: true,
+            sound: true,
+        }
     }
 }
 
@@ -974,6 +1013,9 @@ mod tests {
         "[desktop]\nwindows = false\nwithout_limits = true\n",
         // After 0.7.0
         "[usb]\nenabled = true\ngiven = [\"usb-FTDI_FT232R_USB_UART_A5-if00-port0\"]\n",
+        // After 0.8.0
+        "[notifications]\ncontainers = false\ndisk = false\nengine = false\nupdates = false\n\
+         tasks = false\nsound = false\n",
     ];
 
     #[test]
@@ -1018,7 +1060,7 @@ mod tests {
             }
         }
         assert_eq!(
-            found, 40,
+            found, 47,
             "how many there are, or the errors list them no more"
         );
     }

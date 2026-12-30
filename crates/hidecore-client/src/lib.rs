@@ -40,6 +40,7 @@ pub mod containers;
 pub mod context;
 pub mod control;
 pub mod docker;
+pub mod falls;
 pub mod files;
 pub mod hidden;
 pub mod images;

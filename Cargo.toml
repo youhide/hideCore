@@ -61,6 +61,9 @@ objc2-quartz-core = "0.3"
 objc2-security = "0.3"
 objc2-service-management = { version = "0.3", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 notify = "9.0.1"
+# Without Tokio, as ksni.
+notify-rust = "4.19"
+objc2-user-notifications = "0.3"
 objc2-virtualization = "0.3"
 prost = "0.14.6"
 nix = "0.31"
@@ -100,6 +103,7 @@ ssh-key = { version = "0.7.1", default-features = false, features = ["ed25519", 
 spdx = { version = "0.13.8", features = ["detection-inline-cache", "text"] }
 sysinfo = { version = "0.40", default-features = false, features = ["disk", "system"] }
 tar = "0.4.47"
+tauri-winrt-notification = "0.9"
 tempfile = "3"
 thiserror = "2"
 tokio = "1"

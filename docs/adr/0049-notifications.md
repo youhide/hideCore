@@ -37,9 +37,19 @@ What hideCore tells of, each with its switch, all on:
 | The disk is nearly full | Once, and again only after there was room; also when Docker is paused to keep data safe | Settings, the disk |
 | Docker stopped answering | It could not start, or ended by itself | The dashboard |
 | A new version is ready | Once per version | The update |
-| A long task ended | A machine was made or an image pulled, with the window not in front | The machine or image |
+| A long task ended | It took ten seconds or more, such as an image that was pulled or a machine that was made, and the user did not stop it | The page of its kind |
 
-A container that falls again and again is told of once, until it has stayed up for a while.
+- **Who fell** is taken from Docker's events, not from its list: the list has only what a program
+  ended with, and one that was stopped may end with any code. The events say first who was told
+  to end. A container that somebody follows in a terminal, as with `docker run` or `docker compose
+  up`, is not told of: it is seen there. Nor are Kubernetes' pods, which come and go as it sees
+  fit.
+- A container that falls again and again is told of once, until it has not fallen for five minutes.
+- **Why the engine does not run** the daemon says itself, in its status: a client that is slow sees
+  only the newest state, and could not tell an engine that was stopped from one that ended. When
+  the daemon is gone without having stopped its engine, the app waits 15 seconds before it says so:
+  the system starts it again.
+- Another computer's Docker, which the app can show too, is not followed for this.
 
 The app sends them, not the daemon: on macOS a notification belongs to an app with a bundle,
 and a click has to reach the window. The app runs in the menu bar or tray while its window is

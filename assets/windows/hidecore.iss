@@ -99,6 +99,10 @@ Filename: "{app}\bin\hidecore-ui.exe"; Description: "{cm:LaunchProgram,hideCore}
 ; Nobody is there to ask: it runs again if it ran.
 Filename: "{app}\bin\hidecore-ui.exe"; Flags: nowait skipifnotsilent; Check: ItRan; BeforeInstall: ForgetUnfinished
 
+[Registry]
+; The app's name and icon for its notifications, which it writes itself.
+Root: HKA; Subkey: "Software\Classes\AppUserModelId\io.github.youhide.hidecore"; Flags: dontcreatekey uninsdeletekey
+
 [UninstallDelete]
 ; A newer version that the app has downloaded, and that never took its place (hidecore-update).
 Type: files; Name: "{app}\..\hideCore-update.exe"

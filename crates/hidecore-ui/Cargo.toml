@@ -44,10 +44,13 @@ tray-icon.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni.workspace = true
+notify-rust.workspace = true
 zbus.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+tauri-winrt-notification.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt", "time"] }
+windows-registry.workspace = true
 
 [build-dependencies]
 # The app's icon and name, for Windows: see `build.rs`.

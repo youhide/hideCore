@@ -114,10 +114,11 @@ graph TD
 | `hidecore-daemon` | `hidecored`: the per-user daemon. Lifecycle, the Docker socket proxy, port forwarding, file events, idle freezing, memory reclamation, the control API. | `hidecore-client` (Docker's configuration), `hidecore-core`, `hidecore-platform`, `hidecore-session`, `hidecore-stream`, `hidecore-usb`, `tokio`. |
 | `hidecore-computer` | On a Mac, the program that is one whole computer with its window ([ADR 0042](adr/0042-hideos-is-a-machine-light-or-whole.md)), in an app of its own inside hideCore's. The daemon starts it and speaks to it over a socket, and it goes on without the daemon. | `hidecore-core`, `hidecore-platform`, `tokio`. |
 | `hidecore-guest` | The agent inside the VM, built for Linux (musl, static): the guest's init ([ADR 0011](adr/0011-the-guest-system-image.md)). Brings the guest up, runs the environments, watches Docker events, answers the daemon, reads the files of volumes, images, containers and machines ([ADR 0020](adr/0020-the-agent-reads-volumes-and-images.md)). That last part is a library, tested on Linux without a VM. | `hidecore-core`, `hidecore-grpc`, `hidecore-session`, `hidecore-stream`, `bollard`, `rustix`, `tokio`, `tokio-vsock`. Allowed `unsafe` only in `src/sys.rs`, to enter namespaces. |
+| `hidecore-peers` | The connection between two of the user's computers, and how they are paired ([ADR 0045](adr/0045-the-user-s-other-computers.md)): TLS 1.3 with both keys, the six digits, who may ask and who is let in. Nothing uses it yet. | `rustls`, `ring`, `tokio`; nothing of hideCore's. |
 | `hidecore-client` | What clients share: the control API, changes to `config.toml` that keep the user's comments, a small Docker API client, the copy from another engine ([ADR 0016](adr/0016-migrating-between-docker-engines.md)), the live picture of what runs ([ADR 0018](adr/0018-the-app-looks-without-touching.md)), and the way to a Docker on another computer ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)). Blocking, on threads of its own; no GPUI. | `hidecore-core`, `hidecore-platform`, `serde_json`, `toml_edit`; `hidecore-grpc`, `prost` and `tokio` to speak to BuildKit. |
 | `hidecore-cli` | `hidecore`: a thin client of the control API; on macOS it also registers the daemon's launch agent. | `hidecore-client`, `hidecore-core`, `hidecore-session`, `hidecore-platform` (macOS), `clap`. |
 | `hidecore-update` | Finds a newer release on GitHub, checks it and puts the whole app in the place of this one ([ADR 0022](adr/0022-the-app-replaces-itself-whole.md)). What differs by system is behind one interface: a Mac's app and an AppImage replace themselves, on Windows the installer does it, a package tells of the new version. | `hidecore-client`, `hidecore-core` (macOS); `ureq`, `sha2`, `rustix`. |
-| `hidecore-ui` | The desktop app and the menu-bar or tray item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-client`, `hidecore-core`, `hidecore-platform` (the machine's facts), `hidecore-update`, `gpui`; `tray-icon` (macOS, Windows), `ksni` and `zbus` (Linux). |
+| `hidecore-ui` | The desktop app and the menu-bar or tray item, on GPUI ([ADR 0002](adr/0002-gpui-and-the-hideterm-identity.md)). | `hidecore-client`, `hidecore-core`, `hidecore-platform` (the machine's facts), `hidecore-update`, `gpui`; `tray-icon` (macOS, Windows), `tauri-winrt-notification` (Windows), `ksni`, `notify-rust` and `zbus` (Linux). |
 | `hidecore-bench` | The benchmark runner: drives hideCore and the other engines through the same scenarios and records the results. | `hidecore-core`. |
 
 Do not create crates before there is code for them. Split one out when the
@@ -167,6 +168,11 @@ it move (`menu_bar/icon.rs`), for all systems. macOS gets pixels and takes their
 Linux panel gets every frame as an SVG file, which it draws in its own color. For Windows it is
 drawn in the taskbar's color and size, again whenever these change. Nothing runs
 while the icon rests, and who asked the system for less motion sees it only lit or faint.
+
+What the user should hear of while they look at something else comes as the system's own
+notifications, from the app ([ADR 0049](adr/0049-notifications.md)). `notifications.rs` finds what is news in the live
+picture, `hidecore_client::falls` reads from Docker's events which container fell by itself, and
+`notifications/system.rs` has each system's way to show one and to hear of its click.
 
 It owns everything with state: the VM, the forwarded ports, the shares, the
 environments. Clients never talk to the guest directly.
