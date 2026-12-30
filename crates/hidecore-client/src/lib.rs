@@ -66,6 +66,7 @@ pub mod time;
 mod unfinished;
 pub mod unused;
 pub mod usb;
+pub mod volume_snapshots;
 pub mod volumes;
 pub mod welcome;
 pub mod work;

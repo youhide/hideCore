@@ -43,6 +43,7 @@ mod ssh;
 mod trust;
 mod unshared;
 mod usb;
+mod volumes;
 mod web;
 
 use std::path::PathBuf;

@@ -576,7 +576,7 @@ fn computer(client: &mut Client, name: &str) -> io::Result<Option<Computer>> {
     Ok(all.find(|computer| computer.name == name))
 }
 
-fn agrees(question: &str) -> io::Result<bool> {
+pub fn agrees(question: &str) -> io::Result<bool> {
     print!("{question} [y/N] ");
     io::stdout().flush()?;
     let mut answer = String::new();

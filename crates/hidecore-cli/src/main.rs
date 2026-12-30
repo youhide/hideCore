@@ -13,6 +13,8 @@
 //!                     images and volumes from another engine
 //! hidecore machine create | list | start | stop | delete
 //!                     Linux machines
+//! hidecore volume snapshot | snapshots | back | copy | forget
+//!                     a volume as it was before
 //! hidecore shell NAME [COMMAND…]
 //!                     a shell or a program in one
 //! hidecore kubernetes on | off | delete | status
@@ -42,6 +44,7 @@ mod migrate;
 mod service;
 #[cfg_attr(windows, path = "tools/windows.rs")]
 mod tools;
+mod volumes;
 
 use std::process::ExitCode;
 
@@ -142,8 +145,8 @@ enum Command {
         #[arg(long)]
         no_copy: bool,
     },
-    /// Deletes hideCore's data: every container, image, volume and machine. The
-    /// configuration stays.
+    /// Deletes hideCore's data: every container, image, volume and machine, with their
+    /// snapshots. The configuration stays.
     Delete {
         /// Do not ask first.
         #[arg(long)]
@@ -170,6 +173,9 @@ enum Command {
     /// Linux machines: systems of their own that see this computer's folders.
     #[command(subcommand)]
     Machine(machines::MachineCommand),
+    /// Docker's volumes as they were before: snapshots, going back to one, and copies.
+    #[command(subcommand)]
+    Volume(volumes::VolumeCommand),
     /// A shell in a Linux machine, or a program: hidecore shell ubuntu make.
     Shell {
         /// As the machine's root instead of its user. Goes before the machine's name.
@@ -218,6 +224,7 @@ fn run(command: Command) -> std::io::Result<ExitCode> {
         .expect("the data folder is in the home folder");
     match command {
         Command::Machine(command) => machines::run(command, &paths, home)?,
+        Command::Volume(command) => volumes::run(command, &paths)?,
         Command::Kubernetes(command) => kubernetes::run(command, &paths)?,
         Command::Device(command) => devices::run(command, &paths)?,
         Command::Ssh(command) => machines::ssh(command, &paths, home)?,

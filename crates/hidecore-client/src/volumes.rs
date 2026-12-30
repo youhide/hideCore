@@ -27,10 +27,6 @@ use crate::work::{Part, Worker};
 /// On a container that reads; its value is the volume's name.
 const LABEL: &str = "io.github.youhide.hidecore.volume";
 
-/// These say what a volume is to a project, or that it is a container's alone: a copy with
-/// them would be deleted with those.
-const NOT_COPIED: [&str; 2] = ["com.docker.compose.", "com.docker.volume.anonymous"];
-
 /// Between two words about how much was written, where nobody knows how much it will be.
 const TELL: Duration = Duration::from_millis(500);
 
@@ -220,9 +216,7 @@ fn definition(engine: &Engine, name: &str) -> io::Result<Definition> {
 }
 
 fn labels_of_copy(labels: &Value) -> HashMap<String, String> {
-    let mut labels = carry::labels(labels);
-    labels.retain(|label, _| !NOT_COPIED.iter().any(|not| label.starts_with(not)));
-    labels
+    hidecore_core::volumes::labels_of_copy(carry::labels(labels))
 }
 
 /// The bytes of its files, where Docker knows them.

@@ -17,7 +17,7 @@ use hidecore_core::machine::{
 use hidecore_core::model::EngineState;
 use hidecore_core::protocol::{FrameDecoder, ServerMessage, encode};
 use hidecore_platform::ipc::Stream;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use crate::agent::Agent;
@@ -229,15 +229,23 @@ async fn reply(mut agent: Agent, message: HostMessage) -> io::Result<AgentMessag
     }
 }
 
+/// Asks the agent for something that it knows. Starts the VM.
+pub async fn question<B: Backend>(
+    engine: &Arc<Engine<B>>,
+    message: HostMessage,
+) -> io::Result<AgentMessage> {
+    let _activity = engine.activity();
+    let agent = Agent::greet(engine.connect(AGENT_PORT).await?).await?;
+    reply(agent, message).await
+}
+
 /// Adds up what a machine's files take, and what there is. Starts the VM.
 pub async fn measure<B: Backend>(
     engine: &Arc<Engine<B>>,
     name: String,
     host: &ForMachines,
 ) -> io::Result<Measured> {
-    let _activity = engine.activity();
-    let agent = Agent::greet(engine.connect(AGENT_PORT).await?).await?;
-    match reply(agent, HostMessage::MeasureMachine { name }).await? {
+    match question(engine, HostMessage::MeasureMachine { name }).await? {
         AgentMessage::Measured(Measured { size, room }) => Ok(Measured {
             size,
             room: os::room(&host.disk).map_or(room, |here| here.min(room)),
@@ -333,7 +341,7 @@ pub async fn work<B: Backend>(
 
 /// Has the agent do something and tells the client how it goes. `new` is the machine that
 /// it makes, if it makes one.
-async fn follow<B: Backend>(
+pub async fn follow<B: Backend>(
     mut client: Stream,
     engine: &Arc<Engine<B>>,
     target: StreamTarget,
@@ -389,11 +397,19 @@ async fn follow<B: Backend>(
             },
             read = client.read(&mut more) => {
                 if !matches!(read, Ok(1..)) {
-                    return Ok(());
+                    return give_up(guest).await;
                 }
             }
         }
     }
+}
+
+/// Has the agent give up what it does, and waits until it has undone it: what it stopped has
+/// to start again, for which the engine has to stay up.
+async fn give_up(mut guest: impl AsyncRead + AsyncWrite + Unpin) -> io::Result<()> {
+    guest.shutdown().await?;
+    tokio::io::copy(&mut guest, &mut tokio::io::sink()).await?;
+    Ok(())
 }
 
 /// Runs a program in a machine and carries it to its end.

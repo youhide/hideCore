@@ -504,11 +504,8 @@ fn all_that_have_a_volume_are_off_while_it_goes_back() {
         docker.docker(&["inspect", "-f", "{{.State.StartedAt}}", "other"]),
         begun
     );
-    let all = agent.now("data").snapshots.into_iter();
-    let kept = all
-        .filter(|one| one.snapshot.name == "kept")
-        .next()
-        .unwrap();
+    let mut all = agent.now("data").snapshots.into_iter();
+    let kept = all.find(|one| one.snapshot.name == "kept").unwrap();
     assert_eq!(
         (&*kept.snapshot.name, kept.of.containers.len()),
         ("kept", 4)
