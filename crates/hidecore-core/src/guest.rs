@@ -24,6 +24,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::asks::Ask;
+use crate::builder::{Builders, Limits, Reach, Whose};
 use crate::costs::Inside;
 use crate::desktop::Windows;
 use crate::domains::Site;
@@ -39,7 +40,7 @@ pub const AGENT_PORT: u32 = 1024;
 pub const STREAM_PORT: u32 = 1025;
 
 /// Bumped whenever a message changes incompatibly.
-pub const GUEST_PROTOCOL_VERSION: u32 = 27;
+pub const GUEST_PROTOCOL_VERSION: u32 = 28;
 
 /// Where a stream goes, sent as the first frame of a [`STREAM_PORT`]
 /// connection.
@@ -117,6 +118,18 @@ pub enum StreamTarget {
     /// stream what it is, so the agent waits for that, not for long. It says
     /// [`AgentMessage::Done`] or an error, and the stream ends.
     UsbThere { name: String },
+    /// Gets BuildKit for the builders of the user's other computers (ADR 0045), or finds that it is
+    /// here. The agent answers as for [`Self::NewMachine`].
+    PrepareBuilders,
+    /// The BuildKit of its own that another computer has here. The agent starts it if it does not
+    /// run, and says first, with [`AgentMessage::Done`] or an error, whether it does. Then the
+    /// stream is a gRPC connection to it, for the calls that a build makes. `limits` and `reach`
+    /// are for all of its connections: the last ones count.
+    Builder {
+        whose: Whose,
+        limits: Limits,
+        reach: Reach,
+    },
     /// The windows of programs, for who shows them. The agent says first, with
     /// [`AgentMessage::Done`] or an error, whether there can be any; then the stream carries what
     /// `hidecore-desktop` says. A new one takes the place of the one before, which ends. It also
@@ -251,6 +264,18 @@ pub enum HostMessage {
     KubernetesCredentials,
     /// Asks what the cluster takes on the disk.
     KubernetesRoom,
+    /// Asks for [`AgentMessage::Builders`].
+    Builders,
+    /// Ends a builder with its connections. The next one starts it again.
+    StopBuilder {
+        whose: Whose,
+    },
+    /// The same, and deletes it with its cache.
+    DeleteBuilder {
+        whose: Whose,
+    },
+    /// Deletes all builders, and BuildKit.
+    DeleteBuilders,
     /// Whether programs in containers and machines can have windows on the host's screen
     /// (ADR 0040, 5). They cannot until this is said, and it is to be said after each start of
     /// the guest. Answered once the sockets are there, or are gone together with every
@@ -336,6 +361,7 @@ pub enum AgentMessage {
     Kubernetes {
         credentials: Credentials,
     },
+    Builders(Builders),
     /// Those of [`HostMessage::AreThere`] that are not.
     Missing {
         paths: Vec<String>,

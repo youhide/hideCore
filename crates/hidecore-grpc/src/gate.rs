@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use h2::server::SendResponse;
 use h2::{RecvStream, SendStream, client, server};
-use http::{HeaderMap, HeaderName, Method, Request, Response, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response};
 use prost::bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task::JoinSet;
@@ -41,13 +41,24 @@ const NOT_ALLOWED: i32 = 12;
 /// `UNAVAILABLE`.
 const NOT_THERE: i32 = 14;
 
-/// Passes calls from `caller` to `service`, as `judge` says for each by its path
-/// (`/package.Service/Method`). Ends when the caller has gone, with all that it had begun.
-/// The other way round, a service that ends takes the caller's connection with it.
+/// Who decides, and speaks for the service where it cannot.
+pub trait Keeper: Send + Sync + 'static {
+    /// What is done with a call, by its path: `/package.Service/Method`.
+    fn judge(&self, path: &str) -> Verdict;
+
+    /// Why the service is not there any more, for the calls that it leaves without an answer.
+    fn gone(&self) -> String {
+        "the service ended".to_owned()
+    }
+}
+
+/// Passes calls from `caller` to `service`, as `keeper` says. Ends when the caller has gone, with
+/// all that it had begun. The other way round, a service that ends takes the caller's
+/// connection with it, once each call was told.
 pub async fn pass<Caller, Service>(
     caller: Caller,
     service: Service,
-    judge: impl Fn(&str) -> Verdict + Send + Sync + 'static,
+    keeper: impl Keeper,
 ) -> io::Result<()>
 where
     Caller: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -70,14 +81,14 @@ where
         .await
         .map_err(io::Error::other)?;
     let mut connection = std::pin::pin!(connection);
-    let judge = Arc::new(judge);
+    let keeper = Arc::new(keeper);
     let mut calls = JoinSet::new();
     loop {
         tokio::select! {
             came = caller.accept() => {
                 let Some(came) = came else { return Ok(()) };
                 let (request, answer) = came.map_err(io::Error::other)?;
-                calls.spawn(call(request, answer, service.clone(), judge.clone()));
+                calls.spawn(call(request, answer, service.clone(), keeper.clone()));
             }
             ended = &mut connection => {
                 // What it said last is still on its way to the caller.
@@ -95,13 +106,13 @@ async fn call(
     request: Request<RecvStream>,
     mut answer: SendResponse<Bytes>,
     service: client::SendRequest<Bytes>,
-    judge: Arc<impl Fn(&str) -> Verdict>,
+    keeper: Arc<impl Keeper>,
 ) {
     let verdict = match request.uri().query() {
         // gRPC has none. By its path alone it would not be what was looked at.
         Some(_) => Verdict::Refuse("this is not a call"),
         None if request.method() != Method::POST => Verdict::Refuse("this is not a call"),
-        None => judge(request.uri().path()),
+        None => keeper.judge(request.uri().path()),
     };
     let first = match verdict {
         Verdict::Pass => None,
@@ -111,7 +122,7 @@ async fn call(
     let (head, body) = request.into_parts();
     let mut service = match service.ready().await {
         Ok(service) => service,
-        Err(_) => return refuse(&mut answer, NOT_THERE, "the service ended"),
+        Err(_) => return refuse(&mut answer, NOT_THERE, &keeper.gone()),
     };
     let mut onward = Request::post(format!("http://localhost{}", head.uri.path()));
     if let Some(headers) = onward.headers_mut() {
@@ -121,7 +132,7 @@ async fn call(
         return refuse(&mut answer, NOT_ALLOWED, "this is not a call");
     };
     let Ok((answered, mut to_service)) = service.send_request(onward, body.is_end_stream()) else {
-        return refuse(&mut answer, NOT_THERE, "the service did not take it");
+        return refuse(&mut answer, NOT_THERE, &keeper.gone());
     };
     let there = async {
         if body.is_end_stream() {
@@ -130,14 +141,26 @@ async fn call(
         carry(body, &mut to_service, None).await
     };
     let back = async {
-        let (head, body) = answered.await?.into_parts();
+        let (head, body) = match answered.await {
+            Ok(answered) => answered.into_parts(),
+            Err(error) if error.is_reset() => return Err(error),
+            Err(_) => {
+                refuse(&mut answer, NOT_THERE, &keeper.gone());
+                return Ok(());
+            }
+        };
         let mut onward = Response::new(());
         *onward.status_mut() = head.status;
         *onward.headers_mut() = plain(head.headers);
         let ended = body.is_end_stream();
         let mut to_caller = answer.send_response(onward, ended)?;
         if !ended {
-            carry(body, &mut to_caller, first).await?;
+            match carry(body, &mut to_caller, first).await {
+                Err((Side::From, error)) if !error.is_reset() => {
+                    to_caller.send_trailers(failure(NOT_THERE, &keeper.gone()))?;
+                }
+                carried => carried.map_err(|(_, error)| error)?,
+            }
         }
         Ok::<_, h2::Error>(())
     };
@@ -147,8 +170,9 @@ async fn call(
         tokio::select! {
             ended = &mut back => ended,
             sent = there => match sent {
-                Ok(()) => back.await,
-                Err(error) => Err(error),
+                Err((Side::From, error)) => Err(error),
+                // Its answer says why it takes no more.
+                Ok(()) | Err((Side::To, _)) => back.await,
             },
         }
     };
@@ -159,31 +183,44 @@ async fn call(
     }
 }
 
+/// Which end of a [`carry`] broke.
+#[derive(Clone, Copy)]
+enum Side {
+    From,
+    To,
+}
+
 /// Passes a body on, with what comes after it. No more is taken in than goes out.
 async fn carry(
     mut from: RecvStream,
     to: &mut SendStream<Bytes>,
     first: Option<Bytes>,
-) -> Result<(), h2::Error> {
+) -> Result<(), (Side, h2::Error)> {
+    let of_from = |error| (Side::From, error);
+    let of_to = |error| (Side::To, error);
     if let Some(first) = first {
-        give(to, first).await?;
+        give(to, first).await.map_err(of_to)?;
     }
     loop {
         // Who does not want it any more says so while nothing comes.
         let data = tokio::select! {
             data = from.data() => data,
-            reset = poll_fn(|context| to.poll_reset(context)) => return Err(reset?.into()),
+            reset = poll_fn(|context| to.poll_reset(context)) => {
+                return Err(of_to(reset.map_or_else(|error| error, Into::into)));
+            }
         };
         let Some(data) = data else { break };
-        let data = data?;
+        let data = data.map_err(of_from)?;
         let length = data.len();
-        give(to, data).await?;
-        from.flow_control().release_capacity(length)?;
+        give(to, data).await.map_err(of_to)?;
+        let released = from.flow_control().release_capacity(length);
+        released.map_err(of_from)?;
     }
-    match from.trailers().await? {
+    let ended = match from.trailers().await.map_err(of_from)? {
         Some(trailers) => to.send_trailers(plain(trailers)),
         None => to.send_data(Bytes::new(), true),
-    }
+    };
+    ended.map_err(of_to)
 }
 
 async fn give(to: &mut SendStream<Bytes>, mut data: Bytes) -> Result<(), h2::Error> {
@@ -216,15 +253,31 @@ fn plain(mut headers: HeaderMap) -> HeaderMap {
     headers
 }
 
+/// How gRPC says that a call failed.
+fn failure(status: i32, why: &str) -> HeaderMap {
+    // Percent signs and what is not a letter of ASCII's are written by their numbers.
+    let mut words = String::new();
+    for byte in why.bytes() {
+        match byte {
+            b' '..=b'~' if byte != b'%' => words.push(char::from(byte)),
+            _ => words += &format!("%{byte:02X}"),
+        }
+    }
+    let mut failure = HeaderMap::new();
+    failure.insert("grpc-status", status.into());
+    let words = HeaderValue::try_from(words).expect("only letters of ASCII's");
+    failure.insert("grpc-message", words);
+    failure
+}
+
 /// The whole answer in its headers, as gRPC has it for a failure.
 fn refuse(answer: &mut SendResponse<Bytes>, status: i32, why: &str) {
-    let refused = Response::builder()
-        .status(StatusCode::OK)
-        .header(http::header::CONTENT_TYPE, "application/grpc")
-        .header("grpc-status", status)
-        .header("grpc-message", why)
-        .body(())
-        .expect("these are plain words");
+    let mut refused = Response::new(());
+    *refused.headers_mut() = failure(status, why);
+    let kind = HeaderValue::from_static("application/grpc");
+    refused
+        .headers_mut()
+        .insert(http::header::CONTENT_TYPE, kind);
     // The caller may be gone already.
     let _ = answer.send_response(refused, true);
 }
@@ -240,11 +293,19 @@ mod tests {
 
     const SOON: Duration = Duration::from_secs(5);
 
-    fn judge(path: &str) -> Verdict {
-        match path {
-            "/a.Service/Say" | "/a.Service/Leaves" => Verdict::Pass,
-            "/a.Service/Status" => Verdict::PassAfter(Bytes::from_static(b"first ")),
-            _ => Verdict::Refuse("not on the list"),
+    struct List;
+
+    impl Keeper for List {
+        fn judge(&self, path: &str) -> Verdict {
+            match path {
+                "/a.Service/Say" | "/a.Service/Leaves" => Verdict::Pass,
+                "/a.Service/Status" => Verdict::PassAfter(Bytes::from_static(b"first ")),
+                _ => Verdict::Refuse("not on the list"),
+            }
+        }
+
+        fn gone(&self) -> String {
+            "100% full\n".to_owned()
         }
     }
 
@@ -297,7 +358,7 @@ mod tests {
         let ((ours, a), (b, theirs)) = (duplex(1 << 16), duplex(1 << 16));
         let (tell, came) = tokio::sync::mpsc::unbounded_channel();
         let service = tokio::spawn(service(theirs, tell));
-        let gate = tokio::spawn(pass(a, b, judge));
+        let gate = tokio::spawn(pass(a, b, List));
         let (requests, connection) = client::handshake(ours).await.unwrap();
         Through {
             requests: requests.ready().await.unwrap(),
@@ -420,6 +481,30 @@ mod tests {
         gone.service.abort();
         let _ = timeout(SOON, gone.gate).await.unwrap().unwrap();
         let _ = timeout(SOON, gone.connection).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_call_is_told_why_the_service_has_gone() {
+        let mut through = through().await;
+        let mut said = Vec::new();
+        for path in ["/a.Service/Say", "/a.Service/Say"] {
+            let call = request(Method::POST, path);
+            let (answer, mut to) = through.requests.send_request(call, false).unwrap();
+            give(&mut to, Bytes::from_static(b"begun")).await.unwrap();
+            let mut body = answer.await.unwrap().into_body();
+            assert_eq!(body.data().await.unwrap().unwrap(), "begun");
+            said.push((to, body));
+        }
+        // With its connection, as when its process is killed.
+        through.service.abort();
+        for (_to, mut body) in said {
+            let more = body.data().await;
+            assert!(more.is_none(), "{more:?}");
+            let trailers = body.trailers().await.unwrap().unwrap();
+            let error = crate::outcome(&trailers).unwrap_err();
+            assert_eq!(error.to_string(), "100% full\n");
+        }
+        let _ = timeout(SOON, through.gate).await.unwrap().unwrap();
     }
 
     #[tokio::test]

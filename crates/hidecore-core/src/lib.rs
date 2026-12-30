@@ -13,6 +13,7 @@
 pub mod asks;
 pub mod autostart;
 pub mod boxed;
+pub mod builder;
 pub mod cgroups;
 pub mod computer;
 pub mod config;

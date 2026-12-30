@@ -47,6 +47,8 @@ mod binfmt;
 #[cfg(target_os = "linux")]
 mod boxed;
 #[cfg(target_os = "linux")]
+mod builder;
+#[cfg(target_os = "linux")]
 mod costs;
 #[cfg(target_os = "linux")]
 mod door;

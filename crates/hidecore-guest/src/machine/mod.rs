@@ -29,6 +29,7 @@ use look::{Seen, Watched};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
+use crate::builder;
 use crate::environment;
 use crate::init::{AGENT, WINDOWS, X11, boxed};
 use crate::reaper::{reaper, signal};
@@ -43,7 +44,7 @@ mod gifts;
 pub mod jobs;
 pub mod launch;
 pub mod look;
-mod net;
+pub mod net;
 mod said;
 pub mod session;
 pub mod ssh;
@@ -51,10 +52,13 @@ mod system;
 pub mod tools;
 
 /// Where the machines that run have their state, on the VM's `/run`.
-const STATE: &str = "/run/machines";
+pub const STATE: &str = "/run/machines";
 
 /// Where their cgroups live.
 pub const CGROUPS: &str = "/sys/fs/cgroup/machines";
+
+/// Held while a number is taken: machines and builders have theirs from the same user IDs.
+pub static TAKING: Mutex<()> = Mutex::new(());
 
 /// The cgroup, in a machine's, of what the agent runs in it.
 const HELPERS: &str = "hidecore";
@@ -409,6 +413,8 @@ impl Machines {
 
     /// Takes a name and a number that no machine has.
     fn reserve(&self, name: &str) -> io::Result<u32> {
+        let _taking = TAKING.lock().expect("never poisoned");
+        let builders = builder::numbers()?;
         let kept = self.kept.lock().expect("never poisoned");
         let mut making = self.making.lock().expect("never poisoned");
         if kept.contains_key(name) || making.iter().any(|(one, _)| one == name) {
@@ -424,12 +430,23 @@ impl Machines {
             .find(|number| {
                 kept.values().all(|one| one.settings.number != *number)
                     && making.iter().all(|(_, one)| one != number)
+                    && !builders.contains(number)
             })
             .ok_or_else(|| {
                 io::Error::other(format!("there are {room} machines, and no room for more"))
             })?;
         making.push((name.to_owned(), number));
         Ok(number)
+    }
+
+    /// The numbers that machines have, and those that are being made. Whoever takes one that is not
+    /// among them holds [`TAKING`].
+    pub fn numbers(&self) -> Vec<u32> {
+        let kept = self.kept.lock().expect("never poisoned");
+        let making = self.making.lock().expect("never poisoned");
+        let kept = kept.values().map(|one| one.settings.number);
+        kept.chain(making.iter().map(|(_, number)| *number))
+            .collect()
     }
 
     fn make_reserved(
@@ -504,12 +521,16 @@ impl Machines {
     ) -> io::Result<()> {
         let launch = Launch {
             name: name.to_owned(),
-            number,
             ids: Ids::of(number, false, boxed()),
             root: root.to_owned(),
             shares: Vec::new(),
             hidden: Vec::new(),
-            address: net::Address::new(net::bridge()?, number),
+            way: net::Way::Bridge {
+                number,
+                address: net::Address::new(net::bridge()?, number),
+            },
+            cgroup: Path::new(CGROUPS).join(name),
+            only: None,
             kvm: false,
             system: None,
             script,
@@ -599,12 +620,16 @@ impl Machines {
         kept.hand_over(&ids, &root, !shares.is_empty())?;
         let launch = Launch {
             name: name.clone(),
-            number: settings.number,
             ids,
             root,
             shares,
             hidden: given.hidden.clone(),
-            address: net::Address::new(net::bridge()?, settings.number),
+            way: net::Way::Bridge {
+                number: settings.number,
+                address: net::Address::new(net::bridge()?, settings.number),
+            },
+            cgroup: Path::new(CGROUPS).join(name),
+            only: None,
             kvm: virtual_machines,
             system: Some(settings.id.clone()),
             script: String::new(),
@@ -948,8 +973,8 @@ fn files_of(
 
 /// Clears what an earlier run left and writes down how to run this one.
 /// Returns the file.
-fn prepare(launch: &Launch) -> io::Result<PathBuf> {
-    clear(&launch.name)?;
+pub fn prepare(launch: &Launch) -> io::Result<PathBuf> {
+    clear_at(&launch.cgroup, &launch.name)?;
     let state = Path::new(STATE).join(&launch.name);
     fs::create_dir_all(state.join("shared"))?;
     let root = launch.ids.outside(0);
@@ -963,7 +988,7 @@ fn prepare(launch: &Launch) -> io::Result<PathBuf> {
     Ok(file)
 }
 
-fn launcher(file: &Path) -> Command {
+pub fn launcher(file: &Path) -> Command {
     let mut command = Command::new(AGENT);
     command
         .arg("machine-outside")
@@ -995,9 +1020,12 @@ fn within_openrc(name: &str, ended: &Ended, grace: Duration) -> bool {
 
 /// Ends whatever is left of a machine's run.
 fn clear(name: &str) -> io::Result<()> {
-    let cgroup = Path::new(CGROUPS).join(name);
-    environment::kill_cgroup(&cgroup)?;
-    environment::remove_cgroup(&cgroup)?;
+    clear_at(&Path::new(CGROUPS).join(name), name)
+}
+
+pub fn clear_at(cgroup: &Path, name: &str) -> io::Result<()> {
+    environment::kill_cgroup(cgroup)?;
+    environment::remove_cgroup(cgroup)?;
     match fs::remove_dir_all(Path::new(STATE).join(name)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
