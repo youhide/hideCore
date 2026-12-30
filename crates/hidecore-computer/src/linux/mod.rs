@@ -7,6 +7,7 @@
 
 mod arguments;
 mod network;
+mod process;
 mod qmp;
 mod screen;
 mod sound;
@@ -31,6 +32,7 @@ use serde_json::Value;
 
 use arguments::{Ends, Has, arguments};
 use hidecore_core::computer::Trouble;
+use process::Process;
 use qmp::Qmp;
 use screen::{Shows, Word};
 pub use screen::{WINDOW, show};
@@ -173,7 +175,7 @@ fn tell_after(time: Duration, message: Message) {
 
 struct Machine<F> {
     qmp: Qmp,
-    process: Pid,
+    process: Process,
     /// How it ends, once QEMU says so.
     ended: Option<Result<(), String>>,
     /// How often it was asked to end: an older question is no longer of interest.
@@ -227,9 +229,7 @@ impl<F: Fn(Event)> Machine<F> {
                 let _ = self.qmp.ask("cont", Value::Null);
                 tell_after(GOES, Message::Goes(self.full));
             }
-            Message::Kill => {
-                let _ = rustix::process::kill_process(self.process, Signal::KILL);
-            }
+            Message::Kill => self.process.kill(),
             Message::Told(None) | Message::Gone(_) => {
                 unreachable!("the end is heard of by who waits for it")
             }
@@ -353,14 +353,14 @@ pub fn run(computer: &Computer, on: impl Fn(Event) + 'static) -> Result<(), Stri
     check(computer).map_err(wrong)?;
     let complaints = computer.folder.join("qemu.log");
     let (mut child, monitor) = start(computer, &qemu, &complaints).map_err(wrong)?;
-    let process = Pid::from_child(&child);
+    let process = Process::of(&mut child).map_err(wrong)?;
     std::thread::spawn(move || tell(Message::Gone(child.wait())));
     leave_with_the_session().map_err(wrong)?;
 
     let qmp = Qmp::new(monitor, |event| tell(Message::Told(event)));
     let Ok(qmp) = qmp else {
         // It ended before it said a word. Or it is none.
-        let _ = rustix::process::kill_process(process, Signal::KILL);
+        process.kill();
         return Err(why("QEMU", &complaints, None));
     };
     let early: Vec<_> = messages.try_iter().collect();
@@ -369,7 +369,7 @@ pub fn run(computer: &Computer, on: impl Fn(Event) + 'static) -> Result<(), Stri
         .any(|message| matches!(message, Message::NoNetwork))
     {
         // It never began: that is not for the user to find out inside.
-        let _ = rustix::process::kill_process(process, Signal::KILL);
+        process.kill();
         let why = why("passt", &computer.folder.join(NETWORK), None);
         return Err(format!("its network cannot start: {why}"));
     }

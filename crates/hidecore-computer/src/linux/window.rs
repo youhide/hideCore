@@ -7,16 +7,16 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Stdio;
 
-use rustix::process::{Pid, Signal};
 use serde_json::json;
 
+use super::process::Process;
 use super::qmp::Qmp;
 use super::screen::{Shows, WINDOW, Word};
 use super::with_us;
 
 /// One that is there. It ends when this is dropped.
 pub struct Window {
-    process: Pid,
+    process: Process,
     words: UnixStream,
 }
 
@@ -40,7 +40,7 @@ impl Window {
             .stdin(Stdio::from(OwnedFd::from(its_qemu)))
             .stdout(Stdio::from(OwnedFd::from(its_words)))
             .spawn()?;
-        let process = Pid::from_child(&child);
+        let process = Process::of(&mut child)?;
         let come = words.try_clone()?;
         std::thread::spawn(move || {
             Word::read(come).for_each(|word| hear(Some(word)));
@@ -63,6 +63,6 @@ impl Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
-        let _ = rustix::process::kill_process(self.process, Signal::KILL);
+        self.process.kill();
     }
 }
