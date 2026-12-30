@@ -27,6 +27,7 @@ use tokio::sync::watch;
 use crate::environment::{kill_cgroup, remove_cgroup};
 use crate::init::{self, WINDOWS};
 use crate::reaper::{Exit, reaper};
+use crate::x11;
 
 /// The compositor in the base image, the user that it is, whom nobody else is, and the folder that
 /// is all it sees.
@@ -71,6 +72,7 @@ trait Runs: Send + Sync {
 pub struct Windows {
     folder: PathBuf,
     compositor: Box<dyn Runs>,
+    x11: Arc<x11::Servers>,
     state: Mutex<State>,
     now: watch::Sender<Now>,
     /// Has the thread look again at what it waits for.
@@ -116,13 +118,15 @@ pub struct Shown {
 
 impl Windows {
     pub fn new() -> io::Result<Self> {
-        Self::with(PathBuf::from(WINDOWS), Box::<InACgroup>::default())
+        let x11 = x11::Servers::new()?;
+        Self::with(PathBuf::from(WINDOWS), Box::<InACgroup>::default(), x11)
     }
 
-    fn with(folder: PathBuf, compositor: Box<dyn Runs>) -> io::Result<Self> {
+    fn with(folder: PathBuf, compositor: Box<dyn Runs>, x11: x11::Servers) -> io::Result<Self> {
         Ok(Self {
             folder,
             compositor,
+            x11: Arc::new(x11),
             state: Mutex::default(),
             now: watch::Sender::default(),
             changed: eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?,
@@ -131,7 +135,11 @@ impl Windows {
 
     /// Makes the folder for the sockets. Before anything starts that has it mounted.
     pub fn prepare(&self) -> io::Result<()> {
-        make_folder(&self.folder)
+        make_folder(&self.folder)?;
+        // What a container can be given has to be there.
+        let containers = For::Containers.folder(&self.folder);
+        make_folder(&containers)?;
+        x11::make_folder(&containers)
     }
 
     pub fn watch(&self) -> watch::Receiver<Now> {
@@ -205,7 +213,7 @@ impl Windows {
                 // That it cannot be told anything says less than how it ended.
                 let why = self.compositor.why().unwrap_or(error.to_string());
                 self.failed(&mut state, &why);
-                state.turn_away();
+                self.turn_away(&state);
                 self.tell(&state);
                 return Err(error);
             }
@@ -233,9 +241,10 @@ impl Windows {
             }
             // It came to nothing. They would wait for ever.
             if !screen.served {
-                state.turn_away();
+                self.turn_away(&state);
             }
         }
+        self.x11.renew();
         self.tell(&state);
     }
 
@@ -314,11 +323,23 @@ impl Windows {
         door.set_nonblocking(true)?;
         // Any user of the machine: whoever finds it is meant.
         fs::set_permissions(&path, fs::Permissions::from_mode(0o666))?;
+        // Programs that know Wayland have windows without.
+        if let Err(error) = self.x11.open(whose, &folder) {
+            log!("X11 programs: {error}");
+        }
         Ok(door)
     }
 
+    /// Whoever waits hears that nobody comes.
+    fn turn_away(&self, state: &State) {
+        state.turn_away();
+        self.x11.turn_away();
+    }
+
     fn take_down(&self, whose: &For) {
-        let path = whose.folder(&self.folder).join(SOCKET);
+        let folder = whose.folder(&self.folder);
+        self.x11.close(whose, &folder);
+        let path = folder.join(SOCKET);
         if let Err(error) = fs::remove_file(&path)
             && error.kind() != io::ErrorKind::NotFound
         {
@@ -420,7 +441,7 @@ impl Windows {
             if (state.waits).is_some_and(|(_, since)| since.elapsed() >= PATIENCE) {
                 state.waits = None;
                 if state.control.is_none() {
-                    state.turn_away();
+                    self.turn_away(&state);
                 }
             }
             self.tell_the_host(&state);
@@ -473,7 +494,6 @@ impl State {
         }
     }
 
-    /// Whoever waits hears that nobody comes.
     fn turn_away(&self) {
         for door in self.doors.values() {
             while door.accept().is_ok() {}
@@ -509,15 +529,17 @@ fn machine_of(whose: &For) -> Option<String> {
 }
 
 /// Nobody but root puts anything there.
-fn make_folder(folder: &Path) -> io::Result<()> {
+pub fn make_folder(folder: &Path) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     fs::set_permissions(folder, fs::Permissions::from_mode(0o755))
 }
 
-/// Half of the memory: what the compositor counts by itself is a quarter at the most.
-fn limit(cgroup: &Path, memory: u64) -> io::Result<()> {
-    fs::write(cgroup.join("memory.max"), (memory / 2).to_string())?;
-    fs::write(cgroup.join("pids.max"), "8")
+/// Gives a cgroup one part in so many of the memory, and at the most so many processes.
+pub fn limit(cgroup: &Path, part: u64, processes: u32) -> io::Result<()> {
+    let about = rustix::system::sysinfo();
+    let memory = u64::from(about.mem_unit) * about.totalram as u64;
+    fs::write(cgroup.join("memory.max"), (memory / part).to_string())?;
+    fs::write(cgroup.join("pids.max"), processes.to_string())
 }
 
 /// The compositor of the base image, with a limit to its memory: what a program can make it keep
@@ -532,8 +554,8 @@ impl Runs for InACgroup {
         self.end()?;
         let cgroup = Path::new(CGROUP);
         fs::create_dir_all(cgroup)?;
-        let about = rustix::system::sysinfo();
-        limit(cgroup, u64::from(about.mem_unit) * about.totalram as u64)?;
+        // What it counts by itself is a quarter at the most.
+        limit(cgroup, 2, 8)?;
         make_folder(Path::new(PLACE))?;
         let mut command = Command::new(COMPOSITOR);
         command.arg(USER.to_string()).arg(PLACE);
@@ -570,6 +592,8 @@ impl Runs for InACgroup {
 #[cfg(test)]
 mod tests {
     use std::io::Read;
+
+    use hidecore_core::desktop::{X11, X11_SOCKET};
 
     use super::*;
 
@@ -615,6 +639,7 @@ mod tests {
         folder: tempfile::TempDir,
         windows: Arc<Windows>,
         compositor: Fake,
+        x11: x11::tests::Fake,
     }
 
     impl Guest {
@@ -622,12 +647,15 @@ mod tests {
             let folder = tempfile::tempdir().unwrap();
             let compositor = Fake::default();
             let runs = Box::new(compositor.clone());
-            let windows = Windows::with(folder.path().join("windows"), runs).unwrap();
+            let x11 = x11::tests::Fake::default();
+            let servers = x11::Servers::with(Box::new(x11.clone())).unwrap();
+            let windows = Windows::with(folder.path().join("windows"), runs, servers).unwrap();
             windows.prepare().unwrap();
             Self {
                 folder,
                 windows: Arc::new(windows),
                 compositor,
+                x11,
             }
         }
 
@@ -658,7 +686,7 @@ mod tests {
         }
     }
 
-    fn is_turned_away(mut program: UnixStream) -> bool {
+    fn is_turned_away(program: &mut UnixStream) -> bool {
         let limit = Some(Duration::from_secs(10));
         program.set_read_timeout(limit).unwrap();
         // Which it is depends on whether it was taken in first.
@@ -760,6 +788,36 @@ mod tests {
     }
 
     #[test]
+    fn an_x11_program_is_one_more_of_its_machine() {
+        let guest = Guest::new();
+        let containers = For::Containers.folder(&guest.folder.path().join("windows"));
+        assert!(containers.join(X11).is_dir());
+        guest.windows.of_machines(["work".to_owned()].into_iter());
+        guest.windows.turn(true).unwrap();
+        let socket = guest.socket(&work()).with_file_name(X11).join(X11_SOCKET);
+        let mut program = UnixStream::connect(&socket).unwrap();
+        guest.until("somebody waits", |now| now.waits == Some(1));
+        assert_eq!(guest.x11.running(), [1]);
+        let (shown, _stream) = guest.windows.show().unwrap();
+        guest.compositor.says(Some("work"), 1);
+        guest.until("it is there", |now| now.programs == 1);
+
+        // The user quits, and the server is about to end. Who comes now is not its.
+        drop(shown);
+        guest.wait();
+        let _next = UnixStream::connect(&socket).unwrap();
+        guest.wait();
+        assert_eq!(guest.x11.running(), [1, 2]);
+        guest.compositor.says(Some("work"), 2);
+        guest.until("a new one", |now| now.waits == Some(2));
+
+        guest.windows.turn(false).unwrap();
+        assert!(!socket.exists());
+        assert_eq!(guest.x11.running(), [0; 0]);
+        assert!(is_turned_away(&mut program));
+    }
+
+    #[test]
     fn one_that_ends_is_started_again_for_a_program_and_ever_later() {
         let guest = Guest::new();
         guest.windows.turn(true).unwrap();
@@ -801,33 +859,35 @@ mod tests {
     }
 
     #[test]
-    fn it_has_half_of_the_memory() {
+    fn it_has_a_part_of_the_memory() {
         let folder = tempfile::tempdir().unwrap();
-        limit(folder.path(), 4 << 30).unwrap();
         let read = |name: &str| fs::read_to_string(folder.path().join(name)).unwrap();
-        assert_eq!(
-            (read("memory.max"), read("pids.max")),
-            ("2147483648".into(), "8".into())
-        );
+        let memory = |part| {
+            limit(folder.path(), part, 8).unwrap();
+            assert_eq!(read("pids.max"), "8");
+            read("memory.max").parse::<u64>().unwrap()
+        };
+        let (all, half) = (memory(1), memory(2));
+        assert!(half > 0 && half == all / 2);
     }
 
     #[test]
     fn nobody_waits_for_ever() {
         let guest = Guest::new();
         guest.windows.turn(true).unwrap();
-        let program = guest.program(&For::Containers);
+        let mut program = guest.program(&For::Containers);
         guest.until("somebody waits", |now| now.waits == Some(1));
         // Who came to show it ends before it could.
         let (shown, _stream) = guest.windows.show().unwrap();
         drop(shown);
-        assert!(is_turned_away(program));
+        assert!(is_turned_away(&mut program));
         guest.wait();
         assert_eq!(guest.waits(), None);
         assert!(!guest.compositor.runs());
-        let program = guest.program(&For::Containers);
+        let mut program = guest.program(&For::Containers);
         guest.until("the next one", |now| now.waits == Some(2));
         guest.windows.turn(false).unwrap();
         assert_eq!(guest.waits(), None);
-        assert!(is_turned_away(program));
+        assert!(is_turned_away(&mut program));
     }
 }

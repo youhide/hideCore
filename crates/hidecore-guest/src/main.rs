@@ -71,6 +71,8 @@ mod usb;
 mod windows;
 #[cfg(target_os = "linux")]
 mod wsl;
+#[cfg(target_os = "linux")]
+mod x11;
 
 #[cfg(target_os = "linux")]
 use hidecore_guest::{seal, sys};
@@ -124,6 +126,8 @@ fn main() -> std::process::ExitCode {
         Some("machine-outside") => launch::run("machine", launch::outside, &args[1..]),
         Some("machine-inside") => launch::run("machine", launch::inside, &args[1..]),
         Some("machine-init") => launch::run("machine", launch::init, &args[1..]),
+        Some("x11") => launch::run("X server", x11::outside, &args[1..]),
+        Some("x11-inside") => launch::run("X server", |_| x11::inside(), &args[1..]),
         Some("machine-enter") => launch::run("machine", launch::enter, &args[1..]),
         _ if rustix::process::getpid().is_init() => {
             let error = init::overlay_root();
