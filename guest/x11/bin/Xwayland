@@ -1,0 +1,6 @@
+#!/bin/sh
+# What xwayland-satellite starts as the X server. The satellite's own way to the compositor is not
+# for the server, which would take it, and the server ends some seconds after its last program.
+[ -z "${WAYLAND_SOCKET-}" ] || eval "exec $WAYLAND_SOCKET>&-"
+unset WAYLAND_SOCKET
+exec /usr/libexec/x11/Xwayland "$@" -terminate 3

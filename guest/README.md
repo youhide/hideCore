@@ -18,6 +18,8 @@ container where `dockerd` keeps its state on the data disk.
 | `build-kernel.sh` | Downloads and verifies the kernel, configures it, checks every option survived and Docker's needs, builds it |
 | `check-docker.sh` | Checks a kernel configuration with Moby's own `check-config.sh`, pinned |
 | `build-base.sh` | Builds the agent statically and the base image: Alpine's userland, Docker's static binaries, the agent |
+| `build-x11.sh` | Builds what gives X11 programs their windows, static, from sources pinned in `crates/hidecore-licenses/known.toml`: Xwayland, xwayland-satellite and xkbcomp ([ADR 0040](../docs/adr/0040-linux-programs-have-windows-of-the-computer-s.md), 6) |
+| `x11/` | How the X server is started, and the keyboard layout it starts with. The programs' own come from the Mac |
 | `build-pasta.sh` | Builds `pasta` statically for either processor: what carries the network on Linux, where there is no VM ([ADR 0028](../docs/adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)) |
 | `build-wsl.sh` | Makes what Windows gives WSL: the distribution, and the base system unpacked ([ADR 0033](../docs/adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)) |
 | `boot-test.sh` | Boots the kernel and base image in QEMU and waits for the Docker engine to answer |
@@ -38,7 +40,7 @@ dependencies are missing, all at once.
 
 ## The base image
 
-EROFS, LZ4-compressed, about 113 MB, git and ssh included for BuildKit's
+EROFS, LZ4-compressed, about 129 MB, git and ssh included for BuildKit's
 git sources, and the other architecture's static QEMU user emulator
 ([ADR 0014](../docs/adr/0014-other-architectures-through-binfmt-misc.md)). Every Alpine package comes from Alpine's
 repositories with its signature checked, and Docker's static build with its

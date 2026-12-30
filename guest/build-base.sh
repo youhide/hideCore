@@ -61,6 +61,14 @@ apk.static --quiet --root "$xkb" --arch "$alpine_arch" --initdb --no-cache --no-
   add libxkbcommon-static
 (cd /src && cargo rustc --locked --release -p hidecore-compositor --bin hidecore-compositor \
   --target $target -- -L "native=$xkb/usr/lib")
+# What X11 programs need besides (ADR 0040, 6).
+"$here/build-x11.sh" "$arch" "/build/x11-$arch-out"
+x11=$root/usr/libexec/x11
+mkdir -p "$x11"
+for program in Xwayland xkbcomp xwayland-satellite; do
+  install -m 755 "/build/x11-$arch-out/$program" "$x11/"
+done
+cp -r "$here/x11/bin" "$here/x11/xkb" "$x11/"
 # Record exactly what went in.
 awk -F: '/^P:/ {p=$2} /^V:/ {print p "-" $2}' "$root/lib/apk/db/installed" | sort > "$out/base.packages"
 
@@ -110,7 +118,7 @@ rm -rf "$out/sources"
 (cd /src && "$CARGO_TARGET_DIR/release/hidecore-licenses" --cache /build/licenses \
   --sources "$out/sources" guest "$root" --kernel guest/kernel \
   --kernel-script guest/build-kernel.sh --alpine "$ALPINE" --docker "$DOCKER" \
-  --target "$target" --out "$out")
+  --x11 "/build/x11-$arch/src" --target "$target" --out "$out")
 
 rm -f "$out/base.img"
 mkfs.erofs --quiet -zlz4hc -T0 --all-root "$out/base.img" "$root"

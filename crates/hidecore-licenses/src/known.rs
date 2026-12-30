@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::path::PathBuf;
 
 use serde::Deserialize;
 
@@ -53,6 +54,9 @@ pub struct Linked {
     /// Its sources, the one with the license texts first.
     #[serde(default)]
     pub sources: Vec<Source>,
+    /// What we change in it: files of ours.
+    #[serde(default)]
+    pub patches: Vec<PathBuf>,
 }
 
 #[derive(Clone, Deserialize)]
