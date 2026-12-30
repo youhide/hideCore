@@ -1,6 +1,6 @@
 # 0051. A volume's snapshot is taken while its containers stand still
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-30). Steps 1 and 2 are written.
 - **Date:** 2026-12-30
 
 ## Context
@@ -31,14 +31,22 @@ that has the volume is stopped, and started again after.**
 | It is copied in full, up to 1 GB | they are paused | no: a sentence says so |
 | It is copied in full, and is larger | they are stopped, or paused | yes. **Stop and Start Again** is the default |
 
-- **What is not on the disk yet goes there first,** while they still run. Then all are paused, then the
-  files are copied, then they go on. A paused container keeps its memory and its connections.
+- **What takes long comes before the pause, or after it.** While they still run, what they wrote goes to
+  the disk, and where the disk does not clone the files are read once, if there is memory for them. Then all
+  are paused, the files are copied, and they go on. A paused container keeps its memory and its
+  connections. The copy goes to the disk after that, and only then is there a snapshot.
 - **Not as they run.** The app's Duplicate offers that. A snapshot does not: a copy of files that change is
   of no single moment, and in the spike of machines a database was broken in 3 of 26.
-- **1 GB is some seconds.** A client that waits that long goes on. After 45 s of pause `pgbench` went on
-  without an error, but Docker had called the container unhealthy, and an application may have given up.
-- **Who starts to write in the middle** spoils it. The agent looks again when it is done: if another
-  container has the volume by then, the snapshot is given up, and the message names that container.
+- **1 GB is about a second, and some seconds at worst.** On the Intel Mac, which was busy, 988 MB in 3,004
+  files took 0.9 to 1.1 s with the files in memory, and 4.7 to 7.6 s from the disk. A client that waits that
+  long goes on. After 45 s of pause `pgbench` went on without an error, but Docker had called the container
+  unhealthy, and an application may have given up.
+- **No pause is longer than 30 s.** A copy that is not done by then is given up, the containers go on, and
+  the message says so and names `--stop`. It holds for `--pause` on a large volume, too: where the size alone
+  says that it cannot be done in that time, at 130 MB a second, that is said before anything is paused.
+- **Who starts to write in the middle** spoils it, also one that has ended again. The agent follows what
+  Docker says about the volume meanwhile, and looks again before the containers go on: if another one could
+  write to it, the snapshot is given up, and the message names it.
 - **`--stop` stops them whatever the size,** for who wants the files of a program that has ended.
 - A container that Docker deletes when it stops (`--rm`) can be paused only.
 
@@ -68,6 +76,11 @@ asked for goes on or is given up as with a machine.
 
 Before the agent stops anything it writes down what. If the engine ends in the middle, its next start has
 those containers run again. Nothing that is paused outlives the engine.
+
+**The engine stays up for it.** It does not go to sleep, nor pause, until the containers run again, also
+when whoever asked has left. An engine that ran only for them comes back after a crash, as for all that ran
+([ADR 0010](0010-memory-comes-back-by-stopping.md)). When hideCore quits, the agent gives the copy up at
+once: the containers that are off are started by the next start.
 
 ### 3. Where it is, and what it costs
 
@@ -109,6 +122,8 @@ volume-snapshots/shop_db/snapshots/before-migration/root/
   agent looks once more after it, and starts such a one again.
 - **It is the volume that goes back, and not the image.** If a container uses another image than when the
   snapshot was taken, the question says both: "db ran postgres:17 then, and runs postgres:18 now."
+- **It may be a volume of the same name, and not the same volume.** Each snapshot says when its volume was
+  made, and for which project of Compose. If either is not what the volume of today has, it is said before.
 
 ### 5. Volumes of other kinds
 
@@ -137,7 +152,8 @@ A volume goes with a `docker compose down -v`, and that accident is what a snaps
 - **A snapshot belongs to the volume's name.** If Compose makes the volume again, its snapshots are there.
 - **`back` makes a volume that is gone again,** with all the labels it had, so that Compose takes it for its own.
 - **They must not be forgotten either:** Volumes shows such a name as "Deleted, 2 snapshots", with what they take,
-  and *Delete Unused* says that they stay. When the app deletes a volume, it asks: **Delete its 2 snapshots, too**,
+  when each was taken, and when its volume was made. The sizes that the app and `hidecore status` show count
+  them, `hidecore delete` names them, and *Delete Unused* says that they stay. When the app deletes a volume, it asks: **Delete its 2 snapshots, too**,
   not ticked.
 - Nothing is taken by itself, and nothing is deleted by itself.
 
@@ -160,10 +176,10 @@ The test that ends the agent at every step runs for volumes, too.
 The same as for machines, one for one:
 
 ```
-hidecore volume snapshot shop_db before-migration   [--stop]
+hidecore volume snapshot shop_db before-migration   [--stop | --pause]
 hidecore volume snapshots [shop_db]
 hidecore volume back shop_db before-migration       [--keep]
-hidecore volume copy shop_db second                 [--from before-migration]
+hidecore volume copy shop_db second                 [--from before-migration | --stop | --pause]
 hidecore volume forget shop_db before-migration
 ```
 
@@ -193,7 +209,7 @@ than 1 GB that is in use needs `--stop` or `--pause`.
 - **`pg_dump`, or a database's own backup.** It survives a new major version, which this does not. It needs
   to know each database and its password, and takes longer to go back. The guide should name it for that.
 - **A first copy as they run, and a pause only for what changed since.** It would make the pause short on
-  ext4 too. Twice the reading, and it rests on the times of files. If 1 GB turns out to be too low for
+  ext4 too. Twice the copying, and it rests on the times of files. If 1 GB turns out to be too low for
   people, this comes next.
 - **Snapshots that go with their volume,** as with machines. It is simpler, and loses them when they are
   needed.
@@ -207,4 +223,6 @@ than 1 GB that is in use needs `--stop` or `--pause`.
 - On a Mac a snapshot takes its volume's size again. Ten of a database of 5 GB are 50 GB, which the app has to show.
 - Space can be held by something that `docker system df` does not know.
 - It is on the same disk as the volume. It is no backup, and the app must not call it one.
-- Not tried: this code, which is not written. A Mac's times: the limit of 1 GB is a guess until they are measured.
+- Tried on Linux, with PostgreSQL 18 through hideCore and the engine killed at every step
+  ([the spike](../spikes/m9-volume-snapshots.md)). Not tried yet: this code on a Mac and on Windows, whose
+  disks do not clone; and other databases.
