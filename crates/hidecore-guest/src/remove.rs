@@ -1,16 +1,18 @@
 //! Deletes folders that hold what programs that are not trusted made: folders may be nested in
 //! them without end, deeper than recursion or `std::fs::remove_dir_all` can go.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::io;
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::Path;
 
 use rustix::fs::{
-    AtFlags, CWD, Dir, FileType, Mode, OFlags, RenameFlags, openat, renameat_with, unlinkat,
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, RenameFlags, fstat, openat, renameat_with, unlinkat,
 };
 use rustix::io::Errno;
 
-/// How many folders are open at once, one inside the other.
+/// How many folders are open at once, one inside the other. More only where a folder cannot be
+/// moved up, as at the edge of a Btrfs subvolume.
 const DEEPEST: usize = 64;
 
 const FOLDER: OFlags = OFlags::RDONLY
@@ -27,7 +29,7 @@ pub fn remove_all(path: &Path) -> io::Result<()> {
         }
         folder => folder?,
     };
-    empty(Dir::new(folder)?)?;
+    empty(folder)?;
     match unlinkat(CWD, path, AtFlags::REMOVEDIR) {
         Ok(()) | Err(Errno::NOENT) => Ok(()),
         Err(error) => Err(error.into()),
@@ -39,18 +41,28 @@ struct Level {
     /// In the folder above.
     name: CString,
     folder: Dir,
+    /// The disk that what is in it is on. A Btrfs subvolume is one of its own.
+    device: u64,
     /// Whether this pass through it came upon anything.
     found: bool,
 }
 
+impl Level {
+    fn new(name: CString, folder: OwnedFd) -> io::Result<Self> {
+        Ok(Self {
+            name,
+            device: fstat(&folder)?.st_dev,
+            folder: Dir::new(folder)?,
+            found: false,
+        })
+    }
+}
+
 /// Deletes all that is in the folder `top`. What is too deep to be opened from where it is
-/// goes up into `top` first. Whatever vanishes meanwhile is as good as deleted.
-fn empty(top: Dir) -> io::Result<()> {
-    let mut levels = vec![Level {
-        name: CString::default(),
-        folder: top,
-        found: false,
-    }];
+/// goes up first, into the highest folder on its disk. Whatever vanishes meanwhile is as good as
+/// deleted.
+fn empty(top: OwnedFd) -> io::Result<()> {
+    let mut levels = vec![Level::new(CString::default(), top)?];
     let mut number = 0_u64;
     while let Some((level, above)) = levels.split_last_mut() {
         let entry = match level.folder.read() {
@@ -87,38 +99,41 @@ fn empty(top: Dir) -> io::Result<()> {
                 Err(error) => return Err(error.into()),
             }
         }
-        if above.len() + 1 < DEEPEST {
-            let inner = match openat(folder, name, FOLDER, Mode::empty()) {
-                Err(Errno::NOENT) => continue,
-                // A link now, perhaps: it is not followed.
-                Err(Errno::NOTDIR | Errno::LOOP) => {
-                    match unlinkat(folder, name, AtFlags::empty()) {
-                        Ok(()) | Err(Errno::NOENT | Errno::ISDIR) => continue,
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                inner => inner?,
-            };
-            levels.push(Level {
-                name: name.to_owned(),
-                folder: Dir::new(inner)?,
-                found: false,
-            });
-        } else {
-            let top = above[0].folder.fd()?;
-            loop {
-                let free = format!(".hidecore-remove-{number}");
-                number += 1;
-                match renameat_with(folder, name, top, &free, RenameFlags::NOREPLACE) {
-                    Err(Errno::EXIST) => {}
-                    Ok(()) | Err(Errno::NOENT) => break,
-                    Err(error) => return Err(error.into()),
-                }
-            }
-            above[0].found = true;
+        if above.len() + 1 >= DEEPEST
+            && let Some(into) = above.iter_mut().find(|into| into.device == level.device)
+            && move_up(folder, name, into.folder.fd()?, &mut number)?
+        {
+            into.found = true;
+            continue;
         }
+        let inner = match openat(folder, name, FOLDER, Mode::empty()) {
+            Err(Errno::NOENT) => continue,
+            // A link now, perhaps: it is not followed.
+            Err(Errno::NOTDIR | Errno::LOOP) => match unlinkat(folder, name, AtFlags::empty()) {
+                Ok(()) | Err(Errno::NOENT | Errno::ISDIR) => continue,
+                Err(error) => return Err(error.into()),
+            },
+            inner => inner?,
+        };
+        let inner = Level::new(name.to_owned(), inner)?;
+        levels.push(inner);
     }
     Ok(())
+}
+
+/// Moves the folder `name` of `from` into `into`, under a name that is free there. Says no where
+/// the system will not have it moved, so that it is opened where it is.
+fn move_up(from: BorrowedFd, name: &CStr, into: BorrowedFd, number: &mut u64) -> io::Result<bool> {
+    loop {
+        let free = format!(".hidecore-remove-{number}");
+        *number += 1;
+        match renameat_with(from, name, into, &free, RenameFlags::NOREPLACE) {
+            Err(Errno::EXIST) => {}
+            Ok(()) | Err(Errno::NOENT) => return Ok(true),
+            Err(Errno::XDEV | Errno::INVAL | Errno::NOSYS) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -169,5 +184,34 @@ mod tests {
         remove_all(&top).unwrap();
         assert!(!top.exists());
         assert!(place.path().join("stays").exists());
+    }
+
+    /// Subvolumes inside each other, further down than folders stay open.
+    #[test]
+    #[ignore = "needs a Btrfs and its `btrfs` command: set TMPDIR to a folder on one"]
+    fn subvolumes_far_down_go_too() {
+        let place = tempfile::tempdir().unwrap();
+        let top = place.path().join("top");
+        fs::create_dir(&top).unwrap();
+        let mut path = top.clone();
+        // Also one right below another, and one where the first is moved up to.
+        for folders in [DEEPEST + 6, 3, 0, 2 * DEEPEST, 1] {
+            for _ in 0..folders {
+                path.push("d");
+            }
+            fs::create_dir_all(&path).unwrap();
+            path.push("subvolume");
+            let made = std::process::Command::new("btrfs")
+                .args(["subvolume", "create"])
+                .arg(&path)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(made.success(), "no Btrfs");
+            fs::create_dir_all(path.join("folder/below")).unwrap();
+            fs::write(path.join("folder/file"), "").unwrap();
+        }
+        remove_all(&top).unwrap();
+        assert!(!top.exists());
     }
 }

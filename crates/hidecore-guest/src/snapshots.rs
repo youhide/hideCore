@@ -423,6 +423,7 @@ pub fn bring_over(
         stop,
         count: &|_| (),
         devices: Devices::Made(&left_out),
+        most_names: copy::MOST_NAMES,
     };
     asker.copy(from, &whole, Some(size), &how)?;
     settle(&whole)?;

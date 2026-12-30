@@ -10,11 +10,11 @@
 //! comes out of it is trusted here.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsFd, AsRawFd};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,11 +27,12 @@ use hidecore_core::machine::Progress;
 use hidecore_core::subids;
 use hidecore_grpc::gate::{Keeper, Verdict};
 use hidecore_guest::copy;
+use hidecore_guest::held::{MOST_OPEN, held};
 use hidecore_guest::ids::{self, Ids};
 use hidecore_guest::images::Images;
 use hidecore_guest::remove::remove_all;
 use hidecore_guest::root::Root;
-use rustix::fs::{FileType, Mode, OFlags, fstat, statfs, statvfs, syncfs};
+use rustix::fs::{FileType, Mode, OFlags, fstat, statvfs, syncfs};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, socket_with};
 use serde::{Deserialize, Serialize};
 use tokio::net::UnixStream;
@@ -119,6 +120,9 @@ const RESTS: Duration = Duration::from_secs(300);
 /// How often the disk is looked at while one runs.
 const LOOK: Duration = Duration::from_millis(250);
 
+/// Between two tries to clear away what does not go.
+const AGAIN: Duration = Duration::from_secs(1);
+
 /// What a builder leaves free on the disk in any case.
 const LEFT: u64 = 2 << 30;
 
@@ -141,8 +145,8 @@ const BELOW: [(&str, &str); 2] = [
 /// More files than any build has: adding them up would take too long and too much memory.
 const MOST_FILES: u64 = 2_000_000;
 
-/// So many open files are looked at for those that were deleted.
-const MOST_OPEN: usize = 100_000;
+/// The same for what the names of its folders take while they are added up.
+const MOST_NAMES: usize = 64 << 20;
 
 const STEPS: [&str; 2] = ["Downloading BuildKit", "Unpacking it"];
 
@@ -169,6 +173,9 @@ pub struct Builders {
 struct One {
     /// Held while one starts.
     run: Mutex<Option<Running>>,
+    /// Whose turn it is among those who ask for it, and the last that failed, and when. They wait
+    /// here: each that waited for `run` would hold a thread.
+    asking: Arc<tokio::sync::Mutex<Option<(Instant, String)>>>,
     /// The last run, also one that still starts: it can be told to end without waiting for `run`.
     turn: Mutex<Option<Arc<Turn>>>,
     /// Changed after `run`, and read without waiting for one that starts.
@@ -432,11 +439,19 @@ pub fn numbers() -> io::Result<Vec<u32>> {
 }
 
 fn number(whose: &Whose) -> io::Result<Option<u32>> {
-    match fs::read(place(whose).join("builder.json")) {
+    number_in(&place(whose).join("builder.json"))
+}
+
+fn number_in(file: &Path) -> io::Result<Option<u32>> {
+    // One that is damaged stops new machines too: it has to be found.
+    let named =
+        |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", file.display()));
+    match fs::read(file) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         text => {
-            let file: File = serde_json::from_slice(&text?).map_err(io::Error::other)?;
-            Ok(Some(file.number))
+            let text = text.map_err(named)?;
+            let read: File = serde_json::from_slice(&text).map_err(|error| named(error.into()))?;
+            Ok(Some(read.number))
         }
     }
 }
@@ -505,6 +520,21 @@ impl Builders {
             () = gone => return Err(io::Error::other("given up")),
         };
         take(&images, &mut tell).await
+    }
+
+    /// [`Builders::connect`] for a caller that may wait, one at a time for each builder, and on one
+    /// thread. `None` if `gone` is over first: then nothing is started for that caller.
+    pub async fn connect_in_turn(
+        self: &Arc<Self>,
+        whose: Whose,
+        limits: Limits,
+        reach: Reach,
+        gone: impl Future<Output = ()>,
+    ) -> io::Result<Option<(PathBuf, Use)>> {
+        let one = self.one(&whose);
+        let this = self.clone();
+        let connect = move || this.connect(&whose, limits, &reach);
+        in_turn(&one, gone, connect).await
     }
 
     /// Has one run, and says where its socket is. It waits, on a thread that may.
@@ -690,6 +720,7 @@ impl Builders {
             said,
             launch,
             gate,
+            closing: self.closing.clone(),
         };
         Ok((watched, running, spawned.exit))
     }
@@ -765,6 +796,35 @@ impl Builders {
     }
 }
 
+/// Runs `start` when no other of this builder's runs. Who was waiting when one failed gets the
+/// same failure: starting again would take as long, and end as it did.
+async fn in_turn<T: Send + 'static>(
+    one: &One,
+    gone: impl Future<Output = ()>,
+    start: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<Option<T>> {
+    let began = Instant::now();
+    let mut failed = tokio::select! {
+        biased;
+        () = gone => return Ok(None),
+        failed = one.asking.clone().lock_owned() => failed,
+    };
+    if let Some((when, why)) = &*failed
+        && *when >= began
+    {
+        return Err(io::Error::other(why.clone()));
+    }
+    // The turn goes with the thread, also if the caller leaves.
+    let started = tokio::task::spawn_blocking(move || {
+        let started = start();
+        if let Err(error) = &started {
+            *failed = Some((Instant::now(), error.to_string()));
+        }
+        started
+    });
+    started.await.map_err(io::Error::other)?.map(Some)
+}
+
 /// Waits until `up` says so. Says no if the turn is to end first, or after `time`.
 fn wait_up(turn: &Turn, time: Duration, up: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + time;
@@ -796,56 +856,140 @@ struct Watched {
     launch: Launch,
     /// Shut only when nothing is behind it any more.
     gate: Arc<Open>,
+    /// Of all builders.
+    closing: Arc<AtomicBool>,
 }
 
 impl Watched {
     fn watch(mut self, exit: &Receiver<Exit>) {
-        let trouble = loop {
-            if self.turn.wait(LOOK) || self.turn.end_if_rested() {
-                break None;
-            }
-            if let Ok(exit) = exit.try_recv() {
-                let said = self.said.lock().expect("never poisoned");
-                let said: Vec<_> = said.iter().map(String::as_str).collect();
-                break Some(format!("it ended, {exit}:\n{}", said.join("\n")));
-            }
-            match self.gate.connections() {
-                Ok(..=CONNECTIONS) => {}
-                Ok(_) => break Some(format!("it had more than {CONNECTIONS} connections")),
-                Err(error) => break Some(format!("its connections: {error}")),
-            }
-            match self.disk.look(&|| self.turn.is_ending()) {
-                Ok(None) => self.one.seen().size = Some(self.disk.about),
-                Ok(Some(full)) => break Some(full),
-                Err(error) => break Some(format!("its files: {error}")),
-            }
-        };
+        let trouble = until_over(
+            &self.turn,
+            || match self.disk.look(&|| self.turn.is_ending()) {
+                Ok(None) => {
+                    if self.disk.measured {
+                        self.one.seen().size = Some(self.disk.about);
+                    }
+                    None
+                }
+                Ok(Some(why)) => Some(why),
+                Err(error) => Some(format!("its files: {error}")),
+            },
+            || {
+                if let Ok(exit) = exit.try_recv() {
+                    let said = self.said.lock().expect("never poisoned");
+                    let said: Vec<_> = said.iter().map(String::as_str).collect();
+                    return Some(format!("it ended, {exit}:\n{}", said.join("\n")));
+                }
+                match self.gate.connections() {
+                    Ok(..=CONNECTIONS) => None,
+                    Ok(_) => Some(format!("it had more than {CONNECTIONS} connections")),
+                    Err(error) => Some(format!("its connections: {error}")),
+                }
+            },
+        );
         self.turn.ending(trouble.clone());
-        if let Err(error) = machine::clear_at(&self.launch.cgroup, &self.launch.name) {
+        let cleared = machine::clear_at(&self.launch.cgroup, &self.launch.name);
+        if let Err(error) = &cleared {
             log!("builder {}: {error}", self.whose);
         }
-        let mut size = self.disk.about;
+        // Until it was added up once, what was known before is the better guess.
+        let mut size = match self.disk.measured {
+            true => Some(self.disk.about),
+            false => self.one.seen().size,
+        };
         if self.disk.full {
             // What it was building goes with its cache: BuildKit had its chance to make room.
             if let Err(error) = throw_away(&self.launch.root) {
                 log!("builder {}: {error}", self.whose);
             }
-            size = 0;
+            size = Some(0);
         }
         match &trouble {
             Some(trouble) => log!("builder {}: {trouble}", self.whose),
             None => log!("builder {}: down", self.whose),
         }
-        drop(self.gate);
+        let stays = match cleared {
+            Ok(()) => {
+                drop(self.gate);
+                None
+            }
+            // Something may still be behind it.
+            Err(_) => Some(self.gate),
+        };
         // About as big: whoever looks has it added up, so that the end does not wait for that.
         *self.one.seen() = Seen {
             runs: false,
-            size: Some(size),
+            size,
             counted: false,
             trouble,
         };
+        // Nobody waits for what does not go: that is tried on the side.
         self.turn.ended();
+        if let Some(gate) = stays {
+            let (one, turn, closing, launch) = (self.one, self.turn, self.closing, self.launch);
+            std::thread::spawn(move || {
+                let clear = || machine::clear_at(&launch.cgroup, &launch.name);
+                clear_later(&one, &turn, &closing, AGAIN, clear);
+                drop(gate);
+            });
+        }
     }
+}
+
+/// Clears away what did not go when `turn` ended, trying until it works: not once a newer run is
+/// there, which has cleared it before it began, and not while hideCore stops.
+fn clear_later(
+    one: &One,
+    turn: &Arc<Turn>,
+    closing: &AtomicBool,
+    every: Duration,
+    clear: impl Fn() -> io::Result<()>,
+) {
+    loop {
+        std::thread::sleep(every);
+        // Held while it clears, so that none starts in the middle of that.
+        let run = one.run();
+        let newer = run.as_ref();
+        let newer = newer.is_some_and(|running| !Arc::ptr_eq(&running.turn, turn));
+        if newer || closing.load(Ordering::SeqCst) || clear().is_ok() {
+            return;
+        }
+    }
+}
+
+/// Waits until a turn is to end, and says why if it ends by itself. `look` looks at the disk, on a
+/// thread of its own, since adding up a big folder takes long, and it is over when this returns.
+/// `check` looks at all else, which must not wait for that.
+fn until_over(
+    turn: &Turn,
+    mut look: impl FnMut() -> Option<String> + Send,
+    mut check: impl FnMut() -> Option<String>,
+) -> Option<String> {
+    std::thread::scope(|scope| {
+        let looking = scope.spawn(move || {
+            loop {
+                if let Some(why) = look() {
+                    return Some(why);
+                }
+                if turn.wait(LOOK) {
+                    return None;
+                }
+            }
+        });
+        let trouble = loop {
+            if turn.wait(LOOK) || turn.end_if_rested() || looking.is_finished() {
+                break None;
+            }
+            if let Some(why) = check() {
+                break Some(why);
+            }
+        };
+        // It gives up what it adds up.
+        turn.ask();
+        let found = looking.join();
+        let found = found.unwrap_or_else(|_| Some("its files could not be looked at".to_owned()));
+        trouble.or(found)
+    })
 }
 
 /// What a builder takes of the disk. Its folder has no limit that the kernel would hold: that takes
@@ -857,8 +1001,14 @@ struct Disk {
     cgroup: PathBuf,
     limit: Arc<AtomicU64>,
     most_files: u64,
+    most_names: usize,
+    most_open: usize,
+    /// What was free at the first look.
+    start: Option<u64>,
     /// When it was last added up.
     size: u64,
+    /// Whether it was, ever.
+    measured: bool,
     /// With all that the disk lost since: more than it has, as others write there too.
     about: u64,
     free: u64,
@@ -879,7 +1029,11 @@ impl Disk {
             cgroup,
             limit,
             most_files: MOST_FILES,
+            most_names: MOST_NAMES,
+            most_open: MOST_OPEN,
+            start: None,
             size: 0,
+            measured: false,
             about: 0,
             free: 0,
             next: Instant::now(),
@@ -897,6 +1051,7 @@ impl Disk {
         // What comes free may be another's: it takes nothing off.
         self.about += self.free.saturating_sub(free);
         self.free = free;
+        self.start.get_or_insert(free);
         now >= self.again || (self.about > self.limit() && now >= self.next)
     }
 
@@ -914,37 +1069,58 @@ impl Disk {
         // Why it was given up: to end (`None`), or because it is full.
         let given_up = Cell::new(None);
         let (entries, clock) = (Cell::new(0_u64), Cell::new(begin));
-        // Asked for each entry. A big folder takes long, and the disk is looked at meanwhile.
-        let stop = || {
-            entries.set(entries.get() + 1);
-            let why = if entries.get() > self.most_files {
-                Some(Some("it has more than 2 million files"))
-            } else if entries.get().is_multiple_of(256) && clock.get().elapsed() >= LOOK {
-                clock.set(Instant::now());
-                if ending() {
-                    Some(None)
-                } else {
-                    let stat = statvfs(&self.root).ok();
-                    let why = stat.and_then(|stat| {
-                        no_room(stat.f_bavail * stat.f_frsize, stat.f_files, stat.f_favail)
-                    });
-                    why.map(Some)
-                }
+        // A big folder takes long, and the disk is looked at meanwhile.
+        let look_around = || {
+            if clock.get().elapsed() < LOOK {
+                return false;
+            }
+            clock.set(Instant::now());
+            let why = if ending() {
+                Some(None)
             } else {
-                None
+                let stat = statvfs(&self.root).ok();
+                let why = stat.and_then(|stat| {
+                    no_room(stat.f_bavail * stat.f_frsize, stat.f_files, stat.f_favail)
+                });
+                why.map(Some)
             };
             given_up.set(why);
             why.is_some()
         };
-        let amount = copy::measure(&self.root, &stop);
+        // Asked for each entry.
+        let stop = || {
+            entries.set(entries.get() + 1);
+            if entries.get() > self.most_files {
+                given_up.set(Some(Some("it has more than 2 million files")));
+                return true;
+            }
+            entries.get().is_multiple_of(256) && look_around()
+        };
+        let amount = copy::measure_within(&self.root, self.most_names, &stop);
         match given_up.get() {
             Some(Some(why)) => return Ok(Some(self.full(why))),
             Some(None) => return Ok(None),
             None => {}
         }
-        let device = fs::metadata(&self.root)?.dev();
-        self.size = amount?.bytes + deleted(&processes(&self.cgroup), device);
+        if amount.as_ref().is_err_and(copy::is_too_many) {
+            return Ok(Some(self.full("it has too many files")));
+        }
+        let size = amount?.bytes;
+        let processes = processes(&self.cgroup);
+        let gone = held(&processes, &self.root, self.most_open, &look_around)?;
+        match given_up.get() {
+            Some(Some(why)) => return Ok(Some(self.full(why))),
+            Some(None) => return Ok(None),
+            None => {}
+        }
+        // What they hold comes free with them: its folder stays.
+        let Some(gone) = gone else {
+            return Ok(Some("it has too many files open".to_owned()));
+        };
+        let lost = self.start.unwrap_or(free).saturating_sub(free);
+        self.size = size + gone.bytes(lost);
         self.about = self.size;
+        self.measured = true;
         let took = begin.elapsed();
         self.next = Instant::now() + 4 * took;
         self.again = Instant::now() + Self::AGAIN.max(20 * took);
@@ -994,39 +1170,6 @@ fn processes(cgroup: &Path) -> Vec<u32> {
         }
     }
     all
-}
-
-/// The room that files take which were deleted and are still open: they are in no folder. A build
-/// sees its files through overlays, which have devices of their own.
-fn deleted(processes: &[u32], device: u64) -> u64 {
-    let mut found = HashSet::new();
-    let (mut looked, mut total) = (0, 0);
-    for process in processes {
-        let Ok(open) = fs::read_dir(format!("/proc/{process}/fd")) else {
-            continue;
-        };
-        for entry in open.flatten() {
-            looked += 1;
-            if looked > MOST_OPEN {
-                return total;
-            }
-            let path = entry.path();
-            // Of what the link leads to.
-            let Ok(file) = fs::metadata(&path) else {
-                continue;
-            };
-            let overlay =
-                || statfs(&path).is_ok_and(|stat| stat.f_type == libc::OVERLAYFS_SUPER_MAGIC);
-            if file.is_file()
-                && file.nlink() == 0
-                && (file.dev() == device || overlay())
-                && found.insert((file.dev(), file.ino()))
-            {
-                total += file.blocks() * 512;
-            }
-        }
-    }
-    total
 }
 
 /// Writes a cgroup's file, if it has it: not every kernel or service manager gives all.
@@ -1163,7 +1306,7 @@ fn count(one: &Arc<One>, whose: &Whose, closing: &Arc<AtomicBool>) {
     let (root, count) = (place(whose).join("root"), one.count());
     std::thread::spawn(move || {
         let stop = || closing.load(Ordering::SeqCst) || one.count() != count || one.seen().runs;
-        let amount = copy::measure(&root, &stop);
+        let amount = copy::measure_within(&root, MOST_NAMES, &stop);
         let mut seen = one.seen();
         // Under the lock, so that what a delete left is not written over.
         let given_up = closing.load(Ordering::SeqCst) || one.count() != count || seen.runs;
@@ -1328,6 +1471,23 @@ mod tests {
     }
 
     #[test]
+    fn names_that_would_take_too_much_memory_end_it() {
+        let folder = tempfile::tempdir().unwrap();
+        for number in 0..20 {
+            fs::create_dir(folder.path().join(number.to_string())).unwrap();
+        }
+        let mut disk = disk(folder.path(), 2_000_000_000);
+        disk.most_names = 40;
+        let why = disk.look(ON).unwrap().unwrap();
+        if why == "the disk is full" {
+            eprintln!("skipped: {why}");
+            return;
+        }
+        assert_eq!(why, "it has too many files");
+        assert!(disk.full);
+    }
+
+    #[test]
     fn a_disk_without_room_for_bytes_or_files() {
         assert_eq!(no_room(LEFT - 1, 100, 100), Some("the disk is full"));
         assert_eq!(no_room(LEFT, 100, 5), None);
@@ -1337,21 +1497,23 @@ mod tests {
     }
 
     #[test]
-    fn deleted_files_that_are_open_take_room() {
+    fn too_much_that_is_open_ends_it_and_keeps_its_cache() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("gone");
-        let mut file = fs::File::create(&path).unwrap();
-        file.write_all(&vec![1; 1 << 20]).unwrap();
-        file.sync_all().unwrap();
-        let device = file.metadata().unwrap().dev();
-        let own = [std::process::id()];
-        assert!(deleted(&own, device) < 1 << 20, "it is in a folder");
-        fs::remove_file(path).unwrap();
-        let again = fs::File::open(at(&file)).unwrap();
-        let size = deleted(&own, device);
-        assert!((1 << 20..2 << 20).contains(&size), "once: {size}");
-        drop((file, again));
-        assert!(deleted(&own, device) < 1 << 20);
+        fs::write(
+            folder.path().join("cgroup.procs"),
+            format!("{}\n", std::process::id()),
+        )
+        .unwrap();
+        let mut disk = disk(folder.path(), 2_000_000_000);
+        disk.cgroup = folder.path().to_owned();
+        disk.most_open = 3;
+        let why = disk.look(ON).unwrap().unwrap();
+        if why == "the disk is full" {
+            eprintln!("skipped: {why}");
+            return;
+        }
+        assert_eq!(why, "it has too many files open");
+        assert!(!disk.full);
     }
 
     #[test]
@@ -1379,6 +1541,165 @@ mod tests {
         let waiting = std::thread::spawn(move || waiting.until_ended());
         turn.ended();
         waiting.join().unwrap();
+    }
+
+    #[test]
+    fn the_rest_is_looked_at_while_the_disk_is() {
+        // Adding up that takes for ever, and ends only when the turn does.
+        let adding = |turn: &Turn, over: &AtomicBool| {
+            while !turn.is_ending() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            over.store(true, Ordering::SeqCst);
+            None
+        };
+        // Something else ends it.
+        let (turn, over) = (Turn::new(), AtomicBool::new(false));
+        let why = until_over(&turn, || adding(&turn, &over), || Some("ended".to_owned()));
+        assert_eq!(why.as_deref(), Some("ended"));
+        assert!(over.load(Ordering::SeqCst));
+        // It is asked to end.
+        let (turn, over) = (Turn::new(), AtomicBool::new(false));
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(LOOK * 2);
+                turn.ask();
+            });
+            let why = until_over(&turn, || adding(&turn, &over), || None);
+            assert_eq!(why, None);
+        });
+        assert!(over.load(Ordering::SeqCst));
+        // The disk ends it.
+        let why = until_over(&Turn::new(), || Some("full".to_owned()), || None);
+        assert_eq!(why.as_deref(), Some("full"));
+    }
+
+    #[tokio::test]
+    async fn all_that_wait_for_a_start_that_fails_get_its_failure() {
+        let one = Arc::new(One::default());
+        let (waiting, starts) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let callers: Vec<_> = (0..100)
+            .map(|_| {
+                let (one, waiting, starts) = (one.clone(), waiting.clone(), starts.clone());
+                tokio::spawn(async move {
+                    waiting.fetch_add(1, Ordering::SeqCst);
+                    let all = waiting.clone();
+                    let start = move || {
+                        starts.fetch_add(1, Ordering::SeqCst);
+                        while all.load(Ordering::SeqCst) < 100 {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        Err::<(), _>(io::Error::other("no"))
+                    };
+                    in_turn(&one, std::future::pending(), start).await
+                })
+            })
+            .collect();
+        for caller in callers {
+            let failed = caller.await.unwrap().unwrap_err();
+            assert_eq!(failed.to_string(), "no");
+        }
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        // Who comes later tries again.
+        let later = in_turn(&one, std::future::pending(), || Ok(7)).await;
+        assert_eq!(later.unwrap(), Some(7));
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_is_gone_starts_nothing() {
+        let one = Arc::new(One::default());
+        let never = || -> io::Result<()> { panic!("started") };
+        // Gone before it asked, with nobody before it.
+        let none = in_turn(&one, std::future::ready(()), never).await;
+        assert_eq!(none.unwrap(), None);
+
+        // Gone while another's start goes on.
+        let (ends, end) = std::sync::mpsc::channel::<()>();
+        let first = one.clone();
+        let first = tokio::spawn(async move {
+            let start = move || {
+                let _ = end.recv();
+                Ok(())
+            };
+            in_turn(&first, std::future::pending(), start).await
+        });
+        while one.asking.try_lock().is_ok() {
+            tokio::task::yield_now().await;
+        }
+        let soon = tokio::time::sleep(Duration::from_millis(20));
+        assert_eq!(in_turn(&one, soon, never).await.unwrap(), None);
+        // The thread keeps the turn, also when its own caller is not there any more.
+        first.abort();
+        let _ = first.await;
+        assert!(one.asking.try_lock().is_err());
+        ends.send(()).unwrap();
+        let next = in_turn(&one, std::future::pending(), || Ok(())).await;
+        assert_eq!(next.unwrap(), Some(()));
+    }
+
+    #[test]
+    fn a_damaged_file_of_a_builder_is_named() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("builder.json");
+        assert_eq!(number_in(&file).unwrap(), None);
+        fs::write(&file, r#"{"number":7}"#).unwrap();
+        assert_eq!(number_in(&file).unwrap(), Some(7));
+        for damaged in ["", "{", r#"{"number":-1}"#] {
+            fs::write(&file, damaged).unwrap();
+            let why = number_in(&file).unwrap_err().to_string();
+            assert!(why.starts_with(&format!("{}: ", file.display())), "{why}");
+        }
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        let why = number_in(&file).unwrap_err().to_string();
+        assert!(why.starts_with(&format!("{}: ", file.display())), "{why}");
+    }
+
+    #[test]
+    fn what_does_not_go_is_tried_again_until_a_newer_run_or_the_end() {
+        let (one, turn) = (One::default(), Turn::new());
+        let closing = AtomicBool::new(false);
+        let tries = Cell::new(0);
+        let run_of = |turn: &Arc<Turn>| {
+            Some(Running {
+                gate: Weak::new(),
+                reach: Reach {
+                    private_networks: false,
+                    refused: Vec::new(),
+                },
+                shared: PathBuf::new(),
+                limit: Arc::default(),
+                turn: turn.clone(),
+            })
+        };
+        let soon = Duration::from_millis(1);
+        // Until it works, also while the run that ended is still noted.
+        *one.run() = run_of(&turn);
+        let third = || {
+            tries.set(tries.get() + 1);
+            assert!(one.run.try_lock().is_err(), "nobody starts meanwhile");
+            if tries.get() < 3 {
+                Err(io::Error::other("busy"))
+            } else {
+                Ok(())
+            }
+        };
+        clear_later(&one, &turn, &closing, soon, third);
+        assert_eq!(tries.replace(0), 3);
+        // A newer one, or hideCore's end.
+        let busy = || -> io::Result<()> {
+            tries.set(tries.get() + 1);
+            Err(io::Error::other("busy"))
+        };
+        *one.run() = run_of(&Turn::new());
+        clear_later(&one, &turn, &closing, soon, busy);
+        assert_eq!(tries.get(), 0);
+        *one.run() = None;
+        clear_later(&one, &turn, &closing, soon, || {
+            closing.store(true, Ordering::SeqCst);
+            busy()
+        });
+        assert_eq!(tries.get(), 1);
     }
 
     #[test]

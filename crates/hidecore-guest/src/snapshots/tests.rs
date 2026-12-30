@@ -100,6 +100,7 @@ fn how(stop: &dyn Fn() -> bool) -> How<'_> {
         stop,
         count: &|_| (),
         devices: Devices::LeftOut,
+        most_names: copy::MOST_NAMES,
     }
 }
 

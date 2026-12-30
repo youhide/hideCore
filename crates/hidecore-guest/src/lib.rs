@@ -7,6 +7,7 @@ pub(crate) mod containerd;
 pub mod containers;
 pub mod copy;
 pub mod files;
+pub mod held;
 pub mod ids;
 pub mod images;
 mod layers;

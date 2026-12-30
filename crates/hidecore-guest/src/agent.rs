@@ -489,13 +489,17 @@ async fn forward(mut stream: Stream, agent: &Agent) -> std::io::Result<()> {
         } => {
             // What it may reach depends on the network being there.
             network::ready().await;
-            let builders = agent.builders.clone();
-            let connect = move || builders.connect(&whose, limits, &reach);
-            let connected = tokio::task::spawn_blocking(connect)
-                .await
-                .map_err(std::io::Error::other)?;
+            // The host sends nothing before our answer: whatever comes is its end, or wrong.
+            let gone = async {
+                let _ = AsyncReadExt::read(&mut stream, &mut [0]).await;
+            };
+            let connected = agent
+                .builders
+                .connect_in_turn(whose, limits, reach, gone)
+                .await;
             let connected = match connected {
-                Ok((shared, using)) => builder::dial(&shared).await.map(|to| (to, using)),
+                Ok(None) => return Ok(()),
+                Ok(Some((shared, using))) => builder::dial(&shared).await.map(|to| (to, using)),
                 Err(error) => Err(error),
             };
             let answer = match &connected {
