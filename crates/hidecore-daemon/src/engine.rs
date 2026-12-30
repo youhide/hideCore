@@ -166,6 +166,8 @@ pub struct Engine<B: Backend> {
     containers: AtomicU32,
     /// Whether something runs in the engine, or did when it was told to stop.
     busy: watch::Sender<bool>,
+    /// How many of [`Self::keep_busy`]'s guards there are.
+    off_for_now: AtomicUsize,
     /// The host folders and files those containers mount (ADR 0015).
     mounts: watch::Sender<Mounts>,
     /// The Linux machines, as the feed last said (ADR 0023).
@@ -221,6 +223,7 @@ impl<B: Backend> Engine<B> {
             used: std::sync::Mutex::new(Instant::now()),
             containers: AtomicU32::new(0),
             busy: watch::Sender::new(false),
+            off_for_now: AtomicUsize::new(0),
             mounts: watch::Sender::new(Mounts::default()),
             machines: watch::Sender::new(Vec::new()),
             lost_ports: watch::Sender::new(Vec::new()),
@@ -876,10 +879,20 @@ impl<B: Backend> Engine<B> {
         if *self.state.borrow() != EngineState::Running {
             return;
         }
+        let docker = docker && self.off_for_now.load(Ordering::SeqCst) == 0;
         let kept = self.machines.borrow().iter().any(machine::Machine::returns);
         let busy = kept || self.running() > 0;
         if busy || docker {
             self.busy.send_replace(busy);
+        }
+    }
+
+    /// Until the guard is dropped, containers may be off that ran and start again: that
+    /// none runs says nothing meanwhile.
+    pub fn keep_busy(self: &Arc<Self>) -> StillBusy<B> {
+        self.off_for_now.fetch_add(1, Ordering::SeqCst);
+        StillBusy {
+            engine: self.clone(),
         }
     }
 
@@ -1163,6 +1176,17 @@ impl<B: Backend> Drop for Activity<B> {
     fn drop(&mut self) {
         self.engine.touch();
         self.engine.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// See [`Engine::keep_busy`].
+pub struct StillBusy<B: Backend> {
+    engine: Arc<Engine<B>>,
+}
+
+impl<B: Backend> Drop for StillBusy<B> {
+    fn drop(&mut self) {
+        self.engine.off_for_now.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -1460,6 +1484,15 @@ pub(crate) mod tests {
                     }
                     return;
                 }
+                // It has to start what it stopped, also with nobody there any more.
+                Ok(Some(StreamTarget::SnapshotJob { .. })) => {
+                    let text = "Stopping db".into();
+                    let step = encode(&Progress::Step { text }).expect("encodes");
+                    let _ = stream.write_all(&step);
+                    let _ = std::io::copy(&mut stream, &mut std::io::sink());
+                    std::thread::sleep(Duration::from_millis(500));
+                    return;
+                }
                 Ok(Some(StreamTarget::Kubernetes { .. })) => {
                     let text = "Starting Kubernetes".into();
                     for progress in [Progress::Step { text }, Progress::Done] {
@@ -1746,6 +1779,25 @@ pub(crate) mod tests {
             assert_eq!(engine.status().state, EngineState::Stopped);
             assert_eq!(*engine.busy().borrow(), returns);
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn containers_that_are_off_for_now_return() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        engine.machine().await.expect("boots");
+        let runs = |containers| {
+            engine.note_containers(containers, Mounts::default());
+            engine.note_busy(true);
+            *engine.busy().borrow()
+        };
+        assert!(runs(1));
+        let still = engine.keep_busy();
+        assert!(runs(0));
+        drop(still);
+        assert!(!runs(0));
+        // What starts meanwhile counts.
+        let _still = engine.keep_busy();
+        assert!(runs(1));
     }
 
     pub fn a_machine(running: bool) -> machine::Machine {

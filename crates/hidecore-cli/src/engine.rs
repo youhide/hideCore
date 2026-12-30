@@ -93,6 +93,7 @@ pub fn run(command: Command, paths: &Paths, home: &Path) -> io::Result<()> {
             )
         }
         Command::Machine(_)
+        | Command::Volume(_)
         | Command::Kubernetes(_)
         | Command::Device(_)
         | Command::Shell { .. }
@@ -275,6 +276,12 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
             let (size, about) = (Size(bytes).to_string(), part.about());
             println!("  {:16}{size:>8}  {about}", part.name());
         }
+    }
+    // One that sleeps is not woken for it.
+    if status.state == EngineState::Running
+        && let Some(snapshots) = crate::volumes::sum(&mut client)
+    {
+        println!("{snapshots}");
     }
     if let Some(passed_over) = passed_over {
         println!("{passed_over}");
@@ -465,7 +472,8 @@ fn delete(paths: &Paths, home: &Path, yes: bool) -> io::Result<()> {
     }
     if !yes {
         print!(
-            "This deletes every container, image, volume and machine in hideCore, in {}.\n\
+            "This deletes every container, image, volume and machine in hideCore, with their \
+             snapshots, in {}.\n\
              Type `delete` to go on: ",
             data.place()
         );

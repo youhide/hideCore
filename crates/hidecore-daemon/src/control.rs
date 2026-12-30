@@ -18,6 +18,7 @@ use crate::computers::Computers;
 use crate::engine::{Backend, Engine};
 use crate::kubernetes::{self, Here};
 use crate::machines::{self, ForMachines};
+use crate::volumes;
 
 /// Tells `quit` when a client wants the daemon to end. `host` is what machines
 /// get as they start.
@@ -135,6 +136,17 @@ async fn session<B: Backend>(
                 }
                 ClientMessage::ForgetSnapshot { name, snapshot } => {
                     let forget = HostMessage::ForgetSnapshot { name, snapshot };
+                    result(machines::ask(engine, forget).await)
+                }
+                ClientMessage::SnapshotJob { job } => {
+                    return volumes::work(client, engine, job, &host.disk).await;
+                }
+                ClientMessage::KeptVolumes => or_error(volumes::kept(engine).await),
+                ClientMessage::VolumeNow { volume } => {
+                    or_error(volumes::now(engine, volume, &host.disk).await)
+                }
+                ClientMessage::ForgetVolumeSnapshot { volume, snapshot } => {
+                    let forget = HostMessage::ForgetVolumeSnapshot { volume, snapshot };
                     result(machines::ask(engine, forget).await)
                 }
                 ClientMessage::StartMachine { name } => {
@@ -371,20 +383,24 @@ pub async fn send(client: &mut Stream, message: &ServerMessage) -> io::Result<()
 }
 
 fn result(outcome: io::Result<()>) -> ServerMessage {
-    match outcome {
-        Ok(()) => ServerMessage::Done,
-        Err(error) => ServerMessage::Error {
-            message: error.to_string(),
-        },
-    }
+    or_error(outcome.map(|()| ServerMessage::Done))
+}
+
+fn or_error(outcome: io::Result<ServerMessage>) -> ServerMessage {
+    outcome.unwrap_or_else(|error| ServerMessage::Error {
+        message: error.to_string(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use hidecore_core::files::Place;
     use hidecore_core::machine::{Choices, NewMachine, Progress, Session};
     use hidecore_core::paths::Paths;
     use hidecore_core::volumes::VolumeJob;
+    use hidecore_core::volumes::{Quiet, SnapshotJob};
     use hidecore_platform::ipc;
 
     use super::*;
@@ -516,6 +532,23 @@ mod tests {
         let (_, _, reply) = ask(&engine, &enter("none")).await;
         let message = "no machine called none".to_owned();
         assert_eq!(reply, ServerMessage::Error { message });
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_was_stopped_for_a_snapshot_starts_again_though_the_client_left() {
+        let engine = Engine::new(Arc::new(FakeBackend::default()));
+        let job = SnapshotJob::Take {
+            volume: "db".into(),
+            snapshot: "then".into(),
+            quiet: Quiet::Stop,
+        };
+        let (client, _, reply) = ask(&engine, &ClientMessage::SnapshotJob { job }).await;
+        assert!(matches!(reply, ServerMessage::Progress { .. }), "{reply:?}");
+        drop(client);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(engine.quiet_for().is_none(), "the engine would go to sleep");
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(engine.quiet_for().is_some());
     }
 
     #[tokio::test(flavor = "multi_thread")]

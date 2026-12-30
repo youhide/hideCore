@@ -123,11 +123,21 @@ pub fn work(client: &mut Client, job: MachineJob, tell: impl FnMut(Progress)) ->
 
 /// [`work`] for a [`Worker`], whose stop gives it up: the machine is then as it was.
 pub fn at_work(control: &Path, job: MachineJob, worker: &Worker) -> io::Result<()> {
+    follow_at_work(control, &ClientMessage::MachineJob { job }, worker)
+}
+
+/// Has the daemon do what takes a while, and a [`Worker`] show how it goes.
+pub(crate) fn follow_at_work(
+    control: &Path,
+    message: &ClientMessage,
+    worker: &Worker,
+) -> io::Result<()> {
     let client = Client::connect(control)?;
     let mut client = client.ok_or_else(|| io::Error::other("hideCore is not running"))?;
     worker.hold(client.stopper()?)?;
     let mut is_done = false;
-    let ended = work(&mut client, job, |progress| match progress {
+    is_new(&client)?;
+    let ended = client.follow(message, |progress| match progress {
         Progress::Step { text } => {
             is_done |= text.starts_with(STARTING);
             worker.step(text);
@@ -139,7 +149,7 @@ pub fn at_work(control: &Path, job: MachineJob, worker: &Worker) -> io::Result<(
         }
         Progress::Done | Progress::Failed { .. } => {}
     });
-    // A stop came too late for it: only the machine was yet to start again.
+    // A stop came too late for it: only what was off for it was yet to start again.
     if is_done && worker.is_stopped() {
         return Ok(());
     }
@@ -164,7 +174,7 @@ pub fn forget(client: &mut Client, name: &str, snapshot: &str) -> io::Result<()>
 }
 
 /// Fails for a daemon from before an update, which knows nothing of snapshots.
-fn is_new(client: &Client) -> io::Result<()> {
+pub(crate) fn is_new(client: &Client) -> io::Result<()> {
     Client::outdated(client.version()).map_or(Ok(()), Err)
 }
 

@@ -18,7 +18,7 @@ use crate::files::Place;
 use crate::kubernetes::{Contents, Room};
 use crate::machine::{Choices, Machine, MachineJob, Measured, NewMachine, Progress, Session};
 use crate::model::Status;
-use crate::volumes::VolumeJob;
+use crate::volumes::{KeptVolume, SnapshotJob, VolumeJob, VolumeNow};
 
 /// Bumped whenever a message changes incompatibly.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -64,6 +64,23 @@ pub enum ClientMessage {
     /// guest's agent, with the messages of [`crate::volumes`].
     Volume {
         job: VolumeJob,
+    },
+    /// Does something that takes a while with the snapshots of a volume (ADR 0051). Answered
+    /// as [`Self::NewMachine`] is.
+    SnapshotJob {
+        job: SnapshotJob,
+    },
+    /// Asks for [`ServerMessage::KeptVolumes`].
+    KeptVolumes,
+    /// A volume as it is now, before something is done with it. Answered with
+    /// [`ServerMessage::VolumeNow`].
+    VolumeNow {
+        volume: String,
+    },
+    /// Deletes a snapshot of a volume.
+    ForgetVolumeSnapshot {
+        volume: String,
+        snapshot: String,
     },
     /// The machines there are, without waking the VM: as it last said.
     Machines,
@@ -201,6 +218,11 @@ pub enum ServerMessage {
         room: Option<Room>,
     },
     Cluster(Contents),
+    /// The volumes that have snapshots, also those that are gone.
+    KeptVolumes {
+        volumes: Vec<KeptVolume>,
+    },
+    VolumeNow(Box<VolumeNow>),
     Disk(DiskUse),
     Compacted(Compacted),
     /// The request was carried out.
