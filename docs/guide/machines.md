@@ -41,6 +41,28 @@ If hideCore cannot ask, as over `ssh` to a server, it shows the command to run a
 hidecore machine allow
 ```
 
+### hideOS, with its desktop
+
+On a Mac a machine can also be [hideOS](https://youhide.github.io/hideOS/), a Linux system
+with a desktop. It is a whole computer in a window of its own. Choose **hideOS** in **New Machine**, or:
+
+```bash
+hidecore machine create hideos
+```
+
+The download is about 1.8 GB, and hideOS installs itself without questions. When its window opens for the first
+time, it asks what a new computer asks.
+
+It is different from the other machines:
+
+- It takes 4 GB of the Mac's memory while it is on, unless you choose otherwise, and does not go to sleep.
+- Closing the window leaves it on. **Open Its Screen** in the menu bar or `hidecore machine show hideos` opens it again.
+- It does not see the Mac's folders, and there is no shared clipboard yet.
+- The processor draws its desktop: good for windows and text, not for video or games.
+
+`hidecore machine stop hideos` presses its power button. On its desktop, hideOS asks first, and turns
+off by itself after a minute.
+
 ## Open a shell
 
 ```bash
