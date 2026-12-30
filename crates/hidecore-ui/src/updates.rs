@@ -78,6 +78,9 @@ pub struct Updates {
     /// Why this app cannot replace itself.
     obstacle: Option<String>,
     state: State,
+    /// The update that did not end well, until the user closes its line or a new one is in
+    /// place: whatever fails on the way there leaves the way to try once more.
+    unfinished: Option<Unfinished>,
     /// The version the user does not want to hear of now.
     dismissed: Option<Version>,
     /// Why what is ready could not take this one's place, for the user to put right.
@@ -90,7 +93,11 @@ pub struct Updates {
 
 impl Updates {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
-        let updater = updater().map(Arc::new);
+        Self::of(updater(), store, cx)
+    }
+
+    fn of(updater: Option<Updater>, store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        let updater = updater.map(Arc::new);
         let looking = match updater.clone() {
             Some(updater) => cx.spawn(async move |this, cx| {
                 let obstacle = cx.background_spawn(async move {
@@ -102,9 +109,8 @@ impl Updates {
                 let (obstacle, unfinished) = obstacle.await;
                 let _ = this.update(cx, |this, cx| {
                     this.obstacle = obstacle;
-                    if let (State::Quiet, Some(unfinished)) = (&this.state, unfinished) {
-                        this.state = unfinished;
-                        cx.notify();
+                    if let (State::Quiet, Some((unfinished, log))) = (&this.state, unfinished) {
+                        this.did_not_finish(unfinished, log, cx);
                     }
                 });
                 cx.background_executor().timer(FIRST).await;
@@ -130,6 +136,7 @@ impl Updates {
             updater,
             obstacle: None,
             state: State::Quiet,
+            unfinished: None,
             dismissed: None,
             not_yet: None,
             cancel: Arc::default(),
@@ -173,13 +180,17 @@ impl Updates {
         if asked {
             self.state = State::Looking;
         }
+        let unfinished = self.unfinished.clone();
         self.work = Some(cx.spawn(async move |this, cx| {
             let look = cx.background_spawn(async move {
                 let wanted = asked || {
                     let config = Paths::current().and_then(|paths| config::read(&paths).ok());
                     config.is_none_or(|config| config.updates.check)
                 };
-                wanted.then(|| updater.look())
+                wanted.then(|| match &unfinished {
+                    Some(unfinished) => updater.look_again(unfinished),
+                    None => updater.look(),
+                })
             });
             let Some(found) = look.await else { return };
             let _ = this.update(cx, |this, cx| {
@@ -202,19 +213,23 @@ impl Updates {
         }));
     }
 
+    fn did_not_finish(&mut self, update: Unfinished, log: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.unfinished = Some(update.clone());
+        self.state = State::Unfinished(update, log);
+        cx.notify();
+    }
+
     /// Gets the release of an update that failed, without another word to say yes to.
-    fn try_again(&mut self, unfinished: Unfinished, cx: &mut Context<Self>) {
-        let Some(updater) = self.updater.clone() else {
+    fn try_again(&mut self, cx: &mut Context<Self>) {
+        let (Some(updater), Some(unfinished)) = (self.updater.clone(), self.unfinished.clone())
+        else {
             return;
         };
         self.state = State::Looking;
         self.dismissed = None;
         cx.notify();
         self.work = Some(cx.spawn(async move |this, cx| {
-            let look = cx.background_spawn(async move {
-                updater.forget();
-                updater.look_again(&unfinished)
-            });
+            let look = cx.background_spawn(async move { updater.look_again(&unfinished) });
             let found = look.await;
             let _ = this.update(cx, |this, cx| {
                 this.state = match found {
@@ -355,9 +370,8 @@ impl Updates {
             let _ = this.update(cx, |this, cx| {
                 #[cfg(target_os = "linux")]
                 cx.set_global(Replacing(false));
-                if let Some(unfinished) = unfinished {
-                    this.state = unfinished;
-                    return cx.notify();
+                if let Some((unfinished, log)) = unfinished {
+                    return this.did_not_finish(unfinished, log, cx);
                 }
                 let version = &release.version;
                 let problem = match result {
@@ -389,13 +403,12 @@ impl Updates {
             State::Available(release) | State::Ready(release, _) => {
                 self.dismissed = Some(release.version.clone());
             }
-            State::Unfinished(..) => {
-                if let Some(updater) = &self.updater {
+            _ => {
+                if let (Some(updater), Some(_)) = (&self.updater, self.unfinished.take()) {
                     updater.forget();
                 }
                 self.state = State::Quiet;
             }
-            _ => self.state = State::Quiet,
         }
         cx.notify();
     }
@@ -406,6 +419,11 @@ impl Updates {
             let page = page.to_owned();
             button
                 .on_click(move |_, _, cx| cx.open_url(&page))
+                .into_any_element()
+        };
+        let again = || {
+            accent_button("update-again", "Try Again", colors)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.try_again(cx)))
                 .into_any_element()
         };
         let close = icon_button("dismiss-update", Icon::Close, "Dismiss", colors)
@@ -493,7 +511,9 @@ impl Updates {
             ),
             State::Failed(problem, from) => {
                 let get = open(button("get-update", "Releases", colors), from);
-                (problem.to_string(), vec![get, close])
+                let again = self.unfinished.is_some().then(again);
+                let actions = [Some(get), again, Some(close)];
+                (problem.to_string(), actions.into_iter().flatten().collect())
             }
             State::Unfinished(unfinished, log) => {
                 let mut actions = Vec::new();
@@ -505,13 +525,7 @@ impl Updates {
                 // What fails each time can still be done by hand.
                 let get = button("get-update", "Releases", colors);
                 actions.push(open(get, RELEASES_PAGE));
-                let update = unfinished.clone();
-                let again = accent_button("update-again", "Try Again", colors).on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.try_again(update.clone(), cx);
-                    }),
-                );
-                actions.extend([again.into_any_element(), close]);
+                actions.extend([again(), close]);
                 (unfinished.to_string(), actions)
             }
         })
@@ -540,9 +554,8 @@ impl Render for Updates {
 }
 
 /// Reads files: not for the window's thread.
-fn unfinished(updater: &Updater) -> Option<State> {
-    let unfinished = updater.unfinished()?;
-    Some(State::Unfinished(unfinished, updater.log()))
+fn unfinished(updater: &Updater) -> Option<(Unfinished, Option<PathBuf>)> {
+    Some((updater.unfinished()?, updater.log()))
 }
 
 #[cfg(not(feature = "testing"))]
@@ -570,4 +583,45 @@ fn is_asking(cx: &mut App) -> bool {
     }
     let _ = cx;
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hidecore_client::live::Snapshot;
+    use hidecore_update::testing::{Fake, Server, updater};
+
+    use super::*;
+
+    /// An update that was cut, on a computer whose network is not there yet.
+    #[gpui::test]
+    fn trying_again_without_a_network_leaves_the_way_to_try_once_more(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let mark = folder.path().join("unfinished-update");
+        std::fs::write(&mark, "0.1.0\n0.2.0\n").unwrap();
+        let server = Server::start();
+        let app = updater(folder.path(), "0.1.0", server.feed(), &Fake::default());
+        let store = cx.new(|cx| Store::for_a_test(Snapshot::default(), cx));
+        let updates = cx.new(|cx| Updates::of(Some(app), store, cx));
+        cx.run_until_parked();
+        let state = |cx: &TestAppContext| updates.read_with(cx, |this, _| this.state.clone());
+        assert!(matches!(state(cx), State::Unfinished(..)));
+
+        server.serve("/latest", 503, Vec::new());
+        updates.update(cx, Updates::try_again);
+        cx.run_until_parked();
+        assert!(matches!(state(cx), State::Failed(..)));
+        // Opened anew, it is said again.
+        assert!(mark.exists());
+
+        server.publish("0.2.0", 1_000);
+        updates.update(cx, Updates::try_again);
+        cx.run_until_parked();
+        let State::Ready(release, _) = state(cx) else {
+            panic!("{:?}", state(cx));
+        };
+        assert_eq!(release.version, Version::new(0, 2, 0));
+        assert!(mark.exists());
+    }
 }

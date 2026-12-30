@@ -183,7 +183,10 @@ work from a list of files that are not there.
    once there is one. The app reads it when it opens and says "hideCore X could not be
    installed" with the reason, or, without one, that the update did not finish: then a
    computer went off, or a program was ended by force. That stays, also when the app is
-   closed and opened, until the user closes the line or presses **Try Again**.
+   closed and opened, until the user closes the line or a new version is in place. **Try
+   Again** may find no network, and then the way to press it once more is still there.
+   After more than one that was cut, the version to come from stays the first one, so that
+   the whole release is brought again.
 
    | | Who writes the reason | When the file goes |
    |---|---|---|
