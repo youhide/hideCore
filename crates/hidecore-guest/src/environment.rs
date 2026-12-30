@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
+pub use hidecore_core::cgroups::remove as remove_cgroup;
 use hidecore_core::desktop::{For, PLACE, X11_PLACE};
 use hidecore_guest::places::Engine;
 use hidecore_guest::volumes;
@@ -392,24 +393,6 @@ pub fn kill_cgroup(dir: &Path) -> io::Result<()> {
         "the processes in {} do not end",
         dir.display()
     )))
-}
-
-/// Removes the cgroup at `dir` and those below it, deepest first. Fails if a
-/// process is still in one.
-pub fn remove_cgroup(dir: &Path) -> io::Result<()> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    for entry in entries {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            remove_cgroup(&entry.path())?;
-        }
-    }
-    fs::remove_dir(dir)
-        .map_err(|error| io::Error::other(format!("removing {}: {error}", dir.display())))
 }
 
 /// Has the containers' folder of those with the desktop's `sockets` at `target`. A container is

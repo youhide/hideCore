@@ -17,6 +17,10 @@ use rustix::fs::{
 };
 use rustix::io::Errno;
 
+/// How deep folders may be nested in what is copied or read, which goes by recursion. No path
+/// that a program can use is as long, and yet some make such folders one step at a time.
+const DEEPEST: usize = 500;
+
 /// Between two looks whether to stop, in a large file.
 const PIECE: u64 = 16 << 20;
 
@@ -26,6 +30,7 @@ struct Copying<'a> {
     /// Where it is, from the top: folders of ours, that nobody changes
     /// meanwhile.
     path: Vec<u8>,
+    depth: usize,
     /// What was copied under more than one name, by what it is in the source:
     /// the path of its first copy. Not the folder itself, open: there are
     /// thousands of these.
@@ -96,6 +101,7 @@ pub fn counted(from: BorrowedFd, to: &Path, how: &How) -> io::Result<()> {
     let mut copying = Copying {
         top: to.try_clone()?,
         path: Vec::new(),
+        depth: 0,
         links: HashMap::new(),
         how,
     };
@@ -127,10 +133,15 @@ impl Amount {
 /// Reads all files of a folder once, so that they are in memory. What cannot be read is passed
 /// over: something may be at work there.
 pub fn read(folder: &Path, stop: &dyn Fn() -> bool) -> io::Result<()> {
-    read_in(&self::folder(folder)?, &mut vec![0; 1 << 20], stop)
+    read_in(&self::folder(folder)?, 0, &mut vec![0; 1 << 20], stop)
 }
 
-fn read_in(folder: &OwnedFd, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> io::Result<()> {
+fn read_in(
+    folder: &OwnedFd,
+    depth: usize,
+    buffer: &mut [u8],
+    stop: &dyn Fn() -> bool,
+) -> io::Result<()> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let folder = openat(folder, ".", flags | OFlags::DIRECTORY, Mode::empty())?;
     for entry in Dir::read_from(&folder)?.flatten() {
@@ -142,9 +153,9 @@ fn read_in(folder: &OwnedFd, buffer: &mut [u8], stop: &dyn Fn() -> bool) -> io::
             return Err(io::Error::other("stopped"));
         }
         match entry.file_type() {
-            FileType::Directory => {
+            FileType::Directory if depth < DEEPEST => {
                 if let Ok(inner) = openat(&folder, name, flags | OFlags::DIRECTORY, Mode::empty()) {
-                    read_in(&inner, buffer, stop)?;
+                    read_in(&inner, depth + 1, buffer, stop)?;
                 }
             }
             FileType::RegularFile => {
@@ -315,6 +326,9 @@ fn id(stat: &Stat) -> (u64, u64) {
 }
 
 fn contents(from: &OwnedFd, to: &OwnedFd, copying: &mut Copying<'_>) -> io::Result<()> {
+    if copying.depth > DEEPEST {
+        return Err(io::Error::other("too many folders inside each other"));
+    }
     for entry in Dir::read_from(from)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -371,7 +385,9 @@ fn one(from: &OwnedFd, to: &OwnedFd, name: &CStr, copying: &mut Copying<'_>) -> 
             let copy = openat(to, name, folder, Mode::empty())?;
             // What is made in it later is as in the original. No disk but Btrfs knows of it.
             let _ = overwritten_as(&source, &copy);
+            copying.depth += 1;
             contents(&source, &copy, copying)?;
+            copying.depth -= 1;
             // Last, since what goes into it changes its time.
             dress(&source, &copy, &stat, copying.how.whose)?;
             (copying.how.count)(Amount::of(&stat));
@@ -911,6 +927,35 @@ mod tests {
             crate::remove::remove_all(&top).unwrap();
         });
         assert!(!top.exists());
+    }
+
+    #[test]
+    fn folders_that_are_too_deep_are_no_copy() {
+        let place = tempfile::tempdir().unwrap();
+        let copied = |depth| {
+            let (from, to) = (place.path().join("from"), place.path().join("to"));
+            fs::create_dir(&from).unwrap();
+            chain(&from, depth);
+            // As much as a thread has that is asked for no more.
+            let small = std::thread::Builder::new().stack_size(2 << 20);
+            let copied = std::thread::scope(|scope| {
+                let copy = || {
+                    read(&from, &|| false).unwrap();
+                    tree(folder(&from)?.as_fd(), &to, &|id| id, &|| false)
+                };
+                small.spawn_scoped(scope, copy).unwrap().join().unwrap()
+            });
+            if copied.is_ok() {
+                let all = |folder| measure(folder, &|| false).unwrap();
+                assert_eq!(all(&to).files, all(&from).files);
+            }
+            crate::remove::remove_all(&from).unwrap();
+            crate::remove::remove_all(&to).unwrap();
+            copied
+        };
+        copied(DEEPEST).unwrap();
+        let why = copied(DEEPEST + 1).unwrap_err().to_string();
+        assert!(why.ends_with("too many folders inside each other"), "{why}");
     }
 
     #[test]
