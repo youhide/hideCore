@@ -27,6 +27,9 @@ pub struct Args {
     /// Docker's.
     #[arg(long)]
     docker: String,
+    /// The sources of what gives X11 programs windows, as `guest/build-x11.sh` left them.
+    #[arg(long)]
+    x11: PathBuf,
     /// The target the agent was built for.
     #[arg(long)]
     target: String,
@@ -47,6 +50,10 @@ pub fn gather(gathered: &mut Gathered, args: &Args) -> io::Result<PathBuf> {
     kernel(gathered, args)?;
     let ours = ["hidecore-guest", "hidecore-compositor"];
     crates::gather(gathered, &ours, &[&args.target])?;
+    // It is listed by `known.toml`, with the libraries of C.
+    let satellite = "xwayland-satellite";
+    let sources = args.x11.join(satellite);
+    crates::gather_of(gathered, Part::Vm, &sources, &[satellite], &[&args.target])?;
     let database = fs::read_to_string(args.root.join("lib/apk/db/installed"))?;
     let packages = alpine::packages(&database);
     let index = alpine::index(gathered, &args.alpine)?;
@@ -185,6 +192,7 @@ pub fn library(
         };
         return alpine::gather(gathered, std::slice::from_ref(package), index, release);
     }
+    let folder = format!("linked/{}-{}", library.name, library.version);
     let mut found = Vec::new();
     for (index, source) in library.sources.iter().enumerate() {
         let name = source.url.rsplit('/').next().unwrap_or(&source.url);
@@ -197,13 +205,20 @@ pub fn library(
         }
         // Whatever its own license is: who replaces the LGPL ones needs the
         // rest of the program too.
-        let folder = format!("linked/{}-{}", library.name, library.version);
         gathered.source(&file, &folder, name)?;
+    }
+    for patch in &library.patches {
+        let name = patch.file_name().expect("a file has a name");
+        gathered.source(patch, &folder, &name.to_string_lossy())?;
+    }
+    let mut version = library.version.clone();
+    if !library.patches.is_empty() {
+        version.push_str(", with hideCore's patch");
     }
     let program = Program {
         part: Part::Vm,
         name: library.name.clone(),
-        version: library.version.clone(),
+        version,
         license: library.license.clone(),
         from: library.from.clone(),
         sources: false,
