@@ -173,53 +173,6 @@ To keep its ports in:
 hidecore machine set ubuntu ports off
 ```
 
-## Open a window from it
-
-On Linux and on a Mac, a program in a machine opens its windows on your desktop, among your own. On a Mac turn that
-on first: in Settings, **Linux machines**, **Linux programs open windows here**, and then **Apply**, which starts hideCore again.
-
-```bash
-hidecore shell ubuntu
-sudo apt install -y gnome-text-editor
-gnome-text-editor
-```
-
-A new machine may do so, and one made with `--no-share` or before hideCore could do this may not. Change
-it beside the machine in the app, or:
-
-```bash
-hidecore machine set ubuntu windows on
-```
-
-A shell that was open before does not know: open a new one. Turned off, no window that is open closes on Linux. On a
-Mac those of that machine do, and most of their programs end.
-
-Such a program can open windows, and read the clipboard while one of them has the focus. It sees neither your screen
-nor what you type elsewhere. There is no sound.
-
-### On Linux
-
-Your desktop has to run on Wayland, and be GNOME, or one that can keep a program
-to its windows, as KDE and sway do. On another one there are no windows, unless you allow it in
-Settings, **Linux machines**, which says what that gives away.
-
-Programs that know only X11 open none yet.
-
-### On a Mac
-
-- The windows are in the Dock and the menu bar as **Linux Programs**, which is there while one is open.
-- ⌘ is Ctrl for them, so ⌘C and ⌘V copy and paste as everywhere. Text goes both ways, up to 16 MB. Pictures and files
-  do not.
-- Programs that know only X11 open windows too. Those of one machine can see each other's windows and read each other's
-  keys, as on any Linux computer. They see nothing of another machine or of your Mac.
-- Programs draw without the graphics processor: editors, browsers and tools are for this, and games and films are not.
-  hideCore has GTK 4 programs draw in the way that is fastest then, with `GSK_RENDERER=cairo`. For another, set that
-  variable in your profile in the machine.
-- While a window is open, the machine stays awake, and so does hideCore.
-
-This was tried on an Intel Mac, and not yet on one with Apple silicon. If something is wrong there,
-[tell us](https://github.com/youhide/hideCore/issues).
-
 ## When it sleeps
 
 A machine that nobody uses for five minutes goes to sleep, and the next shell, `ssh` or editor wakes it. It is in
@@ -344,28 +297,6 @@ machine's menu, or **New Machine…** beside a snapshot.
 The second one has a name, an address, a machine ID and SSH host keys of its own, and sees the same folders of your
 computer. It may not run commands there until you allow it. What hideCore cannot know is the same in both:
 your SSH keys and tokens in it, a VPN's identity, the name of a member of a cluster.
-
-## A whole computer with hideOS
-
-On an Intel Mac, hideCore can also run [hideOS](https://youhide.github.io/hideOS/) with its desktop, in a window. Unlike
-the machines above it shares nothing with Docker: it has a kernel, a disk and memory of its own.
-
-In **New Machine** choose **hideOS**. Or:
-
-```bash
-hidecore machine create desk --distro hideos
-```
-
-Its installer comes from the internet, some gigabytes, and does its work without questions. The first start asks for the
-language, the keyboard and an account, as on a new computer.
-
-- **Its memory is taken from your Mac while it runs:** 4 GB, unless you choose another size. Its disk can take up to 64 GB.
-- **Closing its window leaves it on.** **Open Its Screen** brings it back, and so does `hidecore machine show desk`.
-- **`hidecore machine stop desk` turns it off** as its power button would, and it may ask something on its screen first. If it
-  stays on, **Cut the Power…** ends it at once, and what is not saved is lost.
-- **Not there yet:** your Mac's folders, the clipboard and snapshots. Without 3D, video and games are slow.
-
-It is not there on a Mac with Apple silicon, on Linux or on Windows.
 
 ## Delete it
 

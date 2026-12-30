@@ -22,7 +22,7 @@ hidecore restart
 | **Docker** | Where the `docker` command goes, and Docker's address |
 | **Network** | Names for containers, and certificates |
 | **Shared folders** | What containers may mount, and fast folders |
-| **Linux machines** | Their folders and their sleep, and windows of Linux programs |
+| **Linux machines** | Their folders and their sleep |
 | **Kubernetes** | Turning the cluster on and off |
 | **Other computers** | The Docker of a server beside your own |
 | **Notifications** | What you are told of, and the sound |
@@ -144,25 +144,6 @@ sleep = true
 ```
 
 A [machine](machines.md) can have a choice of its own for both.
-
-## Windows of Linux programs
-
-On Linux and on a Mac, machines that may and containers that are given the way
-[open windows on your desktop](machines.md#open-a-window-from-it). **Linux programs open windows here** in Settings is
-for all of them. On Linux it is on. On a Mac it is off until you turn it on:
-
-```toml
-[desktop]
-windows = true
-```
-
-On a Linux desktop that cannot keep a program to its windows there are none. This allows them all the same, and such a
-program may then also see your screen, and type as you:
-
-```toml
-[desktop]
-without_limits = true
-```
 
 ## Boards and serial adapters
 

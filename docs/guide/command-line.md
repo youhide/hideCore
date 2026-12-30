@@ -41,10 +41,10 @@ them.
 
 | Command | What it does |
 | --- | --- |
-| `hidecore machine create NAME` | Makes one. `--distro`, `--share`, `--no-share`, `--no-ports`, `--keep-running`, `--virtual-machines` and on Linux `--no-windows` choose |
+| `hidecore machine create NAME` | Makes one. `--distro`, `--share`, `--no-share`, `--no-ports`, `--keep-running` and `--virtual-machines` choose |
 | `hidecore machine allow` | On Linux, sets user IDs aside for machines, which asks for your password once |
 | `hidecore machine list` | Those there are, their ports, and who uses them |
-| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running`, `virtual-machines`, `devices`, `commands` or, on Linux and on a Mac, `windows` |
+| `hidecore machine set NAME WHAT VALUE` | Changes `shares`, `ports`, `keep-running`, `virtual-machines`, `devices` or `commands` |
 | `hidecore machine start NAME` | Starts it |
 | `hidecore machine stop NAME` | Turns it off |
 | `hidecore machine snapshot NAME [SNAPSHOT]` | Keeps its files as they are now. `--stop` shuts it down for that without asking, where the disk needs it |

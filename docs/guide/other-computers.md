@@ -32,6 +32,23 @@ containers use.
 - Pulling and pushing give the server the login that Docker has on your computer for that registry.
 - If the connection is lost, you see what was there last, and nothing can be changed until it is back.
 
+## Build on it
+
+A server that you added is also a Docker context of the same name. So a heavy build can run there, from any terminal,
+while your computer stays free:
+
+```bash
+docker --context server build -t shop .
+```
+
+The files of the folder go there over `ssh`, and the image stays there. To have it here too:
+
+```bash
+docker --context server save shop | docker load
+```
+
+It is an image for the server's processor, unless you say another one with `--platform`.
+
 ## How it logs in
 
 hideCore uses your own `ssh`, with its settings and keys, and keeps none of them. On a Mac and on Linux you answer in the

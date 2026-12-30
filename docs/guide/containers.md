@@ -157,30 +157,6 @@ On a Mac there is no `/dev/kvm` yet.
 
 On a Mac: see [Boards and serial adapters](devices.md#use-it-in-a-container).
 
-## Open a window from a container
-
-On Linux and on a Mac, a program in a container opens windows on your desktop if you give it the way there. On a Mac
-turn that on first: in Settings, **Linux machines**, **Linux programs open windows here**, and then **Apply**.
-
-```bash
-docker run -v /run/hidecore/windows:/run/windows -e WAYLAND_DISPLAY=/run/windows/wayland-0 IMAGE
-```
-
-What it can do then, and on which desktops, is the same as [for a machine](machines.md#open-a-window-from-it).
-
-Programs that know only X11 have a way of their own, on a Mac:
-
-```bash
-docker run -v /run/hidecore/x11:/tmp/.X11-unix -e DISPLAY=:0 IMAGE
-```
-
-**All containers that are given the X11 way share one screen.** They can see each other's windows, read what you type
-in them, and type there themselves. That is how X11 works. The first way gives a container none of that: keep to it for
-one that you do not trust. Its program has to know Wayland.
-
-On a Mac, give a container with a GTK 4 program `-e GSK_RENDERER=cairo` as well. Without it such a program is slow, since
-no graphics processor draws for it. In a machine hideCore sets that by itself.
-
 ## From the menu bar or the tray
 
 hideCore's icon stays there with the window closed. Its menu opens pages in the browser and shells in
