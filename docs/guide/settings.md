@@ -189,6 +189,38 @@ menu_bar = true
 - `menu_bar` keeps the app in the menu bar, or in the tray, when its window is closed. With `false`,
   closing the window quits the app. Containers go on either way.
 
+## Notifications
+
+hideCore notifies you, as your system does for any app, of what happens while you look at something else:
+
+- a container that ended with an error, by itself. Not one that you stopped, one that you follow in a
+  terminal as with `docker run`, or a pod of Kubernetes. One that falls again and again is told of once.
+- this computer's disk, when it is nearly full, and on a Mac and on Windows also when Docker is paused
+  because it is full.
+- Docker, when it ended by itself or could not start.
+- a new version, once.
+- something that took ten seconds or more, such as an image that was pulled or a machine that was made.
+
+A click opens what it is about: for a container, its logs. Many at once become one that counts them.
+
+Each kind has its switch in Settings, and so has the sound. In the file all are on until you turn them off:
+
+```toml
+[notifications]
+containers = true
+disk = true
+engine = true
+updates = true
+tasks = true
+sound = true
+```
+
+**Send Test Notification** sends one at once. If you see none, your system holds them back: on a Mac, look at
+**System Settings, Notifications, hideCore**. macOS asks whether hideCore may send any when it sends the first.
+
+The app sends them, so they come while it is open, or in the menu bar or the tray. After you quit it there are
+none, also while containers go on.
+
 ## Updates
 
 ```toml
