@@ -187,8 +187,11 @@ impl Updater {
     pub fn unfinished(&self) -> Option<Unfinished> {
         let found = Unfinished::read(&self.mark());
         let still = found.filter(|update| {
+            // Where the new one comes part by part, this may be a version in between: one that
+            // was cut, tried again with a newer one and cut again.
             update.from == self.current
-                || (update.wanted == self.current && self.platform.tells_its_end())
+                || (self.platform.tells_its_end()
+                    && (&update.from..=&update.wanted).contains(&&self.current))
         });
         if still.is_none() {
             self.forget();
@@ -282,8 +285,12 @@ impl Updater {
         self.platform.settings().map_err(Failure::NotYet)?;
         // From here on this app can be gone at any moment. Without a place to write that
         // down, the update is as good.
+        // After one that was cut, this app may have the new number beside parts of the old one.
+        // The version from before stays the one to be newer than.
+        let before = self.unfinished().map(|update| update.from);
+        let from = before.filter(|before| *before < self.current);
         let mut update = Unfinished {
-            from: self.current.clone(),
+            from: from.unwrap_or_else(|| self.current.clone()),
             wanted: ready.version.clone(),
             reason: None,
         };

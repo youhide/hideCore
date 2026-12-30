@@ -106,6 +106,29 @@ fn one_that_was_cut_short() {
     assert_eq!(again.unwrap().version, Version::new(0, 2, 0));
 }
 
+/// The app has the new number already, and other parts are the old ones.
+#[test]
+fn one_that_was_cut_twice_is_still_brought_whole() {
+    let (folder, server, platform) = world();
+    let platform = Fake {
+        tells_its_end: true,
+        ..platform
+    };
+    let mark = folder.path().join(MARK);
+    fs::write(&mark, "0.1.0\n0.2.0\n").unwrap();
+    let part = opened(folder.path(), "0.2.0", &server, &platform);
+    *platform.fails.lock().unwrap() = Some("stop");
+    assert!(update(folder.path(), &part).is_err());
+    let next = opened(folder.path(), "0.2.0", &server, &platform);
+    let again = next.look_again(&next.unfinished().unwrap()).unwrap();
+    assert_eq!(again.unwrap().version, Version::new(0, 2, 0));
+
+    // A newer one was tried in its place, and the app is still the one in between.
+    fs::write(&mark, "0.1.0\n0.3.0\n").unwrap();
+    let next = opened(folder.path(), "0.2.0", &server, &platform);
+    assert_eq!(next.unfinished().unwrap().from, Version::new(0, 1, 0));
+}
+
 #[test]
 fn another_version_that_came_by_hand_ends_it() {
     let (folder, server, platform) = world();
