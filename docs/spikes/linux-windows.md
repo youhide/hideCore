@@ -123,6 +123,29 @@ One stream carried 421 to 535 MB/s. Thirty whole Retina windows a second are 66 
 need not wait behind a window that is on its way. Drawing, compressing, unpacking and showing it come on top, and were
 not tried.
 
+## Larger programs on a Mac
+
+On the Intel Mac, with an Alpine machine and 12 of its processors, at twice the pixels. The Mac was in use by other builds.
+
+| Program | From the command to its window |
+| --- | --- |
+| Mousepad (GTK 3) | 1.4 s |
+| GNOME's text editor (GTK 4) | 3.2 s, 1.0 s drawing by itself |
+| GTK 4's gallery | 9.7 s the first time, then 2.9 s, 2.0 s drawing by itself |
+| Kate (Qt 6) | 1.1 s |
+
+GTK 4 draws with OpenGL, which Mesa plays on the processor. `GSK_RENDERER=cairo` has it draw by itself:
+
+| | Mesa | By itself |
+| --- | --- | --- |
+| The gallery anew at another size, 1,450 to 1,632 points wide | 0.1–1.3 s | 0.1–0.3 s |
+| The text editor while it scrolls, of one processor | 87–91 % | 16–26 % |
+| Its memory | 213 MB | 97 MB |
+
+What is lost: the shadow below a header is not drawn where the text scrolls.
+
+GTK 4 leaves out the sizes that came while it was drawing, and draws only the last: the compositor needs no queue for them.
+
 ## Not tried
 
 - On Windows: a window on its desktop, the keyboard, the mouse and the clipboard. There is no `wl_seat` without

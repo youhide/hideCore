@@ -130,6 +130,9 @@ impl Machines {
         let mut desktop = Vec::new();
         if windows.join(SOCKET).exists() {
             desktop.push(way_to_windows());
+            if !Path::new(GRAPHICS).exists() {
+                desktop.push(DRAWS_ITSELF.to_owned());
+            }
         }
         if windows.join(X11).join(X11_SOCKET).exists() {
             match x11::link(&root, ids.outside(0)) {
@@ -234,6 +237,13 @@ const BROWSER: &str = "BROWSER=xdg-open";
 fn way_to_windows() -> String {
     format!("WAYLAND_DISPLAY={PLACE}/{SOCKET}")
 }
+
+/// Where Linux has its graphics processors.
+const GRAPHICS: &str = "/dev/dri";
+
+/// Without one, programs with GTK 4 have Mesa play one, and take much longer for a whole picture than
+/// if they draw by themselves (docs/spikes/linux-windows.md).
+const DRAWS_ITSELF: &str = "GSK_RENDERER=cairo";
 
 /// The same for those that know only X11, once [`x11::link`] was there.
 const X11_SCREEN: &str = "DISPLAY=:0";

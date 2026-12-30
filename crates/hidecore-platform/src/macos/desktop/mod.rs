@@ -231,24 +231,15 @@ impl Shared {
         }
         self.focus.set(window);
         let mut held = self.held.borrow_mut();
-        held.clear();
+        let before = std::mem::take(&mut *held);
         let flags = NSEvent::modifierFlags_class();
-        let is = |flag| flags.contains(flag);
         if window.is_some() {
-            // Which of two is down is not said here. The next change of theirs says it.
-            let ctrl = is(NSEventModifierFlags::Command) || is(NSEventModifierFlags::Control);
-            let down = [
-                (ctrl, 0x1),
-                (is(NSEventModifierFlags::Shift), 0x2),
-                (is(NSEventModifierFlags::Option), 0x20),
-            ];
-            let bits = down.iter().filter(|(down, _)| *down).map(|(_, bit)| bit);
-            held.extend(keyboard::changing(bits.sum()));
+            *held = keyboard::changing(flags.0, &before);
         }
         let held = Held {
             keys: held.iter().copied().collect(),
             locks: Locks {
-                caps: is(NSEventModifierFlags::CapsLock),
+                caps: flags.contains(NSEventModifierFlags::CapsLock),
                 // A Mac's number pad writes numbers, always.
                 num: true,
             },
@@ -275,12 +266,18 @@ impl Shared {
             self.key(keyboard::CAPS_LOCK, true, time);
             return self.key(keyboard::CAPS_LOCK, false, time);
         }
-        let now = keyboard::changing(event.modifierFlags().0);
-        let before: BTreeSet<_> = {
-            let held = self.held.borrow();
-            let changing = held.iter().filter(|code| keyboard::changes(**code));
-            changing.copied().collect()
-        };
+        self.changes(event);
+    }
+
+    /// What holds while an event happens. Who types for the user may say it in the event alone.
+    fn changes(&self, event: &NSEvent) {
+        if self.focus.get().is_none() {
+            return;
+        }
+        let time = time(event);
+        let mut before = self.held.borrow().clone();
+        before.retain(|code| keyboard::changes(*code));
+        let now = keyboard::changing(event.modifierFlags().0, &before);
         for code in before.difference(&now) {
             self.key(*code, false, time);
         }

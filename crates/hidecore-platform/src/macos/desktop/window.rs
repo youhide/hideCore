@@ -928,8 +928,11 @@ impl View {
 
     fn key(&self, event: &NSEvent, down: bool) {
         // The program repeats keys by itself.
-        if down && event.isARepeat() {
-            return;
+        if down {
+            if event.isARepeat() {
+                return;
+            }
+            self.ivars().shared.changes(event);
         }
         if let Some(code) = keyboard::code(event.keyCode(), keyboard::is_iso()) {
             self.ivars().shared.key(code, down, time(event));
@@ -965,6 +968,7 @@ impl View {
         self.points_at(event);
         // An entry of a menu, or the middle button, may paste.
         self.ivars().shared.looks_at_clipboard();
+        self.ivars().shared.changes(event);
         self.ivars().down.borrow_mut().push(button);
         self.mouse(Pointer::Button { button, down: true }, time(event));
     }
@@ -998,6 +1002,7 @@ impl View {
             return;
         }
         self.points_at(event);
+        self.ivars().shared.changes(event);
         let fine = event.hasPreciseScrollingDeltas();
         let by = if fine { 1. } else { LINE };
         let (x, y) = (-event.scrollingDeltaX() * by, -event.scrollingDeltaY() * by);

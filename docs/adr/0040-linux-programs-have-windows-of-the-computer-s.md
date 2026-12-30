@@ -428,5 +428,10 @@ On Linux it can be the same pair in front of the desktop's own socket. That is n
    while a window is open, and what was in front comes back afterwards. A machine with an open window stays awake. The Mac's program
    takes 27 to 43 MB and no processor time while nothing moves. Copying and pasting works with Wayland and X11 programs.
 
-   Not tried by hand yet: typing, menus with the mouse, resizing, two displays, larger programs with GTK 4 and Qt, and Apple silicon.
+   Then typing, shortcuts, menus with the mouse, the wheel and resizing were tried there in Mousepad, GNOME's text editor,
+   GTK 4's gallery of controls and Kate, with simulated events (`cargo build -p hidecore-screen --example drive`). A key
+   that changes others counts now also from a program that does not say whether it is the left or the right one. Programs
+   with GTK 4 draw by themselves where there is no graphics processor: `GSK_RENDERER=cairo`, unless the user's profile says otherwise.
+
+   Not tried yet: a hand on the keyboard and the mouse, two displays, and Apple silicon.
    After that it gets its place in the app and in the guide.

@@ -134,28 +134,39 @@ const SHIFTS: [u32; 2] = [42, 54];
 const ALT: u32 = 56;
 const ALT_GR: u32 = 100;
 
-/// The bits of an event that say which key that changes others is down, and what it is in Linux. ⌘C is
-/// to copy, and Ctrl+C to end a program in a terminal, so both are Ctrl. The right Option reaches
-/// the third sign, as AltGr does, and the left one is Alt, for menus and shortcuts.
-const CHANGES: [(usize, u32); 8] = [
-    (0x0008, CTRL[0]),
-    (0x0010, CTRL[1]),
-    (0x0001, CTRL[0]),
-    (0x2000, CTRL[1]),
-    (0x0002, SHIFTS[0]),
-    (0x0004, SHIFTS[1]),
-    (0x0020, ALT),
-    (0x0040, ALT_GR),
+/// The bits of an event that say which keys that change others are down: one for either of two, and
+/// one for the left and the right, each with what it is in Linux. ⌘C is to copy, and Ctrl+C to end a
+/// program in a terminal, so both are Ctrl. The right Option reaches the third sign, as AltGr does,
+/// and the left one is Alt, for menus and shortcuts.
+const CHANGES: [(usize, [(usize, u32); 2]); 4] = [
+    (1 << 20, [(0x0008, CTRL[0]), (0x0010, CTRL[1])]),
+    (1 << 18, [(0x0001, CTRL[0]), (0x2000, CTRL[1])]),
+    (1 << 17, [(0x0002, SHIFTS[0]), (0x0004, SHIFTS[1])]),
+    (1 << 19, [(0x0020, ALT), (0x0040, ALT_GR)]),
 ];
 
-/// The keys that change others and are down, by the flags of an event.
-pub fn changing(flags: usize) -> BTreeSet<u32> {
-    let down = CHANGES.iter().filter(|(bit, _)| flags & bit != 0);
-    down.map(|(_, code)| *code).collect()
+/// The keys that change others and are down, by the flags of an event, and by what was down before.
+///
+/// Only a keyboard says which of two it is. A program that types for the user does not, nor does one
+/// who works on this Mac from another: then it is the one that is down already, or the left one.
+pub fn changing(flags: usize, before: &BTreeSet<u32>) -> BTreeSet<u32> {
+    let mut down = BTreeSet::new();
+    for (either, two) in CHANGES {
+        let is_down = |(bit, _): &(usize, u32)| flags & bit != 0;
+        if two.iter().any(is_down) {
+            down.extend(two.into_iter().filter(is_down).map(|(_, code)| code));
+        } else if flags & either != 0 {
+            let codes = two.map(|(_, code)| code);
+            let held = codes.into_iter().find(|code| before.contains(code));
+            down.insert(held.unwrap_or(codes[0]));
+        }
+    }
+    down
 }
 
 pub fn changes(code: u32) -> bool {
-    CHANGES.iter().any(|(_, changes)| *changes == code)
+    let mut all = CHANGES.iter().flat_map(|(_, two)| two);
+    all.any(|(_, changes)| *changes == code)
 }
 
 /// Which key of Linux's one of the Mac's is. On an ISO keyboard macOS has the one left of 1 and the one
@@ -302,11 +313,23 @@ mod tests {
 
     #[test]
     fn command_and_control_are_ctrl() {
-        assert_eq!(changing(0x10_0008), BTreeSet::from([29]));
-        assert_eq!(changing(0x10_0009), BTreeSet::from([29]));
-        assert_eq!(changing(0x2 | 0x40), BTreeSet::from([42, 100]));
-        assert_eq!(changing(0x10_0000), BTreeSet::new());
+        let none = BTreeSet::new();
+        assert_eq!(changing(0x10_0008, &none), BTreeSet::from([29]));
+        assert_eq!(changing(0x14_0009, &none), BTreeSet::from([29]));
+        assert_eq!(changing(0xA_0042, &none), BTreeSet::from([42, 100]));
+        assert_eq!(changing(0x1_0000, &none), none);
         assert!(changes(29) && !changes(30));
+    }
+
+    #[test]
+    fn one_of_two_is_down_when_nobody_says_which() {
+        let none = BTreeSet::new();
+        assert_eq!(changing(0x2_0000, &none), BTreeSet::from([42]));
+        assert_eq!(changing(0x10_0000, &none), BTreeSet::from([29]));
+        let right = BTreeSet::from([100, 54, 30]);
+        assert_eq!(changing(0xA_0000, &right), BTreeSet::from([54, 100]));
+        // One that is said counts more.
+        assert_eq!(changing(0x2_0002, &right), BTreeSet::from([42]));
     }
 
     #[test]
