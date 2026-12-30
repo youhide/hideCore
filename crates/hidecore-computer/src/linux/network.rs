@@ -14,8 +14,9 @@ use std::process::{Command, Stdio};
 
 use rustix::io::{FdFlags, fcntl_setfd};
 
-/// The server for names that the system inside is told of. passt asks this computer's in its
-/// place, which may listen on 127.0.0.53.
+/// Where the system inside asks for names if this computer's server listens on its loopback,
+/// as systemd-resolved does on 127.0.0.53: passt asks that one in its place. It is told of any
+/// other one by its own address.
 const NAMES: &str = "169.254.1.53";
 
 /// Has passt carry what comes from `end` to this computer's network. It ends when the other end
@@ -52,8 +53,7 @@ fn arguments(end: i32) -> Vec<String> {
         "none",
         "--udp-ports",
         "none",
-        "--dns",
-        NAMES,
+        // Not with `--dns`: passt then takes no name server from this computer to ask.
         "--dns-forward",
         NAMES,
         "--fd",
@@ -132,6 +132,42 @@ mod tests {
             }
         }
 
+        /// Sends a datagram. A checksum of 0 says that there is none, which IPv4 allows.
+        fn datagram(
+            &mut self,
+            card: [u8; 6],
+            from: (Ipv4Addr, u16),
+            to: (Ipv4Addr, u16),
+            data: &[u8],
+        ) {
+            let length = u16::try_from(8 + data.len()).unwrap();
+            let mut packet = vec![0x45, 0];
+            packet.extend((20 + length).to_be_bytes());
+            packet.extend([0, 0, 0x40, 0, 64, 17, 0, 0]);
+            packet.extend(from.0.octets());
+            packet.extend(to.0.octets());
+            let check = sum(&[&packet]);
+            packet[10..12].copy_from_slice(&check);
+            packet.extend([from.1, to.1, length, 0].map(u16::to_be_bytes).concat());
+            packet.extend(data);
+            self.send(card, 0x0800, &packet);
+        }
+
+        /// What the next datagram from `port` holds, and the card that sent it.
+        fn reply(&mut self, port: u16) -> Option<([u8; 6], Vec<u8>)> {
+            loop {
+                let frame = self.next()?;
+                let udp = 14 + usize::from(frame[14] & 15) * 4;
+                if frame[12..14] == [8, 0]
+                    && frame[23] == 17
+                    && frame[udp..udp + 2] == port.to_be_bytes()
+                {
+                    let card = frame[6..12].try_into().unwrap();
+                    return Some((card, frame[udp + 8..].to_vec()));
+                }
+            }
+        }
+
         /// Whether a connection is accepted at `to`.
         fn connects(&mut self, card: [u8; 6], to: SocketAddrV4) -> bool {
             self.port += 1;
@@ -163,6 +199,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What a DHCP answer says under `code`.
+    fn option(mut options: &[u8], code: u8) -> Option<&[u8]> {
+        while let [this, length, rest @ ..] = options {
+            let (value, after) = rest.split_at_checked(usize::from(*length))?;
+            if *this == code {
+                return Some(value);
+            }
+            options = after;
+        }
+        None
     }
 
     /// The Internet's checksum.
@@ -226,5 +274,38 @@ mod tests {
             let reached = inside.connects(card, SocketAddrV4::new(address, alone));
             assert!(!reached, "by {address}");
         }
+    }
+
+    /// Without that the system inside reaches every address and no name.
+    #[test]
+    #[ignore = "needs passt and a name server"]
+    fn the_name_server_that_is_told_of_answers() {
+        let home = tempfile::tempdir().unwrap();
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        ours.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        start(theirs.into(), &home.path().join("log"), || {}).unwrap();
+        let mut inside = Inside {
+            stream: ours,
+            port: 40_000,
+        };
+        // DHCP, as a system that has just started asks it, for the name servers.
+        let mut ask = vec![1, 1, 6, 0, 1, 2, 3, 4, 0, 0, 0x80, 0];
+        ask.extend([0; 16]);
+        ask.extend(OURS);
+        ask.resize(236, 0);
+        ask.extend([99, 130, 83, 99, 53, 1, 1, 55, 1, 6, 255]);
+        let everywhere = (Ipv4Addr::BROADCAST, 67);
+        inside.datagram(EVERYBODY, (Ipv4Addr::UNSPECIFIED, 68), everywhere, &ask);
+        let (card, offer) = inside.reply(67).expect("an offer");
+        let address = |bytes: &[u8]| Ipv4Addr::from(<[u8; 4]>::try_from(&bytes[..4]).unwrap());
+        let own = address(&offer[16..]);
+        let server = address(option(&offer[240..], 6).expect("a name server"));
+
+        // The address of localhost, which every name server knows without asking another.
+        let mut question = vec![0, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        question.extend(b"\x09localhost\0\0\x01\0\x01");
+        inside.datagram(card, (own, 40_000), (server, 53), &question);
+        let (_, answer) = inside.reply(53).expect("an answer");
+        assert_eq!(answer[..2], question[..2]);
     }
 }
