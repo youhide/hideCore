@@ -8,6 +8,7 @@
 use std::future::poll_fn;
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use h2::server::SendResponse;
 use h2::{RecvStream, SendStream, client, server};
@@ -15,6 +16,7 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response};
 use prost::bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task::JoinSet;
+use tokio::time::timeout;
 
 use crate::WINDOW;
 
@@ -35,6 +37,14 @@ const CALLS: u32 = 256;
 
 /// The most that the names and values before a call may have together.
 const HEADERS: u32 = 64 << 10;
+
+/// The most of one stream's body that waits to be written. h2 would hold 400 KB, which a caller
+/// that does not read could have filled for each of its calls.
+const UNSENT: usize = 64 << 10;
+
+/// How long the caller has for the last words of a service that ended. One that does not read
+/// would be kept for ever.
+const LAST_WORDS: Duration = Duration::from_secs(5);
 
 /// `UNIMPLEMENTED`: clients know how to go on without a call that a service does not have.
 const NOT_ALLOWED: i32 = 12;
@@ -64,11 +74,26 @@ where
     Caller: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     Service: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    pass_within(caller, service, keeper, LAST_WORDS).await
+}
+
+/// [`pass`], with `last` as the time for what a service that ended has said.
+async fn pass_within<Caller, Service>(
+    caller: Caller,
+    service: Service,
+    keeper: impl Keeper,
+    last: Duration,
+) -> io::Result<()>
+where
+    Caller: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    Service: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let mut caller = server::Builder::new()
         .initial_window_size(WINDOW)
         .initial_connection_window_size(WINDOW)
         .max_concurrent_streams(CALLS)
         .max_header_list_size(HEADERS)
+        .max_send_buffer_size(UNSENT)
         .handshake::<_, Bytes>(caller)
         .await
         .map_err(io::Error::other)?;
@@ -77,6 +102,7 @@ where
         .initial_connection_window_size(WINDOW)
         .max_header_list_size(HEADERS)
         .enable_push(false)
+        .max_send_buffer_size(UNSENT)
         .handshake::<_, Bytes>(service)
         .await
         .map_err(io::Error::other)?;
@@ -93,7 +119,8 @@ where
             ended = &mut connection => {
                 // What it said last is still on its way to the caller.
                 caller.graceful_shutdown();
-                let _ = poll_fn(|context| caller.poll_closed(context)).await;
+                let closed = poll_fn(|context| caller.poll_closed(context));
+                let _ = timeout(last, closed).await;
                 return ended.map_err(io::Error::other);
             }
             Some(_) = calls.join_next() => {}
@@ -120,9 +147,13 @@ async fn call(
         Verdict::Refuse(why) => return refuse(&mut answer, NOT_ALLOWED, why),
     };
     let (head, body) = request.into_parts();
-    let mut service = match service.ready().await {
-        Ok(service) => service,
-        Err(_) => return refuse(&mut answer, NOT_THERE, &keeper.gone()),
+    // The service may have no room for one more call for as long as it likes.
+    let mut service = tokio::select! {
+        ready = service.ready() => match ready {
+            Ok(service) => service,
+            Err(_) => return refuse(&mut answer, NOT_THERE, &keeper.gone()),
+        },
+        _ = given_up(&mut answer) => return,
     };
     let mut onward = Request::post(format!("http://localhost{}", head.uri.path()));
     if let Some(headers) = onward.headers_mut() {
@@ -141,7 +172,12 @@ async fn call(
         carry(body, &mut to_service, None).await
     };
     let back = async {
-        let (head, body) = match answered.await {
+        // A call that was sent whole has nothing else that tells of the caller's reset.
+        let answered = tokio::select! {
+            answered = answered => answered,
+            error = given_up(&mut answer) => return Err(error),
+        };
+        let (head, body) = match answered {
             Ok(answered) => answered.into_parts(),
             Err(error) if error.is_reset() => return Err(error),
             Err(_) => {
@@ -181,6 +217,13 @@ async fn call(
     if let Err(error) = ended {
         answer.send_reset(error.reason().unwrap_or(h2::Reason::CANCEL));
     }
+}
+
+/// Ends when the caller does not want the answer any more. Only until its headers are sent:
+/// from then on the stream of its body says so.
+async fn given_up(answer: &mut SendResponse<Bytes>) -> h2::Error {
+    let reset = poll_fn(|context| answer.poll_reset(context)).await;
+    reset.map_or_else(|error| error, Into::into)
 }
 
 /// Which end of a [`carry`] broke.
@@ -287,7 +330,6 @@ mod tests {
     use std::time::Duration;
 
     use tokio::io::duplex;
-    use tokio::time::timeout;
 
     use super::*;
 
@@ -298,7 +340,7 @@ mod tests {
     impl Keeper for List {
         fn judge(&self, path: &str) -> Verdict {
             match path {
-                "/a.Service/Say" | "/a.Service/Leaves" => Verdict::Pass,
+                "/a.Service/Say" | "/a.Service/Leaves" | "/a.Service/Waits" => Verdict::Pass,
                 "/a.Service/Status" => Verdict::PassAfter(Bytes::from_static(b"first ")),
                 _ => Verdict::Refuse("not on the list"),
             }
@@ -310,12 +352,17 @@ mod tests {
     }
 
     /// A service that says back what it hears, with the path and one header of the call after it. It
-    /// keeps a list of the calls that came.
+    /// keeps a list of the calls that came, and of those it never answers that were reset. As many
+    /// calls at once as the gate takes, so that one left behind is in the way.
     async fn service(
         io: tokio::io::DuplexStream,
         came: tokio::sync::mpsc::UnboundedSender<String>,
     ) {
-        let mut connection = server::handshake(io).await.unwrap();
+        let mut connection = server::Builder::new()
+            .max_concurrent_streams(CALLS)
+            .handshake(io)
+            .await
+            .unwrap();
         while let Some(call) = connection.accept().await {
             let Ok((request, mut answer)) = call else {
                 return;
@@ -324,7 +371,14 @@ mod tests {
             came.send(path.clone()).unwrap();
             assert!(request.headers().get("host").is_none());
             let id = request.headers().get("build-id").cloned();
+            let came = came.clone();
             tokio::spawn(async move {
+                if path.ends_with("Waits") {
+                    let _ = poll_fn(|context| answer.poll_reset(context)).await;
+                    // The test may be over.
+                    let _ = came.send(format!("reset {path}"));
+                    return;
+                }
                 let mut to = answer.send_response(Response::new(()), false).unwrap();
                 if path.ends_with("Leaves") {
                     return to.send_reset(h2::Reason::INTERNAL_ERROR);
@@ -355,10 +409,14 @@ mod tests {
     }
 
     async fn through() -> Through {
+        through_within(LAST_WORDS).await
+    }
+
+    async fn through_within(last: Duration) -> Through {
         let ((ours, a), (b, theirs)) = (duplex(1 << 16), duplex(1 << 16));
         let (tell, came) = tokio::sync::mpsc::unbounded_channel();
         let service = tokio::spawn(service(theirs, tell));
-        let gate = tokio::spawn(pass(a, b, List));
+        let gate = tokio::spawn(pass_within(a, b, List, last));
         let (requests, connection) = client::handshake(ours).await.unwrap();
         Through {
             requests: requests.ready().await.unwrap(),
@@ -528,6 +586,66 @@ mod tests {
         let sent = sent.load(std::sync::atomic::Ordering::SeqCst);
         // The windows on the way, and no more.
         assert!(sent <= 4 * WINDOW as usize, "{sent}");
+        sending.abort();
+    }
+
+    #[tokio::test]
+    async fn a_call_that_is_reset_before_its_answer_is_reset_at_the_service() {
+        let mut through = through().await;
+        let call = request(Method::POST, "/a.Service/Waits");
+        let (_answer, mut to) = through.requests.send_request(call, false).unwrap();
+        to.send_data(Bytes::new(), true).unwrap();
+        let came = timeout(SOON, through.came.recv()).await.unwrap();
+        assert_eq!(came.unwrap(), "/a.Service/Waits");
+        to.send_reset(h2::Reason::CANCEL);
+        let came = timeout(SOON, through.came.recv()).await.unwrap();
+        assert_eq!(came.unwrap(), "reset /a.Service/Waits");
+    }
+
+    #[tokio::test]
+    async fn calls_that_are_reset_at_once_leave_nothing_behind() {
+        let mut through = through().await;
+        let all = async {
+            for _ in 0..1000 {
+                through.requests = through.requests.clone().ready().await.unwrap();
+                let call = request(Method::POST, "/a.Service/Waits");
+                let (_answer, mut to) = through.requests.send_request(call, true).unwrap();
+                // Each gets to the gate: h2 ends a connection that resets many before that.
+                let came = through.came.recv().await.unwrap();
+                assert_eq!(came, "/a.Service/Waits");
+                to.send_reset(h2::Reason::CANCEL);
+                let came = through.came.recv().await.unwrap();
+                assert_eq!(came, "reset /a.Service/Waits");
+            }
+            let said = Bytes::from_static(b"still here");
+            let call = request(Method::POST, "/a.Service/Say");
+            assert_eq!(through.call(call, said).await.unwrap().1, b"still here");
+        };
+        timeout(SOON, all).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_big_body_arrives_whole_and_in_order() {
+        let mut through = through().await;
+        let much: Vec<u8> = (0..8 << 20).map(|at: u32| (at % 251) as u8).collect();
+        let call = request(Method::POST, "/a.Service/Say");
+        let (_, all, trailers) = through.call(call, much.clone().into()).await.unwrap();
+        assert!(all == much);
+        assert_eq!(trailers["grpc-status"], "0");
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_does_not_read_is_not_kept_when_the_service_has_gone() {
+        let mut through = through_within(Duration::from_millis(100)).await;
+        let call = request(Method::POST, "/a.Service/Say");
+        let (answer, mut to) = through.requests.send_request(call, false).unwrap();
+        // More than the windows have room for.
+        let much = Bytes::from(vec![7; 4 * WINDOW as usize]);
+        let sending = tokio::spawn(async move { give(&mut to, much).await });
+        let _answer = answer.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        through.service.abort();
+        let _ = timeout(SOON, through.gate).await.unwrap().unwrap();
         sending.abort();
     }
 }
