@@ -77,6 +77,33 @@ where
     pass_within(caller, service, keeper, LAST_WORDS).await
 }
 
+/// Stands in for a service that cannot be had: each call of `caller` is told `why`, as of a
+/// service that is not there. Ends when the caller has gone, or called nothing for as long as
+/// `quiet`.
+pub async fn turn_away<Caller>(caller: Caller, why: &str, quiet: Duration) -> io::Result<()>
+where
+    Caller: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut caller = server::Builder::new()
+        .max_concurrent_streams(CALLS)
+        .max_header_list_size(HEADERS)
+        .handshake::<_, Bytes>(caller)
+        .await
+        .map_err(io::Error::other)?;
+    loop {
+        match timeout(quiet, caller.accept()).await {
+            Ok(Some(Ok((_, mut answer)))) => refuse(&mut answer, NOT_THERE, why),
+            Ok(Some(Err(error))) => return Err(io::Error::other(error)),
+            Ok(None) => return Ok(()),
+            Err(_) => break,
+        }
+    }
+    caller.graceful_shutdown();
+    let closed = poll_fn(|context| caller.poll_closed(context));
+    let _ = timeout(LAST_WORDS, closed).await;
+    Ok(())
+}
+
 /// [`pass`], with `last` as the time for what a service that ended has said.
 async fn pass_within<Caller, Service>(
     caller: Caller,

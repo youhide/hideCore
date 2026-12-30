@@ -17,6 +17,8 @@ clap.workspace = true
 futures.workspace = true
 hidecore-client.workspace = true
 hidecore-core.workspace = true
+hidecore-grpc.workspace = true
+hidecore-peers.workspace = true
 hidecore-platform.workspace = true
 hidecore-session.workspace = true
 hidecore-stream.workspace = true
@@ -25,6 +27,8 @@ http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 notify.workspace = true
+# For the names of other computers, by their keys.
+ring.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -36,10 +40,11 @@ x509-parser.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 hidecore-update.workspace = true
-rustix = { workspace = true, features = ["fs", "process"] }
+rustix = { workspace = true, features = ["fs", "process", "system"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 flate2.workspace = true
+nix = { workspace = true, features = ["net"] }
 rustix = { workspace = true, features = ["event"] }
 tar.workspace = true
 wayland-client = "0.31.15"

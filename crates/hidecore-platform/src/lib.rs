@@ -24,6 +24,8 @@ use serde::Serialize;
 
 pub use detect::detect;
 pub use drives::{Drive, drives};
+#[cfg(windows)]
+pub use drives::{addresses, space};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

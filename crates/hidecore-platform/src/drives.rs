@@ -35,6 +35,27 @@ pub fn drives() -> Vec<Drive> {
         .collect()
 }
 
+/// What is free for this user and how much there is at all, in bytes, on the drive that has
+/// `path`. `None` where nobody says.
+#[cfg(windows)]
+pub fn space(path: &std::path::Path) -> Option<(u64, u64)> {
+    let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage());
+    disks
+        .iter()
+        .flat_map(|disks| disks.iter())
+        .filter(|disk| path.starts_with(disk.mount_point()))
+        .max_by_key(|disk| disk.mount_point().as_os_str().len())
+        .map(|disk| (disk.available_space(), disk.total_space()))
+}
+
+/// Each address of the computer's interfaces, with the bits of it that are the network's.
+#[cfg(windows)]
+pub fn addresses() -> std::io::Result<Vec<(std::net::IpAddr, u8)>> {
+    let all = sysinfo::Networks::new_with_refreshed_list().map_err(std::io::Error::other)?;
+    let addresses = all.values().flat_map(|one| one.ip_networks());
+    Ok(addresses.map(|one| (one.addr, one.prefix)).collect())
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
