@@ -122,6 +122,8 @@ fn start(name: &str, paths: &Paths, folder: &Path) -> io::Result<()> {
         Event::Shown => now.send_modify(|now| now.shown = true),
         Event::Leaving => now.send_modify(|now| (now.leaving, now.stays_on) = (true, false)),
         Event::Hidden => now.send_modify(|now| now.shown = false),
+        #[cfg(target_os = "linux")]
+        Event::Trouble(trouble, is) => now.send_modify(|now| now.set(trouble, is)),
         Event::StaysOn => now.send_modify(|now| (now.leaving, now.stays_on) = (false, true)),
         Event::Ended(how) => {
             let error = how.err().or_else(|| installed(&folder, installs.as_ref()?));

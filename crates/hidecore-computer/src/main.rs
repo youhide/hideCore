@@ -17,12 +17,22 @@ fn main() -> std::process::ExitCode {
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
     let mut words = std::env::args_os().skip(1);
-    if words.next().is_some_and(|word| word == linux::WITH_US) {
-        let error = linux::become_another(words);
-        eprintln!("hidecore-computer: {error}");
-        return std::process::ExitCode::FAILURE;
+    let first = words.next();
+    let is = |word: &str| first.as_ref().is_some_and(|first| first == word);
+    let ended = if is(linux::WITH_US) {
+        Err(linux::become_another(words))
+    } else if is(linux::WINDOW) {
+        linux::show(words)
+    } else {
+        return run::main();
+    };
+    match ended {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("hidecore-computer: {error}");
+            std::process::ExitCode::FAILURE
+        }
     }
-    run::main()
 }
 
 #[cfg(windows)]

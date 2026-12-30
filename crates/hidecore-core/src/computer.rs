@@ -35,19 +35,31 @@ pub const DISK_SIZE: u64 = 64 << 30;
 /// last is the first start, which who asked for it asks for.
 pub const STEPS: [&str; 3] = ["Getting the system", "Installing it", "Starting it"];
 
-/// Where hideOS says which installer there is.
-const HIDEOS: &str = "https://youhide.github.io/hideOS/installer/edge/workstation-x86_64.json";
+/// Where hideOS says which installers there are, one for each processor.
+const HIDEOS: &str = "https://youhide.github.io/hideOS/installer/edge/workstation";
 
-/// The address that says which installer there is, if this computer can have hideOS. Another
-/// one can be named in `HIDECORE_HIDEOS`, to try an image.
+/// The address that says which installer there is for this processor, if hideCore can run it
+/// here. Another one can be named in `HIDECORE_HIDEOS`, to try an image.
 pub fn feed() -> Option<String> {
-    // There is an image for this processor alone. A Mac with Apple silicon can run none of it.
+    // There is no image for ARM yet, and nobody has tried one on Apple silicon.
     if !cfg!(all(unix, target_arch = "x86_64")) {
         return None;
     }
     let named = std::env::var("HIDECORE_HIDEOS").ok();
-    // On Linux it has no window yet (ADR 0050).
-    named.or_else(|| cfg!(target_os = "macos").then(|| HIDEOS.to_owned()))
+    // On Linux nobody has seen it with KVM yet (ADR 0050).
+    let ours = || format!("{HIDEOS}-{}.json", std::env::consts::ARCH);
+    named.or_else(|| cfg!(target_os = "macos").then(ours))
+}
+
+/// Whether hideOS can be made here now, or in one sentence why not. `None`: it is not there for
+/// computers like this one. It asks the computer, which takes a moment.
+pub fn can_make() -> Option<Result<(), String>> {
+    feed()?;
+    #[cfg(target_os = "linux")]
+    if let Err(lacks) = crate::qemu::find() {
+        return Some(Err(lacks.to_string()));
+    }
+    Some(Ok(()))
 }
 
 /// One to make.
@@ -101,6 +113,65 @@ pub struct Now {
     /// Its system is being installed, and so much of 100 is done.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installing: Option<u8>,
+    /// It has no network, which ended.
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_network: bool,
+    /// It stands still: this computer's disk is full.
+    #[serde(skip_serializing_if = "is_false")]
+    pub disk_full: bool,
+    /// Its window cannot be opened.
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_window: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+/// What its user has to know of while it is on. The worst comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Trouble {
+    Disk,
+    Window,
+    Network,
+}
+
+impl Trouble {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Disk => {
+                "This computer's disk is full, and it stands still. It goes on by itself once \
+                 there is room."
+            }
+            Self::Window => {
+                "Its window cannot be opened here. It runs without one, and can be turned off."
+            }
+            Self::Network => {
+                "It has lost its network. It has one again after it is turned off and started."
+            }
+        }
+    }
+}
+
+impl Now {
+    pub fn set(&mut self, trouble: Trouble, is: bool) {
+        *match trouble {
+            Trouble::Disk => &mut self.disk_full,
+            Trouble::Window => &mut self.no_window,
+            Trouble::Network => &mut self.no_network,
+        } = is;
+    }
+
+    /// The worst that it is in.
+    pub fn trouble(&self) -> Option<Trouble> {
+        [
+            (self.disk_full, Trouble::Disk),
+            (self.no_window, Trouble::Window),
+            (self.no_network, Trouble::Network),
+        ]
+        .into_iter()
+        .find_map(|(is, trouble)| is.then_some(trouble))
+    }
 }
 
 /// One, as clients see it.

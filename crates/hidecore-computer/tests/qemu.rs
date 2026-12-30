@@ -22,6 +22,7 @@ const QEMU: &str = r#"#!/bin/bash
 case "$*" in
     "-device help") echo 'name "virtio-sound-pci", bus PCI'; exit ;;
     "-audiodev help") echo none; exit ;;
+    "-display help") echo dbus; exit ;;
 esac
 echo $$ > "$HOME/pid"
 echo "$*" > "$HOME/told"
@@ -36,8 +37,10 @@ for word; do
     esac
 done
 say() { echo "$1" >&$monitor; }
+full='{"event": "BLOCK_IO_ERROR", "data": {"action": "stop", "nospace": true, "reason": "No space left on device"}}'
 event() { say "{\"event\": \"$1\", \"data\": {\"guest\": true, \"reason\": \"$2\"}}"; }
 off() { event SHUTDOWN guest-shutdown; exit; }
+[ -f "$HOME/slow" ] && sleep 1
 say '{"QMP": {"version": {}, "capabilities": []}}'
 read -r _ <&$monitor
 say '{"return": {}}'
@@ -50,9 +53,13 @@ if [ -n "$port" ]; then
     [ -f "$HOME/breaks" ] || echo '{"state":"done"}' >&$port
     off
 fi
+[ -f "$HOME/full" ] && say "$full"
 while read -r line <&$monitor; do
     say '{"return": {}}'
     case $line in
+        *'"cont"'*)
+            # There is room now, or not yet.
+            [ -f "$HOME/full" ] && say "$full" ;;
         *quit*) event SHUTDOWN host-qmp-quit; exit ;;
         *system_powerdown*)
             echo pressed >> "$HOME/pressed"
@@ -70,6 +77,14 @@ done
 const PASST: &str = r#"#!/bin/bash
 echo "$*" > "$HOME/network"
 for end; do :; done
+if [ -f "$HOME/no-network" ]; then
+    echo "passt: unknown option --map-host-loopback" >&2
+    exit 1
+fi
+if [ -f "$HOME/loses-network" ]; then
+    sleep 1
+    exit 1
+fi
 cat <&$end > /dev/null
 "#;
 
@@ -137,7 +152,10 @@ impl Home {
             .env("HOME", self.folder.path())
             .env("PATH", format!("{bin}:/usr/local/bin:/usr/bin:/bin"))
             .env("HIDECORE_EMULATE", "1")
+            // Nor a screen: these are not for whoever sits there.
             .env_remove("XDG_RUNTIME_DIR")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DISPLAY")
             .stdin(Stdio::null())
             .spawn()
             .unwrap()
@@ -304,6 +322,46 @@ fn qemu_ends_with_the_program() {
     program.kill().unwrap();
     program.wait().unwrap();
     until(|| test_kill_process(qemu).is_err() || is_dead(qemu));
+}
+
+#[test]
+fn a_full_disk_is_told_until_there_is_room() {
+    let home = Home::new();
+    home.mark("full");
+    let mut program = home.start();
+    let mut daemon = home.connect();
+    daemon.hears(|now| now.disk_full);
+    fs::remove_file(home.file("full")).unwrap();
+    daemon.hears(|now| now.on && !now.disk_full);
+    daemon.order(Order::Cut);
+    program.wait().unwrap();
+}
+
+#[test]
+fn a_network_that_never_was_is_why_it_does_not_start() {
+    let home = Home::new();
+    home.mark("no-network");
+    // QEMU takes longer to start than that.
+    home.mark("slow");
+    assert!(!home.start().wait().unwrap().success());
+    let error = home.ended().unwrap();
+    assert_eq!(
+        error,
+        "its network cannot start: passt ended: unknown option --map-host-loopback"
+    );
+}
+
+#[test]
+fn a_network_that_ends_and_a_window_that_cannot_be_are_told() {
+    let home = Home::new();
+    home.mark("loses-network");
+    let mut program = home.start();
+    let mut daemon = home.connect();
+    daemon.hears(|now| now.no_network && now.no_window && now.on);
+    daemon.order(Order::TurnOff);
+    while daemon.next().is_some() {}
+    assert!(program.wait().unwrap().success());
+    assert_eq!(home.ended(), None);
 }
 
 /// Nobody may have taken note of its end yet: it has another parent now.

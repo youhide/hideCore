@@ -4,6 +4,7 @@
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde::Deserialize;
 
@@ -78,7 +79,11 @@ impl fmt::Display for Lacks {
                     1 => ("the package", "it"),
                     _ => ("the packages", "them"),
                 };
-                let names = names.join(" and ");
+                let names = match names.split_last() {
+                    Some((last, [])) => (*last).to_owned(),
+                    Some((last, others)) => format!("{} and {last}", others.join(", ")),
+                    None => String::new(),
+                };
                 write!(
                     f,
                     "hideOS needs {packages} {names}: install {them} with this computer's package \
@@ -87,6 +92,16 @@ impl fmt::Display for Lacks {
             }
         }
     }
+}
+
+/// Whether this QEMU can show its screen to a program: some distributions have that in a package
+/// of its own.
+fn shows(program: &Path) -> bool {
+    let known = Command::new(program).args(["-display", "help"]).output();
+    known.is_ok_and(|known| {
+        let known = String::from_utf8_lossy(&known.stdout);
+        known.lines().any(|line| line.trim() == "dbus")
+    })
 }
 
 /// Finds what there is, or what is missing. It asks the computer each time: a package may have
@@ -116,17 +131,20 @@ pub fn find() -> Result<Qemu, Lacks> {
         PathBuf::from("/usr/share/qemu/firmware"),
     ]);
     let firmware = firmware(&folders.collect::<Vec<_>>());
+    // Without one, its package is named alone: it brings the other along in most places.
+    let shows = program.as_deref().is_none_or(shows);
     match (program, firmware) {
-        (Some(program), Some(firmware)) => Ok(Qemu {
+        (Some(program), Some(firmware)) if shows => Ok(Qemu {
             program,
             firmware,
             emulates,
         }),
         (program, firmware) => {
             let about = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-            let [qemu, ovmf] = packages(&about);
+            let (qemu, ovmf, display) = packages(&about);
             let names = [
                 program.is_none().then_some(qemu),
+                (!shows).then_some(display),
                 firmware.is_none().then_some(ovmf),
             ];
             Err(Lacks::Packages(names.into_iter().flatten().collect()))
@@ -134,8 +152,9 @@ pub fn find() -> Result<Qemu, Lacks> {
     }
 }
 
-/// What the packages with QEMU and with its firmware are called, by `/etc/os-release`.
-fn packages(about: &str) -> [&'static str; 2] {
+/// What the packages with QEMU, with its firmware and with its way to show a screen are called,
+/// by `/etc/os-release`.
+fn packages(about: &str) -> (&'static str, &'static str, &'static str) {
     let value = |key: &str| {
         let mut lines = about.lines();
         let found = lines.find_map(|line| line.strip_prefix(key)?.strip_prefix('='));
@@ -147,15 +166,19 @@ fn packages(about: &str) -> [&'static str; 2] {
             .any(|one| one == name || one.starts_with(&format!("{name}-")))
     };
     if is("debian") || is("ubuntu") {
-        ["qemu-system-x86", "ovmf"]
+        ("qemu-system-x86", "ovmf", "qemu-system-modules-opengl")
     } else if is("fedora") || is("rhel") {
-        ["qemu-system-x86", "edk2-ovmf"]
+        ("qemu-system-x86", "edk2-ovmf", "qemu-ui-dbus")
     } else if is("arch") {
-        ["qemu-desktop", "edk2-ovmf"]
+        ("qemu-desktop", "edk2-ovmf", "qemu-ui-dbus")
     } else if is("suse") || is("opensuse") {
-        ["qemu-x86", "qemu-ovmf-x86_64"]
+        ("qemu-x86", "qemu-ovmf-x86_64", "qemu-ui-dbus")
     } else {
-        ["QEMU for x86-64", "OVMF, its firmware"]
+        (
+            "QEMU for x86-64",
+            "OVMF, its firmware",
+            "its display over D-Bus",
+        )
     }
 }
 
@@ -292,13 +315,17 @@ mod tests {
     #[test]
     fn what_the_packages_are_called() {
         let debian = packages("ID=ubuntu\nID_LIKE=debian\n");
-        assert_eq!(debian, ["qemu-system-x86", "ovmf"]);
-        assert_eq!(packages("ID=fedora\n")[1], "edk2-ovmf");
-        assert_eq!(packages("ID=cachyos\nID_LIKE=arch\n")[0], "qemu-desktop");
+        assert_eq!((debian.0, debian.1), ("qemu-system-x86", "ovmf"));
+        assert_eq!(packages("ID=fedora\n").1, "edk2-ovmf");
+        assert_eq!(packages("ID=cachyos\nID_LIKE=arch\n").0, "qemu-desktop");
         let suse = packages("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n");
-        assert_eq!(suse[0], "qemu-x86");
-        assert_eq!(packages("ID=other")[0], "QEMU for x86-64");
-        let both = Lacks::Packages(debian.to_vec()).to_string();
-        assert!(both.contains("packages qemu-system-x86 and ovmf: install them"));
+        assert_eq!(suse.0, "qemu-x86");
+        assert_eq!(packages("ID=other").0, "QEMU for x86-64");
+        let all = Lacks::Packages(vec![debian.0, debian.2, debian.1]).to_string();
+        assert!(all.contains(
+            "packages qemu-system-x86, qemu-system-modules-opengl and ovmf: install them"
+        ));
+        let one = Lacks::Packages(vec![debian.1]).to_string();
+        assert!(one.contains("the package ovmf: install it with"));
     }
 }

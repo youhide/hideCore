@@ -21,6 +21,7 @@ pub struct Has {
 pub struct Ends {
     pub monitor: i32,
     pub network: i32,
+    pub console: i32,
     /// As many as the computer has ports.
     pub ports: Vec<i32>,
 }
@@ -42,10 +43,11 @@ pub fn arguments(
         }
     };
     add("-name", format!("guest={}", quoted(&computer.name)));
-    // Nothing of its own accord: no floppy, no window, no file of the user's with more.
+    // Nothing of its own accord: no floppy, no file of the user's with more.
     add("-nodefaults", String::new());
     add("-no-user-config", String::new());
-    add("-display", "none".to_owned());
+    // Whoever is given a socket sees it. The window is ours.
+    add("-display", "dbus,p2p=on".to_owned());
     add("-uuid", id.to_owned());
     // It is told what it may do before the system inside says a word.
     add(
@@ -113,8 +115,7 @@ pub fn arguments(
     );
 
     add("-device", "virtio-serial-pci".to_owned());
-    let console = path(&computer.folder.join("console.log"));
-    add("-chardev", format!("file,id=console,path={console}"));
+    add("-chardev", format!("socket,id=console,fd={}", ends.console));
     add("-device", "virtconsole,chardev=console".to_owned());
     for (index, (port, end)) in computer.ports.iter().zip(&ends.ports).enumerate() {
         add("-chardev", format!("socket,id=port{index},fd={end}"));
@@ -184,6 +185,7 @@ mod tests {
         let ends = Ends {
             monitor: 5,
             network: 6,
+            console: 8,
             ports: vec![7],
         };
         let settings = image("/a, b/firmware");
@@ -207,6 +209,7 @@ mod tests {
             "virtio-gpu-pci,xres=1440,yres=900",
             "-audiodev pipewire,id=sound -device virtio-sound-pci",
             "-chardev socket,id=port0,fd=7 -device virtserialport,chardev=port0,name=os.hide.Install1",
+            "-chardev socket,id=console,fd=8 -device virtconsole,chardev=console",
             "-chardev socket,id=monitor,fd=5 -mon chardev=monitor,mode=control",
         ] {
             assert!(told.contains(part), "no {part} in {told}");

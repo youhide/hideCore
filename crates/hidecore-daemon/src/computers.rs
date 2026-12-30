@@ -52,6 +52,9 @@ pub fn installer(data: &Path) -> Option<impl Get> {
     let (feed, data) = (computer::feed()?, data.to_owned());
     Some(
         move |file: &Path, given_up: &AtomicBool, tell: &mut dyn FnMut(u64, u64)| {
+            // What it could not be started with later is told before all of it is here.
+            #[cfg(target_os = "linux")]
+            hidecore_core::qemu::find().map_err(|lacks| io::Error::other(lacks.to_string()))?;
             let found = image::published(&feed)?;
             if found.architecture != std::env::consts::ARCH {
                 let error = format!("it is only there for {}", found.architecture);

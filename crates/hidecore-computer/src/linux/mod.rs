@@ -6,9 +6,12 @@
 //! open them, and no port is opened.
 
 mod arguments;
+mod console;
 mod network;
 mod qmp;
+mod screen;
 mod sound;
+mod window;
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -27,7 +30,11 @@ use rustix::process::{Pid, Signal, getppid, set_parent_process_death_signal};
 use serde_json::Value;
 
 use arguments::{Ends, Has, arguments};
+use hidecore_core::computer::Trouble;
 use qmp::Qmp;
+use screen::{Shows, Word};
+pub use screen::{WINDOW, show};
+use window::Window;
 
 /// How long the system inside may take to end, once it was asked to. hideOS asks its user
 /// first, and goes on by itself after a minute.
@@ -36,6 +43,11 @@ const GRACE: Duration = Duration::from_secs(90);
 const CUTS: Duration = Duration::from_secs(5);
 /// After this it is tried again whether there is room on the disk.
 const ROOM: Duration = Duration::from_secs(5);
+/// If nothing was heard for so long after that, there is.
+const GOES: Duration = Duration::from_secs(1);
+
+/// What passt complains of, in the computer's folder.
+const NETWORK: &str = "network.log";
 
 /// What to start, and with which devices.
 #[derive(Clone, Debug)]
@@ -54,10 +66,8 @@ pub struct Computer {
     /// The screen at first.
     pub screen: (u32, u32),
     /// Every pixel of this computer's screen.
-    #[expect(dead_code, reason = "it has no window yet")]
     pub is_sharp: bool,
     /// Whether its window is there from the start.
-    #[expect(dead_code, reason = "it has no window yet")]
     pub is_shown: bool,
 }
 
@@ -80,11 +90,11 @@ pub struct Port {
 pub enum Event {
     /// The machine runs: its firmware begins, for the first time or anew.
     Started,
-    #[expect(dead_code, reason = "it has no window yet")]
     Shown,
     /// Its window was closed. It goes on.
-    #[expect(dead_code, reason = "it has no window yet")]
     Hidden,
+    /// Whether it is in this trouble.
+    Trouble(Trouble, bool),
     /// Its power button was pressed.
     Leaving,
     /// It was asked to end, and does not within [`GRACE`]. It goes on.
@@ -107,6 +117,12 @@ enum Message {
     Late(u32),
     /// There may be room on the disk again.
     Retry,
+    /// There was no such complaint since that one.
+    Goes(u32),
+    /// Its window with this number says something, or was closed.
+    Window(u32, Option<Word>),
+    /// passt has ended.
+    NoNetwork,
     /// It had its time to end.
     Kill,
     Gone(io::Result<ExitStatus>),
@@ -165,13 +181,32 @@ struct Machine<F> {
     is_asked: bool,
     /// The user's session ends.
     is_leaving: bool,
+    shows: Shows,
+    window: Option<Window>,
+    /// How many windows it had: one that is still closing is no longer of interest.
+    windows: u32,
+    /// How often its disk had no room.
+    full: u32,
+    troubles: Vec<Trouble>,
     on: F,
 }
 
 impl<F: Fn(Event)> Machine<F> {
     fn hear(&mut self, message: Message) {
         match message {
-            Message::Show | Message::Hide => {}
+            Message::Show => self.show(),
+            Message::Hide => {
+                if let Some(window) = &self.window {
+                    window.close();
+                }
+            }
+            Message::Window(number, word) if number == self.windows => self.window_says(word),
+            Message::Window(..) => {}
+            // It goes with QEMU, too.
+            Message::NoNetwork if self.ended.is_none() => self.trouble(Trouble::Network, true),
+            Message::NoNetwork => {}
+            Message::Goes(full) if full == self.full => self.trouble(Trouble::Disk, false),
+            Message::Goes(_) => {}
             Message::TurnOff => self.turn_off(),
             Message::Leave => {
                 self.is_leaving = true;
@@ -190,6 +225,7 @@ impl<F: Fn(Event)> Machine<F> {
             Message::Told(Some(event)) => self.told(&event),
             Message::Retry => {
                 let _ = self.qmp.ask("cont", Value::Null);
+                tell_after(GOES, Message::Goes(self.full));
             }
             Message::Kill => {
                 let _ = rustix::process::kill_process(self.process, Signal::KILL);
@@ -219,16 +255,70 @@ impl<F: Fn(Event)> Machine<F> {
             // QEMU holds the machine where it could not write, which is how a full disk ends
             // well: the write is tried again, and the system inside hears of nothing.
             "BLOCK_IO_ERROR" if event.data["action"] == "stop" => {
-                eprintln!(
-                    "hidecore-computer: it stands still, its disk cannot be written: {}",
-                    event.data["reason"]
-                        .as_str()
-                        .unwrap_or("no reason is known")
-                );
+                self.full = self.full.wrapping_add(1);
+                self.trouble(Trouble::Disk, true);
                 tell_after(ROOM, Message::Retry);
             }
             _ => {}
         }
+    }
+
+    fn show(&mut self) {
+        if let Some(window) = &self.window {
+            return window.say(&Word::Front);
+        }
+        self.windows = self.windows.wrapping_add(1);
+        let number = self.windows;
+        let hear = move |word| tell(Message::Window(number, word));
+        match Window::open(&self.shows, &self.qmp, hear) {
+            Ok(window) => {
+                self.window = Some(window);
+                self.tell_window();
+            }
+            Err(error) => self.no_window(&error.to_string()),
+        }
+    }
+
+    fn window_says(&mut self, word: Option<Word>) {
+        match word {
+            Some(Word::Shown) => {
+                self.trouble(Trouble::Window, false);
+                (self.on)(Event::Shown);
+            }
+            Some(Word::Failed(why)) => self.no_window(&why),
+            Some(_) => {}
+            None => {
+                self.window = None;
+                (self.on)(Event::Hidden);
+            }
+        }
+    }
+
+    fn no_window(&mut self, why: &str) {
+        eprintln!("hidecore-computer: it has no window: {why}");
+        self.trouble(Trouble::Window, true);
+    }
+
+    fn trouble(&mut self, trouble: Trouble, is: bool) {
+        if self.troubles.contains(&trouble) == is {
+            return;
+        }
+        match is {
+            true => self.troubles.push(trouble),
+            false => self.troubles.retain(|one| *one != trouble),
+        }
+        (self.on)(Event::Trouble(trouble, is));
+        self.tell_window();
+    }
+
+    /// The window says the worst of it.
+    fn tell_window(&self) {
+        let Some(window) = &self.window else { return };
+        let worst = self.troubles.iter().min();
+        window.say(&Word::Trouble(worst.map(|trouble| screen::Trouble {
+            text: trouble.text().to_owned(),
+            stands: *trouble == Trouble::Disk,
+        })));
     }
 
     fn turn_off(&mut self) {
@@ -271,8 +361,18 @@ pub fn run(computer: &Computer, on: impl Fn(Event) + 'static) -> Result<(), Stri
     let Ok(qmp) = qmp else {
         // It ended before it said a word. Or it is none.
         let _ = rustix::process::kill_process(process, Signal::KILL);
-        return Err(why(&complaints, None));
+        return Err(why("QEMU", &complaints, None));
     };
+    let early: Vec<_> = messages.try_iter().collect();
+    if early
+        .iter()
+        .any(|message| matches!(message, Message::NoNetwork))
+    {
+        // It never began: that is not for the user to find out inside.
+        let _ = rustix::process::kill_process(process, Signal::KILL);
+        let why = why("passt", &computer.folder.join(NETWORK), None);
+        return Err(format!("its network cannot start: {why}"));
+    }
     let mut machine = Machine {
         qmp,
         process,
@@ -280,12 +380,25 @@ pub fn run(computer: &Computer, on: impl Fn(Event) + 'static) -> Result<(), Stri
         asked: 0,
         is_asked: false,
         is_leaving: false,
+        shows: Shows {
+            name: computer.name.clone(),
+            folder: computer.folder.clone(),
+            size: computer.screen,
+            is_sharp: computer.is_sharp,
+        },
+        window: None,
+        windows: 0,
+        full: 0,
+        troubles: Vec::new(),
         on,
     };
     (machine.on)(Event::Started);
+    if computer.is_shown {
+        machine.show();
+    }
     // Two threads tell of its end, and the last that it said is why.
     let (mut is_silent, mut gone) = (false, None);
-    for message in messages {
+    for message in early.into_iter().chain(messages) {
         match message {
             Message::Told(None) => is_silent = true,
             Message::Gone(status) => gone = Some(status),
@@ -295,8 +408,10 @@ pub fn run(computer: &Computer, on: impl Fn(Event) + 'static) -> Result<(), Stri
             continue;
         };
         let how = machine.ended.take();
-        let how = how.unwrap_or_else(|| Err(why(&complaints, status.ok())));
+        let how = how.unwrap_or_else(|| Err(why("QEMU", &complaints, status.ok())));
         let code = i32::from(how.is_err());
+        // Its window goes first.
+        machine.window = None;
         (machine.on)(Event::Ended(how));
         std::process::exit(code);
     }
@@ -330,12 +445,13 @@ fn start(computer: &Computer, qemu: &Qemu, complaints: &Path) -> io::Result<(Chi
         ..settings
     };
     let id = identifier(&folder.join("identifier"))?;
-    std::fs::write(folder.join("console.log"), b"")?;
-
     let (monitor, its_monitor) = UnixStream::pair()?;
     let (network, its_network) = UnixStream::pair()?;
-    network::start(network.into(), &folder.join("network.log"))?;
-    let mut inherited = vec![OwnedFd::from(its_monitor), its_network.into()];
+    let gone = || tell(Message::NoNetwork);
+    network::start(network.into(), &folder.join(NETWORK), gone)?;
+    let its_console = console::keep(folder.join("console.log"))?;
+    let mut inherited: Vec<OwnedFd> =
+        vec![its_monitor.into(), its_network.into(), its_console.into()];
     for port in &computer.ports {
         inherited.push(port.stream.try_clone()?.into());
     }
@@ -346,7 +462,8 @@ fn start(computer: &Computer, qemu: &Qemu, complaints: &Path) -> io::Result<(Chi
     let ends = Ends {
         monitor: ends[0],
         network: ends[1],
-        ports: ends[2..].to_vec(),
+        console: ends[2],
+        ports: ends[3..].to_vec(),
     };
     let has = Has {
         virtio_sound: has_device(&qemu.program, "virtio-sound-pci")?,
@@ -404,8 +521,8 @@ fn identifier(file: &Path) -> io::Result<String> {
     Ok(id.trim().to_owned())
 }
 
-/// Why QEMU ended by itself: the last that it complained of.
-fn why(complaints: &Path, status: Option<ExitStatus>) -> String {
+/// Why QEMU or passt ended by itself: the last that it complained of.
+fn why(program: &str, complaints: &Path, status: Option<ExitStatus>) -> String {
     let said = (|| {
         let mut file = File::open(complaints)?;
         let length = file.metadata()?.len();
@@ -419,11 +536,11 @@ fn why(complaints: &Path, status: Option<ExitStatus>) -> String {
     if let Some(last) = last {
         let last = last.trim();
         let last = last.split_once(": ").map_or(last, |(_, rest)| rest);
-        return format!("QEMU ended: {last}");
+        return format!("{program} ended: {last}");
     }
     match status.and_then(|status| status.signal()) {
-        Some(signal) => format!("QEMU ended by signal {signal}"),
-        None => "QEMU ended without a word".to_owned(),
+        Some(signal) => format!("{program} ended by signal {signal}"),
+        None => format!("{program} ended without a word"),
     }
 }
 

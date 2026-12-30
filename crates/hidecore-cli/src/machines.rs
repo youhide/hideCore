@@ -85,22 +85,21 @@ pub enum MachineCommand {
     /// The machines there are.
     #[command(visible_alias = "ls")]
     List,
-    Start {
-        name: String,
-    },
+    /// Starts a machine.
+    Start { name: String },
     /// Opens the window with the screen of a machine that has one, such as hideOS. Closing it
     /// leaves the machine on.
-    #[cfg(target_os = "macos")]
-    Show {
-        name: String,
-    },
+    // On Linux there is none until hideOS is offered there.
+    #[cfg(unix)]
+    #[command(hide = cfg!(target_os = "linux"))]
+    Show { name: String },
     /// Shuts a machine down.
     Stop {
         name: String,
         /// Of a machine with a screen: end it at once, as when the power goes. What its
         /// programs have not saved is lost.
-        #[cfg(target_os = "macos")]
-        #[arg(long)]
+        #[cfg(unix)]
+        #[arg(long, hide = cfg!(target_os = "linux"))]
         cut: bool,
     },
     /// Keeps a machine's files as they are, to go back to later. Before an upgrade, for
@@ -114,9 +113,7 @@ pub enum MachineCommand {
         stop: bool,
     },
     /// The snapshots of a machine.
-    Snapshots {
-        name: String,
-    },
+    Snapshots { name: String },
     /// Has a machine's files be as they were in a snapshot. What changed since is lost.
     Back {
         name: String,
@@ -391,7 +388,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             })?,
             None => machines::start(&mut client, &name)?,
         },
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         MachineCommand::Show { name } => {
             if computer(&mut client, &name)?.is_none() {
                 find(&mut client, &name)?;
@@ -402,10 +399,10 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
         }
         MachineCommand::Stop {
             name,
-            #[cfg(target_os = "macos")]
+            #[cfg(unix)]
             cut,
         } => {
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(unix))]
             let cut = false;
             match computer(&mut client, &name)? {
                 Some(_) if cut => computers::cut(&mut client, &name)?,

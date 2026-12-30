@@ -11,10 +11,17 @@ use hidecore_platform::ipc::BlockingStream;
 
 use crate::control::Client;
 
+/// What the computer that they run on is called.
+pub const HERE: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};
+
 /// Said where one is chosen that takes `memory`.
 pub fn takes(memory: u64) -> String {
     format!(
-        "It takes {} GB of this Mac's memory while it runs.",
+        "It takes {} GB of {HERE}'s memory while it runs.",
         memory >> 30
     )
 }
@@ -197,6 +204,9 @@ mod tests {
         leaving: false,
         stays_on: false,
         installing: None,
+        no_network: false,
+        disk_full: false,
+        no_window: false,
     };
     const LEAVING: Now = Now {
         leaving: true,

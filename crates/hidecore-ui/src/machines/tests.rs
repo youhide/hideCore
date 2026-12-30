@@ -263,6 +263,9 @@ const ON: Now = Now {
     leaving: false,
     stays_on: false,
     installing: None,
+    no_network: false,
+    disk_full: false,
+    no_window: false,
 };
 
 #[gpui::test]

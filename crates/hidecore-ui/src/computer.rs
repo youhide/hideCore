@@ -211,15 +211,17 @@ pub fn render_choices<T: Chooses>(choices: &Choices, host: &Host, cx: &mut Conte
     group("What it has", colors)
         .child(row(
             "Processors",
-            "How many of this Mac's it may use.".to_owned(),
+            format!("How many of {}'s it may use.", computers::HERE),
             cpus,
         ))
         .child(row("Memory", computers::takes(choices.memory), held))
         .child(row(
             "Sharper, and slower",
-            "It draws every pixel of the Mac's screen. Without a graphics card of its own, \
-             that takes it longer."
-                .to_owned(),
+            format!(
+                "It draws every pixel of {}'s screen. Without a graphics card of its own, that \
+                 takes it longer.",
+                computers::HERE
+            ),
             sharper,
         ))
 }
@@ -337,12 +339,23 @@ impl ComputerPane {
                 "Its desktop is in a window of its own. Closing that window leaves it on, with \
                  all that is open in it.",
             ))
+            // Its menu says so on a Mac.
+            .children(cfg!(target_os = "linux").then(|| {
+                let text = "Ctrl, Alt and Enter fill the screen with it, and leave it again.";
+                div().text_xs().text_color(colors.muted).child(text)
+            }))
             .children(open)
     }
 
     /// At the foot, where it moves nothing from under the pointer.
     fn render_news(&self, computer: &Computer, cx: &mut Context<Self>) -> Option<AnyElement> {
         let colors = Colors::get(cx);
+        let trouble = computer.now.and_then(|now| now.trouble());
+        if let Some(trouble) = trouble {
+            let text = trouble.text().to_owned();
+            let news = strip("trouble", text, Tone::Failed, Vec::new(), colors);
+            return Some(news.into_any_element());
+        }
         let restless = computer.now.is_some_and(|now| now.stays_on);
         if restless {
             let screen = button("look", "Open Its Screen", colors)

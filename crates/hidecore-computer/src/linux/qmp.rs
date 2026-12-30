@@ -1,11 +1,14 @@
 //! QEMU's own way to be told what to do: a line of JSON for each thing, both ways.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, IoSlice, Write};
+use std::mem::MaybeUninit;
+use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -64,6 +67,16 @@ impl Qmp {
 
     /// Has QEMU do something, and waits for what it says to that.
     pub fn ask(&self, what: &str, with: Value) -> io::Result<Value> {
+        self.ask_with(what, with, None)
+    }
+
+    /// Gives QEMU a socket, to be named in what it is asked next.
+    pub fn give(&self, socket: &UnixStream, name: &str) -> io::Result<()> {
+        self.ask_with("getfd", json!({ "fdname": name }), Some(socket))?;
+        Ok(())
+    }
+
+    fn ask_with(&self, what: &str, with: Value, socket: Option<&UnixStream>) -> io::Result<Value> {
         let mut asks = self.asks.lock().expect("never poisoned");
         let mut asked = json!({ "execute": what });
         if !with.is_null() {
@@ -71,7 +84,18 @@ impl Qmp {
         }
         let mut line = serde_json::to_vec(&asked)?;
         line.push(b'\n');
-        asks.stream.write_all(&line)?;
+        let mut line = &line[..];
+        if let Some(socket) = socket {
+            // It comes with the first byte.
+            let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+            let mut beside = SendAncillaryBuffer::new(&mut space);
+            let sockets = [socket.as_fd()];
+            beside.push(SendAncillaryMessage::ScmRights(&sockets));
+            let first = [IoSlice::new(line)];
+            let sent = sendmsg(&asks.stream, &first, &mut beside, SendFlags::NOSIGNAL)?;
+            line = &line[sent..];
+        }
+        asks.stream.write_all(line)?;
         // It answers in the order it is asked in.
         match asks.answers.recv_timeout(PATIENCE) {
             Ok(Ok(value)) => Ok(value),

@@ -19,8 +19,8 @@ use rustix::io::{FdFlags, fcntl_setfd};
 const NAMES: &str = "169.254.1.53";
 
 /// Has passt carry what comes from `end` to this computer's network. It ends when the other end
-/// is closed.
-pub fn start(end: OwnedFd, log: &Path) -> io::Result<()> {
+/// is closed. Whenever it ends, `gone` is called.
+pub fn start(end: OwnedFd, log: &Path, gone: impl FnOnce() + Send + 'static) -> io::Result<()> {
     fcntl_setfd(&end, FdFlags::empty())?;
     let mut command = Command::new(program());
     command
@@ -32,7 +32,10 @@ pub fn start(end: OwnedFd, log: &Path) -> io::Result<()> {
     let mut child = command
         .spawn()
         .map_err(|error| io::Error::other(format!("its network cannot start: passt: {error}")))?;
-    std::thread::spawn(move || child.wait());
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        gone();
+    });
     Ok(())
 }
 
@@ -78,7 +81,7 @@ mod tests {
 
     const OURS: [u8; 6] = [0x52, 0x54, 0, 1, 2, 3];
     /// What the system inside asks from: any address that nobody has.
-    const FROM: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
+    const FROM: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 15);
     const EVERYBODY: [u8; 6] = [0xff; 6];
     const SYN: u8 = 2;
     const RST: u8 = 4;
@@ -92,8 +95,8 @@ mod tests {
 
     impl Inside {
         fn send(&mut self, to: [u8; 6], kind: u16, data: &[u8]) {
-            let mut frame = [&to[..], &OURS, &kind.to_be_bytes(), data].concat();
-            frame.resize(frame.len().max(60), 0);
+            // Not filled up to 60 bytes: QEMU's card does not, and older passts drop those.
+            let frame = [&to[..], &OURS, &kind.to_be_bytes(), data].concat();
             let length = u32::try_from(frame.len()).unwrap().to_be_bytes();
             self.stream.write_all(&length).unwrap();
             self.stream.write_all(&frame).unwrap();
@@ -194,7 +197,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let (ours, theirs) = UnixStream::pair().unwrap();
         ours.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        start(theirs.into(), &home.path().join("log")).unwrap();
+        start(theirs.into(), &home.path().join("log"), || {}).unwrap();
         let mut inside = Inside {
             stream: ours,
             port: 40_000,

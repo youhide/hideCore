@@ -38,6 +38,9 @@ pub struct NewMachine {
     release: &'static str,
     /// Whether it is to be a whole computer, with hideOS, and not one of [`DISTROS`].
     whole: bool,
+    /// Whether there can be one here, once that is known, and else why not. `None` for good
+    /// where hideOS is not there for computers like this.
+    can_whole: Option<Result<(), String>>,
     /// What that gets.
     has: computer::Choices,
     host: Host,
@@ -86,11 +89,22 @@ impl Form for NewMachine {
         let free = machines::free_name(distro.id, snapshot);
         let name = cx.new(|cx| TextField::new(&free, "Name of the machine", window, cx));
         let events = cx.subscribe_in(&name, window, Self::on_name);
+        // It asks QEMU, on Linux.
+        let can_whole = cx.background_spawn(async { computer::can_make() });
+        cx.spawn(async move |this, cx| {
+            let can = can_whole.await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.can_whole = can;
+                cx.notify();
+            });
+        })
+        .detach();
         Self {
             store,
             distro,
             release: distro.releases[0],
             whole: false,
+            can_whole: None,
             has: computers::choices(host.cpus),
             host,
             name,
@@ -156,12 +170,26 @@ impl NewMachine {
             // Enter does what the button does, where there is one. Leaving the field
             // confirms too, and does nothing.
             TextFieldEvent::Confirmed if name.read(cx).has_keyboard(window) => {
-                if self.allowed == Allowed::Yes {
+                if self.may_make() {
                     self.make(cx);
                 }
             }
             TextFieldEvent::Confirmed => {}
             TextFieldEvent::Cancelled => cx.emit(FormEvent::Close),
+        }
+    }
+
+    /// Whether what is chosen can be made. What Linux is asked for is of no use to a whole
+    /// computer.
+    fn may_make(&self) -> bool {
+        self.whole || self.allowed == Allowed::Yes
+    }
+
+    /// What there is to say of hideOS.
+    fn about_whole(&self) -> Option<SharedString> {
+        match &self.can_whole {
+            Some(Err(why)) => Some(why.clone().into()),
+            _ => self.whole.then(|| computers::WHOLE.into()),
         }
     }
 
@@ -373,7 +401,7 @@ impl NewMachine {
         let distros: Vec<_> = DISTROS
             .iter()
             .map(|distro| (distro.id, distro.title_here()))
-            .chain(computer::feed().map(|_| (HIDEOS, "hideOS")))
+            .chain(matches!(self.can_whole, Some(Ok(()))).then_some((HIDEOS, "hideOS")))
             .collect();
         let choose = {
             let this = this.clone();
@@ -398,14 +426,14 @@ impl NewMachine {
             };
             segmented("Release", &releases, self.release, choose, colors)
         });
-        let allow = (self.allowed != Allowed::Yes).then(|| self.render_allow(cx));
+        let allow = (!self.may_make()).then(|| self.render_allow(cx));
         let form = [
             group("System", colors)
                 .child(div().flex().child(system))
                 .children(release.map(|release| div().flex().child(release)))
-                .children(self.whole.then(|| {
+                .children(self.about_whole().map(|about| {
                     let text = div().text_xs().text_color(colors.muted);
-                    text.child(computers::WHOLE)
+                    text.child(about)
                 })),
             group("Name", colors).child(self.name.clone()).child(
                 div()
@@ -419,7 +447,7 @@ impl NewMachine {
             },
         ];
         let groups = allow.into_iter().chain(form).collect();
-        let make = (self.allowed == Allowed::Yes).then(|| {
+        let make = self.may_make().then(|| {
             main_button("make", "Create Machine", colors)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.make(cx)))
         });
@@ -555,5 +583,13 @@ mod tests {
         cx.simulate_keystrokes("enter");
         assert!(problem(cx).starts_with("The name: "));
         form.read_with(cx, |form, _| assert!(form.going.is_none()));
+
+        // hideOS needs none of what Linux is asked for.
+        form.update(cx, |form, cx| {
+            (form.allowed, form.problem) = (Allowed::No, None);
+            form.choose_system(HIDEOS, cx);
+        });
+        cx.simulate_keystrokes("enter");
+        assert!(problem(cx).starts_with("The name: "));
     }
 }

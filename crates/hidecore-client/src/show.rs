@@ -594,6 +594,7 @@ pub fn computer_state(computer: &Computer) -> (&'static str, Mood) {
     match computer.now {
         None if computer.error.is_some() => ("Failed", Mood::Bad),
         None => ("Off", Mood::Quiet),
+        Some(now) if now.disk_full => ("Disk full", Mood::Bad),
         Some(now) if now.installing.is_some() => ("Installing", Mood::Going),
         Some(now) if !now.on => ("Starting", Mood::Going),
         Some(now) if now.leaving => ("Turning off", Mood::Going),
@@ -1468,6 +1469,11 @@ mod tests {
             ..on
         };
         assert_eq!(state(Some(stays_on), None), "Still on");
+        let stands = computer::Now {
+            disk_full: true,
+            ..stays_on
+        };
+        assert_eq!(state(Some(stands), None), "Disk full");
         assert_eq!(names("arch linux", Name, false), ["dev-2"]);
         assert_eq!(names("5432", Name, false), ["dev-2"]);
         assert_eq!(system(&all[2]), "Arch Linux");
