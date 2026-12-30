@@ -5,7 +5,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::desktop::NoWindows;
 use crate::guest::Protocol;
 use crate::kubernetes::Kubernetes;
 use crate::machine::Machine;
@@ -106,9 +105,6 @@ pub struct Status {
     /// Why the engine does not run though nobody stopped it, until it runs again.
     #[serde(default)]
     pub fell: Option<Fell>,
-    /// Why Linux programs cannot open windows here, on Linux (ADR 0040).
-    #[serde(default)]
-    pub no_windows: Option<NoWindows>,
     /// What the VM costs this computer. Only in the answer to `status`: it
     /// changes all the time, and `watch` tells what changes now and then.
     #[serde(default)]

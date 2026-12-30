@@ -34,16 +34,15 @@ use crate::door::{Listener, Stream};
 use crate::kubernetes::{self, Kubernetes};
 use crate::machine::{self, All, DOWN_WITH_THE_VM, Given, Machines};
 use crate::reaper::{Service, reaper, supervise};
-use crate::windows::Windows;
 use crate::{
     binfmt, costs, environment, events, hold, init, limits, network, ports, replaced, trust, usb,
-    windows,
 };
 
 /// How long a connection to the cluster's API waits for one that is starting.
 const API_PATIENCE: Duration = Duration::from_secs(60);
 
 /// What the agent keeps between requests.
+#[derive(Default)]
 struct Agent {
     /// Programs it keeps running, stopped in reverse order at power off.
     services: Mutex<Vec<Service>>,
@@ -52,26 +51,11 @@ struct Agent {
     machines: Arc<Machines>,
     volumes: Arc<Volumes>,
     kubernetes: Arc<Kubernetes>,
-    windows: Arc<Windows>,
 }
 
 pub fn main() -> ExitCode {
     limits::of_the_agent();
-    let windows = match Windows::new() {
-        Ok(windows) => Arc::new(windows),
-        Err(error) => {
-            log!("windows of Linux programs: {error}");
-            return halt();
-        }
-    };
-    let agent = Arc::new(Agent {
-        services: Mutex::default(),
-        held: Mutex::default(),
-        machines: Arc::default(),
-        volumes: Arc::default(),
-        kubernetes: Arc::default(),
-        windows,
-    });
+    let agent = Arc::new(Agent::default());
     if getpid().is_init() {
         start_system(&agent);
     }
@@ -112,11 +96,6 @@ fn start_system(agent: &Agent) {
     };
     log!("system ready");
     let _ = reaper();
-    if !init::boxed()
-        && let Err(error) = agent.windows.prepare()
-    {
-        log!("windows of Linux programs: {error}");
-    }
     let mut services = agent.services.lock().expect("never poisoned");
     services.extend(network::start());
     if let Err(error) = environment::prepare() {
@@ -207,10 +186,6 @@ async fn serve(agent: Arc<Agent>) -> std::io::Result<()> {
             }
         }
     });
-    tokio::spawn(follow_machines(
-        agent.machines.watch(),
-        agent.windows.clone(),
-    ));
     tokio::spawn(start_again(agent.volumes.clone()));
     let for_streams = agent.clone();
     tokio::spawn(async move {
@@ -284,7 +259,7 @@ async fn refused(what: &str, error: &std::io::Error) {
 /// One stream: its target, then bytes both ways until either side closes.
 async fn forward(mut stream: Stream, agent: &Agent) -> std::io::Result<()> {
     let (machines, kubernetes) = (agent.machines.clone(), agent.kubernetes.clone());
-    let (volumes_kept, windows) = (agent.volumes.clone(), agent.windows.clone());
+    let volumes_kept = agent.volumes.clone();
     let mut decoder = FrameDecoder::new();
     let mut buffer = vec![0; 4096];
     let target = loop {
@@ -462,25 +437,6 @@ async fn forward(mut stream: Stream, agent: &Agent) -> std::io::Result<()> {
             AsyncWriteExt::flush(&mut stream).await?;
             if let Ok(service) = found {
                 hidecore_stream::relay(service, early_first(early, stream)).await?;
-            }
-        }
-        StreamTarget::Desktop => {
-            let shown = tokio::task::spawn_blocking(move || windows.show())
-                .await
-                .map_err(std::io::Error::other)?;
-            let answer = match &shown {
-                Ok(_) => AgentMessage::Done,
-                Err(error) => AgentMessage::Error {
-                    message: error.to_string(),
-                },
-            };
-            let frame = encode(&answer).map_err(std::io::Error::other)?;
-            AsyncWriteExt::write_all(&mut stream, &frame).await?;
-            AsyncWriteExt::flush(&mut stream).await?;
-            if let Ok((_shown, windows)) = shown {
-                windows.set_nonblocking(true)?;
-                let windows = tokio::net::UnixStream::from_std(windows)?;
-                hidecore_stream::relay(windows, early_first(early, stream)).await?;
             }
         }
         StreamTarget::UsbSerial { speed, name } => {
@@ -899,8 +855,7 @@ async fn connection(
             }
             if message == HostMessage::Subscribe {
                 let cluster = agent.kubernetes.watch();
-                let (machines, windows) = (agent.machines.watch(), agent.windows.watch());
-                return feed(stream, running, machines, cluster, windows).await;
+                return feed(stream, running, agent.machines.watch(), cluster).await;
             }
             let power_off = message == HostMessage::PowerOff;
             let reply = if let Some(answer) = of_kubernetes(&message, &agent).await {
@@ -960,15 +915,10 @@ async fn feed(
     mut running: watch::Receiver<ports::Running>,
     mut machines: watch::Receiver<All>,
     mut cluster: watch::Receiver<Cluster>,
-    mut windows: watch::Receiver<windows::Now>,
 ) -> std::io::Result<()> {
     loop {
         let current = running.borrow_and_update().clone();
-        let mut all = machines.borrow_and_update().clone();
-        let shown = windows.borrow_and_update().clone();
-        for machine in &mut all.machines {
-            machine.windows = shown.machines.get(&machine.name).copied().unwrap_or(0);
-        }
+        let all = machines.borrow_and_update().clone();
         let kubernetes = Cluster {
             pods: current.pods,
             ..cluster.borrow_and_update().clone()
@@ -985,7 +935,6 @@ async fn feed(
             machines: all.machines,
             trouble: all.trouble,
             kubernetes,
-            windows: shown.windows,
         };
         let frame = encode(&message).map_err(std::io::Error::other)?;
         AsyncWriteExt::write_all(&mut stream, &frame).await?;
@@ -993,22 +942,9 @@ async fn feed(
             changed = running.changed() => changed,
             changed = machines.changed() => changed,
             changed = cluster.changed() => changed,
-            changed = windows.changed() => changed,
         };
         if changed.is_err() {
             return Ok(());
-        }
-    }
-}
-
-/// Has the sockets for windows go by the machines that may open some.
-async fn follow_machines(mut machines: watch::Receiver<All>, windows: Arc<Windows>) {
-    loop {
-        let all = machines.borrow_and_update().machines.clone();
-        let may = all.into_iter().filter(|machine| machine.choices.windows);
-        windows.of_machines(may.map(|machine| machine.name));
-        if machines.changed().await.is_err() {
-            return;
         }
     }
 }
@@ -1179,10 +1115,6 @@ fn handle(
             AgentMessage::Missing {
                 paths: paths.filter(|path| engine.is_missing(path)).collect(),
             }
-        }
-        HostMessage::SetWindows { on } => {
-            agent.windows.set(on)?;
-            AgentMessage::Done
         }
         HostMessage::KubernetesCredentials => AgentMessage::Kubernetes {
             credentials: agent.kubernetes.credentials()?,

@@ -101,23 +101,6 @@ On a Mac, off until the user turns the section on, and then none is given until 
 - **What Linux sends is not believed:** the daemon speaks with the port alone, holds 64 KB at most each way, and hangs up on what
   no serial adapter is ever sent. No other device of the Mac's can be asked for this way.
 
-## Windows of Linux programs
-
-On a Mac, off until the user turns them on, and a container has them only when it is given the way
-([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)).
-
-- **A program can open windows. Only while one of its own is in front** does it get keys, and can it read copied text or
-  copy some itself. It sees neither the screen nor other programs' windows. A machine has a switch
-  of its own for this, and it is off in one that was made without folders.
-- **A window can look like anything,** also like one of the Mac's. That of a machine's program ends its title with the
-  machine's name, and the Dock has all of them under Linux Programs. Nothing says which container a window is of.
-- **X11 programs that share a server can read each other's keys,** see each other's windows, type into them, and have one
-  clipboard. Each machine has a server of its own. Containers that are
-  given `/run/hidecore/x11` share one. In `/run/hidecore/windows` there is no way to it.
-- **What draws them on the Mac** is a program apart, which takes pictures, sizes and text from Linux and nothing else. In the
-  VM the compositor and the X servers run each as a user that nobody else is, with no folder of the user's, no device, no
-  network, and a limit to their memory.
-
 ## On Linux
 
 There is no VM on Linux: Docker runs in a box of the user's own namespaces, without root

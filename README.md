@@ -128,7 +128,7 @@ No account, no cloud, no telemetry.
 - **A shell in one click.** The app opens a shell in any container or machine, in
   your terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-Planned: containers reachable by IP, and builds on your other computers. The [roadmap](docs/ROADMAP.md) has the order.
+Planned: containers reachable by IP. The [roadmap](docs/ROADMAP.md) has the order.
 
 ## Platforms
 

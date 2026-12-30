@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use hidecore_client::control::Client;
 use hidecore_core::cgroups;
 use hidecore_core::data;
-use hidecore_core::desktop::NoWindows;
 use hidecore_core::kubernetes::State;
 use hidecore_core::kvm;
 use hidecore_core::model::{EngineState, EnvironmentKind, Https};
@@ -293,12 +292,6 @@ fn status(paths: &Paths, home: &Path, memory: bool) -> io::Result<()> {
     }
     if let Some(trouble) = &status.machines_trouble {
         println!("{}", hidecore_client::machines::missing(trouble));
-    }
-    // Without a desktop there is nothing that the user could do.
-    if let Some(why) = &status.no_windows
-        && *why != NoWindows::NoDesktop
-    {
-        println!("{why}");
     }
     let kubernetes = &status.kubernetes;
     if kubernetes.wanted || kubernetes.cluster.state != State::Off {

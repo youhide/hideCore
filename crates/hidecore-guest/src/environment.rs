@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use hidecore_core::desktop::{For, PLACE, X11_PLACE};
 use hidecore_guest::places::Engine;
 use hidecore_guest::volumes;
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -31,8 +30,7 @@ use rustix::process::{chroot, getpid, pivot_root};
 use rustix::thread::UnshareFlags;
 
 use crate::init::{
-    self, AGENT, BASE, DATA, HOLD, NETWORK, TRUST, WINDOWS, X11, delegate_controllers, mount_fs,
-    shared,
+    self, AGENT, BASE, DATA, HOLD, NETWORK, TRUST, delegate_controllers, mount_fs, shared,
 };
 use crate::reaper::{reaper, supervise};
 use crate::trust;
@@ -310,13 +308,6 @@ fn launch_inner(name: &str) -> io::Result<ExitCode> {
         mount_bind(folder, inside(folder))?;
         mount_remount_readonly(&inside(folder))?;
     }
-    for (sockets, place) in [(WINDOWS, PLACE), (X11, X11_PLACE)] {
-        if Path::new(sockets).is_dir()
-            && let Err(error) = give_windows(sockets, &inside(place))
-        {
-            log!("environment {name}: windows of Linux programs: {error}");
-        }
-    }
     fs::write(inside("/etc/hostname"), format!("{name}\n"))?;
     fs::write(
         inside("/etc/hosts"),
@@ -409,16 +400,6 @@ pub fn remove_cgroup(dir: &Path) -> io::Result<()> {
     }
     fs::remove_dir(dir)
         .map_err(|error| io::Error::other(format!("removing {}: {error}", dir.display())))
-}
-
-/// Has the containers' folder of those with the desktop's `sockets` at `target`. A container is
-/// given it only when the user says so.
-fn give_windows(sockets: &str, target: &Path) -> io::Result<()> {
-    let folder = For::Containers.folder(Path::new(sockets));
-    fs::create_dir_all(&folder)?;
-    fs::create_dir_all(target)?;
-    mount_bind(&folder, target)?;
-    mount_remount_readonly(target)
 }
 
 /// Makes a bind mount read-only: it takes a second call, after the bind. The limits it has

@@ -40,11 +40,6 @@ pub enum MachineCommand {
         /// The ports it listens on are not on this computer's localhost.
         #[arg(long)]
         no_ports: bool,
-        /// Its programs cannot open windows on this computer's desktop. The same with
-        /// --no-share.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        #[arg(long)]
-        no_windows: bool,
         /// It starts with hideCore, and does not go to sleep when nobody uses it:
         /// for what works without a port, as cron does.
         #[arg(long)]
@@ -60,11 +55,9 @@ pub enum MachineCommand {
         what: What,
         /// keep-running: on, off (it sleeps when nobody uses it) or default (as
         /// config.toml says). commands: on or off, whether its programs may
-        /// run commands on this computer, as you. ports: on or off. windows: on or off, whether
-        /// its programs can open windows on this computer's desktop, on Linux, and on a Mac once
-        /// Settings has them on. virtual-machines: on or off, whether it gets /dev/kvm; for when
-        /// it starts next. shares: default, none, or its own folders, each PATH or PATH:ro; for
-        /// when it starts next. devices: none, or the serial ports that it gets while they are
+        /// run commands on this computer, as you. ports: on or off. virtual-machines: on or
+        /// off, whether it gets /dev/kvm; for when it starts next. shares: default, none, or
+        /// its own folders, each PATH or PATH:ro; for when it starts next. devices: none, or the serial ports that it gets while they are
         /// plugged in, as `hidecore device list` calls them; one that this computer still has
         /// goes to Linux.
         #[arg(required = true)]
@@ -147,8 +140,6 @@ pub enum MachineCommand {
 pub enum What {
     KeepRunning,
     Ports,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    Windows,
     Shares,
     #[value(alias = "mac-commands")]
     Commands,
@@ -170,10 +161,6 @@ fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> i
         (What::KeepRunning, _) => return Err(io::Error::other("on, off or default?")),
         (What::Ports, _) => {
             choices.ports = on.ok_or_else(|| io::Error::other("on or off?"))?;
-        }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        (What::Windows, _) => {
-            choices.windows = on.ok_or_else(|| io::Error::other("on or off?"))?;
         }
         (What::VirtualMachines, _) => {
             choices.virtual_machines = on.ok_or_else(|| io::Error::other("on or off?"))?;
@@ -210,13 +197,9 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             share,
             no_share,
             no_ports,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            no_windows,
             keep_running,
             virtual_machines,
         } => {
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-            let no_windows = false;
             let shares = share
                 .iter()
                 .map(|share| machines::share(share, home))
@@ -226,8 +209,6 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 shares: own.then_some(shares),
                 ports: !no_ports,
                 keep_running: keep_running.then_some(true),
-                // One without folders is to be apart from this computer.
-                windows: !no_windows && !no_share,
                 virtual_machines,
                 devices: Vec::new(),
             };
@@ -677,8 +658,6 @@ mod tests {
         assert!(set(What::KeepRunning, &["maybe"]).is_err());
         assert!(!set(What::Ports, &["off"]).unwrap().ports);
         assert!(set(What::Ports, &["on", "off"]).is_err());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        assert!(set(What::Windows, &["on"]).unwrap().windows);
         let shares = set(What::Shares, &["~:ro"]).unwrap().shares.unwrap();
         assert!(shares.len() == 1 && shares[0].read_only);
         assert_eq!(set(What::Shares, &["none"]).unwrap().shares, Some(vec![]));

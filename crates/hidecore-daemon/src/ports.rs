@@ -139,7 +139,6 @@ async fn follow<B: Backend>(
                 machines: all,
                 trouble,
                 kubernetes,
-                windows,
             }) => {
                 if kubernetes.paused && !engine.kubernetes().borrow().cluster.paused {
                     engine.note_still_pods(running);
@@ -153,7 +152,6 @@ async fn follow<B: Backend>(
                 }
                 engine.note_machines_trouble(trouble);
                 engine.note_containers(running, Mounts { mounted, folders });
-                engine.note_windows(Some(windows));
                 // While it stops, its containers do too: the last picture
                 // before that says what comes back.
                 if let Some(web) = &listeners.web

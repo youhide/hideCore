@@ -18,8 +18,6 @@ container where `dockerd` keeps its state on the data disk.
 | `build-kernel.sh` | Downloads and verifies the kernel, configures it, checks every option survived and Docker's needs, builds it |
 | `check-docker.sh` | Checks a kernel configuration with Moby's own `check-config.sh`, pinned |
 | `build-base.sh` | Builds the agent statically and the base image: Alpine's userland, Docker's static binaries, the agent |
-| `build-x11.sh` | Builds what gives X11 programs their windows, static, from sources pinned in `crates/hidecore-licenses/known.toml`: Xwayland, xwayland-satellite and xkbcomp ([ADR 0040](../docs/adr/0040-linux-programs-have-windows-of-the-computer-s.md), 6) |
-| `x11/` | How the X server is started, and the keyboard layout it starts with. The programs' own come from the Mac |
 | `build-pasta.sh` | Builds `pasta` statically for either processor: what carries the network on Linux, where there is no VM ([ADR 0028](../docs/adr/0028-on-linux-a-box-of-namespaces-takes-the-vm-s-place.md)) |
 | `build-wsl.sh` | Makes what Windows gives WSL: the distribution, and the base system unpacked ([ADR 0033](../docs/adr/0033-on-windows-the-box-runs-in-a-wsl-distribution.md)) |
 | `boot-test.sh` | Boots the kernel and base image in QEMU with a new data disk and a machines' disk that is to grow, and waits for the Docker engine to answer |

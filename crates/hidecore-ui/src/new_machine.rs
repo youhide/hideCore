@@ -77,7 +77,7 @@ impl Form for NewMachine {
             release: distro.releases[0],
             name,
             named: false,
-            editor: cx.new(|_| ChoicesEditor::new(Choices::of_a_new_one(), config)),
+            editor: cx.new(|_| ChoicesEditor::new(Choices::default(), config)),
             going: None,
             allowed: if daemon::machines_are_allowed() {
                 Allowed::Yes

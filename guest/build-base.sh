@@ -50,25 +50,6 @@ cp -r "/usr/share/apk/keys/$alpine_arch/." "$root/etc/apk/keys/"
 while read -r applet; do
   [ -e "$root/$applet" ] || [ -L "$root/$applet" ] || ln -s /bin/busybox "$root/$applet"
 done < "$root/etc/busybox-paths.d/busybox"
-# The compositor, for the windows of Linux programs on a Mac (ADR 0040). It has Alpine's
-# libxkbcommon inside: nothing of that package is in the image.
-xkb=/build/xkb-$arch
-rm -rf "$xkb"
-mkdir -p "$xkb"
-apk.static --quiet --root "$xkb" --arch "$alpine_arch" --initdb --no-cache --no-scripts \
-  --keys-dir "/usr/share/apk/keys/$alpine_arch" \
-  --repository "$mirror/main" --repository "$mirror/community" \
-  add libxkbcommon-static
-(cd /src && cargo rustc --locked --release -p hidecore-compositor --bin hidecore-compositor \
-  --target $target -- -L "native=$xkb/usr/lib")
-# What X11 programs need besides (ADR 0040, 6).
-"$here/build-x11.sh" "$arch" "/build/x11-$arch-out"
-x11=$root/usr/libexec/x11
-mkdir -p "$x11"
-for program in Xwayland xkbcomp xwayland-satellite; do
-  install -m 755 "/build/x11-$arch-out/$program" "$x11/"
-done
-cp -r "$here/x11/bin" "$here/x11/xkb" "$x11/"
 # Record exactly what went in.
 awk -F: '/^P:/ {p=$2} /^V:/ {print p "-" $2}' "$root/lib/apk/db/installed" | sort > "$out/base.packages"
 
@@ -85,8 +66,6 @@ echo "docker-$DOCKER (static)" >> "$out/base.packages"
 # The agent is the init.
 install -m 755 "$CARGO_TARGET_DIR/$target/release/hidecore-guest" "$root/sbin/hidecore-guest"
 ln -sf hidecore-guest "$root/sbin/init"
-install -m 755 "$CARGO_TARGET_DIR/$target/release/hidecore-compositor" \
-  "$root/usr/bin/hidecore-compositor"
 # The same binary is dockerd's runtime (ADR 0017).
 ln -s ../../../sbin/hidecore-guest "$root/usr/local/bin/hidecore-runtime"
 # Mount points the agent needs on a read-only root.
@@ -118,7 +97,7 @@ rm -rf "$out/sources"
 (cd /src && "$CARGO_TARGET_DIR/release/hidecore-licenses" --cache /build/licenses \
   --sources "$out/sources" guest "$root" --kernel guest/kernel \
   --kernel-script guest/build-kernel.sh --alpine "$ALPINE" --docker "$DOCKER" \
-  --x11 "/build/x11-$arch/src" --target "$target" --out "$out")
+  --target "$target" --out "$out")
 
 rm -f "$out/base.img"
 mkfs.erofs --quiet -zlz4hc -T0 --all-root "$out/base.img" "$root"

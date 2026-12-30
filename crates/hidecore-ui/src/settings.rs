@@ -14,7 +14,6 @@ use gpui::{
 use hidecore_client::config::{self, Change};
 use hidecore_client::{shell, show};
 use hidecore_core::config::{Appearance, ByteSize, Config, FreezePolicy};
-use hidecore_core::desktop::NoWindows;
 use hidecore_core::machine::Share;
 use hidecore_core::model::{Certificates, Https};
 use hidecore_core::paths::Paths;
@@ -115,7 +114,6 @@ pub struct Settings {
     https: Option<Https>,
     /// Those of this computer that the engine trusts, as it last said.
     certificates: Option<Certificates>,
-    no_windows: Option<NoWindows>,
     /// The controllers that the engine has to do without, as it last said.
     lacking: Vec<String>,
     host: Host,
@@ -161,9 +159,6 @@ enum Over {
 /// Whether the engine runs in a VM of hideCore's own.
 const OWN_VM: bool = cfg!(target_os = "macos");
 
-/// Whether Linux programs can have windows on this system (ADR 0040).
-pub const WINDOWS: bool = cfg!(any(target_os = "linux", target_os = "macos"));
-
 pub const SEARCH_HINT: &str = "Search settings";
 
 pub enum SettingsEvent {
@@ -191,7 +186,6 @@ impl Settings {
             menu_bar: None,
             https: None,
             certificates: None,
-            no_windows: None,
             lacking: Vec::new(),
             host: hidecore_platform::detect(),
             terminals: Vec::new(),
@@ -333,28 +327,17 @@ impl Settings {
     pub fn read(&mut self, cx: &mut Context<Self>) {
         let look = |paths: &Paths| {
             let status = daemon::status();
-            let of_engine =
-                status.map(|status| (status.certificates, status.lacking, status.no_windows));
-            let (certificates, lacking, no_windows) = of_engine.unwrap_or_default();
+            let of_engine = status.map(|status| (status.certificates, status.lacking));
+            let (certificates, lacking) = of_engine.unwrap_or_default();
             (
                 (config::read(paths), config::check(paths).is_ok()),
-                (shell::terminals(), certificates, lacking, no_windows),
+                (shell::terminals(), certificates, lacking),
             )
         };
         self.work(cx, look, |this, ((result, right), looked), cx| {
-            let known = (
-                &this.terminals,
-                &this.certificates,
-                &this.lacking,
-                &this.no_windows,
-            );
-            if known != (&looked.0, &looked.1, &looked.2, &looked.3) {
-                (
-                    this.terminals,
-                    this.certificates,
-                    this.lacking,
-                    this.no_windows,
-                ) = looked;
+            let known = (&this.terminals, &this.certificates, &this.lacking);
+            if known != (&looked.0, &looked.1, &looked.2) {
+                (this.terminals, this.certificates, this.lacking) = looked;
                 cx.notify();
             }
             this.show(result, cx);
@@ -824,56 +807,6 @@ impl Settings {
             )
         });
         row.into_iter().chain(names).collect()
-    }
-
-    /// ADR 0040. On Windows there is no way for them yet.
-    fn windows(&self, config: &Config, cx: &mut Context<Self>) -> Vec<Div> {
-        const TITLE: &str = "Linux programs open windows here";
-        const LIMITS: &str = "Also without limits";
-        const TEXT: &str = if cfg!(target_os = "macos") {
-            "Among your Mac's own. Those in machines, which have a switch each, and in containers \
-             that are given /run/hidecore/windows. They can read the text you copied while one of \
-             their windows is in front. While one is open, hideCore does not go to sleep."
-        } else {
-            "Those in machines, which have a switch each, and in containers that are given \
-             /run/hidecore/windows."
-        };
-        if !WINDOWS {
-            return Vec::new();
-        }
-        let colors = Colors::get(cx);
-        let (on, all) = (config.desktop.windows, config.desktop.without_limits);
-        let control = toggle("windows", TITLE, on, colors).on_click(cx.listener(
-            move |this, _: &ClickEvent, _, cx| {
-                this.change(turn_windows(!on), cx);
-            },
-        ));
-        let row = self.row(TITLE, TEXT, None, control, cx);
-        let why = self.no_windows.as_ref().filter(|_| on && row.is_some());
-        let why = why.map(|why| {
-            line().child(
-                div()
-                    .min_w_0()
-                    .text_xs()
-                    .text_color(colors.muted)
-                    .child(why.to_string()),
-            )
-        });
-        // Only where it makes a difference, or was chosen. On a Mac it means nothing.
-        let limits =
-            (all && cfg!(target_os = "linux")) || self.no_windows == Some(NoWindows::NoLimits);
-        let limits = (on && limits).then(|| {
-            let control = toggle("windows-limits", LIMITS, all, colors).on_click(cx.listener(
-                move |this, _: &ClickEvent, _, cx| {
-                    this.change(Change::DesktopWithoutLimits((!all).then_some(true)), cx);
-                },
-            ));
-            let text = "For a desktop that cannot keep a program to its windows. There a program in \
-                        a machine or container that has windows may also see your screen, and \
-                        type as you.";
-            self.row(LIMITS, text, None, control, cx)
-        });
-        row.into_iter().chain(why).chain(limits.flatten()).collect()
     }
 
     fn theme_row(&self, config: &Config, cx: &mut Context<Self>) -> Option<Div> {
@@ -1491,12 +1424,6 @@ impl Settings {
     }
 }
 
-/// Nothing in the file where it is as it would be anyway: on for Linux, and off for a Mac.
-fn turn_windows(on: bool) -> Change {
-    let usual = Config::default().desktop.windows;
-    Change::DesktopWindows((on != usual).then_some(on))
-}
-
 /// While the file makes no sense, what it said `before` holds. An app that opened with such a
 /// file has the item too, which says why nothing starts.
 fn has_an_item(config: &Result<Config, String>, before: Option<bool>) -> bool {
@@ -1624,11 +1551,6 @@ impl Render for Settings {
                         self.hybrid(&config, window, cx),
                     ),
                     (Part::Machines, "Linux machines", self.machines(&config, cx)),
-                    (
-                        Part::Machines,
-                        "Windows of Linux programs",
-                        self.windows(&config, cx),
-                    ),
                     (Part::Kubernetes, "Kubernetes", self.kubernetes_rows(cx)),
                     (Part::Computers, "Other computers", self.computers(cx)),
                     (
@@ -1753,17 +1675,6 @@ mod tests {
         titles.sort_unstable();
         titles.dedup();
         assert_eq!(titles.len(), Part::ALL.len());
-    }
-
-    #[test]
-    fn windows_are_in_the_file_only_where_the_user_chose() {
-        let linux = cfg!(target_os = "linux");
-        let written = |on| match turn_windows(on) {
-            Change::DesktopWindows(written) => written,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(written(true), (!linux).then_some(true));
-        assert_eq!(written(false), linux.then_some(false));
     }
 
     #[test]

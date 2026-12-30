@@ -25,7 +25,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hidecore_core::config::Config;
-use hidecore_core::desktop::NoWindows;
 use hidecore_core::disk::{Compacted, DiskUse};
 use hidecore_core::kubernetes::{Contents, Kubernetes, Room};
 use hidecore_core::machine::{Choices, Machine, NewMachine, Progress as MachineProgress};
@@ -219,8 +218,6 @@ pub struct Snapshot {
     pub https: Option<Https>,
     /// The ports of containers that nothing answers on here.
     pub lost_ports: Vec<LostPort>,
-    /// Why Linux programs cannot open windows here, if they cannot.
-    pub no_windows: Option<NoWindows>,
     /// Why the engine does not run though nobody stopped it.
     pub fell: Option<Fell>,
     /// The containers that ended by themselves, the newest last: [`falls::MOST`] of them.
@@ -1111,7 +1108,6 @@ impl Shared {
                         let changed = snapshot.domains != status.domains
                             || snapshot.https != status.https
                             || snapshot.lost_ports != status.lost_ports
-                            || snapshot.no_windows != status.no_windows
                             || snapshot.fell != status.fell
                             || snapshot.machines_trouble != status.machines_trouble
                             || snapshot.room != status.room
@@ -1125,7 +1121,6 @@ impl Shared {
                         snapshot.domains = status.domains;
                         snapshot.https = status.https;
                         snapshot.lost_ports = status.lost_ports;
-                        snapshot.no_windows = status.no_windows;
                         snapshot.fell = status.fell;
                         snapshot.machines_trouble = status.machines_trouble;
                         snapshot.room = status.room;

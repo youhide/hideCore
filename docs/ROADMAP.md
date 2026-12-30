@@ -394,11 +394,6 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       questions were tried on a Mac too. Windows has a way of its own, tried on a
       Windows computer against a server on the same one. Missing: a real network, sleep, and a jump
       host there.*
-- [ ] Windows of graphical Linux programs, shown on the host
-      ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)). *On Linux, and on a Mac by a
-      switch in Settings, off until asked for: tried on an Intel Mac with `foot`, `xterm`,
-      Mousepad, GTK 4's gallery, GNOME's text editor and Kate, with made-up keys and mouse, and by nobody's hand yet.
-      Missing: Windows, Apple silicon, sound, and 3D on a Mac.*
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full
       speed ([ADR 0041](adr/0041-virtual-machines-in-containers-and-machines.md)).
       Containers have it on Windows and Linux, and machines by a switch of their own. Missing:
@@ -410,10 +405,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       while there is next to no room, and goes on by itself. *Tried on an Intel Mac: a disk got full while a
       container wrote 4.5 GB, and all of it was there in the end. Tried on a Windows computer, with eight files at once:
       the drive kept 1 GB at the least, and the files were whole.*
-- [x] The engine's log says when each thing was, in the user's time and how far that is from everybody's. The
-      program that shows windows on a Mac writes to it too, and it has a limit of 1 MiB, with as much from
-      before beside it. What Linux and Docker write down on the engine's console has
-      the same limit. *Tried on Debian 13.*
+- [x] The engine's log says when each thing was, in the user's time and how far that is from everybody's. It has
+      a limit of 1 MiB, with as much from before beside it. What Linux and Docker write down on the engine's
+      console has the same limit. *Tried on Debian 13.*
 - [ ] Serial ports of the Mac in Linux, for boards and USB serial adapters
       ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)). *Built, with a section in the app, its switch in
       Settings and `hidecore device`, and tried with made-up ports on an Intel Mac, in containers and in Linux
@@ -423,21 +417,6 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       Docker that stopped, a new version, a long task that ended. *Built for macOS, Windows and Linux,
       and seen on a Mac and on Windows, with the click that opens a container's logs. Missing: a look at
       them on Linux.*
-- [ ] The user's other computers. hideCores on the same network find each other, once that is
-      turned on, and two are paired by a number that both show. Each is a Docker context, so
-      `docker --context pc build .` works from any terminal.
-  - **All of it is set up in Settings,** and off at first: turning it on, pairing, removing, and
-    where builds run. The sidebar and the pages show other computers only while one is connected,
-    so the app stays as it is for who has one computer. Remote engines over SSH go by the same rule.
-  - Builds come first: they run on the other computer, and the image comes back. An x86-64 and an ARM
-    computer make images for both without emulation. Machines over there come after.
-  - While another computer is shown, its name is on every page and in every question.
-  - **Security comes first**
-    ([ADR 0045](adr/0045-the-user-s-other-computers.md)): as installed nothing listens, both users
-    confirm a pair, a paired computer may only build unless it is given more, and removing it counts at
-    once.
-  - To decide: `-v ./src:/app` means a folder over there. Ports open there unless they are brought here.
-    A build whose computer is asleep runs here instead, and says so.
 
 ## Backlog
 
@@ -447,6 +426,12 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 
 - **Virtual machines with a desktop, for any system.** There are good programs for that
   already, and Linux machines (M6) cover the rest.
+- **Windows of graphical Linux programs on the computer's own desktop.** Each system needs another design for it. 0.8.0
+  had them on Linux, and the next version does not. The code is in the branch
+  [`archive/whole-computers`](https://github.com/youhide/hideCore/tree/archive/whole-computers)
+  ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)).
+- **hideCores that find each other on the network.** Another computer's Docker is there through the user's own `ssh`, also
+  for builds. The code is in the same branch ([ADR 0045](adr/0045-the-user-s-other-computers.md)).
 - **USB devices other than serial ports.** Each system allows something else, and an Intel Mac nothing, so the
   feature would be another one on every computer
   ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)).

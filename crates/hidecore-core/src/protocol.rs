@@ -316,7 +316,6 @@ mod tests {
                 compacting: false,
                 waits: None,
                 fell: None,
-                no_windows: None,
                 machines_trouble: None,
                 room: Default::default(),
                 config: None,

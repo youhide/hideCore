@@ -23,7 +23,7 @@ use toml::de::{DeTable, DeValue};
 pub const WRONG_EXIT: u8 = 78;
 
 /// Every setting, by its place in the file. What is below one belongs to it.
-pub const SETTINGS: [&str; 33] = [
+pub const SETTINGS: [&str; 31] = [
     "vm.cpus",
     "vm.memory",
     "vm.disk",
@@ -44,8 +44,6 @@ pub const SETTINGS: [&str; 33] = [
     "kubernetes.port",
     "usb.enabled",
     "usb.given",
-    "desktop.windows",
-    "desktop.without_limits",
     "updates.check",
     "notifications.containers",
     "notifications.disk",
@@ -72,7 +70,6 @@ pub struct Config {
     pub machines: MachinesConfig,
     pub kubernetes: KubernetesConfig,
     pub usb: UsbConfig,
-    pub desktop: DesktopConfig,
     pub updates: UpdatesConfig,
     pub notifications: NotificationsConfig,
     pub app: AppConfig,
@@ -180,29 +177,6 @@ impl Default for CertificatesConfig {
     fn default() -> Self {
         Self {
             from_computer: true,
-        }
-    }
-}
-
-/// What Linux programs get of this computer's desktop (ADR 0040).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct DesktopConfig {
-    /// Whether machines and containers can open windows. Which of them do is chosen for each.
-    /// On Windows it starts a display server of WSL's, which takes memory by itself. On a Mac it is
-    /// off until the user turns it on (ADR 0040, 5).
-    pub windows: bool,
-    /// Also on a desktop that then gives them the screen and the keyboard.
-    pub without_limits: bool,
-}
-
-// Everywhere but on Linux it is what could be derived.
-#[allow(clippy::derivable_impls)]
-impl Default for DesktopConfig {
-    fn default() -> Self {
-        Self {
-            windows: cfg!(target_os = "linux"),
-            without_limits: false,
         }
     }
 }
@@ -505,7 +479,11 @@ impl Config {
 
     /// Parses a configuration file's text.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
-        toml::from_str(text)
+        let mut table = DeTable::parse(text)?;
+        if !retire(table.get_mut()) {
+            return toml::from_str(text);
+        }
+        Self::deserialize(toml::Deserializer::from(table))
     }
 
     /// The text that the daemon says it goes by. It took it, so no key in it is a mistake.
@@ -522,6 +500,7 @@ impl Config {
             return Self::parse(text);
         };
         let mut table = DeTable::parse(text)?;
+        retire(table.get_mut());
         let mut settings = Vec::new();
         pass_over(table.get_mut(), "", Some(&newest.settings), &mut settings);
         let config = Self::deserialize(toml::Deserializer::from(table))?;
@@ -576,6 +555,21 @@ impl Config {
             ConfigError::Wrong(Wrong::new(file, &text, at, problem))
         })
     }
+}
+
+/// Sections that a released version took and that mean nothing any more: they may stay in the file.
+/// `desktop` was for windows of Linux programs (ADR 0040).
+const RETIRED: [&str; 1] = ["desktop"];
+
+/// Takes them out of the file's `table`. Whether there was one.
+fn retire(table: &mut DeTable<'_>) -> bool {
+    let before = table.len();
+    for (name, value) in std::mem::take(table) {
+        if !RETIRED.contains(&name.get_ref().as_ref()) {
+            table.insert(name, value);
+        }
+    }
+    table.len() != before
 }
 
 /// Takes out of `table`, which is at `place`, what this hideCore does not know and is in
@@ -1060,7 +1054,7 @@ mod tests {
             }
         }
         assert_eq!(
-            found, 47,
+            found, 44,
             "how many there are, or the errors list them no more"
         );
     }

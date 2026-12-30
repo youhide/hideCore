@@ -50,12 +50,6 @@ done
 # The VM's base system, unpacked, and the agent that is in it.
 fsck.erofs --extract="$work/base" "$guest/base.img" >/dev/null
 install -m755 "$work/base/sbin/hidecore-guest" "$app/guest/"
-# What shows windows on a Mac (ADR 0040): here a program speaks to the user's own desktop.
-# The list of licenses names it all the same.
-for one in usr/bin/hidecore-compositor usr/libexec/x11; do
-    [[ -e $work/base/$one ]] || { echo "no $one in the base system" >&2; exit 1; }
-    rm -r "${work:?}/base/$one"
-done
 tar -C "$work/base" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - . \
     | gzip -9n > "$app/guest/base.tar.gz"
 scripts/fetch-docker-cli.sh "$arch" "$app/docker" linux

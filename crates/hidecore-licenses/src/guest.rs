@@ -27,9 +27,6 @@ pub struct Args {
     /// Docker's.
     #[arg(long)]
     docker: String,
-    /// The sources of what gives X11 programs windows, as `guest/build-x11.sh` left them.
-    #[arg(long)]
-    x11: PathBuf,
     /// The target the agent was built for.
     #[arg(long)]
     target: String,
@@ -48,12 +45,7 @@ pub fn gather(gathered: &mut Gathered, args: &Args) -> io::Result<PathBuf> {
         ));
     }
     kernel(gathered, args)?;
-    let ours = ["hidecore-guest", "hidecore-compositor"];
-    crates::gather(gathered, &ours, &[&args.target])?;
-    // It is listed by `known.toml`, with the libraries of C.
-    let satellite = "xwayland-satellite";
-    let sources = args.x11.join(satellite);
-    crates::gather_of(gathered, Part::Vm, &sources, &[satellite], &[&args.target])?;
+    crates::gather(gathered, &["hidecore-guest"], &[&args.target])?;
     let database = fs::read_to_string(args.root.join("lib/apk/db/installed"))?;
     let packages = alpine::packages(&database);
     let index = alpine::index(gathered, &args.alpine)?;

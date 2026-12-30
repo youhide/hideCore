@@ -13,7 +13,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use hidecore_core::config::{FreezePolicy, IdleConfig};
 use hidecore_core::costs::Costs;
-use hidecore_core::desktop::{NoWindows, Windows};
 use hidecore_core::disk::STAYS;
 use hidecore_core::domains::{self, Route, Site};
 use hidecore_core::guest::{AGENT_PORT, AgentMessage, HostMessage};
@@ -118,10 +117,6 @@ pub struct Services {
     pub now: bool,
 }
 
-fn programs(windows: &Option<Windows>) -> u32 {
-    windows.as_ref().map_or(0, |windows| windows.programs)
-}
-
 /// Whether what changed in the machines is somebody's use of them.
 fn is_use(before: &[machine::Machine], now: &[machine::Machine]) -> bool {
     before.len() != now.len()
@@ -175,11 +170,8 @@ pub struct Engine<B: Backend> {
     machines: watch::Sender<Vec<machine::Machine>>,
     /// The containers' ports that could not be opened here.
     lost_ports: watch::Sender<Vec<LostPort>>,
-    no_windows: watch::Sender<Option<NoWindows>>,
     /// Why some machines may be missing, as the guest last said.
     machines_trouble: watch::Sender<Option<String>>,
-    /// What the guest's own compositor says, as the feed last did. `None` without a guest.
-    windows: watch::Sender<Option<Windows>>,
     room: watch::Sender<RoomLeft>,
     /// It is frozen for want of room, and not because nothing used it.
     held: AtomicBool,
@@ -229,9 +221,7 @@ impl<B: Backend> Engine<B> {
             mounts: watch::Sender::new(Mounts::default()),
             machines: watch::Sender::new(Vec::new()),
             lost_ports: watch::Sender::new(Vec::new()),
-            no_windows: watch::Sender::default(),
             machines_trouble: watch::Sender::default(),
-            windows: watch::Sender::new(None),
             room: watch::Sender::default(),
             held: AtomicBool::new(false),
             sites: Default::default(),
@@ -286,7 +276,6 @@ impl<B: Backend> Engine<B> {
             compacting: self.aside.borrow().is_some(),
             waits: self.waits.borrow().clone(),
             fell: self.fell.borrow().clone(),
-            no_windows: self.no_windows.borrow().clone(),
             machines_trouble: self.machines_trouble.borrow().clone(),
             room: *self.room.borrow(),
             config: self.config.lock().expect("never poisoned").clone(),
@@ -750,20 +739,6 @@ impl<B: Backend> Engine<B> {
         self.lost_ports.subscribe()
     }
 
-    /// Notes why Linux programs cannot open windows here, if they cannot.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub fn note_no_windows(&self, why: Option<NoWindows>) {
-        self.no_windows.send_if_modified(|current| {
-            let new = *current != why;
-            *current = why;
-            new
-        });
-    }
-
-    pub fn no_windows(&self) -> watch::Receiver<Option<NoWindows>> {
-        self.no_windows.subscribe()
-    }
-
     /// Notes why some machines may be missing, if they may.
     pub fn note_machines_trouble(&self, why: Option<String>) {
         self.machines_trouble.send_if_modified(|current| {
@@ -775,27 +750,6 @@ impl<B: Backend> Engine<B> {
 
     pub fn machines_trouble(&self) -> watch::Receiver<Option<String>> {
         self.machines_trouble.subscribe()
-    }
-
-    /// The programs that have windows through the guest's own compositor (ADR 0040, 5). While
-    /// there is one, the engine is in use.
-    pub fn note_windows(&self, windows: Option<Windows>) {
-        let mut used = false;
-        self.windows.send_if_modified(|current| {
-            used = programs(current) != programs(&windows);
-            let changed = *current != windows;
-            *current = windows;
-            changed
-        });
-        if used {
-            self.touch();
-        }
-    }
-
-    /// Follows them.
-    #[cfg(target_os = "macos")]
-    pub fn windows(&self) -> watch::Receiver<Option<Windows>> {
-        self.windows.subscribe()
     }
 
     /// Follows what is left on this computer's disk.
@@ -878,7 +832,6 @@ impl<B: Backend> Engine<B> {
     /// Nothing runs in a VM that is not there. The machines still are.
     fn forget_containers(&self) {
         self.note_containers(0, Mounts::default());
-        self.note_windows(None);
         self.note_kubernetes(|now| {
             (now.cluster.state, now.cluster.pods, now.cluster.paused) = Default::default()
         });
@@ -935,9 +888,9 @@ impl<B: Backend> Engine<B> {
     }
 
     /// How long nothing has used the engine; `None` while a connection is
-    /// open, or a window.
+    /// open.
     pub(crate) fn quiet_for(&self) -> Option<Duration> {
-        if self.active.load(Ordering::SeqCst) > 0 || programs(&self.windows.borrow()) > 0 {
+        if self.active.load(Ordering::SeqCst) > 0 {
             return None;
         }
         Some(self.used.lock().expect("never poisoned").elapsed())
@@ -1423,7 +1376,6 @@ pub(crate) mod tests {
                     | HostMessage::StartMachine { .. }
                     | HostMessage::StopKubernetes
                     | HostMessage::DeleteKubernetes
-                    | HostMessage::SetWindows { .. }
                     | HostMessage::Trust { .. } => AgentMessage::Done,
                     HostMessage::KubernetesRoom => AgentMessage::KubernetesRoom(Room {
                         cluster: 3 << 20,
@@ -1449,7 +1401,6 @@ pub(crate) mod tests {
                         machines: machines.lock().unwrap().clone(),
                         trouble: None,
                         kubernetes: Default::default(),
-                        windows: Default::default(),
                     },
                     HostMessage::Costs => AgentMessage::Costs(Inside {
                         total: 4 << 30,
@@ -1512,7 +1463,7 @@ pub(crate) mod tests {
                 Ok(Some(StreamTarget::KubernetesApi { .. })) => {
                     return lead(stream, decoder.into_remaining(), cluster);
                 }
-                Ok(Some(StreamTarget::Session { .. } | StreamTarget::Desktop)) => {
+                Ok(Some(StreamTarget::Session { .. })) => {
                     let _ = stream.write_all(&encode(&AgentMessage::Done).expect("encodes"));
                     break;
                 }
@@ -1858,7 +1809,6 @@ pub(crate) mod tests {
             running,
             ports: Vec::new(),
             shells: 0,
-            windows: 0,
             left: Vec::new(),
             rest: machine::Rest::default(),
             choices: machine::Choices::default(),

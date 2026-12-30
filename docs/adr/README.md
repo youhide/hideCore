@@ -50,12 +50,12 @@ moving the boundary between crates, or defining a protocol.
 | [0036](0036-runc-stays-the-oci-runtime.md) | runc stays the OCI runtime | Accepted |
 | [0037](0037-a-snapshot-is-a-clone-of-the-machine-s-files.md) | A snapshot is a clone of the machine's files, on a disk that can clone | Accepted |
 | [0039](0039-remote-engines-through-the-user-s-ssh.md) | Remote engines through the user's own ssh | Proposed |
-| [0040](0040-linux-programs-have-windows-of-the-computer-s.md) | Linux programs have windows of the computer's | Proposed |
+| [0040](0040-linux-programs-have-windows-of-the-computer-s.md) | Linux programs have windows of the computer's | Withdrawn |
 | [0041](0041-virtual-machines-in-containers-and-machines.md) | Virtual machines run in containers and machines where the processor allows it | Accepted |
 | [0042](0042-hideos-is-a-machine-light-or-whole.md) | hideOS is one more system for a machine, light or whole | Withdrawn |
 | [0043](0043-who-starts-hidecored-on-linux.md) | Who starts hidecored on Linux: systemd, oxinit, or another | Accepted |
 | [0044](0044-a-volume-is-copied-by-the-guest-s-own-tar.md) | A volume is copied by the guest's own tar, without an image | Accepted |
-| [0045](0045-the-user-s-other-computers.md) | The user's other computers: paired by hand, and for builds unless told otherwise | Proposed |
+| [0045](0045-the-user-s-other-computers.md) | The user's other computers: paired by hand, and for builds unless told otherwise | Withdrawn |
 | [0046](0046-usb-devices-by-the-system-s-own-way.md) | Linux gets serial ports, and no other USB devices | Accepted for serial ports, the rest dropped |
 | [0047](0047-folders-on-a-windows-drive-keep-no-linux-owners.md) | Folders on a Windows drive keep no Linux owners, and a database goes into a volume | Accepted |
 | [0048](0048-docker-s-usual-pipe-on-windows-when-asked.md) | On Windows hideCore listens on Docker's usual pipe too, when asked | Proposed |

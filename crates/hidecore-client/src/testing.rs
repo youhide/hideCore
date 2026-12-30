@@ -334,7 +334,6 @@ impl Fake {
             compacting: false,
             waits: None,
             fell: None,
-            no_windows: None,
             machines_trouble: None,
             config: Some(String::new()),
             vm: None,

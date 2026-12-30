@@ -1,9 +1,12 @@
 # 0045. The user's other computers: paired by hand, and for builds unless told otherwise
 
-- **Status:** Proposed. It is the security that the feature has to have, written before its code. The connection and the pairing
-  are built (`crates/hidecore-peers`), and nothing uses them yet.
-- **Date:** 2026-12-24. The points that were open were answered on 2026-12-30, on Linux and from what the systems'
-  makers write. What still needs a Mac or a Windows computer is [listed at the end](#to-be-tried-on-a-mac-and-on-windows).
+- **Status:** Withdrawn on 2026-12-30
+- **Date:** 2026-12-24, and its open points answered on 2026-12-30
+
+**Withdrawn, and why.** The connection and the pairing were built, and no release had them. A Docker on another computer is
+there already, through the user's own `ssh` ([ADR 0039](0039-remote-engines-through-the-user-s-ssh.md)), also for builds with
+`docker --context NAME build .`. A second way, with a network service and keys of hideCore's own to keep safe, is not worth
+what it asks. The code is in the branch [`archive/whole-computers`](https://github.com/youhide/hideCore/tree/archive/whole-computers). What follows is the decision as it stood.
 
 ## Context
 
