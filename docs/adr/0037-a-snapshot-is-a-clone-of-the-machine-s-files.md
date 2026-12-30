@@ -243,6 +243,36 @@ has to read the files again.
 
 Images and containers' own layers stay on ext4: nothing of ours clones them.
 
+### Proposed: a changed page takes its own size, and no more
+
+XFS gives a page that changes after a snapshot 128 KiB, and sets the rest aside for its neighbors. For a database,
+whose pages change in any order, that is the wrong guess. The machines' disk can be formatted with 4 KiB instead: one more
+option for `mkfs.xfs`, `-d cowextsize=1`, which every file has from then on. From
+[the spike](../spikes/m9-machines-disk.md), on a cloud VM, PostgreSQL with 1.9 GB:
+
+| | As it is | 4 KiB |
+|---|---|---|
+| Transactions a second before a snapshot | 4,843 | 4,728 |
+| After it, once most pages have changed | 2,136 | 3,960 |
+| After it was deleted | 2,721 | 4,434 |
+| What the snapshot takes by then | 3.4 GB | 2.2 GB |
+| The machine stands still for the next snapshot | 1.8 s | 2.8 s |
+
+- **Do it, before the first release with this disk.** A disk that is formatted keeps what it has, so later there would be
+  two kinds. The first minutes after a snapshot stay slow: each page still moves once.
+- **First on the Intel Mac.** Nothing here says why the usual 128 KiB are slow, and the Mac's disk is a file on APFS. It can be tried in
+  a machine without a new build: `xfs_io -c "cowextsize 4k" FOLDER`, on an empty folder, before the database is made
+  in it. If it is no better there, this is dropped.
+- **It costs** a longer stop for the next snapshot, by about half for this database, and up to twice for a file that was
+  written all over. The pieces are more, not fewer, so reading a whole table stays slower than from new files.
+- A larger hint was tried too, and does not help.
+
+**No mending by the agent.** Copying a file that is in many pieces and exchanging the two while nobody writes brings all
+the speed back, in 12 s for 1.9 GB. But with 4 KiB there is little left to win for writing. It
+writes the whole database once more to the user's SSD, needs room for its largest file, can do nothing while there is a snapshot, and
+has the agent open files that belong to a machine. Who needs it can do it better: `VACUUM FULL`, or a copy of the
+files with the database off. The guide says so.
+
 ## What it needs of the shared files
 
 **`hidecore-core/src/machine.rs`**
