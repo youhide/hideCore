@@ -510,6 +510,49 @@ fn a_window_opened_while_the_engine_is_frozen_reads_it_once() {
 
 #[test]
 #[ignore = "starts a Docker engine"]
+fn what_the_user_opens_has_a_paused_engine_go_on() {
+    let docker = Daemon::start(&[]);
+    docker.have(BUSYBOX);
+    let id = docker.docker(&[
+        "run",
+        "--detach",
+        BUSYBOX,
+        "sh",
+        "-c",
+        "echo here; sleep 900",
+    ]);
+    let daemon = FakeDaemon::start(&docker, EngineState::Running);
+    let window = Window::open(&daemon);
+    window.until("the lists", |now| now.container(&id).is_some());
+    let pause = |to: EngineState| {
+        daemon.set(to);
+        window.until("the pause", |now| now.engine == Some(to));
+    };
+    let (tell, told) = mpsc::channel();
+    let details = || {
+        let tell = tell.clone();
+        window.live.details(&id, move |details| {
+            let _ = tell.send(details.is_ok());
+        });
+        told.recv_timeout(Duration::from_secs(10)).unwrap()
+    };
+
+    pause(EngineState::Frozen);
+    let logs = window.live.logs(&[(id.clone(), "it".into())]);
+    window.until("its line", |_| {
+        logs.lines().lines.iter().any(|line| line.text == "here")
+    });
+    pause(EngineState::Frozen);
+    assert!(details());
+
+    // One that sleeps goes on sleeping.
+    pause(EngineState::Stopped);
+    assert!(!details());
+    assert_eq!((daemon.uses(), daemon.state()), (0, EngineState::Stopped));
+}
+
+#[test]
+#[ignore = "starts a Docker engine"]
 fn builds_as_they_happen() {
     let docker = Daemon::start(&[]);
     docker.have(BUSYBOX);

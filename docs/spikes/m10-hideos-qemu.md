@@ -163,9 +163,32 @@ The `.deb`, `.rpm` and AppImage for x86-64, as `packaging/linux/package.sh` buil
   Without its window the computer goes on, the app says so, and the log names the library. The `.deb` and `.rpm` ask for all of
   them. Nothing else had named `libXcursor` and `libXi`. The AppImage brings none.
 
+## With KVM, in WSL 2 on Windows
+
+An i7-9700F, WSL 3.0.5 with kernel 6.18.58.1, where `/dev/kvm` is there without any setting. Ubuntu 26.04.1 with
+QEMU 10.2.1 and OVMF 2025.11, hideOS 132, 4 processors and 4 GB, 1440 × 900. QEMU was started by hand with hideCore's devices, but
+with its own network (`-netdev user`), without sound, and with the display on a private bus. So hideCore's
+own program and window were not part of it.
+
+| | In WSL 2 | Intel Mac |
+|---|---|---|
+| Installation, until it is off | 48 s | about 2 min |
+| Later starts | 3.5 s | 3.4 s |
+| A key, until the frame is there (in hideOS) | 7 ms, 90 % 12, worst 14 | 14 ms |
+| Dragging a window (in hideOS) | 52 frames a second | 29 |
+
+- **Until a client has the picture after a key:** 22 ms over D-Bus (90 % 35), 50 ms over VNC. Dragging: up to 56 pictures a second over
+  D-Bus, 34 over VNC. Each over D-Bus is the whole frame of 5 MB, some 300 MB a second.
+- **At rest** the desktop takes 0.03 of a processor and the login screen 0.10. While dragging, 1.5 to 1.7.
+- **Memory:** 1.0 GB more at the login and 1.3 GB on the desktop, 2.2 GB at the most. Off again, WSL had it back within 3 s, and
+  Windows 1 GB of it within 45 s.
+- **The power button:** off after 2.1 s at the login. In a session COSMIC asks, and goes off by itself after 60 s.
+- **After a pause of the machine its clock stays behind** by as long as the pause was, until it is started again. hideCore
+  pauses one only while this computer's disk is full.
+- QEMU's own network stood still once, for 8 minutes, in a download of 3.3 GB. hideCore uses passt.
+
 ## Not tried
 
-KVM, how fast it is, sound that is heard, the other sound card for QEMU before 8.2 (it is from the documentation), what
-`free-page-reporting` gives back, the installation with the window open on Wayland, a GNOME or KDE session around the window,
+hideCore's own program and window with KVM, sound that is heard, the other sound card for QEMU before 8.2 (it is from the documentation), the installation with the window open on Wayland, a GNOME or KDE session around the window,
 the names of the packages outside of Ubuntu (they are from the distributions' lists, and openSUSE's from its
 pattern), and Windows.

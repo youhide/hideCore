@@ -31,7 +31,7 @@ pub enum MachineCommand {
         name: String,
         /// ubuntu, debian, fedora, arch or alpine, or a release of one, as
         /// ubuntu:24.04. Without it, what the name says, or Ubuntu. Or hideos: a whole
-        /// computer with a desktop, on an Intel Mac.
+        /// computer with a desktop, on a Mac.
         #[arg(long)]
         distro: Option<String>,
         /// A folder it sees, instead of those in the settings: at the same path, on
@@ -188,7 +188,7 @@ fn create_computer(client: &mut Client, paths: &Paths, name: &str) -> io::Result
     made?;
     println!("Starting {name}");
     // The other connection was the making's.
-    computers::order(&mut connect(paths)?, name, Order::Show)?;
+    computers::show(&mut connect(paths)?, name)?;
     println!("{name} is on, in a window of its own: hidecore machine show {name}");
     Ok(())
 }
@@ -396,7 +396,7 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
                 let shell = format!("{name} has no screen: hidecore shell {name}");
                 return Err(io::Error::other(shell));
             }
-            computers::order(&mut client, &name, Order::Show)?;
+            computers::show(&mut client, &name)?;
         }
         MachineCommand::Stop {
             name,

@@ -109,10 +109,13 @@ The window:
 It is drawn by the processor, with `winit` and `softbuffer`, on Wayland and on X11. That needs no graphics driver, and only
 what changed is drawn.
 
-On Windows this does not go as it is: the D-Bus display hands over file descriptors, which end where WSL does. Either
-the same window is shown by what WSL itself has for Linux windows, or the program in WSL says what it sees in words of ours to a
-window on the Windows side, as the compositor does for a Mac
-([ADR 0040](0040-linux-programs-have-windows-of-the-computer-s.md)). That is decided with the trial there.
+On Windows this does not go as it is: the D-Bus display hands over file descriptors, which end where WSL does. So the
+program in WSL says what it sees in words of ours to a window on the Windows side, as the compositor does for a Mac
+([ADR 0040](0040-linux-programs-have-windows-of-the-computer-s.md)). It is the same window: `winit` and `softbuffer` are there
+on Windows too, and only the part that speaks to QEMU stays in WSL.
+
+What WSL itself has for Linux windows is not used. They are only seen where WSL was first started from the user's desktop. On
+the Windows computer of the trial a scheduled task starts it before that, and no Linux program's window was ever seen there.
 
 ### 3. Who can have it
 
@@ -132,10 +135,12 @@ Each can end it or change it:
    login, turning off there.
 2. **The same in WSL 2 on a Windows computer**: does it start, how long does it take, and how fast is a key
    answered and a window dragged? The Intel Mac without 3D is what it is measured against: 14 ms and 29 frames a
-   second at 1440 × 900.
+   second at 1440 × 900. *Done, with QEMU started by hand: 7 ms and 52 frames a second
+   ([the numbers](../spikes/m10-hideos-qemu.md)). So Windows gets it in WSL 2.*
 3. **The screen on the socket**, drawn in a window of ours: which of QEMU's ways (its D-Bus display or VNC) is
    quicker, and what an idle desktop costs. *Done, by emulation: section 2.*
-4. **Memory on Windows**: WSL has half of the computer's at the most as installed, and Docker is in there too.
+4. **Memory on Windows**: WSL has half of the computer's at the most as installed, and Docker is in there too. *Done: 1.3 GB with
+   the desktop, and given back when it is off.*
 
 If 2 is too slow, Windows gets QEMU as a Windows program, with Windows' own hypervisor. That needs a Windows feature
 turned on and a restart, and a second build to keep, which is why it is not the first choice. There is no passt for

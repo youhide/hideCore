@@ -127,11 +127,14 @@ impl ContainerPane {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.store.read(cx).snapshot();
         let running = snapshot.engine == Some(EngineState::Running);
+        // Asked for the first time, it has a paused engine go on.
+        let answers = snapshot.engine.is_some_and(EngineState::is_up);
         let container = snapshot.container(&self.id).cloned();
         let up = container.as_ref().is_some_and(|one| one.state.is_up());
         let changed = container != self.container;
         self.container = container;
-        if running && (changed || self.details.is_none()) && self.container.is_some() {
+        let first = answers && self.details.is_none() && self.reading.is_none();
+        if (first || (running && changed)) && self.container.is_some() {
             self.read_details(cx);
         }
         if !(running && up) {

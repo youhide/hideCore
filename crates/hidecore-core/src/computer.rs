@@ -41,14 +41,19 @@ const HIDEOS: &str = "https://youhide.github.io/hideOS/installer/edge/workstatio
 /// The address that says which installer there is for this processor, if hideCore can run it
 /// here. Another one can be named in `HIDECORE_HIDEOS`, to try an image.
 pub fn feed() -> Option<String> {
-    // There is no image for ARM yet, and nobody has tried one on Apple silicon.
-    if !cfg!(all(unix, target_arch = "x86_64")) {
-        return None;
-    }
     let named = std::env::var("HIDECORE_HIDEOS").ok();
-    // On Linux nobody has seen it with KVM yet (ADR 0050).
-    let ours = || format!("{HIDEOS}-{}.json", std::env::consts::ARCH);
-    named.or_else(|| cfg!(target_os = "macos").then(ours))
+    feed_for(std::env::consts::OS, std::env::consts::ARCH, named)
+}
+
+fn feed_for(os: &str, arch: &str, named: Option<String>) -> Option<String> {
+    match (os, arch) {
+        ("macos", "x86_64" | "aarch64") => {
+            Some(named.unwrap_or_else(|| format!("{HIDEOS}-{arch}.json")))
+        }
+        // Nobody has seen it with KVM yet (ADR 0050).
+        ("linux", "x86_64") => named,
+        _ => None,
+    }
 }
 
 /// Whether hideOS can be made here now, or in one sentence why not. `None`: it is not there for
@@ -254,6 +259,21 @@ pub fn read(folder: &Path) -> io::Result<Kept> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hideos_is_offered_for_the_processor_of_every_mac() {
+        let ours = |os, arch| feed_for(os, arch, None);
+        for arch in ["x86_64", "aarch64"] {
+            let address = format!("{HIDEOS}-{arch}.json");
+            assert_eq!(ours("macos", arch), Some(address));
+        }
+        assert_eq!(ours("linux", "x86_64"), None);
+        assert_eq!(ours("windows", "x86_64"), None);
+
+        let named = |os, arch| feed_for(os, arch, Some("http://here/one.json".into()));
+        assert!(named("macos", "aarch64").is_some() && named("linux", "x86_64").is_some());
+        assert_eq!(named("linux", "aarch64"), None);
+    }
 
     #[test]
     fn a_computer_on_the_wire() {

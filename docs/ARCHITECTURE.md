@@ -20,7 +20,7 @@ commit. Major decisions, and the reasons for them, live in the
 | The Docker of a server, in the app, over the user's own `ssh` ([ADR 0039](adr/0039-remote-engines-through-the-user-s-ssh.md)) | The user's other computers ([ADR 0045](adr/0045-the-user-s-other-computers.md)) |
 | Windows of Linux programs on a Linux desktop, and on a Mac once Settings has them on; `/dev/kvm` in machines on Linux and Windows | The same windows on Windows, `/dev/kvm` on Macs with an M3 or newer |
 | Serial ports of the Mac in containers and machines, off until asked for. No other USB devices ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)) | |
-| hideOS as a computer in a window, on Intel Macs ([ADR 0042](adr/0042-hideos-is-a-machine-light-or-whole.md)) | hideOS as a light machine |
+| hideOS as a computer in a window, on Macs ([ADR 0042](adr/0042-hideos-is-a-machine-light-or-whole.md)) | hideOS as a light machine |
 | Names under `localhost`, and HTTPS with a certificate of the user's | HTTPS with a CA of hideCore's own; container IPs, and the privileged helper they need |
 | What each container and machine costs | |
 | Images for the other architecture through QEMU; Rosetta is written, to be checked on Apple silicon | |

@@ -370,20 +370,20 @@ There are two ways to have it, and the app says which one a machine is:
   brings a new image, and keeps `/etc`, `/var` and `/home`.
 - **Whole**: a virtual machine of its own that starts as a computer does, from UEFI
   through hideBoot, with the seal, the updates and the way back, and the desktop in a window. It
-  is there on Macs with Intel, and is to come to Apple silicon, Windows and Linux.
+  is there on Macs, and is to come to Windows and Linux.
 
 | | Light | Whole |
 |---|---|---|
 | Mac, Intel | waits for the image | works |
-| Mac, Apple silicon | waits for the image, for ARM | waits for hideOS for ARM |
+| Mac, Apple silicon | waits for the image | offered, and nobody has seen it there yet |
 | Linux | waits for the image | built on QEMU, to be tried with KVM |
 | Windows | waits for the image | the same, in WSL 2, to be tried |
 
 - [ ] **The image.** hideOS is already at `ghcr.io/youhide/hideos`, by edition and channel. For a
       light machine hideCore needs it without kernel, firmware and modules, which are most of
       Minimal's 1.25 GB, and signed or named by its digest. In hideOS.
-- [ ] **For ARM.** hideOS is published for x86_64 only, and a Mac with Apple silicon needs aarch64
-      (hideOS's H6). In hideOS.
+- [ ] **For ARM.** *hideOS publishes its installer for aarch64 since version 168, tried in QEMU, and New
+      Machine offers it on Apple silicon. Left: a look at it on such a Mac.*
 - [ ] **Minimal, light:** oxinit as a machine's init (ready, sessions, sleep, stop), the user,
       folders, ports, names, `ssh` and *Files* as in the other machines.
 - [ ] **An SSH server in hideOS,** off until asked for, with keys only. In hideOS.
@@ -396,7 +396,9 @@ There are two ways to have it, and the app says which one a machine is:
       its installer is fetched and does its work without questions, tried with the real one: from
       nothing to its first start in two minutes, without the download. hideOS publishes that
       installer, and with its version 132 all of it worked on the Intel Mac, also turning off at
-      the login screen, so New Machine offers it. Left: an update inside it, sound, the
+      the login screen, so New Machine offers it. 140, with Linux 7.3, installs, starts and
+      turns off there too. The power button is lost on a system that is still starting: hideCore
+      then says that it is still on, and it has to be pressed again. Left: an update inside it, sound, the
       clipboard, the Mac's folders, resizing and snapshots.*
 - [ ] **Workstation, whole, on Linux and Windows**
       ([ADR 0050](adr/0050-whole-hideos-on-linux-and-windows-through-kvm.md), proposed): the
@@ -470,8 +472,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] Notifications, for what happens while the user looks at something else
       ([ADR 0049](adr/0049-notifications.md)): a container that fell by itself, a disk that is nearly full,
       Docker that stopped, a new version, a long task that ended. *Built for macOS, Windows and Linux,
-      and seen on a Mac, with the click that opens a container's logs. Missing: a look at them on Windows
-      and on Linux.*
+      and seen on a Mac and on Windows, with the click that opens a container's logs. Missing: a look at
+      them on Linux.*
 - [ ] The user's other computers. hideCores on the same network find each other, once that is
       turned on, and two are paired by a number that both show. Each is a Docker context, so
       `docker --context pc build .` works from any terminal.

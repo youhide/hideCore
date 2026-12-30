@@ -232,4 +232,5 @@ than 1 GB that is in use needs `--stop` or `--pause`.
 - Space can be held by something that `docker system df` does not know.
 - It is on the same disk as the volume. It is no backup, and the app must not call it one.
 - Tried on Linux, with PostgreSQL 18 through hideCore and the engine killed at every step, and on an Intel
-  Mac ([the spike](../spikes/m9-volume-snapshots.md)). Not tried yet: Windows, and other databases.
+  Mac ([the spike](../spikes/m9-volume-snapshots.md)). Tried on Windows with PostgreSQL too, also
+  cancelled at every step. Not tried yet: other databases.
