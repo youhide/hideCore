@@ -36,6 +36,12 @@ impl PublicKey {
         Some(Self(point.try_into().ok()?))
     }
 
+    /// From the two numbers of the point, one after the other, as a security chip
+    /// gives them.
+    pub fn from_point(point: &[u8]) -> Option<Self> {
+        Some(Self(point.try_into().ok()?))
+    }
+
     /// As TLS has it.
     pub fn to_der(self) -> [u8; LENGTH] {
         let mut der = [0; LENGTH];
