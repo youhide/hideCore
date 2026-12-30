@@ -80,10 +80,10 @@ With `idle.after` at one minute, and without `keep-running`:
 | Connecting an editor to a machine that is off or asleep | wakes it |
 | Zed open and untouched, for 4 min | stays awake |
 | VSCodium open and untouched, for 5 min | stays awake |
-| An `ssh` connection without any traffic, for IDLE min | stays awake, and answers at once |
+| An `ssh` connection without any traffic, for 11 min | stays awake, and answers at once |
 | Zed quit | its server ends, asleep after 66 s |
 | VSCodium quit | its server waits 5 min for it to come back, asleep after 6 min |
-| VSCodium killed | its server waited longer: it still ran after 28 min |
+| VSCodium killed | its server and the machine were still up after 13 min. By its own help it waits 3 hours |
 
 ## A shell that prints at login
 
@@ -96,5 +96,5 @@ shell reads no such file for a command.
 
 | | On the machine's disk | Memory, with a small folder and one terminal |
 |---|---|---|
-| Zed | 122 MB | 100–110 MB |
+| Zed | 122 MB | 85–110 MB |
 | VSCodium | 285 MB | 380–620 MB |
