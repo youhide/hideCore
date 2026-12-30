@@ -3,7 +3,7 @@ use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use block2::RcBlock;
@@ -260,7 +260,17 @@ impl Vm {
             );
             unsafe { device.connectToPort_completionHandler(port, &handler) };
         })?;
-        let fd = receive.recv().map_err(|_| "the VM queue went away")??;
+        // A guest that broke never answers, and nothing says that of a VM that was stopped since.
+        let fd = loop {
+            match receive.recv_timeout(Duration::from_secs(1)) {
+                Ok(fd) => break fd?,
+                Err(RecvTimeoutError::Timeout) => match self.state()? {
+                    VmState::Stopped | VmState::Error => return Err("the VM is off".into()),
+                    _ => {}
+                },
+                Err(RecvTimeoutError::Disconnected) => return Err("the VM queue went away".into()),
+            }
+        };
         Ok(UnixStream::from(fd))
     }
 

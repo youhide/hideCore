@@ -208,6 +208,7 @@ impl Backend for Host {
         Ok(VzMachine {
             vm,
             data_disk: self.data_disk.clone(),
+            console: self.spec.console_log.clone(),
             process: OnceLock::new(),
         })
     }
@@ -216,8 +217,21 @@ impl Backend for Host {
 pub struct VzMachine {
     vm: Vm,
     data_disk: PathBuf,
+    /// What Linux says, begun anew with each start.
+    console: PathBuf,
     /// Its process, once found.
     process: OnceLock<i32>,
+}
+
+/// Why the kernel gave up, from its console. The VM counts as running all the same.
+fn panicked(console: &str) -> Option<String> {
+    let (_, why) = console.split_once("Kernel panic - not syncing: ")?;
+    // It may be written still.
+    let (why, _) = why.split_once('\n')?;
+    let why = why.trim_end();
+    Some(format!(
+        "Linux did not start: {why}. See `hidecore logs --vm`"
+    ))
 }
 
 impl Machine for VzMachine {
@@ -230,6 +244,11 @@ impl Machine for VzMachine {
             self.vm.state(),
             Ok(VmState::Running | VmState::Paused | VmState::Pausing | VmState::Resuming)
         )
+    }
+
+    fn broke(&self) -> Option<String> {
+        let console = std::fs::read(&self.console).ok()?;
+        panicked(&String::from_utf8_lossy(&console))
     }
 
     fn kill(&self) -> io::Result<()> {
@@ -270,5 +289,15 @@ mod tests {
         let (cpus, memory) = hidecore_platform::macos::limits();
         assert!(cpus.contains(&available_cpus()));
         assert!(memory.contains(&default_memory(host)));
+    }
+
+    #[test]
+    fn a_kernel_that_gives_up_says_why() {
+        let console = "VFS: Cannot open root device\r\n\
+            Kernel panic - not syncing: VFS: Unable to mount root fs\r\nCPU: 0\r\n";
+        let why = "Linux did not start: VFS: Unable to mount root fs. See `hidecore logs --vm`";
+        assert_eq!(panicked(console).as_deref(), Some(why));
+        assert_eq!(panicked("hidecore-guest: the Docker engine is up\n"), None);
+        assert_eq!(panicked("Kernel panic - not syncing: VFS: Una"), None);
     }
 }

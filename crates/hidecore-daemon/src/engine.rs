@@ -91,6 +91,10 @@ pub trait Machine: Send + Sync + 'static {
     fn connect(&self, port: u32) -> io::Result<BlockingStream>;
     /// Whether it still runs: the guest may have powered itself off.
     fn running(&self) -> bool;
+    /// Why its system goes no further, if it said so. It may count as running all the same.
+    fn broke(&self) -> Option<String> {
+        None
+    }
     /// Stops it at once, as pulling the plug.
     fn kill(&self) -> io::Result<()>;
     /// Freezes it: no CPU, its memory kept.
@@ -489,35 +493,44 @@ impl<B: Backend> Engine<B> {
         let booted = tokio::task::block_in_place(|| self.backend.boot(&self.waits));
         self.waits.send_replace(None);
         let machine = Arc::new(booted?);
-        let deadline = Instant::now() + AGENT_TIMEOUT;
-        loop {
-            match connect(&machine, AGENT_PORT).await {
-                Ok(stream) => match Agent::greet(stream).await {
-                    Ok(agent) => return Ok((machine, agent)),
-                    Err(error) => {
-                        let _ = blocking({
-                            let machine = machine.clone();
-                            move || machine.kill()
-                        })
-                        .await;
-                        return Err(error);
+        let mut last = None;
+        let greeted = tokio::select! {
+            greeted = greet(&machine, &mut last) => greeted,
+            why = self.gives_up(&machine) => Err(why),
+        };
+        match greeted {
+            Ok(agent) => Ok((machine, agent)),
+            Err(error) => {
+                let _ = blocking(move || machine.kill()).await;
+                let error = match last {
+                    Some(last) if error.kind() == io::ErrorKind::TimedOut => {
+                        io::Error::other(format!("{error}: {last}"))
                     }
-                },
-                Err(_) if Instant::now() < deadline => {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                Err(error) => {
-                    let _ = blocking({
-                        let machine = machine.clone();
-                        move || machine.kill()
-                    })
-                    .await;
-                    return Err(io::Error::other(format!(
-                        "the guest's agent did not answer: {error}"
-                    )));
-                }
+                    _ => error,
+                };
+                Err(error)
             }
         }
+    }
+
+    /// Why nobody waits any longer for the agent of a machine that starts. A guest that broke
+    /// answers nothing, not even that it cannot be connected to.
+    async fn gives_up(&self, machine: &Arc<B::Machine>) -> io::Error {
+        let deadline = Instant::now() + AGENT_TIMEOUT;
+        while Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if self.ends.load(Ordering::SeqCst) {
+                return io::Error::other("hideCore is stopping");
+            }
+            let machine = machine.clone();
+            if let Ok(Some(why)) = blocking(move || Ok(machine.broke())).await {
+                return io::Error::other(why);
+            }
+        }
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "the guest's agent did not answer in time",
+        )
     }
 
     /// Follows the engine's state.
@@ -1170,6 +1183,17 @@ async fn set_clock<M: Machine>(machine: &Arc<M>) -> io::Result<()> {
     }
 }
 
+/// The agent of a machine that starts, once it answers. Until then `last` is why it does not.
+async fn greet<M: Machine>(machine: &Arc<M>, last: &mut Option<io::Error>) -> io::Result<Agent> {
+    loop {
+        match connect(machine, AGENT_PORT).await {
+            Ok(stream) => return Agent::greet(stream).await,
+            Err(error) => *last = Some(error),
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 async fn connect<M: Machine>(machine: &Arc<M>, port: u32) -> io::Result<Stream> {
     let machine = machine.clone();
     let stream = blocking(move || machine.connect(port)).await?;
@@ -1208,6 +1232,8 @@ pub(crate) mod tests {
         pub lacks_kvm: std::sync::Mutex<Option<Lacks>>,
         pub waits_for_room: AtomicBool,
         pub cluster: Arc<FakeCluster>,
+        /// Its machines never answer, as after a kernel panic, and say this of it.
+        pub broken: std::sync::Mutex<Option<Option<String>>>,
     }
 
     /// Where the API of its cluster is, and who may ask it.
@@ -1221,6 +1247,7 @@ pub(crate) mod tests {
         pub paused: AtomicBool,
         /// How much is free, as it was last told.
         told: AtomicU64,
+        broken: Option<Option<String>>,
     }
 
     impl Backend for Arc<FakeBackend> {
@@ -1234,6 +1261,7 @@ pub(crate) mod tests {
                 running: Arc::new(AtomicBool::new(true)),
                 paused: AtomicBool::new(false),
                 told: AtomicU64::new(0),
+                broken: self.broken.lock().unwrap().clone(),
             })
         }
 
@@ -1248,6 +1276,12 @@ pub(crate) mod tests {
 
     impl Machine for FakeMachine {
         fn connect(&self, port: u32) -> io::Result<BlockingStream> {
+            if self.broken.is_some() {
+                while self.running() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                return Err(io::Error::other("the VM is off"));
+            }
             let (ours, theirs) = BlockingStream::pair()?;
             let (running, machines) = (self.running.clone(), self.machines.clone());
             let cluster = self.cluster.clone();
@@ -1261,6 +1295,10 @@ pub(crate) mod tests {
 
         fn running(&self) -> bool {
             self.running.load(Ordering::SeqCst)
+        }
+
+        fn broke(&self) -> Option<String> {
+            self.broken.clone().flatten()
         }
 
         fn kill(&self) -> io::Result<()> {
@@ -1466,6 +1504,36 @@ pub(crate) mod tests {
         assert!(engine.connect(STREAM_PORT).await.is_err());
         assert_eq!(engine.status().state, EngineState::Stopped);
         assert_eq!(backend.boots.load(Ordering::SeqCst), 1);
+    }
+
+    /// Its connections hang then, for as long as the machine counts as running.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_guest_that_breaks_while_it_starts_keeps_nobody_waiting() {
+        let backend = Arc::new(FakeBackend::default());
+        *backend.broken.lock().unwrap() = Some(Some("no root".into()));
+        let engine = Engine::new(backend.clone());
+        let soon = Duration::from_secs(5);
+        let refused = tokio::time::timeout(soon, engine.connect(STREAM_PORT)).await;
+        assert_eq!(
+            refused.expect("at once").unwrap_err().to_string(),
+            "no root"
+        );
+        assert_eq!(engine.status().state, EngineState::Stopped);
+
+        // One that says nothing of it does not hold the end of the daemon up.
+        *backend.broken.lock().unwrap() = Some(None);
+        let starts = tokio::spawn({
+            let engine = engine.clone();
+            async move { engine.connect(STREAM_PORT).await.map(|_| ()) }
+        });
+        let mut state = engine.state();
+        let starting = state
+            .wait_for(|state| *state == EngineState::Starting)
+            .await;
+        drop(starting.unwrap());
+        let ended = tokio::time::timeout(soon, engine.end()).await;
+        ended.expect("at once").unwrap();
+        assert!(starts.await.unwrap().is_err());
     }
 
     #[tokio::test(flavor = "multi_thread")]
