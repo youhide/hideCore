@@ -113,10 +113,12 @@ No account, no cloud, no telemetry.
   each service has a name in the browser. Off, nothing of it runs.
 - **Docker on your servers.** Add one that you reach by SSH, and see and run its containers, images and
   volumes in the same app.
-- **A way back.** Take a snapshot of a machine before you change it, go back to it, or make a second
-  machine of it.
-- **More for a machine.** On Linux its programs open windows on your desktop, and on Linux and Windows it can
-  run virtual machines, such as Android's emulator, with `/dev/kvm`.
+- **A way back.** Take a snapshot of a machine or a volume before you change it, go back to it, or make a
+  second one of it.
+- **More for a machine.** On Linux and on a Mac its programs open windows on your desktop, on a Mac once you turn
+  that on. On Linux and Windows it can run virtual machines, such as Android's emulator, with `/dev/kvm`.
+- **A whole desktop.** On an Intel Mac, [hideOS](https://github.com/youhide/hideOS) runs in a window, as a computer of
+  its own.
 - **Activity that adds up.** What each container and machine uses, and where the rest of the
   memory goes, with what nobody uses
   ([ADR 0026](docs/adr/0026-memory-is-shown-by-who-holds-it.md)).
@@ -128,8 +130,8 @@ No account, no cloud, no telemetry.
 - **A shell in one click.** The app opens a shell in any container or machine, in
   your terminal or in [hideTerm](https://github.com/youhide/hideTerm).
 
-Planned: containers reachable by IP, other USB devices, builds on your other computers and
-[hideOS](https://github.com/youhide/hideOS) in a window. The [roadmap](docs/ROADMAP.md) has the order.
+Planned: containers reachable by IP, other USB devices, builds on your other computers, and hideOS on more
+systems. The [roadmap](docs/ROADMAP.md) has the order.
 
 ## Platforms
 
