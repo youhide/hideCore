@@ -415,8 +415,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - [ ] Notifications, for what happens while the user looks at something else
       ([ADR 0049](adr/0049-notifications.md)): a container that fell by itself, a disk that is nearly full,
       Docker that stopped, a new version, a long task that ended. *Built for macOS, Windows and Linux,
-      and seen on a Mac and on Windows, with the click that opens a container's logs. Missing: a look at
-      them on Linux.*
+      and seen on a Mac, on Windows and on Linux (X11, with dunst and xfce4-notifyd), with the click that opens a
+      container's logs. Missing: GNOME, KDE and Wayland, and on Linux the sound and the kinds that are not of
+      containers.*
 
 ## Backlog
 
@@ -425,6 +426,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
   on a network that replaces certificates making a Fedora, Arch or Alpine machine fails at its first download.
 - Copies of machines and volumes: hard links count in the copy's memory limit, and no file is opened that may have
   become a pipe meanwhile.
+- A volume whose folders are nested ten thousand levels deep can be exported, and duplicated from another place. Both go
+  through GNU tar, which falls on such folders. hideCore says so, and leaves no half volume.
 
 ## Not planned
 

@@ -59,7 +59,7 @@ moving the boundary between crates, or defining a protocol.
 | [0046](0046-usb-devices-by-the-system-s-own-way.md) | Linux gets serial ports, and no other USB devices | Accepted for serial ports, the rest dropped |
 | [0047](0047-folders-on-a-windows-drive-keep-no-linux-owners.md) | Folders on a Windows drive keep no Linux owners, and a database goes into a volume | Accepted |
 | [0048](0048-docker-s-usual-pipe-on-windows-when-asked.md) | On Windows hideCore listens on Docker's usual pipe too, when asked | Proposed |
-| [0049](0049-notifications.md) | Notifications follow one pattern in hideCore, hideTerm and hideGit | Proposed |
+| [0049](0049-notifications.md) | Notifications follow one pattern in hideCore, hideTerm and hideGit | Accepted |
 | [0050](0050-whole-hideos-on-linux-and-windows-through-kvm.md) | A whole hideOS on Linux and Windows runs in QEMU, with KVM | Withdrawn |
 | [0051](0051-a-volume-s-snapshot-is-taken-while-its-containers-stand-still.md) | A volume's snapshot is taken while its containers stand still | Accepted |
 
