@@ -32,7 +32,8 @@ editor's terminal ran in the machine, and a file made there from outside showed 
   user, the key, the known hosts and the `ProxyCommand` through our `Include`. Their older parser of their own is
   not said to know `Include`.
 
-Nothing here ran on a Mac or on Windows. Two things are different there: the connection goes through vsock, and changes in
+No editor ran on a Mac or on Windows. On an Intel Mac, macOS's own `ssh` had 40 sessions at once in one connection to a
+new Alpine machine, and that machine had `libstdc++`. Two things are different there: the connection goes through vsock, and changes in
 shared folders come from the Mac as events.
 
 ## What was wrong
@@ -54,8 +55,8 @@ shared folders come from the Mac as events.
   | 8 GB | 65,264 | 128 |
   | with this change | 524,288 | 1,024 |
 
-  A small program in the agent's place wrote the last row. The agent does it in the same way, and that has yet to be seen
-  in a VM on a Mac.
+  A small program in the agent's place wrote the last row. The agent does it in the same way, and on an Intel Mac a
+  container read these two numbers.
 
   On Linux and in WSL the kernel is the computer's, and hideCore changes nothing there: Debian 13 with 5 GB allowed 38,526.
 
