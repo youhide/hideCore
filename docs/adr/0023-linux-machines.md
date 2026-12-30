@@ -313,8 +313,8 @@ IPv6; a VPN on the Mac.
 - *The user's own public key.* It may need a passphrase or a touch, and there
   may be none.
 
-*To check:* VS Code, Zed and a JetBrains IDE, on Ubuntu and on Alpine, where
-musl is a known obstacle for some; whether JetBrains follows `Include`. Whether
+*To check:* VS Code itself and a JetBrains IDE, which ask for a license to be
+accepted; Zed and VSCodium work, on Alpine too ([spike](../spikes/m6-editors.md)). Whether
 a session from `sshd -i` ends when the window is closed.
 
 ### 7. Mac commands from inside
@@ -646,7 +646,14 @@ five distributions:
   would be for that one only, and a file that is a link stays one.
 - On the Intel Mac macOS's own `ssh` does all of it, also with the app in a folder
   with spaces. It wakes a machine and the VM in 3.7 s.
-- Not tried yet: VS Code, Zed and a JetBrains IDE.
+- One connection may have 1000 sessions, and not OpenSSH's ten: an editor has one for
+  each terminal and task, and the ssh libraries that some bring along do not make
+  another connection.
+- **Editors:** Zed and VSCodium work on Ubuntu, Fedora, Arch and Alpine, tried on Linux.
+  Alpine has `libstdc++` for that, which the servers of VS Code's family need. VS Code
+  itself and JetBrains' IDEs were not tried ([spike](../spikes/m6-editors.md)).
+- In the VM the agent raises how many files one user may watch: by itself the kernel
+  goes by the VM's memory, and an editor on a large project needs more.
 
 ## Mac commands
 

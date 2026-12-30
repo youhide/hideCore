@@ -237,7 +237,9 @@ How they work is decided in
       *Done on the Intel Mac; not yet tried with a tool's own sign-in.*
 - [x] Machines reachable by name (`ubuntu.hidecore.localhost`), and on port 80.
 - [x] `ssh ubuntu.hidecore`, and `scp`, `sftp`, `git` and tunnels over it.
-- [ ] VS Code, Zed and a JetBrains IDE in a machine, over `ssh`.
+- [ ] VS Code, Zed and a JetBrains IDE in a machine, over `ssh`. *Zed and VSCodium work on
+      Ubuntu, Fedora, Arch and Alpine, on Linux. VS Code itself and JetBrains' IDEs ask for a
+      license, and wait for somebody who has one.*
 
 ## M7: Linux host
 
