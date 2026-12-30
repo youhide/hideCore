@@ -10,12 +10,14 @@
 //! WSL, from outside of it, and as `mount` that program for WSL there. Run by hand as any other PID (for a test), it skips
 //! the init duties and only listens.
 
-/// Logs to the console with the time since boot, as the kernel does. Each
-/// line is one write, so the lines of the agent's processes never mix.
+/// Logs to the console with the time since boot, as the kernel does, and the time of day in UTC,
+/// as dockerd does, whose lines are beside these. Each line is one write, so the lines of the
+/// agent's processes never mix.
 #[cfg(target_os = "linux")]
 macro_rules! log {
     ($($arg:tt)*) => {{
-        let line = format!("hidecore-guest [{}]: {}\n", crate::since_boot(), format_args!($($arg)*));
+        let (since, time) = (crate::since_boot(), crate::time_of_day());
+        let line = format!("hidecore-guest [{since} {time}]: {}\n", format_args!($($arg)*));
         let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
     }};
 }
@@ -25,6 +27,17 @@ macro_rules! log {
 fn since_boot() -> String {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     format!("{}.{:03}", now.tv_sec, now.tv_nsec / 1_000_000)
+}
+
+/// Now in UTC, as in `06:26:05.398Z`.
+#[cfg(target_os = "linux")]
+fn time_of_day() -> String {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let since = since.unwrap_or_default();
+    let (minutes, seconds) = (since.as_secs() / 60, since.as_secs() % 60);
+    let (hour, minute) = (minutes / 60 % 24, minutes % 60);
+    let thousandths = since.subsec_millis();
+    format!("{hour:02}:{minute:02}:{seconds:02}.{thousandths:03}Z")
 }
 
 #[cfg(target_os = "linux")]
