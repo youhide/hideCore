@@ -256,10 +256,9 @@ impl Window {
         for (surface, rect) in drawn {
             for piece in &self.layout.pieces {
                 if piece.surface == *surface {
-                    let own = with_states(surface, |data| surface::drawn(data).scale).max(1);
-                    let at = rect
-                        .scaled(self.layout.scale, own)
-                        .moved(piece.at.x, piece.at.y);
+                    let at = with_states(surface, |data| {
+                        surface::drawn(data).seen_at(*rect, piece.at, self.layout.scale)
+                    });
                     let at = at.and(Rect::new(0, 0, self.layout.width, self.layout.height));
                     if at.is_empty() {
                         continue;
@@ -484,11 +483,7 @@ impl Window {
 pub fn layout(surface: &WlSurface, geometry: Option<Rect>) -> Layout {
     let (covers, scale) = with_states(surface, |data| {
         let drawn = surface::drawn(data);
-        let scale = drawn.scale.max(1);
-        (
-            Rect::new(0, 0, drawn.width, drawn.height).scaled(1, scale),
-            scale,
-        )
+        (drawn.covers(), drawn.scale())
     });
     if covers.is_empty() {
         return Layout::default();

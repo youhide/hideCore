@@ -16,6 +16,7 @@ use wayland_client::protocol::{
     wl_subcompositor, wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
@@ -60,6 +61,7 @@ pub struct Heard {
     pub serial: u32,
     data: Option<wl_data_device_manager::WlDataDeviceManager>,
     pub device: Option<wl_data_device::WlDataDevice>,
+    viewporter: Option<wp_viewporter::WpViewporter>,
     pub offer: Option<wl_data_offer::WlDataOffer>,
     /// Of the offers, one after the other.
     pub kinds: Vec<String>,
@@ -281,6 +283,12 @@ impl Program {
             .create_buffer(0, width, height, stride, format, &self.handle, ())
     }
 
+    /// Has the program choose which part of the surface's picture is seen, and how large.
+    pub fn view(&self, surface: &wl_surface::WlSurface) -> wp_viewport::WpViewport {
+        let viewporter = self.heard.viewporter.as_ref().unwrap();
+        viewporter.get_viewport(surface, &self.handle, ())
+    }
+
     /// Shows these pixels on the surface, all of them new, and commits.
     pub fn draw(
         &self,
@@ -327,6 +335,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Heard {
             "wl_subcompositor" => heard.subcompositor = Some(registry.bind(name, 1, handle, ())),
             "wl_shm" => heard.shm = Some(registry.bind(name, 1, handle, ())),
             "xdg_wm_base" => heard.shell = Some(registry.bind(name, 5, handle, ())),
+            "wp_viewporter" => heard.viewporter = Some(registry.bind(name, 1, handle, ())),
             "wl_seat" => {
                 let seat: wl_seat::WlSeat = registry.bind(name, heard.version, handle, ());
                 seat.get_keyboard(handle, ());
@@ -618,3 +627,6 @@ impl Dispatch<wl_subsurface::WlSubsurface, wl_surface::WlSurface> for Heard {
     ) {
     }
 }
+
+delegate_noop!(Heard: wp_viewporter::WpViewporter);
+delegate_noop!(Heard: wp_viewport::WpViewport);
