@@ -1,6 +1,6 @@
 # 0051. A volume's snapshot is taken while its containers stand still
 
-- **Status:** Accepted (2026-12-30). Steps 1 and 2 are written.
+- **Status:** Accepted (2026-12-30). Steps 1 to 3 are written.
 - **Date:** 2026-12-30
 
 ## Context
@@ -35,7 +35,8 @@ that has the volume is stopped, and started again after.**
   the disk, and where the disk does not clone the files are read once, if there is memory for them. Then all
   are paused, the files are copied, and they go on. A paused container keeps its memory and its
   connections. The copy goes to the disk after that, and only then is there a snapshot.
-- **Not as they run.** The app's Duplicate offers that. A snapshot does not: a copy of files that change is
+- **Not as they run.** The app's Duplicate offered that. Neither a snapshot nor a
+  copy does: a copy of files that change is
   of no single moment, and in the spike of machines a database was broken in 3 of 26.
 - **1 GB is about a second, and some seconds at worst.** On the Intel Mac, which was busy, 988 MB in 3,004
   files took 0.9 to 1.1 s with the files in memory, and 4.7 to 7.6 s from the disk. A client that waits that
@@ -187,22 +188,28 @@ hidecore volume forget shop_db before-migration
 `snapshots` without a name lists all, with those of deleted volumes. Where nobody can be asked, a volume of more
 than 1 GB that is in use needs `--stop` or `--pause`.
 
-**In the app:** a **Snapshots** section in the volume's pane, with **Go Back…**, **New Volume…** and **Delete**;
+**In the app:** a **Snapshots** section in the volume's pane, with **Go Back…**, **New Volume…** and **Delete…**;
 **Take a Snapshot…** in its menu. The sentences and the forms are those of machines, with another noun.
+
+- The size that the page shows for a volume counts its snapshots. The pane has both: "151 MB, and 654 MB in 4
+  snapshots".
+- Where a sentence says that a container stands still, the app asks for `--pause`, also for a small volume: it may
+  have grown past 1 GB since the form looked.
+- The engine is asked for snapshots only while it runs. Looking at the page does not wake it.
 
 ## The steps
 
 1. **The agent:** `snapshots.rs` and `jobs.rs` for both kinds, the containers, and the start after a crash.
    The guest's protocol gets another number.
 2. **The daemon and the command line.** Worth a release alone.
-3. **The app.** Its Duplicate then goes the same way as `copy`: a clone where the disk can, and it may be closed
-   meanwhile. That replaces section 4 of [ADR 0044](0044-a-volume-is-copied-by-the-guest-s-own-tar.md). `tar` stays for
+3. **The app.** Its Duplicate goes the same way as `copy`: a clone where the disk can, and the containers go on
+   if the app ends in the middle, which gives the copy up. That replaces section 4 of [ADR 0044](0044-a-volume-is-copied-by-the-guest-s-own-tar.md). `tar` stays for
    what leaves hideCore or comes in.
 4. **A project's volumes at one moment,** under one name, and back together. Only if somebody needs it.
 
 ## Alternatives considered
 
-- **To ask every time what the containers do,** as Duplicate does. For a database of 60 MB the question takes
+- **To ask every time what the containers do,** as Duplicate did. For a database of 60 MB the question takes
   longer than the pause, and one of its answers makes a copy that may be broken.
 - **To stop them always.** It is the cleanest, and what a full copy of a machine does. But it ends every
   connection, takes up to ten seconds for each container that does not listen, and is not needed: 5 of 5
@@ -216,7 +223,7 @@ than 1 GB that is in use needs `--stop` or `--pause`.
   needed.
 - **Snapshots as Docker volumes,** with a label. `docker volume prune -a` would take them, and Compose and every
   list would show them.
-- **The guest's `tar`,** which copies volumes today. It cannot clone, and has nothing for the exchange.
+- **The guest's `tar`,** which copied volumes until now. It cannot clone, and has nothing for the exchange.
 
 ## Consequences
 

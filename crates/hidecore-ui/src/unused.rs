@@ -19,6 +19,7 @@ use crate::list::{count, names};
 use crate::scroll_bar;
 use crate::store::Store;
 use crate::theme::Colors;
+use crate::volume_snapshots;
 use crate::widgets::{button, danger_button, pressable};
 use crate::work::Job;
 
@@ -130,7 +131,11 @@ impl UnusedPane {
         let store = self.store.read(cx);
         let question = format!("Delete {} with their data?", count(self.name, chosen.len()));
         let (question, yes) = (store.on_it(&question), store.on_it("Delete"));
-        let lost = format!("{}. {}", names(&precious), self.lost);
+        let kept = (self.of.what == What::Volumes)
+            .then(|| volume_snapshots::they_stay(precious.iter().copied(), store.snapshot()))
+            .flatten();
+        let kept = kept.map(|kept| format!(" {kept}")).unwrap_or_default();
+        let lost = format!("{}. {}{kept}", names(&precious), self.lost);
         let answer = window.prompt(
             PromptLevel::Warning,
             &question,
@@ -219,6 +224,11 @@ impl UnusedPane {
         let all = self.chosen.len() == self.all().len();
         let every = button("every", if all { "None" } else { "All" }, colors)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_all(cx)));
+        // What they leave behind when they go.
+        let names = self.all().iter().map(|one| one.name.as_str());
+        let kept = (self.of.what == What::Volumes)
+            .then(|| volume_snapshots::they_stay(names, self.store.read(cx).snapshot()))
+            .flatten();
         let word = |text: &str| {
             let text = text.to_owned();
             div().text_xs().text_color(colors.muted).child(text)
@@ -233,6 +243,7 @@ impl UnusedPane {
             .pb_2()
             .child(word(self.of.about))
             .child(word(&self.lost))
+            .children(kept.map(|kept| word(&kept)))
             .child(
                 div()
                     .flex()

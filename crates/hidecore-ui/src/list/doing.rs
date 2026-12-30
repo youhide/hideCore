@@ -64,6 +64,15 @@ impl<K: Kind> List<K> {
         if !verb.asks() {
             return self.act(verb, &items, cx);
         }
+        if let [item] = &items[..]
+            && let Some(Offer {
+                does: Does::Edit(edit),
+                ..
+            }) = K::asks_in(verb, item)
+        {
+            let form = edit(&self.store, window, cx);
+            return self.show_edit(form, cx);
+        }
         let (question, lost) = match &items[..] {
             [item] => K::question(verb, item),
             items => {

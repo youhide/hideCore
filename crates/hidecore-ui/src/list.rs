@@ -233,6 +233,11 @@ pub trait Kind: Sized + 'static {
     fn action(verb: Verb, item: &Self::Item) -> Deed;
     /// What to ask before a verb that [asks](Verb::asks), and what is lost.
     fn question(verb: Verb, item: &Self::Item) -> (String, String);
+    /// The form that takes the place of the question about one item, where there is more to
+    /// say than yes.
+    fn asks_in(_: Verb, _: &Self::Item) -> Option<Offer> {
+        None
+    }
     /// What is lost with several at once, after their names.
     fn lost(verb: Verb, items: &[Self::Item]) -> String;
 

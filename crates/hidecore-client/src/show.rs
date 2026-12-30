@@ -11,6 +11,7 @@ use hidecore_core::guest::Protocol;
 use hidecore_core::kubernetes::State;
 use hidecore_core::machine::{DISTROS, Machine, Port as MachinePort, Rest};
 use hidecore_core::model::{Certificates, EngineState, Https, Lost, LostPort};
+use hidecore_core::volumes::VolumeSnapshot;
 use jiff::{Timestamp, ZonedDateTime};
 
 pub use crate::answer::marked;
@@ -890,42 +891,114 @@ pub enum VolumeColumn {
     Created,
 }
 
+/// What the Volumes page has a row for: a volume, or a name whose volume is gone and whose
+/// snapshots are still there (ADR 0051).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VolumeRow {
+    pub used: Used<Volume>,
+    /// Whether Docker has it.
+    pub is_there: bool,
+    /// The oldest first.
+    pub snapshots: Vec<VolumeSnapshot>,
+}
+
+impl VolumeRow {
+    /// A name whose volume is gone, as its last snapshot knew it.
+    fn gone(name: &str, snapshots: Vec<VolumeSnapshot>) -> Option<Self> {
+        let of = &snapshots.last()?.of;
+        let made = i64::try_from(of.made).ok()?;
+        let volume = Volume {
+            name: name.to_owned(),
+            driver: String::new(),
+            created: Timestamp::from_second(made).ok()?.to_string(),
+            labels: of.labels.clone().into_iter().collect(),
+            is_elsewhere: false,
+        };
+        Some(Self {
+            used: Used {
+                item: volume,
+                by: Vec::new(),
+            },
+            is_there: false,
+            snapshots,
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.used.item.name
+    }
+
+    /// `2 snapshots`, or nothing.
+    pub fn count(&self) -> String {
+        match self.snapshots.len() {
+            0 => String::new(),
+            1 => "1 snapshot".to_owned(),
+            count => format!("{count} snapshots"),
+        }
+    }
+
+    /// What the files of all its snapshots add up to.
+    pub fn kept(&self) -> u64 {
+        self.snapshots.iter().map(|one| one.snapshot.size).sum()
+    }
+
+    /// The bytes of its files and of its snapshots, as far as they are known.
+    pub fn size(&self, snapshot: &Snapshot) -> Option<u64> {
+        let own = snapshot.volume_sizes.get(self.name()).copied();
+        let own = own.filter(|_| self.is_there);
+        if own.is_none() && self.snapshots.is_empty() {
+            return None;
+        }
+        Some(own.unwrap_or(0) + self.kept())
+    }
+}
+
 pub fn volumes(
     snapshot: &Snapshot,
     filter: &str,
     column: VolumeColumn,
     descending: bool,
-) -> Vec<Used<Volume>> {
-    let mut shown: Vec<_> = snapshot
-        .volumes
-        .iter()
-        .map(|volume| {
-            Used::new(volume.clone(), &snapshot.containers, |container, volume| {
+) -> Vec<VolumeRow> {
+    let there = snapshot.volumes.iter().map(|volume| {
+        let mut kept = snapshot.kept_volumes.iter();
+        let kept = kept.find(|one| one.volume == volume.name);
+        VolumeRow {
+            used: Used::new(volume.clone(), &snapshot.containers, |container, volume| {
                 container.volumes.contains(&volume.name)
-            })
-        })
-        .filter(|used| {
-            let name = std::slice::from_ref(&used.item.name);
-            finds(filter, &[name, &used.by[..]].concat())
+            }),
+            is_there: true,
+            snapshots: kept.map_or_else(Vec::new, |one| one.snapshots.clone()),
+        }
+    });
+    // By Docker's own list, which is newer than what was read with the snapshots. One that has
+    // only its first volumes may leave out some that are there.
+    let has_all = snapshot.all.volumes.is_none();
+    let is_gone = |name: &str| !snapshot.volumes.iter().any(|one| one.name == name);
+    let gone = snapshot.kept_volumes.iter();
+    let gone = gone.filter(|one| is_gone(&one.volume) && (has_all || !one.is_there));
+    let gone = gone.filter_map(|one| VolumeRow::gone(&one.volume, one.snapshots.clone()));
+    let mut shown: Vec<_> = there
+        .chain(gone)
+        .filter(|row| {
+            let name = std::slice::from_ref(&row.used.item.name);
+            finds(filter, &[name, &row.used.by[..]].concat())
         })
         .collect();
-    let created = |one: &Used<Volume>| Time::parse(&one.item.created);
+    let created = |one: &VolumeRow| Time::parse(&one.used.item.created);
     sort(
         &mut shown,
         descending,
         |one, other| match column {
             VolumeColumn::Name => Ordering::Equal,
-            VolumeColumn::Used => other.by.len().cmp(&one.by.len()),
-            VolumeColumn::Size => {
-                let size = |one: &Used<Volume>| snapshot.volume_sizes.get(&one.item.name).copied();
-                size(other).cmp(&size(one))
-            }
+            VolumeColumn::Used => other.used.by.len().cmp(&one.used.by.len()),
+            VolumeColumn::Size => other.size(snapshot).cmp(&one.size(snapshot)),
             VolumeColumn::Created => created(other).cmp(&created(one)),
         },
         |one, other| {
             // Those Docker named itself last: their names say nothing.
-            (one.item.is_anonymous().cmp(&other.item.is_anonymous()))
-                .then_with(|| natural(&one.item.name, &other.item.name))
+            let is_anonymous = |row: &VolumeRow| row.used.item.is_anonymous();
+            (is_anonymous(one).cmp(&is_anonymous(other)))
+                .then_with(|| natural(one.name(), other.name()))
         },
     );
     shown
@@ -1333,11 +1406,11 @@ mod tests {
         assert_eq!(largest[0].item.size, 9);
 
         let volumes = volumes(&snapshot, "", VolumeColumn::Name, false);
-        let names: Vec<_> = volumes.iter().map(|used| &used.item.name[..]).collect();
+        let names: Vec<_> = volumes.iter().map(VolumeRow::name).collect();
         assert_eq!(names, ["cache", "data", "0f0f"]);
-        assert_eq!(volumes[0].count(), "1 container");
+        assert_eq!(volumes[0].used.count(), "1 container");
         let by_user = super::volumes(&snapshot, "shop-db", VolumeColumn::Name, false);
-        assert_eq!(by_user[0].item.name, "data");
+        assert_eq!(by_user[0].name(), "data");
 
         let networks = networks(&snapshot, "", NetworkColumn::Used, false);
         assert_eq!(networks[0].item.name, "shop_default");

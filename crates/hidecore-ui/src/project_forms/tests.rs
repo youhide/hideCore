@@ -54,6 +54,7 @@ fn shop(folder: &std::path::Path) -> Snapshot {
         driver: "local".into(),
         created: String::new(),
         labels: [label("project", project.into())].into(),
+        is_elsewhere: false,
     };
     Snapshot {
         engine: Some(EngineState::Running),

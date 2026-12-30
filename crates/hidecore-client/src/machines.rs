@@ -11,6 +11,7 @@ use hidecore_core::machine::{
 };
 use hidecore_core::machine::{STARTING, WRITING};
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
+use hidecore_core::volumes::WITHOUT_DEVICES;
 use hidecore_platform::ipc::BlockingStream as Socket;
 use jiff::ZonedDateTime;
 
@@ -143,6 +144,10 @@ pub(crate) fn follow_at_work(
             // up until then.
             is_written |= text == WRITING;
             is_done |= is_written && text.starts_with(STARTING);
+            // This is to be read when all is over, too.
+            if text.ends_with(WITHOUT_DEVICES) {
+                worker.say(&*text);
+            }
             worker.step(text);
         }
         Progress::Bytes { done, total } => worker.part(Part::Bytes { done, total }),

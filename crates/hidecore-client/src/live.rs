@@ -34,6 +34,7 @@ use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
 use hidecore_core::room::RoomLeft;
 use hidecore_core::usb::Usb;
+use hidecore_core::volumes::KeptVolume;
 use serde_json::{Value, json};
 
 use crate::activity::{self, Looker, Looking, Sample, Stop};
@@ -58,6 +59,7 @@ use crate::remote::{Ending, Place as Folder, Remote};
 use crate::shell;
 use crate::time::Time;
 use crate::usb;
+use crate::volume_snapshots;
 
 /// How long to wait before connecting again, at first and at most.
 const RETRY: (Duration, Duration) = (Duration::from_millis(200), Duration::from_secs(3));
@@ -187,6 +189,9 @@ pub struct Snapshot {
     pub all: All,
     /// Bytes, by volume, as of the last [`Live::read_volume_sizes`].
     pub volume_sizes: Arc<BTreeMap<String, u64>>,
+    /// The names of volumes that have snapshots here, also of those that are gone. They are read
+    /// while the engine runs, and with every news about volumes: nothing is started for it.
+    pub kept_volumes: Arc<Vec<KeptVolume>>,
     /// The newest first. Those of the engine's own BuildKit, which `docker
     /// build` uses.
     pub builds: Arc<Vec<Build>>,
@@ -272,6 +277,10 @@ pub enum Action {
     /// By all its tags, or by its ID when it has none.
     RemoveImage(Vec<String>),
     RemoveVolume(String),
+    /// The same, and then these of its snapshots. They stay if Docker keeps the volume.
+    RemoveVolumeAndSnapshots(String, Vec<String>),
+    /// Deletes these snapshots of a volume, which may be gone itself.
+    ForgetVolumeSnapshots(String, Vec<String>),
     RemoveNetwork(String),
     /// From the history only: its image and its cache stay.
     RemoveBuild(String),
@@ -334,6 +343,8 @@ impl Action {
             | Self::SetMachine(..)
             | Self::AllowCommands(..)
             | Self::ForgetSnapshot(..)
+            | Self::RemoveVolumeAndSnapshots(..)
+            | Self::ForgetVolumeSnapshots(..)
             | Self::OrderComputer(..)
             | Self::SetComputer(..)
             | Self::DeleteComputer(_)
@@ -371,6 +382,9 @@ struct State {
     cluster: Option<Stopper>,
     /// Whether somebody looks at what runs in the cluster.
     watches_cluster: bool,
+    kept: Option<Stopper>,
+    /// Whether [`Snapshot::kept_volumes`] is to be read again.
+    kept_are_old: bool,
 }
 
 impl Live {
@@ -380,6 +394,8 @@ impl Live {
         shared.follow("docker", Shared::follow_docker);
         shared.follow("builds", Shared::follow_builds);
         shared.follow("cluster", Shared::follow_cluster);
+        shared.state().kept_are_old = true;
+        shared.follow("kept", Shared::follow_kept);
         Self {
             shared,
             remote: None,
@@ -532,7 +548,14 @@ impl Live {
         let shared = self.shared.clone();
         spawn("action", move || {
             let result = action.and_then(|action| {
-                act(&sockets, action.clone())?;
+                let done = act(&sockets, action.clone());
+                if let Action::ForgetVolumeSnapshots(..) | Action::RemoveVolumeAndSnapshots(..) =
+                    action
+                {
+                    // Also after an error: some may be gone.
+                    shared.read_kept();
+                }
+                done?;
                 // Docker's event about it comes later: nothing is to show what is gone.
                 shared.update(|snapshot| forget(snapshot, &action));
                 Ok(())
@@ -798,9 +821,10 @@ impl Live {
     }
 
     /// Reads [`Snapshot::volume_sizes`] again. Docker adds up every volume's
-    /// files for it, so it is only read when asked.
+    /// files for it, so it is only read when asked. With them, [`Snapshot::kept_volumes`].
     pub fn read_volume_sizes(&self) {
         let shared = self.shared.clone();
+        shared.read_kept();
         spawn("sizes", move || {
             let sizes = (shared.sockets.watched()).and_then(|engine| volume_sizes(&engine));
             // Without them, the lists do as before.
@@ -928,6 +952,7 @@ impl Drop for Live {
         state.events = None;
         state.builds = None;
         state.cluster = None;
+        state.kept = None;
         self.shared.news.notify_all();
     }
 }
@@ -1205,6 +1230,44 @@ impl Shared {
         }
     }
 
+    /// Has the snapshots of volumes read again, once the engine runs.
+    fn read_kept(&self) {
+        self.state().kept_are_old = true;
+        self.news.notify_all();
+    }
+
+    fn follow_kept(&self) {
+        let wanted = |state: &State| {
+            state.kept_are_old && state.snapshot.engine == Some(EngineState::Running)
+        };
+        while self.wait_until(None, wanted) {
+            self.state().kept_are_old = false;
+            let all = self.kept_volumes();
+            self.state().kept = None;
+            // An engine that is older has none.
+            if let Ok(all) = all {
+                self.update(|snapshot| {
+                    let changed = *snapshot.kept_volumes != all;
+                    snapshot.kept_volumes = Arc::new(all);
+                    changed
+                });
+            }
+        }
+    }
+
+    fn kept_volumes(&self) -> io::Result<Vec<KeptVolume>> {
+        let mut client = connect(&self.sockets.control)?;
+        let stopper = client.stopper()?;
+        {
+            let mut state = self.state();
+            if state.closed {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            state.kept = Some(stopper);
+        }
+        volume_snapshots::kept(&mut client)
+    }
+
     fn cluster_session(&self) -> io::Result<()> {
         let mut client = connect(&self.sockets.control)?;
         {
@@ -1420,6 +1483,9 @@ impl Shared {
             first.map(ask).into_iter().chain(others).collect()
         });
         let mut lists = Lists::default();
+        if kinds.contains(&Kind::Volume) {
+            self.read_kept();
+        }
         for (kind, list) in answers? {
             match kind {
                 Kind::Container => {
@@ -1751,11 +1817,29 @@ fn forget(snapshot: &mut Snapshot, action: &Action) -> bool {
             one.tags == *names || one.tags.is_empty() && *names == [&*one.id]
         }),
         Action::RemoveVolume(name) => without(&mut snapshot.volumes, |one| one.name == *name),
+        Action::RemoveVolumeAndSnapshots(name, snapshots) => {
+            let gone = without(&mut snapshot.volumes, |one| one.name == *name);
+            without_snapshots(snapshot, name, snapshots) || gone
+        }
+        Action::ForgetVolumeSnapshots(name, snapshots) => {
+            without_snapshots(snapshot, name, snapshots)
+        }
         Action::RemoveNetwork(name) => without(&mut snapshot.networks, |one| {
             one.id == *name || one.name == *name
         }),
         _ => false,
     }
+}
+
+fn without_snapshots(snapshot: &mut Snapshot, volume: &str, gone: &[String]) -> bool {
+    let all = Arc::make_mut(&mut snapshot.kept_volumes);
+    let Some(kept) = all.iter_mut().find(|one| one.volume == volume) else {
+        return false;
+    };
+    let is_gone = |name: &String| gone.contains(name);
+    kept.snapshots.retain(|one| !is_gone(&one.snapshot.name));
+    all.retain(|one| !one.snapshots.is_empty());
+    true
 }
 
 /// What an event changes in the lists, if anything. A health check alone makes three
@@ -1838,6 +1922,13 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         Action::ForgetSnapshot(name, snapshot) => {
             return machine(&|client| machines::forget(client, name, snapshot));
         }
+        Action::ForgetVolumeSnapshots(volume, snapshots) => {
+            return machine(&|client| volume_snapshots::forget_all(client, volume, snapshots));
+        }
+        Action::RemoveVolumeAndSnapshots(volume, snapshots) => {
+            (sockets.engine()?).delete(&format!("/volumes/{volume}"), &[])?;
+            return machine(&|client| volume_snapshots::forget_all(client, volume, snapshots));
+        }
         Action::OrderComputer(name, order) => {
             return machine(&|client| computers::order(client, name, *order));
         }
@@ -1875,6 +1966,8 @@ fn act(sockets: &Sockets, action: Action) -> io::Result<()> {
         | Action::SetMachine(..)
         | Action::AllowCommands(..)
         | Action::ForgetSnapshot(..)
+        | Action::ForgetVolumeSnapshots(..)
+        | Action::RemoveVolumeAndSnapshots(..)
         | Action::OrderComputer(..)
         | Action::SetComputer(..)
         | Action::DeleteComputer(_)
@@ -2289,6 +2382,8 @@ impl Drop for Building {
 
 #[cfg(test)]
 mod tests {
+    use hidecore_core::volumes::{OfVolume, VolumeSnapshot};
+
     use super::*;
 
     #[test]
@@ -2441,6 +2536,52 @@ mod tests {
         assert_eq!(deleted(names(&["x:1"])), (false, 0, 2));
         assert_eq!(deleted(names(&["x:1", "x:2"])), (true, 0, 1));
         assert_eq!(deleted(names(&["j"])), (true, 0, 0));
+    }
+
+    #[test]
+    fn a_volume_goes_with_its_snapshots_or_without() {
+        let kept = |name: &str| VolumeSnapshot {
+            snapshot: hidecore_core::machine::Snapshot {
+                name: name.into(),
+                at: 0,
+                size: 1,
+            },
+            of: OfVolume::default(),
+        };
+        let volume = |name: &str| Volume {
+            name: name.into(),
+            driver: "local".into(),
+            created: String::new(),
+            labels: Default::default(),
+            is_elsewhere: false,
+        };
+        let of = |volume: &str, snapshots: &[&str]| KeptVolume {
+            volume: volume.into(),
+            is_there: true,
+            snapshots: snapshots.iter().map(|name| kept(name)).collect(),
+        };
+        let mut now = Snapshot {
+            volumes: Arc::new(vec![volume("a"), volume("b")]),
+            kept_volumes: Arc::new(vec![of("a", &["1", "2"]), of("b", &["1", "2"])]),
+            ..Snapshot::default()
+        };
+        let mut deleted = |action: Action| {
+            let changed = forget(&mut now, &action);
+            let kept = now.kept_volumes.iter();
+            let kept: usize = kept.map(|one| one.snapshots.len()).sum();
+            (changed, now.volumes.len(), kept)
+        };
+        let forget = |volume: &str, all: &[&str]| {
+            let all = all.iter().map(|&name| name.into()).collect();
+            Action::ForgetVolumeSnapshots(volume.into(), all)
+        };
+        assert_eq!(deleted(Action::RemoveVolume("a".into())), (true, 1, 4));
+        assert_eq!(deleted(forget("a", &["1"])), (true, 1, 3));
+        assert_eq!(deleted(forget("c", &["1"])), (false, 1, 3));
+        let both = Action::RemoveVolumeAndSnapshots("b".into(), vec!["1".into(), "2".into()]);
+        assert_eq!(deleted(both), (true, 0, 1));
+        assert_eq!(deleted(forget("a", &["2"])), (true, 0, 0));
+        assert_eq!(now.kept_volumes.len(), 0, "nothing is left of their names");
     }
 
     #[test]

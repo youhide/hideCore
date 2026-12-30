@@ -373,6 +373,8 @@ pub struct Volume {
     /// As Docker writes it: RFC 3339.
     pub created: String,
     pub labels: Labels,
+    /// Its files are on another computer, or only there while a container has them.
+    pub is_elsewhere: bool,
 }
 
 impl Volume {
@@ -382,6 +384,8 @@ impl Volume {
             driver: text(&value["Driver"]),
             created: text(&value["CreatedAt"]),
             labels: labels(&value["Labels"]),
+            // As the engine sees it (ADR 0051).
+            is_elsewhere: value["Driver"] != "local" || !value["Options"]["device"].is_null(),
         }
     }
 
