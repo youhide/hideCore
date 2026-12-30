@@ -428,6 +428,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
   become a pipe meanwhile.
 - A volume whose folders are nested ten thousand levels deep can be exported, and duplicated from another place. Both go
   through GNU tar, which falls on such folders. hideCore says so, and leaves no half volume.
+- The room that a machine's base image takes comes back once the last machine made from it is deleted. About 180 MB of
+  Debian's were still there a minute or two later, where `docker images` does not show them. *Seen once, in QEMU.*
 
 ## Not planned
 
