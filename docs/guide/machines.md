@@ -93,6 +93,38 @@ add the line.
 There is no port to open and no key to make. `scp`, `git` and other programs that use `ssh` reach it by the
 same name. It starts the machine if it sleeps.
 
+## Work in it with your editor
+
+After `hidecore ssh setup`, an editor on your computer can open a folder in a machine and run its terminal, tools and
+extensions there:
+
+- **Zed:** `zed ssh://ubuntu.hidecore/~/project`, or its **Remote Projects** window. It works in every machine.
+- **VSCodium,** with the extension Open Remote - SSH: **Connect to Host…** in the command palette, then `ubuntu.hidecore`. It works in every
+  machine.
+- **VS Code,** with the extension Remote - SSH: the same, but its makers support no Alpine there.
+- **JetBrains' IDEs** and their Toolbox: a new SSH connection to `ubuntu.hidecore`, with **OpenSSH** as what connects where
+  you can choose. Not in Alpine.
+
+We have tried Zed and VSCodium on Ubuntu, Fedora, Arch and Alpine, from Linux. We have not tried VS Code and JetBrains' IDEs yet:
+[tell us](https://github.com/youhide/hideCore/issues) how it goes.
+
+The first time, the editor puts a part of itself into the machine, 100 to 300 MB. For its view of your changes,
+install `git` in the machine too.
+
+- **It does not connect, or waits without end.** Something in the machine's `~/.bashrc` may print text, which gets among what the
+  editor reads. Move it below the lines that end the file for other than typing, or delete it. `ssh ubuntu.hidecore true` should
+  print nothing.
+- **In an Alpine machine made with hideCore 0.8 or older,** VSCodium needs `sudo apk add libstdc++` first.
+- **The machine stays awake after you closed the editor.** Its part in the machine may wait for the editor to come back:
+  minutes after you quit it, and hours after it crashed or the connection was lost. `hidecore machine stop ubuntu` ends
+  that.
+- **It says that it cannot watch all files,** on Linux. There your computer's own limit counts. To raise it, on your
+  computer:
+
+  ```bash
+  echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system
+  ```
+
 ## Choose which folders it sees
 
 A machine sees your home, and on a Mac `/Volumes`, at the same paths, and may write there. On Windows it sees your
@@ -190,7 +222,7 @@ This was tried on an Intel Mac, and not yet on one with Apple silicon. If someth
 
 ## When it sleeps
 
-A machine that nobody uses for five minutes goes to sleep, and the next shell or `ssh` wakes it. It is in
+A machine that nobody uses for five minutes goes to sleep, and the next shell, `ssh` or editor wakes it. It is in
 use while a shell is open, something you started there still runs, or it listens on a port. A page of its
 name does not wake it.
 
