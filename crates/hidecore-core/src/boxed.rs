@@ -123,8 +123,8 @@ mod tests {
     fn a_failed_start_says_the_first_cause() {
         let console = tempfile::NamedTempFile::new().unwrap();
         assert!(why(console.path()).contains("hidecore logs"));
-        let said = "hidecore-guest [1.2]: box: no newuidmap on this computer\n\
-                    hidecore-guest [1.3]: box: failed to fill whole buffer\n";
+        let said = "hidecore-guest [1.2 06:26:05.398Z]: box: no newuidmap on this computer\n\
+                    hidecore-guest [1.3 06:26:05.399Z]: box: failed to fill whole buffer\n";
         fs::write(console.path(), said).unwrap();
         assert_eq!(why(console.path()), "no newuidmap on this computer");
     }
