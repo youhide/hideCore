@@ -3405,6 +3405,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hidecore-peers"
+version = "0.8.0"
+dependencies = [
+ "base64",
+ "log",
+ "ring",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "hidecore-platform"
 version = "0.8.0"
 dependencies = [

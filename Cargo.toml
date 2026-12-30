@@ -65,6 +65,8 @@ objc2-virtualization = "0.3"
 prost = "0.14.6"
 nix = "0.31"
 rcgen = { version = "0.14.12", default-features = false, features = ["pem", "ring"] }
+# What rustls has under it, for the keys of the user's computers.
+ring = "0.17.14"
 rsa = { version = "0.10", default-features = false, features = ["pkcs1v15"] }
 rustix = "1"
 zeroize = "1.9.2"

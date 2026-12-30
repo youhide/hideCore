@@ -1,7 +1,7 @@
 # 0045. The user's other computers: paired by hand, and for builds unless told otherwise
 
-- **Status:** Proposed. Nothing of it is built. It is the security that the feature has to have, written
-  before its code.
+- **Status:** Proposed. It is the security that the feature has to have, written before its code. The connection and the pairing
+  are built (`crates/hidecore-peers`), and nothing uses them yet.
 - **Date:** 2026-12-24. The points that were open were answered on 2026-12-30, on Linux and from what the systems'
   makers write. What still needs a Mac or a Windows computer is [listed at the end](#to-be-tried-on-a-mac-and-on-windows).
 
@@ -57,8 +57,7 @@ the keys it knows, and gives builds only, until its own user gives more.**
 - **Both show the same six digits, and both users say that they match.** One side alone cannot pair.
 - **The digits are made of both keys and of a random number from each side, to which each is bound before it sees the
   other's.** Digits made of the keys alone would not do: who stands in between tries a million keys in
-  seconds and finds some that show the same. Bound first, they have one try in a million, and the user sees that it
-  failed.
+  seconds and finds some that show the same. Bound first, each try is one in a million, and there are three.
 - The order, over a connection of TLS that both keys are in already. Each random number has 256 bits:
   1. The one that was called sends a hash of both keys, of what is particular to this connection
      ([RFC 9266](https://www.rfc-editor.org/rfc/rfc9266)) and of its random number.
@@ -77,8 +76,14 @@ the keys it knows, and gives builds only, until its own user gives more.**
   and [ZRTP](https://www.rfc-editor.org/rfc/rfc6189#section-4.4.1.1) bind the digits.
 - **One pairing at a time,** each with new random numbers. Many at once would give who stands in between
   [more than one try in a million](https://doi.org/10.1007/11535218_19).
-- Three failed tries end the pairing page. It never opens by itself, and a request from the network opens no window: else
-  whoever asks often enough gets a yes.
+- **Three failed tries end the pairing page, on either side.** The one that is called knows the digits first, and can leave without a word if
+  they do not suit it. So the caller counts that as a try as well, tells the user that somebody may be in between, and never tries
+  again by itself.
+- A try begins when one of the two can know the digits. Before that a stranger that says nothing would keep the page from the
+  right computer. Somebody who goes on to the digits can still use up the three tries: the user sees that a stranger asked, and opens the page
+  again.
+- The page never opens by itself, and a request from the network opens no window: else whoever asks often enough gets a yes. Its five
+  minutes go on while the computer sleeps.
 - **Pairing goes one way at a time.** That the laptop may build on the desktop does not let the desktop do
   anything on the laptop.
 
@@ -89,6 +94,16 @@ the keys it knows, and gives builds only, until its own user gives more.**
 - **The keys go as they are,** without a certificate around them
   ([RFC 7250](https://www.rfc-editor.org/rfc/rfc7250)). So nothing of a stranger's has to be taken apart but a key of a fixed length.
 - **They are of the kind P-256, on all systems.** It is the one kind that Windows' security chip and Apple's keep inside.
+- **No connection is taken up again** from an earlier one, as TLS can. It would not ask for the key, and let in who was removed since.
+- **What is sent today could be read by a quantum computer of the future,** by somebody who recorded it. The part of TLS against that is not in
+  `ring`, which hideCore has. What has it needs a C compiler on each system. A secret that has to hold for decades does not belong in
+  a build that goes over a network that others are on.
+- **Three things are known of a stranger before the handshake ends:** its address, the first message of TLS, and its key. At most 32
+  may be in the handshake at once, 8 of them from one address, each for ten seconds. A paired computer may have 64 connections.
+- **Somebody in the network can keep the door busy.** Four addresses, which one computer can have, fill these places. Eight more are for
+  addresses where a paired computer came from before. One that comes from a new address then waits, and builds at home.
+- **Who can call a computer that builds for others can tell it from any other,** in each network that it goes to: in TLS the called side shows its
+  key first. It says no name, but it is the same key each time. Off, it does not answer.
 - **An unknown key is refused in the handshake,** before any code of hideCore's reads a byte. There is a limit for how
   many may try at once and for how long.
 - It answers only addresses of the networks that the computer is in, never the Internet.
@@ -146,6 +161,8 @@ on one computer would have them all. So:
   user is there. **On Linux it does not hold:** all that a user may write for good is in their home folder. A container that may write there
   can put an old list back, and it counts from hideCore's next start on. The way out is that this computer gets a new key,
   which Settings has as a button. Then all its pairs are gone.
+- **What the disk or the keeper does not take** is never more than the user wanted. Who is removed, or may do less, is out at once in any case, and
+  stays out until the next start. That it could not be written is said. Who could not be written down is not let in.
 - **A copy of a computer is another computer.** A Mac that was set up from another's backup has its login keychain, and so its key. Beside the
   key stands which computer it was made on (its hardware's ID on a Mac, the installation's ID on Windows and Linux). If that is another,
   hideCore makes a new key, forgets the pairs, and says that they have to be paired again. A key in a security chip does not come along at all.
@@ -181,6 +198,9 @@ Each of these is tried, and what cannot be tried is written in SECURITY.md:
 5. Random bytes at everything that is read before a pair is known, for hours.
 6. With it off: nothing listens and nothing is sent, as seen from the network.
 7. A reading of all of it by somebody who did not write it.
+
+1 and 2 are tests of `hidecore-peers`, over real connections on one computer, and so is 5 for two seconds at each run
+(`HIDECORE_HARM_SECONDS` for longer).
 
 ## Docker's builder alone
 
