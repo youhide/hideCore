@@ -62,6 +62,34 @@ fn machines() -> tempfile::TempDir {
     machines
 }
 
+/// Where the files are that go back: a machine's own are in its folder, a volume's are Docker's.
+fn files_of(what: &str, machines: &Path) -> PathBuf {
+    if what.starts_with("volume") {
+        machines.with_file_name("volumes").join("_data")
+    } else {
+        machines.join(THE_MACHINE).join(ROOT)
+    }
+}
+
+/// The folder in which `what` is done, beside which a volume may be.
+fn made_for(what: &str) -> (tempfile::TempDir, PathBuf) {
+    let machines = machines();
+    if !what.starts_with("volume") {
+        let place = machines.path().to_owned();
+        return (machines, place);
+    }
+    let all = tempfile::tempdir().unwrap();
+    let place = all.path().join("snapshots");
+    fs::rename(machines.path(), &place).unwrap();
+    let files = files_of(what, &place);
+    fs::create_dir(files.parent().unwrap()).unwrap();
+    fs::rename(place.join(THE_MACHINE).join(ROOT), files).unwrap();
+    if what == "volume, its first" {
+        fs::remove_dir_all(place.join(THE_MACHINE)).unwrap();
+    }
+    (all, place)
+}
+
 fn how(stop: &dyn Fn() -> bool) -> How<'_> {
     How {
         whose: &|id| id,
@@ -71,26 +99,42 @@ fn how(stop: &dyn Fn() -> bool) -> How<'_> {
     }
 }
 
+fn fill(beside: &Beside, from: &Path, stop: &dyn Fn() -> bool) -> io::Result<()> {
+    let from = copy::folder(from)?;
+    copy::counted(from.as_fd(), &beside.root(), &how(stop))
+}
+
 fn filled(machines: &Path, from: &Path) -> io::Result<Beside> {
     let beside = Beside::new(machines)?;
     let stop = || {
         step();
         false
     };
-    beside.fill(from, &how(&stop))?;
+    fill(&beside, from, &stop)?;
     Ok(beside)
 }
 
 /// What the agent does, by what it is called below.
 fn work(what: &str, machines: &Path) -> io::Result<()> {
     let machine = machines.join(THE_MACHINE);
+    let files = files_of(what, machines);
     let then = folder(&machine, "then").join(ROOT);
+    let kept = Taken::new("kept", 2, Owner::Machine);
     match what {
-        "take" => filled(machines, &machine.join(ROOT))?
-            .become_snapshot(&machine, &Taken::new("kept", 2, Owner::Machine)),
+        "volume, take" | "volume, its first" => {
+            filled(machines, &files)?.become_snapshot(&machine, &kept)
+        }
+        "volume, back" => filled(machines, &then)?.become_files(&files, &machine, None),
+        "volume, back, and keep" => {
+            filled(machines, &then)?.become_files(&files, &machine, Some(&kept))
+        }
+        "volume, forget" => {
+            step();
+            delete(machines, &machine, "then")
+        }
+        "take" => filled(machines, &machine.join(ROOT))?.become_snapshot(&machine, &kept),
         "back" => filled(machines, &then)?.become_files_of(&machine, None),
-        "back, and keep" => filled(machines, &then)?
-            .become_files_of(&machine, Some(&Taken::new("kept", 2, Owner::Machine))),
+        "back, and keep" => filled(machines, &then)?.become_files_of(&machine, Some(&kept)),
         "copy" => {
             let beside = filled(machines, &then)?;
             write(&beside.path().join("machine.json"), &"second")?;
@@ -140,7 +184,8 @@ fn ends_after(steps: u32, what: &str, machines: &Path) -> bool {
 /// Looks at everything once the agent has started again.
 fn check(what: &str, machines: &Path, came_to_its_end: bool) {
     let machine = machines.join(THE_MACHINE);
-    let now = time_of(&machine.join(ROOT));
+    let now = time_of(&files_of(what, machines));
+    let what = what.strip_prefix("volume, ").unwrap_or(what);
     let names: Vec<_> = list(&machine)
         .into_iter()
         .map(|taken| {
@@ -151,9 +196,14 @@ fn check(what: &str, machines: &Path, came_to_its_end: bool) {
         .collect();
     let has =
         |name: &str, time: &str, owner| names.contains(&(name.to_owned(), time.to_owned(), owner));
-    assert!(has("then", "then", Owner::Host), "{names:?}");
+    let then = has("then", "then", Owner::Host);
+    match what {
+        "its first" => assert!(!then),
+        "forget" => assert!(!(then && came_to_its_end)),
+        _ => assert!(then, "{names:?}"),
+    }
     let kept = has("kept", "now", Owner::Machine);
-    assert_eq!(names.len(), 1 + usize::from(kept), "{names:?}");
+    assert_eq!(names.len(), usize::from(then) + usize::from(kept));
     match what {
         "back" => assert!(!kept),
         // Never one without the other.
@@ -161,7 +211,8 @@ fn check(what: &str, machines: &Path, came_to_its_end: bool) {
         _ => assert_eq!(now, "now"),
     }
     if came_to_its_end {
-        assert_eq!(kept, what == "take" || what == "back, and keep");
+        let keeps = ["take", "its first", "back, and keep"];
+        assert_eq!(kept, keeps.contains(&what));
         assert_eq!(now == "then", what.starts_with("back"));
     }
     let mut all: Vec<_> = fs::read_dir(machines)
@@ -176,29 +227,45 @@ fn check(what: &str, machines: &Path, came_to_its_end: bool) {
         assert_eq!(all, ["second", THE_MACHINE]);
     } else {
         assert!(!(came_to_its_end && what == "copy"));
-        assert_eq!(all, [THE_MACHINE], "{what}");
+        // Without a snapshot there is no folder for a volume, or an empty one.
+        all.retain(|name| name != THE_MACHINE || !names.is_empty());
+        let expected = names.first().map(|_| THE_MACHINE);
+        assert_eq!(all, expected.as_slice(), "{what}");
     }
 }
 
 #[test]
 fn whatever_ends_the_agent_leaves_all_of_it_whole() {
-    for what in ["take", "back", "back, and keep", "copy"] {
+    for what in [
+        "take",
+        "back",
+        "back, and keep",
+        "copy",
+        "volume, its first",
+        "volume, take",
+        "volume, back",
+        "volume, back, and keep",
+        "volume, forget",
+    ] {
         for steps in 0.. {
             let mut over = false;
             // The next one may end, too, before it has seen to what the first left.
             for more in 0.. {
-                let machines = machines();
-                over = ends_after(steps, what, machines.path());
-                let recovered = ends_after(more, "recover", machines.path());
-                assert!(ends_after(u32::MAX, "recover", machines.path()));
-                check(what, machines.path(), over);
+                let (_all, machines) = made_for(what);
+                over = ends_after(steps, what, &machines);
+                let recovered = ends_after(more, "recover", &machines);
+                assert!(ends_after(u32::MAX, "recover", &machines));
+                check(what, &machines, over);
                 if recovered {
                     break;
                 }
             }
             if over {
                 // Every file, and what comes after.
-                assert!(steps > 10, "{what}: {steps} steps");
+                assert!(
+                    steps > 10 || what == "volume, forget" && steps > 2,
+                    "{what}: {steps} steps"
+                );
                 break;
             }
         }
@@ -211,7 +278,7 @@ fn one_that_is_given_up_leaves_nothing() {
     let machine = machines.path().join(THE_MACHINE);
     let beside = Beside::new(machines.path()).unwrap();
     let from = machine.join(ROOT);
-    let refused = beside.fill(&from, &how(&|| true)).unwrap_err();
+    let refused = fill(&beside, &from, &|| true).unwrap_err();
     assert_eq!(refused.to_string(), "stopped");
     let place = beside.path().to_owned();
     drop(beside);

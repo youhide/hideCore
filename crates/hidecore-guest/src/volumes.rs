@@ -24,6 +24,8 @@ use flate2::write::GzEncoder;
 use hidecore_core::files::{FileFrame, read_frame, write_data, write_message};
 use hidecore_core::volumes::{NewVolume, PIECE, VolumeJob, VolumeReply, VolumeRequest, is_name};
 
+pub mod kept;
+
 use crate::places::{Engine, refused};
 use crate::tape::{self, CHANGED};
 
