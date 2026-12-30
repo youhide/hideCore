@@ -64,6 +64,8 @@ while read -r line <&$monitor; do
         *system_powerdown*)
             echo pressed >> "$HOME/pressed"
             if [ -f "$HOME/restarts" ]; then
+                # A system takes a while to go down. Only the latest of what is told is heard.
+                until [ -f "$HOME/heard" ]; do sleep 0.02; done
                 rm "$HOME/restarts"
                 event RESET guest-reset
             else
@@ -244,6 +246,7 @@ fn it_starts_restarts_and_turns_off() {
     // The user chose Restart where the system inside asked.
     daemon.order(Order::TurnOff);
     daemon.hears(|now| now.leaving);
+    home.mark("heard");
     daemon.hears(|now| now.on && !now.leaving);
     daemon.order(Order::TurnOff);
     while daemon.next().is_some() {}
