@@ -85,12 +85,7 @@ pub(crate) fn checksum(file: &Path) -> io::Result<String> {
 /// app is, and not only the system's memory.
 pub(crate) fn flush(folder: &Path) -> io::Result<()> {
     if folder.is_file() {
-        // Windows does it only for who may write.
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .write(cfg!(windows))
-            .open(folder)?;
-        return file.sync_all();
+        return flush_file(folder);
     }
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
@@ -98,10 +93,19 @@ pub(crate) fn flush(folder: &Path) -> io::Result<()> {
         if kind.is_dir() {
             flush(&entry.path())?;
         } else if kind.is_file() {
-            File::open(entry.path())?.sync_all()?;
+            flush_file(&entry.path())?;
         }
     }
     #[cfg(unix)]
     File::open(folder)?.sync_all()?;
     Ok(())
+}
+
+fn flush_file(file: &Path) -> io::Result<()> {
+    // Windows does it only for who may write.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(cfg!(windows))
+        .open(file)?;
+    file.sync_all()
 }
