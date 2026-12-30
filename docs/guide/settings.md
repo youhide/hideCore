@@ -130,16 +130,16 @@ A [machine](machines.md) can have a choice of its own for both.
 
 ## Windows of Linux programs
 
-On Linux, machines that may and containers that are given the way
-[open windows on your desktop](machines.md#open-a-window-from-it). To turn it off for all of them, use the
-switch in Settings, or:
+On Linux and on a Mac, machines that may and containers that are given the way
+[open windows on your desktop](machines.md#open-a-window-from-it). **Linux programs open windows here** in Settings is
+for all of them. On Linux it is on. On a Mac it is off until you turn it on:
 
 ```toml
 [desktop]
-windows = false
+windows = true
 ```
 
-On a desktop that cannot keep a program to its windows there are none. This allows them all the same, and such a
+On a Linux desktop that cannot keep a program to its windows there are none. This allows them all the same, and such a
 program may then also see your screen, and type as you:
 
 ```toml
