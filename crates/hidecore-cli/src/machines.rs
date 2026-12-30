@@ -47,7 +47,7 @@ pub enum MachineCommand {
         no_ports: bool,
         /// Its programs cannot open windows on this computer's desktop. The same with
         /// --no-share.
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         #[arg(long)]
         no_windows: bool,
         /// It starts with hideCore, and does not go to sleep when nobody uses it:
@@ -160,7 +160,7 @@ pub enum MachineCommand {
 pub enum What {
     KeepRunning,
     Ports,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Windows,
     Shares,
     #[value(alias = "mac-commands")]
@@ -208,7 +208,7 @@ fn choose(choices: &mut Choices, what: What, value: &[String], home: &Path) -> i
         (What::Ports, _) => {
             choices.ports = on.ok_or_else(|| io::Error::other("on or off?"))?;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         (What::Windows, _) => {
             choices.windows = on.ok_or_else(|| io::Error::other("on or off?"))?;
         }
@@ -247,12 +247,12 @@ pub fn run(command: MachineCommand, paths: &Paths, home: &Path) -> io::Result<()
             share,
             no_share,
             no_ports,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             no_windows,
             keep_running,
             virtual_machines,
         } => {
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             let no_windows = false;
             let of_that_name = distro.is_none() && name == HIDEOS;
             if of_that_name || distro.as_deref() == Some(HIDEOS) {
@@ -781,7 +781,7 @@ mod tests {
         assert!(set(What::KeepRunning, &["maybe"]).is_err());
         assert!(!set(What::Ports, &["off"]).unwrap().ports);
         assert!(set(What::Ports, &["on", "off"]).is_err());
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(set(What::Windows, &["on"]).unwrap().windows);
         let shares = set(What::Shares, &["~:ro"]).unwrap().shares.unwrap();
         assert!(shares.len() == 1 && shares[0].read_only);
