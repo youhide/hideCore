@@ -1,7 +1,14 @@
-# 0046. USB devices are handed over by the system's own way, and serial ports work everywhere
+# 0046. Linux gets serial ports, and no other USB devices
 
-- **Status:** Proposed
-- **Date:** 2026-12-25
+- **Status:** Accepted for serial ports, decisions 1, 2 and 4. The rest was dropped on 2026-12-30
+- **Date:** 2026-12-25, changed on 2026-12-30
+
+**What was dropped, and why.** This document first proposed other USB devices too: from macOS 27 on, on Windows, and on
+Linux (decisions 3, 5 and 6). Each would have worked in another way and with other devices: none on an Intel Mac, some
+on Apple silicon, all that a program of others hands over on Windows, and what the computer's rights allow on Linux. A
+feature with one name that does something else on each computer is worse than a small one that is clear. So hideCore
+gives Linux serial ports, and the app and the guide say that it is serial ports only. The dropped parts stay below
+for what was found out.
 
 ## Context
 
@@ -236,7 +243,7 @@ Linux.
   not come by USB, are not listed.
 - It is the first step because it asks nothing of Apple, works on Intel, and is what boards need most.
 
-### 3. Other devices, on macOS 27 and later, by Accessory Access
+### 3. Dropped: other devices, on macOS 27 and later, by Accessory Access
 
 - **The user hands the device over in macOS's own menu.** *Devices* says so where the button would be, since no app can do it.
 - The app passes the device to the daemon, which attaches it. If a launch agent cannot have it, this step waits for another
@@ -262,13 +269,13 @@ one. So `--device /dev/serial/by-id/…:/dev/ttyUSB0` in a Compose file works on
 - **While Linux has a device, the VM does not go to sleep,** and `hidecore status` names the device as the reason. A stop that the
   user asks for says which devices it takes away.
 
-### 5. On Windows, with usbipd-win if the user has it
+### 5. Dropped: on Windows, with usbipd-win if the user has it
 
 *Devices* lists what usbipd-win knows, and attaches and detaches. Where it is missing, a button installs it from its maker's own package,
 and says before that it opens a port to the local networks. Sharing a device is a button too, and Windows asks for the administrator.
 hideCore does not ship it. *Devices* says that all of the user's distributions see the device.
 
-### 6. On Linux the box sees what is plugged in, and changes no permissions
+### 6. Dropped: on Linux the box sees what is plugged in, and changes no permissions
 
 The box gets new devices while it runs. Whether a container may open one is the computer's to say, as ADR 0028 and 0041 have it, and
 *Devices* names the rule that an administrator would add.

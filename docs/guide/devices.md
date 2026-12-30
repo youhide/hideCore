@@ -1,8 +1,12 @@
 # Boards and serial adapters
 
-On a Mac, a board or a USB serial adapter that is plugged in can go to Linux, to be flashed or read from a container or
-a Linux machine. It works with serial ports only: what macOS shows as `/dev/cu.usbserial-…` or `/dev/cu.usbmodem…`.
-Debug probes, security keys, cameras and disks stay with the Mac.
+On a Mac, a container or a Linux machine can use a serial port of the computer: to flash an ESP32 or an Arduino, for example,
+or to read what it says.
+
+**Only serial ports, and no other USB devices.** A board or an adapter works if macOS shows it as
+`/dev/cu.usbserial-…` or `/dev/cu.usbmodem…`. Flash drives, cameras, phones, security keys, debug probes and sound
+devices stay with the Mac. The files on a flash drive need none of this: see
+[Files](files.md).
 
 This was tried with ports that hideCore makes up, and with no real board yet. If something is wrong with
 yours, [tell us](https://github.com/youhide/hideCore/issues).
@@ -105,4 +109,4 @@ there.
 
 ## On Linux and Windows
 
-Not yet: containers and machines in hideCore do not get the serial ports of a computer with Linux or Windows.
+Only a Mac has this. On a computer with Linux or Windows, containers and machines in hideCore get no serial ports.

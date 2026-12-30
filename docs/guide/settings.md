@@ -147,7 +147,8 @@ without_limits = true
 
 ## Boards and serial adapters
 
-On a Mac, **Give serial ports to Linux** lets [boards and serial adapters](devices.md) go to containers and machines:
+On a Mac, **Give serial ports to Linux** lets [boards and serial adapters](devices.md) go to containers and machines. It
+is for serial ports only, and for no other USB devices:
 
 ```toml
 [usb]

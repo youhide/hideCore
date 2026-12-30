@@ -157,7 +157,7 @@ The sidebar, grouped:
 - **Kubernetes** (while it is on): Pods, Services.
 - **Linux:** Machines.
 - **General:** Activity (what each container and machine costs, live),
-  Devices (once USB passthrough lands, see the backlog), Settings.
+  Serial Ports (on a Mac, once turned on), Settings.
 
 - [x] Projects first: a Compose project as one item, with its services,
       merged logs, domains and actions.
@@ -461,12 +461,10 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       programs of whole computers and of windows write to it too, and it has a limit of 1 MiB, with as much from
       before beside it. What Linux and Docker write down on the engine's console has
       the same limit. *Tried on Debian 13.*
-- [ ] USB devices in Linux, shown in the app's Devices section
-      ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md), proposed): serial ports on every Mac, and other
-      devices from macOS 27 on, which runs on Apple silicon only. Cameras and sound are said not to work
-      there. *Serial ports are built, with the section, its switch and `hidecore device`, and were
-      tried with made-up ports on an Intel Mac, in containers and in Linux machines. Missing: a real one on a Mac,
-      and all other devices.*
+- [ ] Serial ports of the Mac in Linux, for boards and USB serial adapters
+      ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)). *Built, with a section in the app, its switch in
+      Settings and `hidecore device`, and tried with made-up ports on an Intel Mac, in containers and in Linux
+      machines. Missing: a real board.*
 - [ ] The user's other computers. hideCores on the same network find each other, once that is
       turned on, and two are paired by a number that both show. Each is a Docker context, so
       `docker --context pc build .` works from any terminal.
@@ -492,6 +490,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 - **Virtual machines with a desktop, for any system.** There are good programs for that
   already, and Linux machines (M7) cover the rest. hideOS (M10) is the one that hideCore
   runs so.
+- **USB devices other than serial ports.** Each system allows something else, and an Intel Mac nothing, so the
+  feature would be another one on every computer
+  ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md)).
 - **Android and iOS as hosts.** Neither lets third-party apps create VMs
   (Android's Virtualization Framework needs a system permission), and
   emulating Linux there would be too slow to keep hideCore's promise. GPUI
