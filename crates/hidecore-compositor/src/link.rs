@@ -141,6 +141,9 @@ impl Link {
 
     /// Puts what goes next to `out`: one message's worth of pixels at most.
     fn next(&mut self, app: &mut App) {
+        // Before a window is gone: the screen's side has nothing for a program without the focus, and
+        // one may paste and end its window in the same breath.
+        app.clipboard.ask(&mut self.out);
         for window in std::mem::take(&mut app.gone) {
             wire::encode(&FromGuest::Gone { window }, &[], &mut self.out);
         }
