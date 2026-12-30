@@ -133,19 +133,53 @@ pub fn ports_here<'a>(
 /// `80, 53/udp`, and `30080 → 80` or `80 → 80 (taken)` where this computer has one for it, as
 /// the containers' are shown.
 pub fn ports(service: &Service, snapshot: &Snapshot) -> String {
-    let ports = service.ports.iter().map(|one| {
+    let ports = each_port(service, snapshot).map(|(port, _)| port);
+    ports.collect::<Vec<_>>().join(", ")
+}
+
+/// How many characters of ports the list has room for, beside an open pane too.
+const ROOM: usize = 32;
+
+/// The same for the list, which would cut a long one anywhere: whole ports as far as there is
+/// room, and how many more there are. The ones that do not answer come first then.
+pub fn some_ports(service: &Service, snapshot: &Snapshot) -> String {
+    let all = ports(service, snapshot);
+    if all.chars().count() <= ROOM {
+        return all;
+    }
+    let mut each: Vec<_> = each_port(service, snapshot).collect();
+    each.sort_by_key(|(_, lost)| !lost);
+    let more = |left: usize| format!(" and {left} more");
+    let mut text = String::new();
+    for (at, (port, _)) in each.iter().enumerate() {
+        let longer = match text.is_empty() {
+            true => port.clone(),
+            false => format!("{text}, {port}"),
+        };
+        let left = each.len() - at - 1;
+        let is_long = longer.chars().count() + more(left).len() > ROOM;
+        if is_long && !text.is_empty() {
+            return text + &more(left + 1);
+        }
+        text = longer;
+    }
+    text
+}
+
+/// Each as the list has it, and whether it was to answer here and does not.
+fn each_port(service: &Service, snapshot: &Snapshot) -> impl Iterator<Item = (String, bool)> {
+    service.ports.iter().map(|one| {
         let is_it = |here: &&PortHere| here.port == one.port && is_for(here, one);
         let Some(here) = ports_here(service, snapshot).find(is_it) else {
-            return port(one);
+            return (port(one), false);
         };
         let ports = format!("{} → {}", here.here, port(one));
         match here.lost {
-            None => ports,
-            Some(Lost::Taken) => format!("{ports} (taken)"),
-            Some(_) => format!("{ports} (closed)"),
+            None => (ports, false),
+            Some(Lost::Taken) => (format!("{ports} (taken)"), true),
+            Some(_) => (format!("{ports} (closed)"), true),
         }
-    });
-    ports.collect::<Vec<_>>().join(", ")
+    })
 }
 
 fn is_for(here: &PortHere, port: &ServicePort) -> bool {
@@ -418,6 +452,7 @@ mod tests {
         let one = service("web", &[(80, "TCP"), (53, "UDP"), (8443, "TCP")]);
         let nothing = Snapshot::default();
         assert_eq!(ports(&one, &nothing), "80, 53/udp, 8443");
+        assert_eq!(some_ports(&one, &nothing), "80, 53/udp, 8443");
         let forward = "kubectl --context hidecore -n default port-forward service/web";
         let way = |here, ports: &str| Way {
             is_named: false,
@@ -504,6 +539,8 @@ mod tests {
         ];
         let said = "30080 → 80, 53 → 53/udp (closed), 8443 → 8443 (taken), 9";
         assert_eq!(ports(&one, &snapshot), said);
+        let some = "53 → 53/udp (closed) and 3 more";
+        assert_eq!(some_ports(&one, &snapshot), some);
         let mut pages = ports_here(&one, &snapshot).map(page);
         assert_eq!(pages.next().unwrap().unwrap(), "http://localhost:30080");
         assert!(pages.all(|page| page.is_none()));

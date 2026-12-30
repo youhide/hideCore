@@ -66,7 +66,7 @@ impl Kind for Services {
         match column {
             Column::Name if service.system => Cell::Muted(service.name.clone()),
             Column::Name => Cell::Text(service.name.clone()),
-            Column::Ports => Cell::Muted(pods::ports(service, snapshot)),
+            Column::Ports => Cell::Muted(pods::some_ports(service, snapshot)),
             Column::Kind => Cell::Muted(service.kind.clone()),
             Column::Namespace => Cell::Muted(service.namespace.clone()),
             Column::Created => Cell::Muted(show::ago(service.created, now)),
