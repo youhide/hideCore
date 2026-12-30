@@ -309,6 +309,28 @@ The second one has a name, an address, a machine ID and SSH host keys of its own
 computer. It may not run commands there until you allow it. What hideCore cannot know is the same in both:
 your SSH keys and tokens in it, a VPN's identity, the name of a member of a cluster.
 
+## A whole computer with hideOS
+
+On an Intel Mac, hideCore can also run [hideOS](https://youhide.github.io/hideOS/) with its desktop, in a window. Unlike
+the machines above it shares nothing with Docker: it has a kernel, a disk and memory of its own.
+
+In **New Machine** choose **hideOS**. Or:
+
+```bash
+hidecore machine create desk --distro hideos
+```
+
+Its installer comes from the internet, some gigabytes, and does its work without questions. The first start asks for the
+language, the keyboard and an account, as on a new computer.
+
+- **Its memory is taken from your Mac while it runs:** 4 GB, unless you choose another size. Its disk can take up to 64 GB.
+- **Closing its window leaves it on.** **Open Its Screen** brings it back, and so does `hidecore machine show desk`.
+- **`hidecore machine stop desk` turns it off** as its power button would, and it may ask something on its screen first. If it
+  stays on, **Cut the Power…** ends it at once, and what is not saved is lost.
+- **Not there yet:** your Mac's folders, the clipboard and snapshots. Without 3D, video and games are slow.
+
+It is not there on a Mac with Apple silicon, on Linux or on Windows.
+
 ## Delete it
 
 ```bash
