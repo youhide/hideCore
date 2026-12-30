@@ -59,11 +59,22 @@ the keys it knows, and gives builds only, until its own user gives more.**
   other's.** Digits made of the keys alone would not do: who stands in between tries a million keys in
   seconds and finds some that show the same. Bound first, they have one try in a million, and the user sees that it
   failed.
-- The order, over a connection of TLS that both keys are in already: the one that was called sends a hash of both keys, of
-  what is particular to this connection ([RFC 9266](https://www.rfc-editor.org/rfc/rfc9266)) and of its random number. The caller sends its
-  random number. Only then the first one shows its own, and the caller compares it with the hash. This is how
+- The order, over a connection of TLS that both keys are in already. Each random number has 256 bits:
+  1. The one that was called sends a hash of both keys, of what is particular to this connection
+     ([RFC 9266](https://www.rfc-editor.org/rfc/rfc9266)) and of its random number.
+  2. The caller sends its random number.
+  3. Only then the first one shows its own, and the caller compares it with the hash.
+  4. Both make the digits from a hash of both keys, what is particular to the connection, and both numbers.
+  5. Each sends its user's yes or no. There are two minutes for it.
+  6. Who has said yes and has the other's yes says who it is: its name and where it is found. Who gets that knows
+     that its own yes has arrived, and **only then keeps the key.** There are ten seconds for it.
+
+  A no, a page that is closed, a connection that ends or a time that runs out leaves nothing on either side. One case is left, as with
+  any last message: that of step 6 is lost on one way. Then one side knows the other, and is not known by it. Both users
+  had said yes, nothing works between the two, and they pair again.
+- This is how
   [Bluetooth](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-54/out/en/br-edr-controller/security-specification.html)
-  and [ZRTP](https://www.rfc-editor.org/rfc/rfc6189#section-4.4.1.1) do it. A key is kept only once both users have said yes.
+  and [ZRTP](https://www.rfc-editor.org/rfc/rfc6189#section-4.4.1.1) bind the digits.
 - **One pairing at a time,** each with new random numbers. Many at once would give who stands in between
   [more than one try in a million](https://doi.org/10.1007/11535218_19).
 - Three failed tries end the pairing page. It never opens by itself, and a request from the network opens no window: else
@@ -129,6 +140,18 @@ on one computer would have them all. So:
 - `systemd-creds --user` is in Debian 13, Ubuntu 26.04, Fedora 43 and later, and Arch. Debian 12 and Ubuntu 24.04 are before it. On Debian 13 it
   worked for a user without rights, over `ssh` and in a service of the user's, without a question, in 0.4 s **[seen]**.
 - **The list of pairs is signed with the key.** It stands in `~/.hidecore`, and whoever could write a key into it would be let in.
+- **An old list does not count.** Put back, it would let in again who was removed. Each list has a number, one more than the last, and the
+  newest is kept beside the key. A list with a smaller one is refused, and the user told. This holds where a container
+  cannot put back the number as well: on macOS it is in the Keychain, on Windows in the registry, whose file Windows holds while the
+  user is there. **On Linux it does not hold:** all that a user may write for good is in their home folder. A container that may write there
+  can put an old list back, and it counts from hideCore's next start on. The way out is that this computer gets a new key,
+  which Settings has as a button. Then all its pairs are gone.
+- **A copy of a computer is another computer.** A Mac that was set up from another's backup has its login keychain, and so its key. Beside the
+  key stands which computer it was made on (its hardware's ID on a Mac, the installation's ID on Windows and Linux). If that is another,
+  hideCore makes a new key, forgets the pairs, and says that they have to be paired again. A key in a security chip does not come along at all.
+  What is not noticed is a disk that was cloned with everything on it, on Linux without a chip or on Windows without one:
+  nothing that a user may read tells the two apart.
+- **A keeper that does not answer is no keeper without a key.** hideCore then waits, and never makes a new key over the old one.
 - **What pairs, removes and gives rights is asked for where no container gets.** On Linux a container with the home
   folder reaches the daemon's own socket in `~/.hidecore/run`, also when it was given the folder to read only
   **[seen]**. It could answer its own question there. So on Linux these requests, and the way in for
@@ -248,6 +271,13 @@ Tried on 2026-12-30 on Debian 13, with BuildKit 0.35.2 as a program in a Linux m
 - **It builds there without any right on the computer,** with overlays, and took 64 MB of memory with nothing to do. Root in a
   build is a user ID that nobody has outside, not even the owner of the engine. So a hole in BuildKit or `runc` leads to
   nobody's files. The builder's box is made as a machine's is, without the shared folders and the user's own ID that a machine has.
+- **BuildKit is not in the app.** It would be 82 MB for everybody. It comes from its own image, by its digest, when "Build for other computers" is
+  turned on for the first time, as k3s does ([ADR 0038](0038-kubernetes-is-k3s-on-our-docker.md)). Without a network the switch says so, and
+  stays off. The guide says what is downloaded, and its licenses. `runc` and `git` are the engine's.
+- **Its disk is limited by looking.** A user without rights can give a folder on Linux no limit: quotas, and a disk in a file, want root. So
+  the engine looks at two things while a builder runs, and stops it: how much is free on the disk, a few times in a second, which costs
+  nothing, and how much the builder's folder has, less often. The first is what keeps the computer going, whoever fills the disk. It is
+  done the same way on all three systems. What a build writes between two looks is over the limit.
 - **It is not on the machines' bridge.** What goes between two on one bridge passes no rule of the engine's network. It has a
   line of its own to the engine.
 
@@ -288,7 +318,9 @@ name of the context.** buildx then takes that one. It has to be made before the 
 - **Builds without a context** go to the computer that is chosen in Settings, by the same default for hideCore's own address and
   context. What the user had chosen before is put back when that ends.
 - **If the other computer is away, the build runs here,** through the same builder: hideCore passes the connection on to
-  the user's own Docker (`/grpc`). A build with a secret and one of Compose's worked that way. buildx has no line for it, so the app says it.
+  the user's own Docker (`/grpc`). A build with a secret and one of Compose's worked that way. The app says it. A line in the build's own
+  output is better, since the app may be closed: hideCore passes on what BuildKit says of its steps, and can add one of its own. To be tried
+  with the list of calls, which stands at the same place.
 - **`DOCKER_BUILDKIT=0`** is the old builder. It never goes there, and the list refuses it.
 
 Without a builder at the other end of the socket buildx waited 20 seconds before it gave up. So hideCore has to know sooner.
@@ -338,5 +370,4 @@ Nothing of this table was run there. It is from the makers' pages.
 
 ## Open
 
-- How the disk of a builder is limited on Linux, where its files are in a folder and not on a disk of the engine's.
 - How machines on another computer fit in. They are not part of this.
