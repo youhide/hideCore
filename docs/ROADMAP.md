@@ -421,6 +421,10 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
 ## Backlog
 
 - MicroVM isolation for untrusted workloads.
+- Certificates that were added to the computer, also in Linux machines. Today only Docker's engine trusts them, so
+  on a network that replaces certificates making a Fedora, Arch or Alpine machine fails at its first download.
+- Copies of machines and volumes: hard links count in the copy's memory limit, and no file is opened that may have
+  become a pipe meanwhile.
 
 ## Not planned
 
