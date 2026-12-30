@@ -61,7 +61,7 @@ moving the boundary between crates, or defining a protocol.
 | [0048](0048-docker-s-usual-pipe-on-windows-when-asked.md) | On Windows hideCore listens on Docker's usual pipe too, when asked | Proposed |
 | [0049](0049-notifications.md) | Notifications follow one pattern in hideCore, hideTerm and hideGit | Proposed |
 | [0050](0050-whole-hideos-on-linux-and-windows-through-kvm.md) | A whole hideOS on Linux and Windows runs in QEMU, with KVM | Proposed |
-| [0051](0051-a-volume-s-snapshot-is-taken-while-its-containers-stand-still.md) | A volume's snapshot is taken while its containers stand still | Proposed |
+| [0051](0051-a-volume-s-snapshot-is-taken-while-its-containers-stand-still.md) | A volume's snapshot is taken while its containers stand still | Accepted |
 
 ## Template
 
