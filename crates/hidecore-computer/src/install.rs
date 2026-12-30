@@ -85,7 +85,7 @@ pub fn install(stream: UnixStream, mut tell: impl FnMut(News)) -> io::Result<()>
         match says {
             Says::Asking { disks } => {
                 let disk = largest_empty(disks)?;
-                // It is a file of the Mac's, which FileVault encrypts with the rest. Its own
+                // It is a file of this computer's, encrypted with the rest where that is. Its own
                 // encryption would ask for the password at every start, for want of a TPM.
                 let encrypt = false;
                 let install = Install { disk, encrypt };

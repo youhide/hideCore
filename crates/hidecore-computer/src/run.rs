@@ -11,12 +11,17 @@ use hidecore_core::machine::check_name;
 use hidecore_core::paths::Paths;
 use hidecore_core::protocol::{FrameDecoder, encode};
 use hidecore_platform::ipc::{Listener, Stream, forget};
-use hidecore_platform::macos::computer::{Computer, Event, Port, Remote, run};
-use hidecore_platform::macos::{Disk, DiskSync};
+#[cfg(target_os = "macos")]
+use hidecore_platform::macos::{
+    Disk, DiskSync,
+    computer::{Computer, Event, Port, Remote, run},
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 use crate::install::{self, News};
+#[cfg(target_os = "linux")]
+use crate::linux::{Computer, Disk, Event, Port, Remote, run};
 
 /// Its screen at first, in points: the size at which hideOS is quick without 3D.
 const SCREEN: (u32, u32) = (1440, 900);
@@ -70,12 +75,7 @@ fn note_end(folder: &Path, error: Option<String>) {
 /// Only returns if it cannot be started.
 fn start(name: &str, paths: &Paths, folder: &Path) -> io::Result<()> {
     let kept = computer::read(folder)?;
-    let mut disks = vec![Disk {
-        path: folder.join(DISK),
-        read_only: false,
-        // As the engine's own (ADR 0012).
-        sync: DiskSync::Fsync,
-    }];
+    let mut disks = vec![disk(folder.join(DISK), false)];
     let now = watch::Sender::new(Now::default());
     let installer = folder.join(INSTALLER);
     let mut ports = Vec::new();
@@ -84,11 +84,7 @@ fn start(name: &str, paths: &Paths, folder: &Path) -> io::Result<()> {
         // One that was cut short begins anew: nobody has used it yet.
         let _ = std::fs::remove_file(folder.join("firmware"));
         std::fs::File::create(&disks[0].path)?.set_len(DISK_SIZE)?;
-        disks.push(Disk {
-            path: installer,
-            read_only: true,
-            sync: DiskSync::Fsync,
-        });
+        disks.push(disk(installer, true));
         let (theirs, ours) = UnixStream::pair()?;
         ports.push(Port {
             name: install::PORT.to_owned(),
@@ -102,6 +98,7 @@ fn start(name: &str, paths: &Paths, folder: &Path) -> io::Result<()> {
         cpus: kept.choices.cpus as usize,
         memory: kept.choices.memory,
         disks,
+        #[cfg(target_os = "macos")]
         shares: Vec::new(),
         ports,
         folder: folder.to_owned(),
@@ -118,7 +115,10 @@ fn start(name: &str, paths: &Paths, folder: &Path) -> io::Result<()> {
     std::thread::spawn(move || runtime.block_on(serve(listener, told)));
     let folder = folder.to_owned();
     run(&computer, move |event| match event {
-        Event::Started => now.send_modify(|now| now.on = true),
+        // It may be a restart, chosen where it asked whether to turn off.
+        Event::Started => now.send_modify(|now| {
+            (now.on, now.leaving, now.stays_on) = (true, false, false);
+        }),
         Event::Shown => now.send_modify(|now| now.shown = true),
         Event::Leaving => now.send_modify(|now| (now.leaving, now.stays_on) = (true, false)),
         Event::Hidden => now.send_modify(|now| now.shown = false),
@@ -130,6 +130,16 @@ fn start(name: &str, paths: &Paths, folder: &Path) -> io::Result<()> {
         }
     })
     .map_err(io::Error::other)
+}
+
+fn disk(path: PathBuf, read_only: bool) -> Disk {
+    Disk {
+        path,
+        read_only,
+        // As the engine's own (ADR 0012).
+        #[cfg(target_os = "macos")]
+        sync: DiskSync::Fsync,
+    }
 }
 
 /// How an installation went, once that is known.
