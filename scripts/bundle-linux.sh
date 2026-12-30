@@ -27,11 +27,15 @@ cargo build --locked $release -p hidecore-cli -p hidecore-daemon
 # shellcheck disable=SC2086
 cargo build --locked $release -p hidecore-ui
 # shellcheck disable=SC2086
+cargo build --locked $release -p hidecore-computer
+# shellcheck disable=SC2086
 cargo build --locked $release -p hidecore-guest --target "$musl"
 
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/guest"
-cp "$target/$profile/hidecore" "$target/$profile/hidecored" "$target/$profile/hidecore-ui" "$out/bin/"
+for program in hidecore hidecored hidecore-ui hidecore-computer; do
+  cp "$target/$profile/$program" "$out/bin/"
+done
 cp "$target/$musl/$profile/hidecore-guest" "$out/guest/"
 for file in "$guest"/pasta*; do
   [ ! -f "$file" ] || install -m 755 "$file" "$out/guest/"

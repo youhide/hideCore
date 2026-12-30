@@ -30,10 +30,11 @@ pub struct Args {
 }
 
 /// Our programs in it, and the one that comes before it in an AppImage.
-const PROGRAMS: [(&str, &str); 3] = [
+const PROGRAMS: [(&str, &str); 4] = [
     ("bin/hidecore", "hidecore-cli"),
     ("bin/hidecored", "hidecore-daemon"),
     ("bin/hidecore-ui", "hidecore-ui"),
+    ("bin/hidecore-computer", "hidecore-computer"),
 ];
 const IN_FRONT: &str = "hidecore-appimage";
 

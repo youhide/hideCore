@@ -31,6 +31,7 @@ musl=$arch-unknown-linux-musl
 # library that a server may not have, and that keeps a desktop's own words to itself.
 cargo build --locked --release -p hidecore-cli -p hidecore-daemon
 cargo build --locked --release -p hidecore-ui
+cargo build --locked --release -p hidecore-computer
 cargo build --locked --release -p hidecore-appimage --target "$musl"
 built=$CARGO_TARGET_DIR/release
 
@@ -41,7 +42,8 @@ trap 'rm -rf "$work"' EXIT
 root=$work/root
 app=$root/usr/lib/hidecore
 install -d "$app/bin" "$app/guest"
-install -m755 "$built/hidecore" "$built/hidecored" "$built/hidecore-ui" "$app/bin/"
+install -m755 "$built/hidecore" "$built/hidecored" "$built/hidecore-ui" \
+    "$built/hidecore-computer" "$app/bin/"
 for file in "$guest"/pasta*; do
     printf "$machine" | cmp -s - <(dd if="$file" bs=1 skip=18 count=1 status=none) \
         || { echo "$file is for another processor" >&2; exit 1; }
