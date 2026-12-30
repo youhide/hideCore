@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -29,6 +30,9 @@ const ANSWER: Duration = Duration::from_secs(10);
 const END: Duration = Duration::from_secs(10);
 /// How often a distribution that WSL is at work on is asked for again.
 const LOOK: Duration = Duration::from_millis(500);
+
+/// How often who waits for an answer looks whether hideCore ends.
+const ENDS: Duration = Duration::from_millis(200);
 
 /// The disk that importing makes in the folder it is given.
 pub(crate) const DISK: &str = "ext4.vhdx";
@@ -106,6 +110,7 @@ impl Distribution {
         start: &Ask,
         console: &Path,
         waits: &mut dyn FnMut(String),
+        ends: &AtomicBool,
     ) -> io::Result<Held> {
         // What is asked of WSL beforehand takes a good part of a second, so it is asked
         // only the first time and when something went wrong.
@@ -115,11 +120,11 @@ impl Distribution {
         }
         let name = self.package.name()?;
         let held = self
-            .hold_in_time(&name, start, console, waits)
+            .hold_in_time(&name, start, console, waits, ends)
             .and_then(|held| {
                 let Some(held) = held else {
                     self.install(&name)?;
-                    return self.hold(&name, start, console);
+                    return self.hold(&name, start, console, ends);
                 };
                 Ok(Some(held))
             });
@@ -217,12 +222,16 @@ impl Distribution {
         start: &Ask,
         console: &Path,
         waits: &mut dyn FnMut(String),
+        ends: &AtomicBool,
     ) -> io::Result<Option<Held>> {
         let begun = Instant::now();
         let mut told = false;
         loop {
-            match self.hold(name, start, console) {
+            match self.hold(name, start, console, ends) {
                 Err(error) if error.to_string().contains(COMPACTING) => {
+                    if ends.load(Ordering::SeqCst) {
+                        return Err(error);
+                    }
                     // Without where to look for an answer, which WSL adds to all it says.
                     let error = error.to_string();
                     let error: Vec<_> = error
@@ -254,7 +263,13 @@ impl Distribution {
     }
 
     /// `None` if there is no base system of that name yet.
-    fn hold(&self, name: &str, start: &Ask, file: &Path) -> io::Result<Option<Held>> {
+    fn hold(
+        &self,
+        name: &str,
+        start: &Ask,
+        file: &Path,
+        ends: &AtomicBool,
+    ) -> io::Result<Option<Held>> {
         let mut child = self
             .wsl
             .command(inside(&[HOLD, name]))
@@ -292,7 +307,7 @@ impl Distribution {
             input: Some(input),
             answers,
         };
-        let answer = line.ask(start, START);
+        let answer = line.ask_until(start, START, ends);
         let mut held = Held {
             child: Mutex::new(child),
             line: Mutex::new(line),
@@ -443,6 +458,11 @@ struct Line {
 
 impl Line {
     fn ask(&mut self, ask: &Ask, limit: Duration) -> io::Result<Answer> {
+        self.ask_until(ask, limit, &AtomicBool::new(false))
+    }
+
+    /// Waits no longer once `ends` is set.
+    fn ask_until(&mut self, ask: &Ask, limit: Duration, ends: &AtomicBool) -> io::Result<Answer> {
         let ended = || io::Error::new(io::ErrorKind::BrokenPipe, "the box in WSL ended");
         let mut line = serde_json::to_vec(ask).map_err(io::Error::other)?;
         line.push(b'\n');
@@ -450,18 +470,24 @@ impl Line {
         // One that has ended may have said why before it was asked: its answer counts, and
         // without one there is no more to come.
         let _ = input.write_all(&line).and_then(|()| input.flush());
-        match self.answers.recv_timeout(limit) {
-            Ok(answer) => Ok(answer),
-            Err(RecvTimeoutError::Disconnected) => Err(ended()),
-            Err(RecvTimeoutError::Timeout) => {
-                // Its answer to this must not be taken for one to the next.
-                self.input = None;
-                Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "the box in WSL does not answer",
-                ))
+        let asked = Instant::now();
+        let why = loop {
+            let left = limit.saturating_sub(asked.elapsed());
+            match self.answers.recv_timeout(left.min(ENDS)) {
+                Ok(answer) => return Ok(answer),
+                Err(RecvTimeoutError::Disconnected) => return Err(ended()),
+                Err(RecvTimeoutError::Timeout) if ends.load(Ordering::SeqCst) => {
+                    break "hideCore is stopping";
+                }
+                Err(RecvTimeoutError::Timeout) if left <= ENDS => {
+                    break "the box in WSL does not answer";
+                }
+                Err(RecvTimeoutError::Timeout) => {}
             }
-        }
+        };
+        // Its answer to this must not be taken for one to the next.
+        self.input = None;
+        Err(io::Error::new(io::ErrorKind::TimedOut, why))
     }
 }
 

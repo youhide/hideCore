@@ -638,9 +638,9 @@ mod tests {
     impl Backend for Arc<WithDisk> {
         type Machine = FakeMachine;
 
-        fn boot(&self, waits: &Waits) -> io::Result<FakeMachine> {
+        fn boot(&self, waits: &Waits, ends: &AtomicBool) -> io::Result<FakeMachine> {
             self.does("boot")?;
-            self.engine.boot(waits)
+            self.engine.boot(waits, ends)
         }
 
         fn disk(&self) -> Option<&dyn Disk> {

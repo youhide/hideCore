@@ -9,6 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hidecore_core::disk::{Copied, Stage};
@@ -27,7 +28,7 @@ fn main() -> ExitCode {
         return pretend(Path::new(&args[1]), &args[2..]);
     }
     type Test = (&'static str, fn(&Computer));
-    let tests: [Test; 19] = [
+    let tests: [Test; 20] = [
         ("the_first_start_imports_and_unpacks", first_start),
         ("the_next_start_only_holds", next_start),
         ("an_update_unpacks_the_new_system", update),
@@ -43,6 +44,7 @@ fn main() -> ExitCode {
         ("only_what_was_made_is_deleted", a_stranger_s_file_stays),
         ("a_note_that_a_power_cut_broke", a_broken_note),
         ("a_start_waits_for_the_end_of_compacting", waits),
+        ("a_start_is_given_up_at_the_end", given_up),
         ("a_copy_goes_with_the_data", deleting_a_copy),
         ("deleting", deleting),
         ("deleting_leaves_somebody_elses", deleting_somebody_elses),
@@ -197,6 +199,9 @@ fn launcher(state: &Path, args: &[&str], note: impl Fn(&str)) -> ExitCode {
         if state.join("ends").exists() {
             return ExitCode::SUCCESS;
         }
+        if state.join("mute").exists() {
+            continue;
+        }
         answer(&match serde_json::from_str(&line).unwrap() {
             Ask::Start { .. } if state.join("no-box").exists() => Answer::Failed {
                 why: "no box today".into(),
@@ -238,6 +243,8 @@ fn start() -> Ask {
 /// A computer with a WSL.
 struct Computer {
     room: tempfile::TempDir,
+    /// Whether hideCore ends.
+    ends: AtomicBool,
 }
 
 impl Computer {
@@ -253,7 +260,10 @@ impl Computer {
         ] {
             fs::write(room.path().join("guest").join(file), text).unwrap();
         }
-        let computer = Self { room };
+        let computer = Self {
+            room,
+            ends: AtomicBool::new(false),
+        };
         computer.knows(
             "version",
             "WSL version: 3.0.5.0\r\nKernel version: 6.18.58.1-1\r\n",
@@ -300,8 +310,12 @@ impl Computer {
 
     fn start(&self) -> io::Result<Held> {
         let console = self.room.path().join("console.log");
-        self.distribution()
-            .start(&start(), &console, &mut |why| self.knows("waited", &why))
+        self.distribution().start(
+            &start(),
+            &console,
+            &mut |why| self.knows("waited", &why),
+            &self.ends,
+        )
     }
 
     fn why_not(&self) -> String {
@@ -652,6 +666,32 @@ fn waits(computer: &Computer) {
         why.contains("10 minutes at most") && why.contains("E_ILLEGAL_STATE_CHANGE"),
         "{why}"
     );
+}
+
+/// A box that says nothing, and a disk that WSL is at work on for long.
+fn given_up(computer: &Computer) {
+    drop(computer.start().unwrap());
+    for (name, text, says) in [
+        ("mute", "", "hideCore is stopping"),
+        ("compacting", "1000", "E_ILLEGAL_STATE_CHANGE"),
+    ] {
+        computer.done();
+        computer.knows(name, text);
+        computer.ends.store(false, Ordering::SeqCst);
+        let begun = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(500));
+                computer.ends.store(true, Ordering::SeqCst);
+            });
+            let why = computer.why_not();
+            assert!(why.contains(says), "{why}");
+        });
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        fs::remove_file(computer.state(name)).unwrap();
+    }
+    computer.ends.store(false, Ordering::SeqCst);
+    assert!(computer.start().unwrap().running());
 }
 
 fn deleting_a_copy(computer: &Computer) {
