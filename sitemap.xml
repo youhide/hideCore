@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://hidecore.app/</loc></url>
+  <url><loc>https://hidecore.app/guide/</loc></url>
+  <url><loc>https://hidecore.app/guide/install.html</loc></url>
+  <url><loc>https://hidecore.app/guide/moving.html</loc></url>
+  <url><loc>https://hidecore.app/guide/containers.html</loc></url>
+  <url><loc>https://hidecore.app/guide/images-volumes.html</loc></url>
+  <url><loc>https://hidecore.app/guide/builds.html</loc></url>
+  <url><loc>https://hidecore.app/guide/files.html</loc></url>
+  <url><loc>https://hidecore.app/guide/ports.html</loc></url>
+  <url><loc>https://hidecore.app/guide/https.html</loc></url>
+  <url><loc>https://hidecore.app/guide/machines.html</loc></url>
+  <url><loc>https://hidecore.app/guide/devices.html</loc></url>
+  <url><loc>https://hidecore.app/guide/kubernetes.html</loc></url>
+  <url><loc>https://hidecore.app/guide/processors.html</loc></url>
+  <url><loc>https://hidecore.app/guide/other-computers.html</loc></url>
+  <url><loc>https://hidecore.app/guide/settings.html</loc></url>
+  <url><loc>https://hidecore.app/guide/command-line.html</loc></url>
+  <url><loc>https://hidecore.app/guide/updates.html</loc></url>
+  <url><loc>https://hidecore.app/guide/removing.html</loc></url>
+  <url><loc>https://hidecore.app/guide/troubleshooting.html</loc></url>
+</urlset>
