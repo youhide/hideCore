@@ -218,12 +218,9 @@ impl App {
     }
 
     pub fn set_screens(&mut self, screens: &[Screen]) {
-        for (output, global, _) in std::mem::take(&mut self.screens) {
-            for window in &self.windows {
-                output.leave(window.surface());
-            }
-            self.display.remove_global::<Self>(global);
-        }
+        // Those that are there become the new ones. A program can end if it sees none for a moment,
+        // and xwayland-satellite does.
+        let mut old = std::mem::take(&mut self.screens).into_iter();
         let mut x = 0;
         for (number, screen) in (1..).zip(screens) {
             let about = PhysicalProperties {
@@ -232,7 +229,10 @@ impl App {
                 make: "hideCore".to_owned(),
                 model: "screen".to_owned(),
             };
-            let output = Output::new(format!("screen-{number}"), about);
+            let (output, global) = match old.next() {
+                Some((output, global, _)) => (output, Some(global)),
+                None => (Output::new(format!("screen-{number}"), about), None),
+            };
             let scale = scale(screen.scale);
             let [width, height] = [screen.size.width, screen.size.height].map(points);
             let mode = Mode {
@@ -241,11 +241,20 @@ impl App {
             };
             let at = (x, 0).into();
             let as_is = Some(Transform::Normal);
+            for old in output.modes().into_iter().filter(|old| *old != mode) {
+                output.delete_mode(old);
+            }
             output.change_current_state(Some(mode), as_is, Some(Scale::Integer(scale)), Some(at));
             output.set_preferred(mode);
-            let global = output.create_global::<Self>(&self.display);
+            let global = global.unwrap_or_else(|| output.create_global::<Self>(&self.display));
             self.screens.push((output, global, *screen));
             x += width;
+        }
+        for (output, global, _) in old {
+            for window in &self.windows {
+                output.leave(window.surface());
+            }
+            self.display.remove_global::<Self>(global);
         }
         let first = self
             .screens

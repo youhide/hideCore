@@ -2,6 +2,7 @@
 
 #![allow(dead_code, reason = "each test uses its own part")]
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::FileExt;
@@ -12,8 +13,8 @@ use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
 use wayland_client::backend::ObjectId;
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
-    wl_data_source, wl_keyboard, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-    wl_subcompositor, wl_subsurface, wl_surface,
+    wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
+    wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
@@ -69,6 +70,11 @@ pub struct Heard {
     pub copies: Option<Vec<u8>>,
     kept: Vec<OwnedFd>,
     pub lost_clipboard: u32,
+    /// The screens that there are, by what the registry calls them, with their size in pixels and
+    /// their scale.
+    pub screens: BTreeMap<u32, ((i32, i32), i32)>,
+    /// How many there were each time that one came or went.
+    pub counted: Vec<usize>,
 }
 
 pub struct Menu {
@@ -315,6 +321,26 @@ impl Program {
     }
 }
 
+impl Dispatch<wl_output::WlOutput, u32> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &wl_output::WlOutput,
+        event: wl_output::Event,
+        name: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some((size, scale)) = heard.screens.get_mut(name) else {
+            return;
+        };
+        match event {
+            wl_output::Event::Mode { width, height, .. } => *size = (width, height),
+            wl_output::Event::Scale { factor } => *scale = factor,
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<wl_registry::WlRegistry, ()> for Heard {
     fn event(
         heard: &mut Self,
@@ -324,17 +350,28 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Heard {
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
-        let wl_registry::Event::Global {
-            name, interface, ..
-        } = event
-        else {
-            return;
+        let (name, interface) = match event {
+            wl_registry::Event::Global {
+                name, interface, ..
+            } => (name, interface),
+            wl_registry::Event::GlobalRemove { name } => {
+                if heard.screens.remove(&name).is_some() {
+                    heard.counted.push(heard.screens.len());
+                }
+                return;
+            }
+            _ => return,
         };
         match interface.as_str() {
             "wl_compositor" => heard.compositor = Some(registry.bind(name, 6, handle, ())),
             "wl_subcompositor" => heard.subcompositor = Some(registry.bind(name, 1, handle, ())),
             "wl_shm" => heard.shm = Some(registry.bind(name, 1, handle, ())),
             "xdg_wm_base" => heard.shell = Some(registry.bind(name, 5, handle, ())),
+            "wl_output" => {
+                registry.bind::<wl_output::WlOutput, _, _>(name, 4, handle, name);
+                heard.screens.insert(name, ((0, 0), 0));
+                heard.counted.push(heard.screens.len());
+            }
             "wp_viewporter" => heard.viewporter = Some(registry.bind(name, 1, handle, ())),
             "wl_seat" => {
                 let seat: wl_seat::WlSeat = registry.bind(name, heard.version, handle, ());
