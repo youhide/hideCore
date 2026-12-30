@@ -281,7 +281,8 @@ So were GNOME Text Editor (GTK 4) and QTerminal (Qt 6): their menus with one mor
 menu of the bar to the next by moving the mouse alone, and their own Paste. QTerminal and Mousepad in two containers, one
 of them without any capability, had the same, a click in one closed the menu of the other, and text went from one to the other. The image
 for ARM was started in QEMU too, with Mousepad in an Alpine machine: menus, a menu in a menu, and text in both
-directions. The Mac's part was only compiled and checked on Linux, and nobody knows yet whether macOS asks the user before hideCore may paste.
+directions. On the Intel Mac text went whole both ways, with accents and Japanese and 1.2 MB at once, also to a program that pastes and ends
+its window in the same breath. macOS 15 did not ask before hideCore pasted. Newer ones may.
 
 ### 6. X11 programs
 
@@ -420,4 +421,12 @@ On Linux it can be the same pair in front of the desktop's own socket. That is n
    simulated keys and clicks. The compositor is there as well, the agent starts it, and the daemon starts the Mac's
    program. A terminal in an Alpine machine and one in a container, also as a user without any capability, had their windows
    on a client without a screen, from the guest's own image in QEMU. Menus and text on the clipboard are there, and
-   X11 programs, tried in the same way. Next is the first window on a Mac.
+   X11 programs, tried in the same way.
+
+   Then came the first windows on a Mac, the Intel one with macOS 15: `foot`, `xterm` and Mousepad from an Alpine machine, and `foot`
+   and `xterm` from containers. A window is there about half a second after the command. The program is in the Dock and has the menu bar
+   while a window is open, and what was in front comes back afterwards. A machine with an open window stays awake. The Mac's program
+   takes 27 to 43 MB and no processor time while nothing moves. Copying and pasting works with Wayland and X11 programs.
+
+   Not tried by hand yet: typing, menus with the mouse, resizing, two displays, larger programs with GTK 4 and Qt, and Apple silicon.
+   After that it gets its place in the app and in the guide.

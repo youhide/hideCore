@@ -629,6 +629,8 @@ impl View {
                 at.set(window.cascadeTopLeftFromPoint(at.get()));
             });
         }
+        // First, or the menu bar stays with the program that was in front.
+        state.shared.is_in_the_dock();
         window.makeKeyAndOrderFront(None);
         let app = NSApplication::sharedApplication(self.mtm());
         #[expect(deprecated, reason = "what takes its place needs macOS 14")]
