@@ -58,6 +58,16 @@ them.
 | `hidecore shell --root NAME` | The same as its `root`, with or without a command |
 | `hidecore ssh setup` | Lets `ssh` reach machines as `NAME.hidecore` |
 
+## Snapshots of volumes
+
+| Command | What it does |
+| --- | --- |
+| `hidecore volume snapshot VOLUME [SNAPSHOT]` | [Keeps its files](images-volumes.md#keep-a-volume-as-it-is-now-and-go-back) as they are now. `--stop` or `--pause` says what the containers that write to it do meanwhile |
+| `hidecore volume snapshots [VOLUME]` | The snapshots of one or of all, also of deleted volumes |
+| `hidecore volume back VOLUME SNAPSHOT` | Has its files be as they were then, after asking. `--keep` keeps it as it is now, too |
+| `hidecore volume copy VOLUME SECOND` | Makes a second volume of it, or `--from` a snapshot |
+| `hidecore volume forget VOLUME SNAPSHOT` | Deletes a snapshot, after asking |
+
 ## Boards and serial adapters
 
 On a Mac. See [Boards and serial adapters](devices.md).
