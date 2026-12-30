@@ -230,13 +230,9 @@ fn may_be_quiet(volume: &str, now: &VolumeNow, args: &QuietArgs) -> io::Result<O
     for one in snapshots::also(now) {
         println!("{one}");
     }
-    let is_one = writers.len() == 1;
+    let stop = snapshots::stops(writers.clone()).unwrap_or_default();
+    let still = snapshots::stand_still(writers.clone()).unwrap_or_default();
     let writers = names(writers);
-    let stop = if is_one {
-        format!("{writers} stops for this, and starts again.")
-    } else {
-        format!("{writers} stop for this, and start again.")
-    };
     if args.stop {
         println!("{stop}");
         return Ok(Some(Quiet::Stop));
@@ -248,11 +244,7 @@ fn may_be_quiet(volume: &str, now: &VolumeNow, args: &QuietArgs) -> io::Result<O
         )));
     }
     if args.pause || is_short(now.clones, now.size) {
-        let stands = if is_one { "stands" } else { "stand" };
-        println!(
-            "{writers} {stands} still meanwhile. {}",
-            snapshots::AS_IF_THE_POWER_HAD_GONE
-        );
+        println!("{still}");
         return Ok(Some(if args.pause {
             Quiet::Pause
         } else {

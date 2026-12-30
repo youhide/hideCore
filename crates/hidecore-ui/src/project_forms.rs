@@ -16,6 +16,7 @@ use crate::pane::{group, pair};
 use crate::projects::Projects;
 use crate::store::Store;
 use crate::theme::Colors;
+use crate::volume_snapshots;
 use crate::widgets::{danger_button, main_button};
 use crate::work::Job;
 
@@ -154,6 +155,8 @@ impl DeleteAll {
 
     fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let volumes: Vec<_> = self.volumes.iter().map(String::as_str).collect();
+        let snapshot = self.store.read(cx).snapshot();
+        let kept = volume_snapshots::they_stay(volumes.iter().copied(), snapshot);
         let answer = window.prompt(
             PromptLevel::Warning,
             &format!(
@@ -162,8 +165,9 @@ impl DeleteAll {
                 count("volumes", volumes.len())
             ),
             Some(&format!(
-                "{}. What is in there is lost, and cannot be brought back.",
-                names(&volumes)
+                "{}. What is in there is lost, and cannot be brought back.{}",
+                names(&volumes),
+                kept.map(|kept| format!(" {kept}")).unwrap_or_default()
             )),
             &[
                 PromptButton::ok("Delete All"),
@@ -203,12 +207,18 @@ impl Render for DeleteAll {
         });
         let containers = self.project.containers.iter();
         let containers = containers.map(|one| pair("", one.name.clone(), colors));
+        let kept = volume_snapshots::they_stay(
+            self.volumes.iter().map(String::as_str),
+            self.store.read(cx).snapshot(),
+        );
         let groups = vec![
             text(
                 "All of this goes, and the project's networks. What is in the volumes cannot be \
                  brought back. The images and the project's files stay.",
             ),
-            group("Volumes", colors).children(volumes),
+            group("Volumes", colors)
+                .children(volumes)
+                .children(kept.map(text)),
             group("Containers", colors).children(containers),
         ];
         let label = format!("Delete with {}…", count("volumes", self.volumes.len()));

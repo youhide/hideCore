@@ -66,6 +66,7 @@ mod theme;
 mod trial;
 mod unused;
 mod updates;
+mod volume_snapshots;
 mod volumes;
 mod welcome;
 mod widgets;

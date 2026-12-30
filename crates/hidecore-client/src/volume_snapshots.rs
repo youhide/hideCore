@@ -65,6 +65,12 @@ pub fn forget(client: &mut Client, volume: &str, snapshot: &str) -> io::Result<(
     client.done(&ClientMessage::ForgetVolumeSnapshot { volume, snapshot })
 }
 
+/// [`forget`] for several, one after the other.
+pub fn forget_all(client: &mut Client, volume: &str, snapshots: &[String]) -> io::Result<()> {
+    let mut all = snapshots.iter();
+    all.try_for_each(|snapshot| forget(client, volume, snapshot))
+}
+
 /// `a`, `a and b`, or `a, b and c`.
 pub fn names<'a>(all: impl IntoIterator<Item = &'a str>) -> String {
     let all: Vec<_> = all.into_iter().collect();
@@ -106,20 +112,38 @@ pub fn also(now: &VolumeNow) -> Vec<String> {
 
 /// What going back to a snapshot of a volume that is there loses.
 pub fn lost_since(volume: &str, now: &VolumeNow, then: u64) -> String {
-    let mut said = String::new();
-    let up = of_those(now, |one| one.is_up);
-    if !up.is_empty() {
-        let (stop, start) = if up.len() == 1 {
-            ("stops", "starts")
-        } else {
-            ("stop", "start")
-        };
-        said = format!("{} {stop} for this, and {start} again. ", names(up));
-    }
+    let stops = stops(of_those(now, |one| one.is_up));
+    let said = stops.map(|said| format!("{said} ")).unwrap_or_default();
     format!(
         "{said}Everything that changed in {volume} since {} is gone.",
         moment(then)
     )
+}
+
+/// That these containers stop, if there are any.
+pub fn stops(containers: Vec<&str>) -> Option<String> {
+    let (stop, start) = match containers.len() {
+        0 => return None,
+        1 => ("stops", "starts"),
+        _ => ("stop", "start"),
+    };
+    Some(format!(
+        "{} {stop} for this, and {start} again.",
+        names(containers)
+    ))
+}
+
+/// That these stand still, if there are any.
+pub fn stand_still(containers: Vec<&str>) -> Option<String> {
+    let stand = match containers.len() {
+        0 => return None,
+        1 => "stands",
+        _ => "stand",
+    };
+    Some(format!(
+        "{} {stand} still meanwhile. {AS_IF_THE_POWER_HAD_GONE}",
+        names(containers)
+    ))
 }
 
 /// What is not as it was when a snapshot was taken, and what the user should know of before

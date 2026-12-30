@@ -10,7 +10,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use hidecore_client::files::Place;
-use hidecore_client::live::{Logs, Snapshot};
+use hidecore_client::live::{Action, Logs, Snapshot};
 use hidecore_client::show::{self, Mood};
 use hidecore_client::time::Time;
 
@@ -23,7 +23,7 @@ use crate::list::{Kind, Verb};
 use crate::scroll_bar::{self, Scrolling};
 use crate::store::Store;
 use crate::theme::Colors;
-use crate::widgets::{button, caption, dot, icon_button, late, pressable};
+use crate::widgets::{button, caption, dot, icon_button, late, pressable, problem_bar};
 
 pub const LINE_HEIGHT: f32 = 18.;
 
@@ -581,6 +581,10 @@ pub trait HasFacts: Kind {
     fn place(_: &Self::Item) -> Option<Place> {
         None
     }
+    /// What can be done with it here besides, under all else. On this computer only.
+    fn more(_: &Self::Item, _: &mut Context<FactsPane<Self>>) -> Option<Div> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -598,6 +602,8 @@ pub struct FactsPane<K: HasFacts> {
     id: String,
     tab: Tab,
     files: Option<Entity<Browser>>,
+    /// Why something that it was asked for did not work.
+    problem: Option<SharedString>,
     _kind: std::marker::PhantomData<K>,
     _news: Subscription,
 }
@@ -613,6 +619,7 @@ impl<K: HasFacts> Pane for FactsPane<K> {
             id,
             tab: Tab::Overview,
             files: None,
+            problem: None,
         }
     }
 
@@ -620,6 +627,7 @@ impl<K: HasFacts> Pane for FactsPane<K> {
     fn show(&mut self, id: String, cx: &mut Context<Self>) {
         self.id = id;
         self.files = None;
+        self.problem = None;
         self.select(self.tab, cx);
     }
 
@@ -646,6 +654,26 @@ impl<K: HasFacts> FactsPane<K> {
                 Some(cx.new(|cx| Browser::new(store, place, name, cx)))
             });
         }
+        cx.notify();
+    }
+
+    /// Asks for something about its item. `what` is what could not be done, if it cannot.
+    pub fn act(&mut self, action: Action, what: &str, cx: &mut Context<Self>) {
+        let done = self.store.read(cx).act(action);
+        let (what, id) = (what.to_owned(), self.id.clone());
+        self.problem = None;
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = done.await {
+                let _ = this.update(cx, |this, cx| {
+                    // Another one may show by now.
+                    if this.id == id {
+                        this.problem = Some(format!("Could not {what}: {error}").into());
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 }
@@ -675,10 +703,12 @@ impl<K: HasFacts> Render for FactsPane<K> {
         let here = K::here(&item, snapshot).map(|here| here.render(colors));
         let copies = K::to_copy(&item, snapshot).map(|copies| copies.render(colors));
         let first = named.into_iter().chain(here).chain(copies);
-        let groups = first.chain(groups).collect();
+        let mut groups: Vec<_> = first.chain(groups).collect();
+        let is_here = self.store.read(cx).elsewhere().is_none();
         // Files are read by the agent, which is only in our own engine.
-        let place = K::place(&item).filter(|_| self.store.read(cx).elsewhere().is_none());
+        let place = K::place(&item).filter(|_| is_here);
         let tabs = place.map(|_| self::tabs(&TABS, self.tab, Self::select, cx));
+        groups.extend(is_here.then(|| K::more(&item, cx)).flatten());
         let content = match (self.tab, &self.files) {
             (Tab::Files, Some(files)) => files.clone().into_any_element(),
             _ => scrolling("facts", &self.id, groups).into_any_element(),
@@ -695,6 +725,16 @@ impl<K: HasFacts> Render for FactsPane<K> {
                 window,
                 cx,
             ))
+            .children(self.problem.clone().map(|problem| {
+                problem_bar(problem, colors).child(
+                    icon_button("dismiss", Icon::Close, "Dismiss", colors).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.problem = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+            }))
             .children(tabs)
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()

@@ -29,7 +29,8 @@ pub enum Purpose {
     New,
     /// The same, and it asks for the file at once.
     Import,
-    /// Of the volume of this name.
+    /// Of the volume of this name, whose files only a container of its own can read. All others
+    /// are copied by the engine: see [`volume_snapshots`](crate::volume_snapshots).
     Duplicate(String),
     Export(String),
 }

@@ -1,6 +1,7 @@
 # 0044. A volume is copied by the guest's own tar, without an image
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0051](0051-a-volume-s-snapshot-is-taken-while-its-containers-stand-still.md)
+  replaces section 4.
 - **Date:** 2026-12-24
 
 ## Context
@@ -70,6 +71,9 @@ that are whole.
 
 For an export or an import, the tar goes through the connection that the app has to the agent for files.
 For a duplicate, the agent leads one `tar` into the other, and tells the app how far it is.
+
+*Since ADR 0051* the agent copies the files itself, or clones them. A volume whose files are elsewhere, on NFS
+for example, is still duplicated through a container, as before this decision.
 
 ### 5. What stays as it is
 

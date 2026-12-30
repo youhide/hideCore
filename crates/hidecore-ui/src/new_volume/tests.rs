@@ -16,12 +16,13 @@ use crate::list::{self, List, Page};
 use crate::pane::FactsPane;
 use crate::table;
 
-fn volume(name: &str) -> Volume {
+fn volume(name: &str, is_elsewhere: bool) -> Volume {
     Volume {
         name: name.into(),
         driver: "local".into(),
         created: String::new(),
         labels: Default::default(),
+        is_elsewhere,
     }
 }
 
@@ -42,12 +43,12 @@ fn container(name: &str, state: ContainerState, volume: &str) -> Container {
     }
 }
 
-/// `data`, which `db` writes to, and `old`, whose container is stopped.
+/// `data`, whose files are on another computer and which `db` writes to, and `old`, whose container is stopped.
 fn snapshot() -> Snapshot {
     Snapshot {
         engine: Some(EngineState::Running),
         loaded: true,
-        volumes: Arc::new(vec![volume("data"), volume("old")]),
+        volumes: Arc::new(vec![volume("data", true), volume("old", false)]),
         containers: Arc::new(vec![
             container("db", ContainerState::Running, "data"),
             container("gone", ContainerState::Exited, "old"),

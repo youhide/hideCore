@@ -11,6 +11,7 @@ use hidecore_core::machine::{
     Snapshot, check_name, find,
 };
 use hidecore_core::protocol::{ClientMessage, ServerMessage};
+use hidecore_core::volumes::WITHOUT_DEVICES;
 use hidecore_platform::ipc::BlockingStream as Socket;
 use jiff::ZonedDateTime;
 
@@ -140,6 +141,10 @@ pub(crate) fn follow_at_work(
     let ended = client.follow(message, |progress| match progress {
         Progress::Step { text } => {
             is_done |= text.starts_with(STARTING);
+            // This is to be read when all is over, too.
+            if text.ends_with(WITHOUT_DEVICES) {
+                worker.say(&*text);
+            }
             worker.step(text);
         }
         Progress::Bytes { done, total } => worker.part(Part::Bytes { done, total }),
