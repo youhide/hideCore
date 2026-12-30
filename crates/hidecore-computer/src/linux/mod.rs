@@ -6,7 +6,6 @@
 //! open them, and no port is opened.
 
 mod arguments;
-mod console;
 mod network;
 mod qmp;
 mod screen;
@@ -25,6 +24,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
 use hidecore_core::qemu::{self, Image, Qemu};
+use hidecore_platform::console;
 use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::process::{Pid, Signal, getppid, set_parent_process_death_signal};
 use serde_json::Value;
@@ -449,7 +449,7 @@ fn start(computer: &Computer, qemu: &Qemu, complaints: &Path) -> io::Result<(Chi
     let (network, its_network) = UnixStream::pair()?;
     let gone = || tell(Message::NoNetwork);
     network::start(network.into(), &folder.join(NETWORK), gone)?;
-    let its_console = console::keep(folder.join("console.log"))?;
+    let its_console = console::keep(&folder.join("console.log"))?;
     let mut inherited: Vec<OwnedFd> =
         vec![its_monitor.into(), its_network.into(), its_console.into()];
     for port in &computer.ports {

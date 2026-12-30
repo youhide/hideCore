@@ -67,7 +67,7 @@ nobody tells it yet that the session ends.
 
 What the system inside writes on its console comes to the program by a socket and is kept up to 1 MiB, with as much from before
 that in `console.old.log`: a system can write without an end, and must not fill this computer's disk with it. On a Mac
-`console.log` has no limit yet.
+it is the same.
 
 QEMU is started as a separate program and is not linked with ours. ADR 0042 refused it for Macs, where it would have been
 a second one beside the framework's. Here there is no first.

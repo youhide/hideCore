@@ -9,6 +9,8 @@
 //! ([`Host::capabilities`]) is pure, so it is tested for every platform on
 //! any machine.
 
+#[cfg(unix)]
+pub mod console;
 mod detect;
 mod drives;
 pub mod files;

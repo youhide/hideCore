@@ -31,14 +31,14 @@ use objc2_foundation::{
 };
 use objc2_virtualization::{
     VZEFIBootLoader, VZEFIVariableStore, VZEFIVariableStoreInitializationOptions,
-    VZFileHandleSerialPortAttachment, VZFileSerialPortAttachment, VZGenericMachineIdentifier,
-    VZGenericPlatformConfiguration, VZHostAudioOutputStreamSink, VZNATNetworkDeviceAttachment,
-    VZSpiceAgentPortAttachment, VZUSBKeyboardConfiguration,
-    VZUSBScreenCoordinatePointingDeviceConfiguration, VZVirtioConsoleDeviceConfiguration,
-    VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioConsolePortConfiguration,
-    VZVirtioEntropyDeviceConfiguration, VZVirtioGraphicsDeviceConfiguration,
-    VZVirtioGraphicsScanoutConfiguration, VZVirtioNetworkDeviceConfiguration,
-    VZVirtioSoundDeviceConfiguration, VZVirtioSoundDeviceOutputStreamConfiguration,
+    VZFileHandleSerialPortAttachment, VZGenericMachineIdentifier, VZGenericPlatformConfiguration,
+    VZHostAudioOutputStreamSink, VZNATNetworkDeviceAttachment, VZSpiceAgentPortAttachment,
+    VZUSBKeyboardConfiguration, VZUSBScreenCoordinatePointingDeviceConfiguration,
+    VZVirtioConsoleDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
+    VZVirtioConsolePortConfiguration, VZVirtioEntropyDeviceConfiguration,
+    VZVirtioGraphicsDeviceConfiguration, VZVirtioGraphicsScanoutConfiguration,
+    VZVirtioNetworkDeviceConfiguration, VZVirtioSoundDeviceConfiguration,
+    VZVirtioSoundDeviceOutputStreamConfiguration,
     VZVirtioTraditionalMemoryBalloonDeviceConfiguration, VZVirtualMachine,
     VZVirtualMachineConfiguration, VZVirtualMachineDelegate, VZVirtualMachineView,
 };
@@ -474,6 +474,24 @@ fn kept(path: &Path, new: impl FnOnce() -> Vec<u8>) -> std::io::Result<Vec<u8>> 
     }
 }
 
+/// What a serial port says goes into `stream`, and what comes out of that to the port.
+fn through(stream: UnixStream) -> Retained<VZFileHandleSerialPortAttachment> {
+    // It closes the descriptor, which is its own from here on.
+    let file = NSFileHandle::initWithFileDescriptor_closeOnDealloc(
+        NSFileHandle::alloc(),
+        stream.into_raw_fd(),
+        true,
+    );
+    // SAFETY: the file is open for both, and the attachment holds it.
+    unsafe {
+        VZFileHandleSerialPortAttachment::initWithFileHandleForReading_fileHandleForWriting(
+            VZFileHandleSerialPortAttachment::alloc(),
+            Some(&file),
+            Some(&file),
+        )
+    }
+}
+
 fn configuration(computer: &Computer) -> Result<Retained<VZVirtualMachineConfiguration>> {
     let file = |name: &str| computer.folder.join(name);
     let failed =
@@ -549,13 +567,8 @@ fn configuration(computer: &Computer) -> Result<Retained<VZVirtualMachineConfigu
         config.setAudioDevices(&NSArray::from_retained_slice(&[sound.into_super()]));
 
         let console = file("console.log");
-        std::fs::write(&console, b"").map_err(|error| failed(&console, &error))?;
-        let log = VZFileSerialPortAttachment::initWithURL_append_error(
-            VZFileSerialPortAttachment::alloc(),
-            &url(&console),
-            true,
-        )
-        .map_err(|error| failed(&console, &error.localizedDescription()))?;
+        let log = crate::console::keep(&console);
+        let log = through(log.map_err(|error| failed(&console, &error))?);
         let port = VZVirtioConsoleDeviceSerialPortConfiguration::new();
         port.setAttachment(Some(&log));
         config.setSerialPorts(&NSArray::from_retained_slice(&[port.into_super()]));
@@ -571,18 +584,7 @@ fn configuration(computer: &Computer) -> Result<Retained<VZVirtualMachineConfigu
         for (index, port) in computer.ports.iter().enumerate() {
             let ours = port.stream.try_clone();
             let ours = ours.map_err(|error| format!("the port {}: {error}", port.name))?;
-            // It closes the descriptor, which is its own from here on.
-            let file = NSFileHandle::initWithFileDescriptor_closeOnDealloc(
-                NSFileHandle::alloc(),
-                ours.into_raw_fd(),
-                true,
-            );
-            let attachment =
-                VZFileHandleSerialPortAttachment::initWithFileHandleForReading_fileHandleForWriting(
-                    VZFileHandleSerialPortAttachment::alloc(),
-                    Some(&file),
-                    Some(&file),
-                );
+            let attachment = through(ours);
             let one = VZVirtioConsolePortConfiguration::new();
             one.setName(Some(&NSString::from_str(&port.name)));
             one.setAttachment(Some(&attachment));

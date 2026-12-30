@@ -1,21 +1,22 @@
-//! What the system inside writes on its console. It can write as much as it likes, so only the
-//! last of it is kept.
+//! What the system in a whole computer writes on its console. It can write as much as it likes,
+//! so only the last of it is kept.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The most that a file has of it. The one before is there, too, under another name.
 const MOST: usize = 1 << 20;
 
 /// Writes down in `file` what comes out of the socket that is returned.
-pub fn keep(file: PathBuf) -> io::Result<UnixStream> {
+pub fn keep(file: &Path) -> io::Result<UnixStream> {
     let (ours, theirs) = UnixStream::pair()?;
-    let first = File::create(&file)?;
+    let first = File::create(file)?;
+    let file = file.to_owned();
     std::thread::spawn(move || {
         if let Err(error) = write(ours, &file, first, MOST) {
-            eprintln!("hidecore-computer: {}: {error}", file.display());
+            eprintln!("hidecore: {}: {error}", file.display());
         }
     });
     Ok(theirs)
