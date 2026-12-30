@@ -1058,6 +1058,7 @@ fn copy_files(
         stop,
         count: &|_| (),
         devices: Devices::Made(&one_more),
+        most_names: copy::MOST_NAMES,
     };
     let size = asker.copy(from, to, total, &how)?;
     Ok((size, missing.get()))

@@ -353,6 +353,7 @@ impl Machines {
             stop: &stop,
             count: &|_| (),
             devices: Devices::LeftOut,
+            most_names: hidecore_guest::copy::MOST_NAMES,
         };
         let size = asker.copy(from, &beside.root(), all, &how)?;
         Ok((beside, size))

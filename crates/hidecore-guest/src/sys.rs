@@ -29,6 +29,25 @@ pub fn unshare(flags: UnshareFlags) -> io::Result<()> {
     unsafe { rustix::thread::unshare_unsafe(flags) }.map_err(io::Error::from)
 }
 
+/// Whether two threads have one table of descriptors (`kcmp`, `KCMP_FILES`).
+pub fn same_files(one: u32, other: u32) -> io::Result<bool> {
+    /// From the kernel's `linux/kcmp.h`.
+    const FILES: libc::c_long = 2;
+    // SAFETY: the call takes numbers only, and changes nothing.
+    match unsafe { libc::syscall(libc::SYS_kcmp, one, other, FILES, 0, 0) } {
+        -1 => Err(io::Error::last_os_error()),
+        order => Ok(order == 0),
+    }
+}
+
+/// Gives the calling thread a table of descriptors of its own, for [`crate::held`].
+#[cfg(test)]
+pub fn own_files() {
+    // SAFETY: the thread has a copy of the table, and shares none of what it opens after. Its
+    // test hands no descriptor to another thread.
+    unsafe { rustix::thread::unshare_unsafe(UnshareFlags::FILES) }.expect("a table of its own");
+}
+
 /// Makes the process `command` starts receive SIGKILL when its parent dies,
 /// so an environment never outlives its launcher.
 pub fn die_with_parent(command: &mut tokio::process::Command) {

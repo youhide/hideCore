@@ -300,9 +300,13 @@ Tried on 2026-12-30 on Debian 13, with BuildKit 0.35.2 as a program in a Linux m
   the engine looks at two things while a builder runs, and stops it: how much is free on the disk, a few times in a second, which costs
   nothing, and how much the builder's folder has, less often: when the disk lost as much as the builder may still have, and once
   a minute, since what somebody else deletes at the same moment hides what a build writes. The first is what keeps the computer
-  going, whoever fills the disk, and is looked at also while the folder is added up. Counted are the files in the folder and those that were
-  deleted but are still open. A builder may have two million files, and leaves a twentieth of the disk's own number of files free. It is done
-  the same way on all three systems. What a build writes between two looks is over the limit.
+  going, whoever fills the disk, and is looked at also while the folder is added up, which has a thread of its own. Counted are the
+  files in the folder and those that were deleted but are still open, also by a thread with descriptors of its own, or mapped. A
+  builder may have two million files, not more folders than the engine can hold in mind with 64 MB, and not more open ones than it
+  looks through, and leaves a twentieth of the disk's own number of files free. Not counted are descriptors on their way through a
+  socket. On Linux the engine is not told the size of a file that is only mapped: it counts what is mapped, at most what the disk
+  has lost since the builder started. It is done the same way on all three systems. What a build writes between two looks is over
+  the limit.
 - **Over its limit, a builder ends and begins again empty.** BuildKit keeps its cache below seven tenths of the limit by
   itself, so what goes beyond is mostly the build that runs. The other computer reads why in the build's own output.
 - **It is there only while it is needed.** It starts with the first connection, in about two seconds, and ends five minutes after the last. All
