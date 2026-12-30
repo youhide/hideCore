@@ -331,9 +331,10 @@ impl Machines {
         Ok(())
     }
 
-    /// Whether a machine's files can be cloned where they are.
-    fn clones(&self, name: &str) -> bool {
-        !disk::is_to_move(name)
+    /// Whether what is in a folder of the machines can be cloned where it is.
+    fn clones(&self, folder: &Path) -> bool {
+        // Asked only of the disk that stays the one for new machines, since the answer is kept.
+        disk::is_for_new(folder)
             && *(self.clones).get_or_init(|| snapshots::clones(&disk::for_new()))
     }
 
@@ -368,7 +369,7 @@ impl Machines {
                 ssh: one.ssh.lock().expect("never poisoned").clone(),
                 commands: false,
                 snapshots: one.snapshots(),
-                clones: self.clones(&one.settings.name),
+                clones: self.clones(&disk::place(&one.settings.name)),
             });
         }
         all.trouble = disk::trouble();

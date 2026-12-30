@@ -283,7 +283,7 @@ impl Machines {
             let (beside, size) = self.beside(&from(), &to, whose, asker)?;
             return then(beside, size, asker);
         }
-        if self.clones(name) {
+        if self.clones(&from()) {
             // What it wrote, while it goes on: there is less to write while it stands still.
             rustix::fs::syncfs(fs::File::open(from())?)?;
             let still = Frozen::new(&Path::new(CGROUPS).join(name))?;
@@ -339,9 +339,7 @@ impl Machines {
         whose: &dyn Fn(u32) -> u32,
         asker: &mut Asker,
     ) -> io::Result<(Beside, u64)> {
-        let own = disk::for_new();
-        let all = if from.starts_with(&own) && *self.clones.get_or_init(|| snapshots::clones(&own))
-        {
+        let all = if self.clones(from) {
             None
         } else {
             Some(self.has_room(from, to, asker)?)

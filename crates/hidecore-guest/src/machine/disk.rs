@@ -239,6 +239,16 @@ pub fn for_new() -> PathBuf {
     if is_mounted() { own() } else { old() }
 }
 
+/// Whether a folder is on the disk that new machines are on, now and later: not on the data disk
+/// while the machines' own one waits to be formatted.
+pub fn is_for_new(folder: &Path) -> bool {
+    match state() {
+        State::None => folder.starts_with(old()),
+        State::Mounted => folder.starts_with(own()),
+        State::New(_) | State::Broken(_) => false,
+    }
+}
+
 /// The folder that a machine is in, beside the others of its disk.
 pub fn beside(name: &str) -> PathBuf {
     let own = own();
