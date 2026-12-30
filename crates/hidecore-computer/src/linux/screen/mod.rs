@@ -100,10 +100,21 @@ pub fn show(mut words: impl Iterator<Item = OsString>) -> io::Result<()> {
     let shows: Shows = serde_json::from_str(&shows.to_string_lossy())?;
     let end = |end: std::os::fd::BorrowedFd<'_>| end.try_clone_to_owned().map(UnixStream::from);
     let (qemu, starter) = (end(io::stdin().as_fd())?, end(io::stdout().as_fd())?);
-    match run(shows, qemu, starter.try_clone()?) {
+    let its_starter = starter.try_clone()?;
+    match told(move || run(shows, qemu, its_starter)) {
         Ok(()) => Ok(()),
         Err(error) => Word::Failed(plain(&error.to_string())).write(&starter),
     }
+}
+
+/// Runs it, and gives a panic as an error: that is how winit ends where a library that it opens
+/// late is not there, and the user has to hear that there is no window.
+fn told(run: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|panic| {
+        let why = panic.downcast_ref::<String>().map(String::as_str);
+        let why = why.or_else(|| panic.downcast_ref::<&str>().copied());
+        Err(io::Error::other(why.unwrap_or("it ended").to_owned()))
+    })
 }
 
 /// What winit complains of, without the place in its own text where it found out.
@@ -596,6 +607,17 @@ mod tests {
         assert_eq!(fits(None, new, small), (1152, 680));
         assert_eq!(fits(Some((1270, 790)), new, small), (1270, 790));
         assert_eq!(fits(Some((1900, 700)), new, small), (1280, 700));
+    }
+
+    #[test]
+    fn a_library_that_is_not_there_is_told() {
+        let name = "libxkbcommon-x11.so";
+        let error = told(|| panic!("Library {name} could not be loaded.")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Library libxkbcommon-x11.so could not be loaded."
+        );
+        told(|| Ok(())).unwrap();
     }
 
     #[test]
