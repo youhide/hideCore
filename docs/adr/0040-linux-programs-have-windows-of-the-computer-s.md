@@ -98,8 +98,8 @@ display server beside our distribution, which takes memory also while nobody has
 - **It has no `wp_security_context_v1`,** so nothing tells it that a program is to get less. The two protocols of its own
   that were tried, `weston_rdprail_shell` and `weston_screenshooter`, it refuses to programs by itself.
 
-On Linux the setting is there too, and on: nothing runs for it until a program opens a window. On macOS it is off until
-5 is whole.
+On Linux the setting is there too, and on: nothing runs for it until a program opens a window. On macOS it is there and
+off until the user turns it on. A machine's own switch is in the app from then on, since before it would choose nothing.
 
 ### 5. On macOS: a compositor in the VM, and a small program that shows its windows
 
@@ -120,7 +120,7 @@ On Linux the setting is there too, and on: nothing runs for it until a program o
 - Pictures have the Mac's pixels: on a Retina display programs draw at twice the size.
 - The Mac's keyboard layout goes over with the keys, and ⌘ is what the user chooses, Ctrl at first, so that
   ⌘C copies.
-- **Off until it is whole.** Until then nothing of it is in the app, and no socket is there.
+- **Off until the user turns it on.** Until then no socket is there, and nothing of it runs.
 
 **What Smithay costs.** The least compositor that can have these windows, with Smithay 0.7.1 and without its
 drawing, was built for the guest: one static program of 1.7 MB, 0.7 MB in the compressed system, of which all is
@@ -429,4 +429,5 @@ On Linux it can be the same pair in front of the desktop's own socket. That is n
    takes 27 to 43 MB and no processor time while nothing moves. Copying and pasting works with Wayland and X11 programs.
 
    Not tried by hand yet: typing, menus with the mouse, resizing, two displays, larger programs with GTK 4 and Qt, and Apple silicon.
-   After that it gets its place in the app and in the guide.
+   It has its switch in Settings, which starts the engine again, and off is the default. The guide's text comes with the
+   release that has it.

@@ -223,6 +223,7 @@ impl MachinePane {
         let snapshot = self.store.read(cx).snapshot().clone();
         self.editor.update(cx, |editor, cx| {
             editor.set_devices(&snapshot.usb, snapshot.engine, cx);
+            editor.set_config(config(&snapshot), cx);
         });
         let mut machines = snapshot.machines.iter();
         let machine = machines.find(|machine| machine.name == self.name).cloned();

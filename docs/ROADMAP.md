@@ -442,7 +442,9 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       Windows computer against a server on the same one. Missing: a real network, sleep, and a jump
       host there.*
 - [ ] Windows of graphical Linux programs, shown on the host
-      ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)).
+      ([ADR 0040](adr/0040-linux-programs-have-windows-of-the-computer-s.md)). *On Linux, and on a Mac by a
+      switch in Settings, off until asked for: tried on an Intel Mac with `foot`, `xterm` and Mousepad.
+      Missing: Windows, Apple silicon, sound, and 3D on a Mac.*
 - [ ] `/dev/kvm` in containers and machines, for Android's emulator and virtual machines at full
       speed ([ADR 0041](adr/0041-virtual-machines-in-containers-and-machines.md)).
       Containers have it on Windows and Linux, and machines by a switch of their own. Missing:
