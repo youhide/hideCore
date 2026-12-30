@@ -317,6 +317,16 @@ change that page can change the image.
 3. **A shell's name was used as it came.** Docker allows only plain names, but the VM's root can
    answer in Docker's place, and the name went into the path of a file on the Mac.
    Others are refused now.
+4. **On an Intel Mac the VM's kernel did nothing about the processor's own holes.** It is built up
+   from an empty configuration, and the protections against Meltdown, Spectre and those after
+   them were not on the list, up to 0.8.0. A container could have read the memory of the kernel, and so of
+   every other container and machine. Now they are on, with what else distributions turn on
+   (stack protector, checked copies from and to programs, a hardened allocator, no BPF for
+   ordinary users). A system call costs 0.4 to 1 µs more; on a MacBook Pro of 2018, 240 small C files
+   compiled 6 to 21 % slower, and starting containers and programs showed no difference. The kernel for
+   Apple silicon had them already. macOS does not tell the VM whether the processor has
+   Intel's microcode for the holes of the MDS kind: the kernel clears the buffers anyway, and
+   calls that "attempted".
 
 ## Proposed
 
