@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use rustix::process::Signal;
 
 use super::*;
+use crate::copy::Devices;
 
 /// How many more steps the agent takes before it ends, in a process that is to end so.
 const STEPS: &str = "HIDECORE_TEST_STEPS";
@@ -61,13 +62,22 @@ fn machines() -> tempfile::TempDir {
     machines
 }
 
+fn how(stop: &dyn Fn() -> bool) -> How<'_> {
+    How {
+        whose: &|id| id,
+        stop,
+        count: &|_| (),
+        devices: Devices::LeftOut,
+    }
+}
+
 fn filled(machines: &Path, from: &Path) -> io::Result<Beside> {
     let beside = Beside::new(machines)?;
     let stop = || {
         step();
         false
     };
-    beside.fill(from, &|id| id, &stop, &|_| ())?;
+    beside.fill(from, &how(&stop))?;
     Ok(beside)
 }
 
@@ -201,7 +211,7 @@ fn one_that_is_given_up_leaves_nothing() {
     let machine = machines.path().join(THE_MACHINE);
     let beside = Beside::new(machines.path()).unwrap();
     let from = machine.join(ROOT);
-    let refused = beside.fill(&from, &|id| id, &|| true, &|_| ()).unwrap_err();
+    let refused = beside.fill(&from, &how(&|| true)).unwrap_err();
     assert_eq!(refused.to_string(), "stopped");
     let place = beside.path().to_owned();
     drop(beside);

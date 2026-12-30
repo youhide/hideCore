@@ -11,9 +11,9 @@ use std::path::Path;
 
 use rustix::fs::{
     AtFlags, CWD, Dir, FileType, Gid, IFlags, Mode, OFlags, SeekFrom as To, Stat, Timespec,
-    Timestamps, Uid, XattrFlags, chownat, fchmod, fchown, fgetxattr, flistxattr, fsetxattr,
-    futimens, ioctl_ficlone, ioctl_getflags, ioctl_setflags, linkat, mkdirat, mknodat, open,
-    openat, readlinkat, seek, statat, symlinkat, utimensat,
+    Timestamps, Uid, XattrFlags, chmodat, chownat, fchmod, fchown, fgetxattr, flistxattr,
+    fsetxattr, futimens, ioctl_ficlone, ioctl_getflags, ioctl_setflags, linkat, mkdirat, mknodat,
+    open, openat, readlinkat, seek, statat, symlinkat, utimensat,
 };
 use rustix::io::Errno;
 
@@ -30,9 +30,28 @@ struct Copying<'a> {
     /// the path of its first copy. Not the folder itself, open: there are
     /// thousands of these.
     links: HashMap<(u64, u64), CString>,
-    stop: &'a dyn Fn() -> bool,
-    whose: &'a dyn Fn(u32) -> u32,
-    count: &'a dyn Fn(Amount),
+    how: &'a How<'a>,
+}
+
+/// What differs between one copy and another.
+#[derive(Clone, Copy)]
+pub struct How<'a> {
+    /// Whom a file belongs to there, by its owner here.
+    pub whose: &'a dyn Fn(u32) -> u32,
+    /// Whether to give up.
+    pub stop: &'a dyn Fn() -> bool,
+    /// Is told what more was copied, as it goes.
+    pub count: &'a dyn Fn(Amount),
+    pub devices: Devices<'a>,
+}
+
+/// What becomes of the files that lead to a device.
+#[derive(Clone, Copy)]
+pub enum Devices<'a> {
+    /// A machine has no right to devices, and gets its few from outside.
+    LeftOut,
+    /// They are made, and this is told of each that the system does not let us make.
+    Made(&'a dyn Fn()),
 }
 
 /// How much was copied, or is to be.
@@ -58,17 +77,17 @@ pub fn tree(
     whose: &dyn Fn(u32) -> u32,
     stop: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    counted(from, to, whose, stop, &|_| ())
+    let how = How {
+        whose,
+        stop,
+        count: &|_| (),
+        devices: Devices::LeftOut,
+    };
+    counted(from, to, &how)
 }
 
-/// [`tree`], which tells `count` what more was copied, as it goes.
-pub fn counted(
-    from: BorrowedFd,
-    to: &Path,
-    whose: &dyn Fn(u32) -> u32,
-    stop: &dyn Fn() -> bool,
-    count: &dyn Fn(Amount),
-) -> io::Result<()> {
+/// [`tree`], with more to say about it.
+pub fn counted(from: BorrowedFd, to: &Path, how: &How) -> io::Result<()> {
     std::fs::create_dir(to)?;
     let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     // It may be only a path, which cannot be listed.
@@ -78,21 +97,19 @@ pub fn counted(
         top: to.try_clone()?,
         path: Vec::new(),
         links: HashMap::new(),
-        stop,
-        whose,
-        count,
+        how,
     };
     if let Err(error) = contents(&from, &to, &mut copying) {
         let file = String::from_utf8_lossy(&copying.path);
-        return Err(if stop() || file.is_empty() {
+        return Err(if (how.stop)() || file.is_empty() {
             error
         } else {
             io::Error::new(error.kind(), format!("copying {file}: {error}"))
         });
     }
     let stat = rustix::fs::fstat(&from)?;
-    dress(&from, &to, &stat, whose)?;
-    count(Amount::of(&stat));
+    dress(&from, &to, &stat, how.whose)?;
+    (how.count)(Amount::of(&stat));
     Ok(())
 }
 
@@ -160,7 +177,7 @@ fn contents(from: &OwnedFd, to: &OwnedFd, copying: &mut Copying<'_>) -> io::Resu
         if name == c"." || name == c".." {
             continue;
         }
-        if (copying.stop)() {
+        if (copying.how.stop)() {
             return Err(io::Error::other("stopped"));
         }
         let above = copying.path.len();
@@ -170,7 +187,7 @@ fn contents(from: &OwnedFd, to: &OwnedFd, copying: &mut Copying<'_>) -> io::Resu
         copying.path.extend(name.to_bytes());
         if let Err(error) = one(from, to, name, copying) {
             // Not in the words of the file it was at.
-            if (copying.stop)() {
+            if (copying.how.stop)() {
                 return Err(io::Error::other("stopped"));
             }
             // The path stays as it is, to say which file it was.
@@ -201,7 +218,7 @@ fn one(from: &OwnedFd, to: &OwnedFd, name: &CStr, copying: &mut Copying<'_>) -> 
             let source = openat(from, name, old, Mode::empty())?;
             let copy = openat(to, name, new, hidden)?;
             let (source, copy) = content(source, copy, &stat, copying)?;
-            dress(&source, &copy, &stat, copying.whose)
+            dress(&source, &copy, &stat, copying.how.whose)
         }
         FileType::Directory => {
             let folder = old | OFlags::DIRECTORY;
@@ -212,24 +229,59 @@ fn one(from: &OwnedFd, to: &OwnedFd, name: &CStr, copying: &mut Copying<'_>) -> 
             let _ = overwritten_as(&source, &copy);
             contents(&source, &copy, copying)?;
             // Last, since what goes into it changes its time.
-            dress(&source, &copy, &stat, copying.whose)?;
-            (copying.count)(Amount::of(&stat));
+            dress(&source, &copy, &stat, copying.how.whose)?;
+            (copying.how.count)(Amount::of(&stat));
             Ok(())
         }
         FileType::Symlink => {
             let target = readlinkat(from, name, Vec::new())?;
             symlinkat(&target, to, name)?;
-            (copying.count)(Amount::of(&stat));
-            own(to, name, &stat, copying.whose)
+            (copying.how.count)(Amount::of(&stat));
+            own(to, name, &stat, copying.how.whose)
         }
         // A character device without a number is none: with it overlayfs, so also the Docker in a
         // machine, says that a file below is gone.
         FileType::Fifo | FileType::Socket | FileType::CharacterDevice if stat.st_rdev == 0 => {
             mknodat(to, name, kind, Mode::from_raw_mode(stat.st_mode), 0)?;
-            (copying.count)(Amount::of(&stat));
-            own(to, name, &stat, copying.whose)
+            (copying.how.count)(Amount::of(&stat));
+            own(to, name, &stat, copying.how.whose)?;
+            // Without what the umask took. It is no link: we just made it.
+            Ok(chmodat(
+                to,
+                name,
+                Mode::from_raw_mode(stat.st_mode),
+                AtFlags::empty(),
+            )?)
         }
-        // A machine has no right to devices, and gets its few from outside.
+        FileType::CharacterDevice | FileType::BlockDevice => {
+            let made = match copying.how.devices {
+                Devices::LeftOut => false,
+                Devices::Made(left_out) => {
+                    let mode = Mode::from_raw_mode(stat.st_mode);
+                    match mknodat(to, name, kind, mode, stat.st_rdev) {
+                        Err(Errno::PERM) => {
+                            left_out();
+                            false
+                        }
+                        made => made.map(|()| true)?,
+                    }
+                }
+            };
+            if !made {
+                // There is nothing that another name of it could be linked to.
+                copying.links.remove(&(stat.st_dev, stat.st_ino));
+                return Ok(());
+            }
+            (copying.how.count)(Amount::of(&stat));
+            own(to, name, &stat, copying.how.whose)?;
+            // Without what the umask took. It is no link: we just made it.
+            Ok(chmodat(
+                to,
+                name,
+                Mode::from_raw_mode(stat.st_mode),
+                AtFlags::empty(),
+            )?)
+        }
         _ => Ok(()),
     }
 }
@@ -243,7 +295,7 @@ fn content(
 ) -> io::Result<(OwnedFd, OwnedFd)> {
     let all = Amount::of(stat);
     if stat.st_size == 0 || clone(&from, &to).is_ok() {
-        (copying.count)(all);
+        (copying.how.count)(all);
         return Ok((from, to));
     }
     let (mut reader, mut writer) = (File::from(from), File::from(to));
@@ -269,17 +321,17 @@ fn content(
         // What it takes may be more than it has, or less.
         let now = copied.min(all.bytes - told);
         told += now;
-        (copying.count)(Amount {
+        (copying.how.count)(Amount {
             files: 0,
             bytes: now,
         });
-        if (copying.stop)() {
+        if (copying.how.stop)() {
             return Err(io::Error::other("stopped"));
         }
     }
     // It may end in a hole.
     writer.set_len(length)?;
-    (copying.count)(Amount {
+    (copying.how.count)(Amount {
         files: 1,
         bytes: all.bytes - told,
     });
@@ -482,7 +534,13 @@ mod tests {
             copied.set(all);
         };
         let source = folder(&from).unwrap();
-        counted(source.as_fd(), &to, &|id| id, &|| false, &count).unwrap();
+        let how = How {
+            whose: &|id| id,
+            stop: &|| false,
+            count: &count,
+            devices: Devices::LeftOut,
+        };
+        counted(source.as_fd(), &to, &how).unwrap();
         // The folder itself, and one of the two names.
         assert_eq!(copied.get().files, 5);
         assert_eq!(copied.get(), measure(&from, &|| false).unwrap());
@@ -549,6 +607,57 @@ mod tests {
             );
         }
         assert_eq!(fs::read(to.join("in-place/two")).unwrap(), vec![3; 5 << 20]);
+    }
+
+    #[test]
+    fn devices_are_made_where_that_is_asked_for() {
+        let place = tempfile::tempdir().unwrap();
+        let from = place.path().join("from");
+        fs::create_dir(&from).unwrap();
+        let mode = Mode::from_raw_mode(0o666);
+        let null = rustix::fs::makedev(1, 3);
+        mknodat(CWD, from.join("pipe"), FileType::Fifo, mode, 0).unwrap();
+        if mknodat(
+            CWD,
+            from.join("null"),
+            FileType::CharacterDevice,
+            mode,
+            null,
+        )
+        .is_err()
+        {
+            // Nobody but root may.
+            return;
+        }
+        for name in ["null", "pipe"] {
+            // Whatever the user's files are made with.
+            fs::set_permissions(from.join(name), fs::Permissions::from_mode(0o666)).unwrap();
+        }
+        fs::hard_link(from.join("null"), from.join("same")).unwrap();
+        let source = folder(&from).unwrap();
+        let missing = std::cell::Cell::new(0);
+        let more = || missing.set(missing.get() + 1);
+        let copy = |to: &str, devices| {
+            let to = place.path().join(to);
+            let how = How {
+                whose: &|id| id,
+                stop: &|| false,
+                count: &|_| (),
+                devices,
+            };
+            counted(source.as_fd(), &to, &how).unwrap();
+            to
+        };
+        let to = copy("to", Devices::Made(&more));
+        let made = fs::metadata(to.join("null")).unwrap();
+        assert_eq!(
+            (made.rdev(), made.mode(), made.nlink()),
+            (null, 0o020_666, 2)
+        );
+        assert_eq!(fs::metadata(to.join("pipe")).unwrap().mode(), 0o010_666);
+        let without = copy("without", Devices::LeftOut);
+        assert_eq!(fs::read_dir(without).unwrap().count(), 1);
+        assert_eq!(missing.get(), 0);
     }
 
     #[test]

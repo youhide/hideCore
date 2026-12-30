@@ -12,7 +12,7 @@ use hidecore_core::cgroups::Frozen;
 use hidecore_core::machine::{
     MachineJob, Measured, STARTING, Snapshot, WRITING, check_snapshot_name,
 };
-use hidecore_guest::copy::{Amount, measure};
+use hidecore_guest::copy::{Amount, Devices, How, measure};
 use hidecore_guest::snapshots::{self, Beside, ROOT, Taken};
 
 use super::*;
@@ -337,7 +337,13 @@ impl Machines {
                 tell.borrow_mut()(Progress::Bytes { done, total });
             }
         };
-        beside.fill(from, whose, &stop, &count)?;
+        let how = How {
+            whose,
+            stop: &stop,
+            count: &count,
+            devices: Devices::LeftOut,
+        };
+        beside.fill(from, &how)?;
         Ok((beside, copied.get().bytes))
     }
 
