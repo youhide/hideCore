@@ -12,7 +12,7 @@ use wayland_client::Proxy;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 
 use program::Program;
-use screen::Desk;
+use screen::{Desk, screen};
 
 const LINGER: Duration = Duration::from_secs(60);
 
@@ -403,6 +403,41 @@ fn another_screen_gets_all_of_it() {
     assert!(shown.canvas.pixels() == pixels);
     program.talk();
     assert!(!program.heard.has_focus && program.heard.at.is_none());
+}
+
+#[test]
+fn a_program_is_never_without_a_screen() {
+    let mut desk = Desk::new(2, LINGER);
+    let mut program = Program::new(&desk.display());
+    let window = program.window("one");
+    program.draw(&window.surface, (200, 200), &colors(200 * 200, 11));
+    desk.wait_for_window();
+    program.talk();
+    let mut has = |desk: &mut Desk, wanted: &[((i32, i32), i32)]| {
+        desk.listen(Duration::from_millis(100));
+        // It hears of a screen, asks about it, and only then has the answer.
+        program.talk();
+        program.talk();
+        let screens: Vec<_> = program.heard.screens.values().copied().collect();
+        assert_eq!(screens, wanted);
+    };
+    has(&mut desk, &[((2880, 1750), 2)]);
+    desk.other_screen();
+    has(&mut desk, &[((2880, 1750), 2)]);
+    // A second one, the first one alone in another size, and then only the second.
+    let (own, large) = (screen(1440, 875, 2), screen(2560, 1440, 1));
+    for (screens, wanted) in [
+        (
+            vec![own, large],
+            &[((2880, 1750), 2), ((2560, 1440), 1)][..],
+        ),
+        (vec![screen(1680, 1025, 2)], &[((3360, 2050), 2)]),
+        (vec![large], &[((2560, 1440), 1)]),
+    ] {
+        desk.say(&FromScreen::Screens { screens });
+        has(&mut desk, wanted);
+    }
+    assert_eq!(program.heard.counted, [1, 2, 1]);
 }
 
 #[test]
