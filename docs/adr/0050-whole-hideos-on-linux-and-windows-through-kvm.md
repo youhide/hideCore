@@ -56,28 +56,72 @@ installer's port. They have no name, so nobody else can open them. It may not st
 power button, and the system inside has 90 seconds. With oxinit it runs in a cgroup beside hideCore's, and
 nobody tells it yet that the session ends.
 
+**What goes wrong while it runs is said** in the title of its window, on the page of the machine and to the daemon
+(`Now` in `hidecore-core/src/computer.rs`), not only in a log:
+
+- **This computer's disk is full.** QEMU then has the machine stand still, and nothing in it is lost. The window
+  shows the last picture dimmed. Every 5 seconds the program tries again, and the machine goes on by itself once
+  there is room.
+- **Its network has ended.** passt that ends before the machine starts is the reason why it does not start,
+  with what passt said. Later, the machine goes on without a network until it is started again.
+
+What the system inside writes on its console comes to the program by a socket and is kept up to 1 MiB, with as much from before
+that in `console.old.log`: a system can write without an end, and must not fill this computer's disk with it. On a Mac
+`console.log` has no limit yet.
+
 QEMU is started as a separate program and is not linked with ours. ADR 0042 refused it for Macs, where it would have been
 a second one beside the framework's. Here there is no first.
 
 - **On Linux it is the distribution's own** QEMU and firmware (OVMF), which the distribution keeps safe. The
   firmware is found by the descriptions that distributions install for it, as other programs do. A QEMU before 8.2
-  has no virtio sound, and gives the machine another sound card. The
-  packages recommend it. Without it, *New Machine* says which package is missing, as hideCore does with other
-  things that need a password.
+  has no virtio sound, and gives the machine another sound card.
+  hideCore's packages do not recommend it: `apt` and `dnf` would then bring QEMU to everybody who wants Docker. *New
+  Machine* says in one sentence which packages are missing, by the names that this distribution has for them: QEMU,
+  its display over D-Bus where that is apart, and OVMF.
 - **On Windows it is in hideCore's distribution,** fetched when the first hideOS is made and not before: who has no
   hideOS pays nothing for it. It comes with its license and the place of its source.
 
 ### 2. The window is hideCore's
 
-QEMU shows nothing by itself. It gives its screen to `hidecore-computer` on a socket that only the user can open, and the
-window is drawn by hideCore, with the same title, menu and behavior at closing as on a Mac. On Windows the socket's
-other end is on the Windows side, by the way that everything else goes there. No port is opened.
+QEMU shows nothing by itself. It gives its screen to `hidecore-computer` on a socket without a name, and the window is drawn by
+hideCore. No port is opened.
+
+**Of QEMU's two ways it is the D-Bus display, not VNC.** Both were measured side by side on the same QEMU
+([the numbers](../spikes/m10-hideos-qemu.md)). With a guest that answers at once, the picture after a key was there
+after 21 ms, and with VNC after 45 ms; each alone, 28 ms and 43 ms. VNC looks for changes at its own pace, and that pace
+slows down when nothing happens: at hideOS's login screen after a rest, 330 ms against 1,873 ms. An idle desktop costs
+nothing measurable either way. What speaks for VNC is less to carry while everything changes (70 MB against 2,196 MB in 7
+seconds of text that runs through), which matters over a network and not within one computer, and that every QEMU has it.
+The D-Bus display is a package of its own in some distributions.
+
+The window:
+
+- is a process of its own. If it ends in any way the machine goes on, and *Open Its Screen* makes a new one.
+- **Closing it leaves the machine on,** as on a Mac. Its title is the machine's name. It opens in the size that it was closed
+  in, and never larger than the screen.
+- offers its size to the system inside. hideOS 132 does not follow that yet, so its picture is fitted in, with black around.
+- fills the screen with Ctrl+Alt+Enter, and leaves it the same way. There is no menu for it on Linux: the page of the
+  machine says so.
+- lets go of all keys when the keyboard goes elsewhere. What the user's own desktop takes for itself, such as Super or
+  Alt+Tab, does not get in.
+
+It is drawn by the processor, with `winit` and `softbuffer`, on Wayland and on X11. That needs no graphics driver, and only
+what changed is drawn.
+
+On Windows this does not go as it is: the D-Bus display hands over file descriptors, which end where WSL does. Either
+the same window is shown by what WSL itself has for Linux windows, or the program in WSL says what it sees in words of ours to a
+window on the Windows side, as the compositor does for a Mac
+([ADR 0040](0040-linux-programs-have-windows-of-the-computer-s.md)). That is decided with the trial there.
 
 ### 3. Who can have it
 
 A computer with an x86-64 processor whose `/dev/kvm` opens. Where it does not, *New Machine* leaves hideOS there and
 says why: virtualization is off in the firmware, the user may not open the device, or Windows 10, whose WSL has none.
 Without KVM it would be too slow to be of use, so it is not offered then.
+
+Each processor has an address of its own that says which installer there is (`computer::feed()`), and it is asked only
+where hideCore can run that system. **On Linux hideOS is not in *New Machine* yet:** it comes there once somebody has
+seen it with KVM. Until then `HIDECORE_HIDEOS` with that address offers it, to try it.
 
 ### 4. What is tried first
 
@@ -89,7 +133,7 @@ Each can end it or change it:
    answered and a window dragged? The Intel Mac without 3D is what it is measured against: 14 ms and 29 frames a
    second at 1440 × 900.
 3. **The screen on the socket**, drawn in a window of ours: which of QEMU's ways (its D-Bus display or VNC) is
-   quicker, and what an idle desktop costs.
+   quicker, and what an idle desktop costs. *Done, by emulation: section 2.*
 4. **Memory on Windows**: WSL has half of the computer's at the most as installed, and Docker is in there too.
 
 If 2 is too slow, Windows gets QEMU as a Windows program, with Windows' own hypervisor. That needs a Windows feature
@@ -97,7 +141,8 @@ turned on and a restart, and a second build to keep, which is why it is not the 
 Windows either, so the way to 127.0.0.1 would have to be closed by other means.
 
 Of 1, all but KVM was seen by emulation, with QEMU 8.2.2: the installation, the login, the desktop, turning off and
-restarting. How fast it is was not.
+restarting. How fast it is was not. QEMU 10.2.1 of Ubuntu 26.04 started, showed its screen and had a network, without hideOS
+in it.
 
 ## Alternatives considered
 

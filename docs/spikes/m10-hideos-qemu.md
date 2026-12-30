@@ -69,7 +69,66 @@ On Debian 13 with systemd 257, with a small script in QEMU's place: the computer
 restarted, and when the daemon is killed, and the new daemon finds it. `systemctl --user stop` of the computer's own
 service presses the power button, and it ends well. An `oxinit` was not tried.
 
+## The screen: D-Bus or VNC
+
+Both of QEMU's ways at once on one QEMU 8.2.2, 1440 × 900, each to a small program that says when a picture differs. The
+time is from the key's order to the first picture with it. The firmware's shell stands for a guest that answers at once: by
+emulation hideOS itself needs most of the time.
+
+| A key's picture, in ms: median (worst) | D-Bus | VNC |
+|---|---|---|
+| Firmware's shell, both connected | 20.7 (24.7) | 44.6 (48.5) |
+| The same, each alone | 28.1 (30.6) | 42.8 (45.3) |
+| hideOS's login, after 6 s of rest | 330 (815) | 1,873 (4,290) |
+| hideOS's login, while typing | 309 | 327 |
+| A terminal in hideOS, while typing | 328 | 299 |
+
+| | D-Bus | VNC |
+|---|---|---|
+| Text that runs through for 7 s in the shell | 5,658 changes, 2,196 MB | 90 pictures, 70 MB |
+| QEMU's processor time for that | 3.6 s | 2.4 s |
+| A window dragged in hideOS for 8 s | 5 pictures, 25 MB | 5 pictures, 2–5 MB |
+| An idle desktop, beside nobody looking | no more | no more |
+
+Dragging a window says nothing here: hideOS draws less than one picture a second by emulation. That is for KVM to
+show.
+
+- hideOS sends its whole picture each time, from two that it draws into in turns. Our window compares, and draws only what
+  differs.
+- hideOS draws its pointer into its picture, so our window hides its own.
+- The offered size arrives in hideOS (first in `/sys/class/drm/*/modes`), and hideOS stays with its own.
+
+## The window
+
+With hideOS 132:
+
+- on X11 (openbox): the login typed on the keyboard, text with symbols in a terminal, the pointer in the right place also
+  in a picture that is made smaller, the full screen and back, closing and opening again.
+- on Wayland (sway): the pointer, a click and the login on the keyboard, a screen at twice the scale, and the desktop's
+  session ending under it. The computer goes on, and shows its window in the next session when asked.
+
+With an idle hideOS desktop the window took 0.01 s of processor time in 30 s, and 25 MB of memory.
+
+## Ubuntu 26.04
+
+In a virtual machine, with QEMU 10.2.1 and AppArmor as installed (`apparmor_restrict_unprivileged_userns` is 1), hideCore where
+its package puts it. Without hideOS: an emulator within an emulator is too slow for that. The firmware's shell stood for it.
+
+- **passt works under AppArmor**, hideCore's own and Ubuntu's (`20260120.386b5f5`), and both shut themselves in: namespaces
+  of their own, no capabilities, seccomp. The test of the network passes with each. Ubuntu's works because Ubuntu has a
+  profile for `/usr/bin/passt`; without that profile it ends at the first packet, as passts of that age do under such a
+  rule. hideCore's is newer and needs none.
+- Ubuntu's passt drops Ethernet frames that are filled up to 60 bytes. QEMU's card does not fill them.
+- Installed without what it recommends, `qemu-system-x86` has no D-Bus display. *New Machine* names
+  `qemu-system-modules-opengl` and `ovmf`, and offers hideOS as soon as they are there.
+- **A full disk:** the machine's folder on a small file system, and a script in the shell that writes until there is no
+  room. The machine stood still, the window, the page and `hidecore machine list` said so. With the file system made
+  larger it went on within 4 s, and the script ended without an error.
+- passt ended by hand: the window's title and the page say that the network is lost.
+
 ## Not tried
 
-KVM, how fast it is, sound that is heard, a window, other versions of QEMU (the other sound card for those before
-8.2 is from its documentation), what `free-page-reporting` gives back, passt under Ubuntu's AppArmor, and Windows.
+KVM, how fast it is, sound that is heard, the other sound card for QEMU before 8.2 (it is from the documentation), what
+`free-page-reporting` gives back, the installation with the window open, a GNOME or KDE session around the window,
+the names of the packages outside of Ubuntu (they are from the distributions' lists, and openSUSE's from its
+pattern), and Windows.

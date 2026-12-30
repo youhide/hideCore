@@ -374,7 +374,7 @@ There are two ways to have it, and the app says which one a machine is:
 |---|---|---|
 | Mac, Intel | waits for the image | works |
 | Mac, Apple silicon | waits for the image, for ARM | waits for hideOS for ARM |
-| Linux | waits for the image | QEMU with KVM, to be tried |
+| Linux | waits for the image | built on QEMU, to be tried with KVM |
 | Windows | waits for the image | the same, in WSL 2, to be tried |
 
 - [ ] **The image.** hideOS is already at `ghcr.io/youhide/hideos`, by edition and channel. For a
@@ -399,7 +399,10 @@ There are two ways to have it, and the app says which one a machine is:
 - [ ] **Workstation, whole, on Linux and Windows**
       ([ADR 0050](adr/0050-whole-hideos-on-linux-and-windows-through-kvm.md), proposed): the
       same machine in QEMU with KVM, with its window drawn by hideCore. Tried first on Linux, then
-      in WSL 2 on a Windows computer, where it runs in a virtual machine within one.
+      in WSL 2 on a Windows computer, where it runs in a virtual machine within one. *Built for
+      Linux: the installer, the machine, its window and New Machine work with hideOS 132 by
+      emulation ([spike](spikes/m10-hideos-qemu.md)). Nobody has seen it with KVM, so it is not
+      offered yet.*
 - [ ] **From elsewhere.** A hideOS machine is reached from another computer over SSH, and its
       screen too, only when the user turns that on, and never open to the network without a key.
 - [ ] **A hideOS computer in hideCore.** One on the network is shown beside the machines: its
