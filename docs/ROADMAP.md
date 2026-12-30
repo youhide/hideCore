@@ -453,8 +453,8 @@ Each starts with an ADR. What needs no Mac goes on beside the milestones above. 
       the drive kept 1 GB at the least, and the files were whole.*
 - [x] The engine's log says when each thing was, in the user's time and how far that is from everybody's. The
       programs of whole computers and of windows write to it too, and it has a limit of 1 MiB, with as much from
-      before beside it. *Tried on Debian 13, where what Linux and Docker write
-      down has the limit too. On a Mac and on Windows that has none yet.*
+      before beside it. What Linux and Docker write down on the engine's console has
+      the same limit. *Tried on Debian 13.*
 - [ ] USB devices in Linux, shown in the app's Devices section
       ([ADR 0046](adr/0046-usb-devices-by-the-system-s-own-way.md), proposed): serial ports on every Mac, and other
       devices from macOS 27 on, which runs on Apple silicon only. Cameras and sound are said not to work

@@ -475,7 +475,7 @@ fn kept(path: &Path, new: impl FnOnce() -> Vec<u8>) -> std::io::Result<Vec<u8>> 
 }
 
 /// What a serial port says goes into `stream`, and what comes out of that to the port.
-fn through(stream: UnixStream) -> Retained<VZFileHandleSerialPortAttachment> {
+pub(super) fn through(stream: UnixStream) -> Retained<VZFileHandleSerialPortAttachment> {
     // It closes the descriptor, which is its own from here on.
     let file = NSFileHandle::initWithFileDescriptor_closeOnDealloc(
         NSFileHandle::alloc(),
@@ -567,7 +567,7 @@ fn configuration(computer: &Computer) -> Result<Retained<VZVirtualMachineConfigu
         config.setAudioDevices(&NSArray::from_retained_slice(&[sound.into_super()]));
 
         let console = file("console.log");
-        let log = crate::console::keep(&console);
+        let log = crate::console::socket(&console);
         let log = through(log.map_err(|error| failed(&console, &error))?);
         let port = VZVirtioConsoleDeviceSerialPortConfiguration::new();
         port.setAttachment(Some(&log));

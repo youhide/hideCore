@@ -18,8 +18,8 @@ use hidecore_core::model::VmUsage;
 use hidecore_core::open_files;
 use hidecore_core::paths::Paths;
 use hidecore_core::service::Manager;
+use hidecore_platform::console;
 use hidecore_platform::ipc::BlockingStream;
-use hidecore_platform::log;
 use rustix::process::{Resource, getgid, getrlimit, getuid};
 
 use crate::desktop;
@@ -124,22 +124,6 @@ impl Host {
             lacking,
             most_files,
         })
-    }
-
-    /// What Linux and Docker write down, for as long as the daemon runs: it could fill the disk.
-    pub fn console(&self) -> impl Future<Output = ()> + use<> {
-        let console = self.console.clone();
-        async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                match log::keep_small(&console) {
-                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                        log!("{}: {error}", console.display());
-                    }
-                    _ => {}
-                }
-            }
-        }
     }
 
     /// Unpacks the base system unless that was done, and removes others: it has
@@ -318,24 +302,30 @@ impl Backend for Host {
             fs::create_dir_all(windows)?;
         }
         let spec = serde_json::to_string(&self.spec).map_err(io::Error::other)?;
-        // Of this start alone. It is made smaller while the box writes to it, so that has to append.
-        fs::File::create(&self.console)?;
-        let _ = fs::remove_file(log::before(&self.console));
-        let console = fs::OpenOptions::new().append(true).open(&self.console)?;
-        let launcher = Command::new(&self.launcher)
+        let mut launcher = Command::new(&self.launcher)
             .args(["box", &spec])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(console)
+            .stderr(Stdio::piped())
             .spawn()?;
+        let said = launcher.stderr.take().expect("piped");
         let machine = Box {
             launcher: Mutex::new(launcher),
             door,
             place,
         };
+        // It has to be read from the first word on, or the box waits.
+        let said = match console::keep(said, &self.console) {
+            Ok(said) => said,
+            Err(error) => {
+                machine.kill()?;
+                return Err(error);
+            }
+        };
         let deadline = Instant::now() + BOOT_TIMEOUT;
         while !boxed::socket(&machine.door, AGENT_PORT).exists() {
             if !machine.running() {
+                said.end();
                 return Err(io::Error::other(boxed::why(&self.console)));
             }
             if Instant::now() >= deadline {

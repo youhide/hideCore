@@ -13,6 +13,7 @@ use hidecore_core::boxed;
 use hidecore_core::model::VmUsage;
 use hidecore_core::room::Haste;
 use hidecore_core::wsl::{Answer, Ask, DISTRIBUTION, HOLD, INSTALL, LAUNCHER, Place};
+use hidecore_platform::console;
 use serde::de::IgnoredAny;
 
 use crate::compact;
@@ -253,14 +254,16 @@ impl Distribution {
     }
 
     /// `None` if there is no base system of that name yet.
-    fn hold(&self, name: &str, start: &Ask, console: &Path) -> io::Result<Option<Held>> {
+    fn hold(&self, name: &str, start: &Ask, file: &Path) -> io::Result<Option<Held>> {
         let mut child = self
             .wsl
             .command(inside(&[HOLD, name]))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(File::create(console)?)
+            .stderr(Stdio::piped())
             .spawn()?;
+        let said = child.stderr.take().expect("piped");
+        let said = console::keep(said, file)?;
         let input = child.stdin.take().expect("piped");
         let (tell, answers) = channel();
         let words = Arc::new(Mutex::new(String::new()));
@@ -308,12 +311,13 @@ impl Distribution {
             }
             other => {
                 held.kill()?;
+                said.end();
                 let words = words.lock().expect("never poisoned").trim().to_owned();
                 match other {
                     Ok(Answer::Missing) => Ok(None),
                     // The first complaint in there is the nearest to the cause.
                     Ok(Answer::Failed { why }) => Err(io::Error::other(
-                        boxed::first_complaint(console).unwrap_or(why),
+                        boxed::first_complaint(file).unwrap_or(why),
                     )),
                     Ok(other) => Err(io::Error::other(format!("unexpected {other:?}"))),
                     Err(_) if !words.is_empty() => Err(io::Error::other(explained(&words))),
