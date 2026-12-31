@@ -1,0 +1,9 @@
+#!/bin/sh
+# Starts hideCore out of an AppImage that something else mounted or unpacked.
+# Opened by itself, the AppImage begins with crates/hidecore-appimage, not here.
+here=$(dirname "$(readlink -f "$0")")
+# That one puts hideCore where its paths stay (ADR 0029).
+[ -x "$APPIMAGE" ] && exec "$APPIMAGE" "$@"
+[ $# -eq 0 ] || exec "$here/usr/lib/hidecore/bin/hidecore" "$@"
+export LD_LIBRARY_PATH="$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$here/usr/lib/hidecore/bin/hidecore-ui"

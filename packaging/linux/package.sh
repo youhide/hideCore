@@ -106,6 +106,16 @@ echo "X-AppImage-Version=$version" >> "$image/$id.desktop"
 cp "$image/$id.desktop" "$image/usr/share/applications/"
 cp assets/icons/hidecore.png "$image/$id.png"
 ln -s "$id.png" "$image/.DirIcon"
+# What starts it where something else mounts or unpacks the image, as the
+# catalog of AppImages does. That computer may lack what the window's keyboard
+# needs, which a package would have asked for: ~/.hidecore/app has none of it.
+install -m755 "$here/AppRun" "$image/AppRun"
+for library in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+    cp -L "/usr/lib/$arch-linux-gnu/$library" "$image/usr/lib/"
+done
+for package in libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1; do
+    install -Dm644 "/usr/share/doc/$package/copyright" "$image/usr/share/doc/$package/copyright"
+done
 file=/dist/hideCore-$version-$arch.AppImage
 cp "$CARGO_TARGET_DIR/$musl/release/hidecore-appimage" "$file"
 strip "$file"
