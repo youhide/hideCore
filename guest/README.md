@@ -76,4 +76,5 @@ docker run --rm -v "$PWD/guest:/guest:ro" hidecore-guest-build /guest/boot-test.
 The output in `guest/out/<arch>/` is what `hidecored --guest` and the spike
 boot. The [Guest workflow](../.github/workflows/guest.yml) builds and boots
 both architectures on every change here, on Linux runners, and keeps them as
-artifacts for 14 days.
+artifacts for a day: before a release later than that, run it again
+(`gh workflow run guest.yml`).
