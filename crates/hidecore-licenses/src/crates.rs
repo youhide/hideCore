@@ -38,7 +38,7 @@ struct Package {
     version: String,
     license: Option<String>,
     license_file: Option<PathBuf>,
-    /// `None`: one of ours.
+    /// `None`: one of ours, or a copy in `vendor/`.
     source: Option<String>,
     manifest_path: PathBuf,
 }
@@ -89,7 +89,9 @@ pub fn gather_of(
         .collect();
     for id in linked {
         match packages.get(&id) {
-            Some(package) if package.source.is_some() => one(gathered, part, package, &lock)?,
+            Some(package) if package.source.is_some() || is_vendored(package) => {
+                one(gathered, part, package, &lock)?
+            }
             Some(_) => {}
             None => gathered.problem(format!(
                 "the crate {} {} is not in Cargo's list",
@@ -98,6 +100,11 @@ pub fn gather_of(
         }
     }
     Ok(())
+}
+
+/// Whether it is someone else's crate that we keep a changed copy of.
+fn is_vendored(package: &Package) -> bool {
+    !package.name.starts_with("hidecore")
 }
 
 fn one(gathered: &mut Gathered, part: Part, package: &Package, lock: &Lock) -> io::Result<()> {

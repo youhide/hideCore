@@ -2,6 +2,7 @@
 resolver = "3"
 members = ["crates/*"]
 default-members = ["crates/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.9.1"
@@ -124,3 +125,7 @@ debug = false
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+# A copy with one change of ours: see vendor/README.md.
+[patch.crates-io]
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
