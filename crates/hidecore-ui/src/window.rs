@@ -592,6 +592,9 @@ impl MainWindow {
         self.welcoming = show;
         self.welcome
             .update(cx, |welcome, cx| welcome.set_open(show, cx));
+        if !show {
+            self.here.store.update(cx, Store::go_on);
+        }
         // The next Tab begins at the first control.
         window.focus(&self.focus_handle, cx);
         cx.notify();

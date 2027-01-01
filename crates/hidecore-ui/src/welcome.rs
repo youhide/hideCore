@@ -322,6 +322,14 @@ impl Welcome {
                 .to_owned(),
             ),
             (None, Start::Failed(problem)) => ("hideCore could not start", problem.text.clone()),
+            (None, Start::NotAsked) if store.waits() => (
+                "hideCore is ready to start",
+                format!(
+                    "It becomes a service of your login: that is how Docker works with this \
+                     window closed. {}",
+                    daemon::PASSWORD
+                ),
+            ),
             (None, Start::NotAsked) => (
                 "hideCore is not running",
                 snapshot.problem.clone().unwrap_or_default(),

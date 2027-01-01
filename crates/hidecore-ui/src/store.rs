@@ -22,6 +22,7 @@ use hidecore_core::paths::Paths;
 use crate::asked::Asked;
 use crate::daemon::{self, Problem, Start};
 use crate::quit;
+use crate::remembered::Remembered;
 use crate::shown;
 use crate::work::{Job, Work};
 
@@ -86,6 +87,8 @@ pub struct Store {
     pub answers: Vec<(u64, bool)>,
     snapshot: Snapshot,
     start: Start,
+    /// Whether the first start waits for the user ([`daemon::may_ask`]).
+    waits: bool,
     /// Why terminals or Docker may be without hideCore, though it runs.
     unfinished: Option<String>,
     /// What is being done, such as `Stopping`, by the kind of item and its ID.
@@ -104,12 +107,15 @@ impl Store {
         let live = Paths::current().map(|paths| Live::start(Sockets::of(&paths), tell));
         // Opening the app starts hideCore. What stops later stays stopped
         // until it is asked for: `hidecore stop` is not undone by a window.
+        // Without a package nobody has installed anything yet: the first time, the
+        // welcome says what a start does, and the user starts it.
+        let waits = daemon::may_ask() && !Remembered::get(cx).welcomed;
         cx.spawn(async move |this, cx| {
             let missing = cx.background_spawn(async { daemon::is_missing() }).await;
-            let begin = if missing {
-                Self::start_daemon
-            } else {
-                Self::set_up
+            let begin = match (missing, waits) {
+                (true, true) => Self::wait_for_the_user,
+                (true, false) => Self::start_daemon,
+                (false, _) => Self::set_up,
             };
             let _ = this.update(cx, begin);
         })
@@ -124,6 +130,7 @@ impl Store {
             answers: Vec::new(),
             snapshot: Snapshot::default(),
             start: Start::NotAsked,
+            waits: false,
             unfinished: None,
             doing: HashMap::new(),
             works: Vec::new(),
@@ -171,6 +178,7 @@ impl Store {
             answers: Vec::new(),
             snapshot,
             start: Start::NotAsked,
+            waits: false,
             unfinished: None,
             doing: HashMap::new(),
             works: Vec::new(),
@@ -258,6 +266,7 @@ impl Store {
             answers: Vec::new(),
             snapshot,
             start: Start::NotAsked,
+            waits: false,
             unfinished: None,
             doing: HashMap::new(),
             works: Vec::new(),
@@ -283,6 +292,23 @@ impl Store {
     /// How far starting the daemon from here has come.
     pub fn start(&self) -> &Start {
         &self.start
+    }
+
+    /// Whether hideCore has never started and the user is to say when.
+    pub fn waits(&self) -> bool {
+        self.waits
+    }
+
+    pub fn wait_for_the_user(&mut self, cx: &mut Context<Self>) {
+        self.waits = true;
+        cx.notify();
+    }
+
+    /// The user goes on to the app: what waited for them starts.
+    pub fn go_on(&mut self, cx: &mut Context<Self>) {
+        if self.waits {
+            self.start_daemon(cx);
+        }
     }
 
     /// Starts the daemon, where the app can: only in its bundle.
@@ -340,6 +366,7 @@ impl Store {
             return;
         };
         self.start = Start::Going;
+        self.waits = false;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let ended = cx.background_spawn(async move {

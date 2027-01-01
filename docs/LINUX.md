@@ -19,9 +19,10 @@ Then open hideCore, or run `hidecore start`. The first time, that also makes the
 `hidecore` the one in use; an installed Docker stays as it is, and `docker context use default`
 goes back to it.
 
-The AppImage copies hideCore to `~/.hidecore/app` and runs from there. What comes after its name
-goes to the command line: `./hideCore-VERSION-x86_64.AppImage status`. From then on
-`~/.hidecore/bin/hidecore` is the same command.
+The AppImage copies hideCore to `~/.hidecore/app` and runs from there. The first time, its window
+says what starting does, and waits for you to start it; from then on, opening it starts hideCore.
+What comes after its name goes to the command line: `./hideCore-VERSION-x86_64.AppImage status`.
+After that, `~/.hidecore/bin/hidecore` is the same command.
 
 The app tells of a new version. An AppImage downloads it and takes its place when you say so,
 which stops the containers; Docker starts again those with a restart policy. The file has to be in
